@@ -270,6 +270,11 @@ export async function createApp(options: AppOptions) {
     return source.updateUi(patch);
   });
   app.patch('/api/agents/:id', async () => fail('模型与推理设置请在 Herdr 中调整', 409));
+  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/agents/:id/history', async request => {
+    const before = Number(request.query.before);
+    if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
+    return source.historyPage(request.params.id, before);
+  });
   app.post<{ Params: { id: string } }>('/api/agents/:id/messages', async request => {
     const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息内容不能为空');
     const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts])).digest('hex');
@@ -391,7 +396,7 @@ export async function createApp(options: AppOptions) {
       const path = resolve(root, `.${decodeURIComponent(request.url.split('?')[0])}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
       let file = path; try { if (!(await stat(file)).isFile()) file = join(root, 'index.html'); } catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
       // Hashed assets may cache forever; the HTML must revalidate so a new build is picked up.
       reply.header('Cache-Control', extname(file) === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable');
       try { return reply.type(mime[extname(file)] || 'application/octet-stream').send(await readFile(file)); } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }
