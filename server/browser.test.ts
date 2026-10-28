@@ -48,6 +48,24 @@ test('origin configuration and blocked ports fail closed', async () => {
   await defaults.close();
 });
 
+test('runtime settings validate and replace browser origins without restarting', async () => {
+  const browser = new BrowserService();
+  try {
+    assert.deepEqual(browser.allowedOrigins, []);
+    assert.deepEqual(browser.validateOrigins(['https://example.com/', 'https://example.com']), ['https://example.com']);
+    browser.applyOrigins(['https://example.com']);
+    assert.deepEqual(browser.allowedOrigins, ['https://example.com']);
+    for (const invalid of [['*'], ['https://example.com/path'], ['https://example.com?q=1'], ['http://127.0.0.1:4310'], ['ftp://example.com'], ['not a url'], ['http://169.254.169.254']]) {
+      assert.throws(() => browser.validateOrigins(invalid), /允许地址|地址|origin|端口|URL|凭据/i, String(invalid));
+    }
+    assert.throws(() => browser.validateOrigins(Array.from({ length: 33 }, (_, index) => `https://example-${index}.com`)), /32/);
+    assert.throws(() => browser.validateOrigins('https://example.com'), /数组/);
+    assert.throws(() => browser.validateOrigins([42]), /文本/);
+    browser.applyOrigins([]);
+    assert.deepEqual(browser.allowedOrigins, []);
+  } finally { await browser.close(); }
+});
+
 test('validates viewport, scroll and session ID without launching Chromium', async () => {
   const browser = new BrowserService();
   const input = { url: 'http://127.0.0.1:43124/', viewport };

@@ -6,16 +6,21 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { HerdrClient } from './herdr-client.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
+import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
 import { discoverRuntime } from './runtime.js';
 import { validateProjectPath, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { listDirectories } from './directories.js';
-import type { AgentCapability, PanelUi, Snapshot, UiState } from '../shared/types.js';
+import type { AgentCapability, PanelUi, PendingMessage, PreviewScope, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容无效'); return value as Record<string, unknown>; }
 function text(value: unknown, max = 10000) { if (typeof value !== 'string' || value.length > max) fail('文本内容无效或过长'); return value; }
+function previewScope(value: unknown): PreviewScope {
+  if (value === 'project' || value === 'roots' || value === 'any') return value;
+  return fail('文件预览范围设置无效');
+}
 export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3] }
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
@@ -23,20 +28,85 @@ export async function createApp(options: AppOptions) {
   const csrf = createHash('sha256').update(`${token}:csrf`).digest('hex');
   const app = Fastify({ bodyLimit: 256 * 1024, logger: false });
   const preferences = new Preferences(join(options.dataDir, 'ui-preferences.json')); await preferences.load();
+  const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
   const transport = options.herdr ?? new HerdrClient({ socketPath: options.herdrSocket });
   const discovered = options.capabilities ?? (await discoverRuntime()).capabilities;
   const capabilities = discovered.map(cap => ({ ...cap, models: [], reasoning: [], commands: [], supportsSubagents: false }));
   const source = new HerdrService(transport, preferences, capabilities, options.readTranscript);
   const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310), 5173] });
+  // The launch environment seeds the list on first run. Once the settings page
+  // has saved a list, that file is authoritative and replaces the seed.
+  const storedBrowserOrigins = settings.settings.browserOrigins;
+  if (storedBrowserOrigins !== undefined) {
+    try { browsers.applyOrigins(browsers.validateOrigins(storedBrowserOrigins)); }
+    catch (error) { console.error('browser-origin-settings-invalid', error instanceof Error ? error.message : error); }
+  }
   const roots = await Promise.all(options.allowedRoots.map(p => realpath(p).catch(() => resolve(p))));
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number }>();
   const startingAgents = new Set<string>();
   const stoppingRuns = new Map<string, { result: Promise<unknown>; expires: number }>();
+  // Messages typed while an Agent is busy wait here; the next idle turn sends the head.
+  const pending = new Map<string, PendingMessage[]>();
+  const sentAt = new Map<string, number>();
+  const allPending = () => [...pending.values()].flat();
+  function publishPending() { broadcast({ type: 'pending', pending: allPending() }); }
+  function removePending(agentId: string, id: string) {
+    const list = pending.get(agentId); if (!list) return;
+    list.splice(0, list.length, ...list.filter(entry => entry.id !== id));
+    if (list.length) pending.set(agentId, list); else pending.delete(agentId);
+    sentAt.delete(id); publishPending();
+  }
   let eventSeq = Date.now();
   let previousSnapshot = source.snapshot();
-  const snapshot = () => ({ ...source.snapshot(), seq: eventSeq });
+  const snapshot = () => ({ ...source.snapshot(), pending: allPending(), seq: eventSeq });
+  const promptText = (item: PendingMessage) => item.text + (item.contexts.length ? `\n\n项目内参考文件：\n${item.contexts.map(path => `- ${path}`).join('\n')}` : '');
+  async function deliver(target: { id: string }, item: PendingMessage) {
+    item.state = 'sending'; delete item.error; publishPending();
+    try {
+      await transport.call('agent.prompt', { target: target.id, text: promptText(item) }, 10000);
+      item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
+    } catch (error) {
+      item.state = 'error'; item.error = error instanceof Error ? error.message : '发送失败'; publishPending();
+      throw error;
+    }
+  }
+  let draining = false;
+  /** The head of each idle Agent's queue is sent once; a running Agent keeps its queue. */
+  async function drainPending() {
+    if (draining) return;
+    draining = true;
+    try {
+      const current = snapshot();
+      for (const [agentId, list] of pending) {
+        const target = current.agents.find(agent => agent.id === agentId && !agent.parentAgentId);
+        if (!target || !['idle', 'done'].includes(target.status)) continue;
+        const item = list.find(entry => entry.state === 'queued');
+        if (!item) continue;
+        try { await deliver(target, item); } catch { /* the row keeps the error */ }
+        break;
+      }
+    } finally { draining = false; }
+  }
+  /** A sent row leaves once its text is in the transcript, or after the fallback window. */
+  function prunePending() {
+    const current = source.snapshot();
+    let changed = false;
+    for (const [agentId, list] of pending) {
+      const users = current.messages.filter(message => message.agentId === agentId && message.role === 'user').slice(-20);
+      const kept = list.filter(item => {
+        if (item.state !== 'sent') return true;
+        const landed = users.some(message => message.blocks.some(block => block.type === 'text' && block.text.includes(item.text)));
+        if (!landed && Date.now() - (sentAt.get(item.id) ?? 0) <= 8000) return true;
+        sentAt.delete(item.id); return false;
+      });
+      if (kept.length !== list.length) changed = true;
+      if (kept.length) pending.set(agentId, kept); else pending.delete(agentId);
+    }
+    if (changed) publishPending();
+  }
+  source.on('change', () => { prunePending(); void drainPending(); });
   function originAllowed(origin: string | undefined, host: string) { return !origin || origin === `http://${host}` || origin === `https://${host}` || allowedOrigins.has(origin); }
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY');
@@ -72,6 +142,19 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；无会话或消息存储' }));
+  app.get('/api/settings', async () => ({ browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' }));
+  app.patch('/api/settings', async request => {
+    const body = object(request.body);
+    // Partial updates: the settings page saves one section without clobbering the other.
+    const origins = body.browserOrigins === undefined ? undefined : browsers.validateOrigins(body.browserOrigins);
+    const scope = body.previewScope === undefined ? undefined : previewScope(body.previewScope);
+    const patch: AppSettings = {};
+    if (origins) patch.browserOrigins = origins;
+    if (scope) patch.previewScope = scope;
+    if (Object.keys(patch).length) await settings.update(patch);
+    if (origins) browsers.applyOrigins(origins);
+    return { browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' };
+  });
   app.post('/api/runtime/refresh', async () => { await source.refreshFresh(); return { capabilities, runtime: snapshot().runtime }; });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, roots));
@@ -103,6 +186,21 @@ export async function createApp(options: AppOptions) {
     const created = await transport.call<any>('tab.create', { workspace_id: owner.id, cwd: owner.path || null, focus: false });
     await source.refreshFresh(); const value = panel(created.tab.tab_id);
     await source.updateUi({ activePanelId: value.id, lastPanels: { [owner.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) }); return value;
+  });
+  app.delete<{ Params: { id: string } }>('/api/panels/:id', async request => {
+    await ready(); const tab = panel(request.params.id);
+    if (snapshot().panels.filter(item => item.projectId === tab.projectId).length <= 1) fail('每个项目至少保留一个 Panel');
+    const agents = snapshot().agents.filter(agent => agent.panelId === tab.id);
+    if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && object(request.body).force !== true) fail('这个 Panel 中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    await transport.call('tab.close', { tab_id: tab.id });
+    let dropped = false;
+    for (const agent of agents) {
+      for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
+      if (pending.delete(agent.id)) dropped = true;
+    }
+    if (dropped) publishPending();
+    await source.refreshFresh();
+    return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
     await ready(); const owner = project(request.params.id);
@@ -178,19 +276,40 @@ export async function createApp(options: AppOptions) {
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
-      await ready(); const target = agent(request.params.id); if (target.inputReady === false || ['running', 'queued'].includes(target.status)) fail(target.readOnlyReason || 'Agent 正在运行，请等待或停止后发送', 409);
+      await ready(); const target = agent(request.params.id);
+      if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
       for (const path of paths) await readProjectFile(await validateProjectPath(owner.path, roots), path);
-      const prompt = content + (paths.length ? `\n\n项目内参考文件：\n${paths.map(p => `- ${p}`).join('\n')}` : '');
-      try { await transport.call('agent.prompt', { target: target.id, text: prompt }, 10000); }
-      catch (error) {
-        console.error(JSON.stringify({ level: 'error', message: 'agent.prompt submission uncertain', detail: error instanceof Error ? error.message : String(error) }));
-        fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502);
-      }
-      await source.refreshFresh(); return { ok: true, source: 'herdr', agentId: target.id };
+      const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
+      const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
+      publishPending();
+      await drainPending();
+      if (item.state === 'error') { removePending(target.id, item.id); fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502); }
+      return { ok: true, pendingId: item.id, queued: item.state === 'queued' };
     })();
     submissions.set(requestId, { hash: digest, result, expires: Date.now() + 300000 }); return result;
+  });
+  // Send now: hand a queued message to an Agent that is still busy, instead of waiting for idle.
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/send', async request => {
+    await ready(); const target = agent(request.params.id);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'sent') return { ok: true };
+    try { await deliver(target, item); }
+    catch (error) { fail(`消息未发送：${error instanceof Error ? error.message : '请重试'}`, 502); }
+    await source.refreshFresh(); return { ok: true };
+  });
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/discard', async request => {
+    await ready(); const target = agent(request.params.id);
+    const list = pending.get(target.id) ?? [];
+    const index = list.findIndex(entry => entry.id === request.params.pendingId);
+    if (index < 0) fail('消息不在队列中', 404);
+    if (list[index].state === 'sending') fail('消息正在发送', 409);
+    sentAt.delete(list[index].id); list.splice(index, 1);
+    if (list.length) pending.set(target.id, list); else pending.delete(target.id);
+    publishPending(); return { ok: true };
   });
   // Blocked Agents only accept terminal input; agent.prompt is rejected with agent_blocked.
   const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
@@ -253,10 +372,11 @@ export async function createApp(options: AppOptions) {
   });
   app.post('/api/runs/:id/retry', async () => fail('请先在 Herdr 中确认上一条消息是否已发送，再决定是否重试。工作台不会自动重发。', 409));
   async function fileRoot(id: string) { return validateProjectPath(project(id).path, roots); }
+  const fileAccess = () => ({ scope: settings.settings.previewScope ?? 'project', allowedRoots: roots });
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/files', async request => listFiles(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? ''); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
   app.post<{ Params: { id: string } }>('/api/browser/:id/preview', async request => {
     panel(request.params.id); const input = object(request.body), viewport = object(input.viewport), url = text(input.url, 4096);
@@ -272,6 +392,8 @@ export async function createApp(options: AppOptions) {
       let file = path; try { if (!(await stat(file)).isFile()) file = join(root, 'index.html'); } catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
       const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+      // Hashed assets may cache forever; the HTML must revalidate so a new build is picked up.
+      reply.header('Cache-Control', extname(file) === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable');
       try { return reply.type(mime[extname(file)] || 'application/octet-stream').send(await readFile(file)); } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }
     });
   }

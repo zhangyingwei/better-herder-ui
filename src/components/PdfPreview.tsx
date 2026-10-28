@@ -15,8 +15,11 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [width, setWidth] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const pinch = useRef<{ distance: number; zoom: number; next: number } | null>(null);
+  const base = useRef({ width: 0, height: 0, zoom: 1 });
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -40,6 +43,7 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
     let loadingTask: PDFDocumentLoadingTask | undefined;
     setDocument(undefined);
     setPage(1);
+    setZoom(1);
     setBusy(true);
     setError('');
     async function load() {
@@ -72,7 +76,6 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
     previous?.cancel();
     setBusy(true);
     setError('');
-    if (host.current) host.current.scrollTop = 0;
     async function render() {
       if (previous) await previous.promise.catch(() => {});
       if (!active) return;
@@ -80,13 +83,14 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
       if (!active) return;
       const original = pdfPage.getViewport({ scale: 1 });
       if (![original.width, original.height].every(value => Number.isFinite(value) && value > 0)) throw new Error('PDF 页面尺寸无效。');
-      const displayScale = Math.min(width / original.width, MAX_SIDE / original.width, MAX_SIDE / original.height);
+      const displayScale = Math.min(width / original.width, MAX_SIDE / original.width, MAX_SIDE / original.height) * zoom;
       const pixelScale = Math.min(displayScale * Math.min(window.devicePixelRatio || 1, 2), MAX_SIDE / original.width, MAX_SIDE / original.height, Math.sqrt(MAX_PIXELS / (original.width * original.height)));
       const viewport = pdfPage.getViewport({ scale: pixelScale });
       surface.width = Math.max(1, Math.floor(viewport.width));
       surface.height = Math.max(1, Math.floor(viewport.height));
       surface.style.width = `${original.width * displayScale}px`;
       surface.style.height = `${original.height * displayScale}px`;
+      base.current = { width: original.width * displayScale, height: original.height * displayScale, zoom };
       task = pdfPage.render({ canvas: surface, viewport });
       renderTask.current = task;
       await task.promise;
@@ -102,7 +106,39 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
       if (renderTask.current === task) renderTask.current = null;
     });
     return () => { active = false; task?.cancel(); };
-  }, [document, page, width]);
+  }, [document, page, width, zoom]);
+
+  // Keep the reading position on page changes; pinch zoom keeps what is already on screen.
+  useEffect(() => { if (host.current) host.current.scrollTop = 0; }, [document, page]);
+
+  // A page-level pinch would scale the whole workbench, so the PDF canvas zooms itself.
+  function startPinch(event: React.TouchEvent<HTMLDivElement>) {
+    if (event.touches.length !== 2) return;
+    const [a, b] = [event.touches[0], event.touches[1]];
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!distance) return;
+    pinch.current = { distance, zoom, next: zoom };
+  }
+  function movePinch(event: React.TouchEvent<HTMLDivElement>) {
+    const start = pinch.current;
+    if (!start || event.touches.length !== 2) return;
+    const [a, b] = [event.touches[0], event.touches[1]];
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!distance || !base.current.width) return;
+    const next = Math.min(4, Math.max(1, start.zoom * distance / start.distance));
+    start.next = next;
+    const surface = canvas.current;
+    if (!surface) return;
+    surface.style.width = `${Math.round(base.current.width * next / base.current.zoom)}px`;
+    surface.style.height = `${Math.round(base.current.height * next / base.current.zoom)}px`;
+  }
+  function endPinch(event: React.TouchEvent<HTMLDivElement>) {
+    const start = pinch.current;
+    if (event.touches.length >= 2 || !start) return;
+    pinch.current = null;
+    const next = Math.round(start.next * 100) / 100;
+    if (Math.abs(next - zoom) > 0.01) setZoom(next);
+  }
 
   return <div className="file-viewer-pdf" aria-label={`${title} · PDF 预览`} aria-busy={busy}>
     <div className="file-viewer-pdf-controls">
@@ -110,7 +146,7 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
       <span aria-live="polite">{document ? `${page} / ${document.numPages} 页` : '读取 PDF…'}</span>
       <button type="button" className="file-viewer-button" aria-label="PDF 下一页" disabled={!document || busy || page >= document.numPages} onClick={() => setPage(value => value + 1)}>下一页</button>
     </div>
-    <div className="file-viewer-pdf-stage" ref={host} tabIndex={0} aria-label="PDF 页面，可滚动">
+    <div className="file-viewer-pdf-stage" ref={host} tabIndex={0} aria-label="PDF 页面，可滚动" onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={endPinch} onTouchCancel={endPinch}>
       {error ? <div className="file-viewer-notice is-error" role="alert"><strong>无法预览 PDF</strong><span>{error}</span><button type="button" className="file-viewer-button" onClick={onRetry}>重试</button></div>
         : busy && <div className="file-viewer-pdf-loading" role="status"><span className="file-viewer-spinner" aria-hidden="true" />{document ? '正在渲染页面…' : '正在读取 PDF…'}</div>}
       <canvas ref={canvas} role="img" aria-label={`${title}，第 ${page} 页`} style={{ visibility: error || busy ? 'hidden' : 'visible' }} />

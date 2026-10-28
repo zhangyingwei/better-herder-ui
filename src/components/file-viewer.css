@@ -65,8 +65,8 @@
 .file-viewer-frame { display: block; flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: #fff; }
 .file-viewer-image-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; place-items: center; min-width: 0; min-height: 0; overflow: auto; padding: 20px; background-color: #f5f5f0; background-image: linear-gradient(45deg,#e9e9e3 25%,transparent 25%),linear-gradient(-45deg,#e9e9e3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e9e9e3 75%),linear-gradient(-45deg,transparent 75%,#e9e9e3 75%); background-size: 20px 20px; background-position: 0 0,0 10px,10px -10px,-10px 0; }
 .file-viewer-image-stage img { display: block; min-width: 0; max-width: 100%; max-height: 100%; object-fit: contain; }
-.file-viewer-image-stage.is-zoomed { display: block; }
-.file-viewer-image-stage.is-zoomed img { max-width: none; max-height: none; margin: 0 auto; }
+.file-viewer-image-stage.is-zoomed { display: grid; place-items: safe center; }
+.file-viewer-image-stage.is-zoomed img { max-width: none; max-height: none; }
 .file-viewer-media { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 20px; min-height: 0; overflow: auto; padding: 16px; background: #f7f7f3; }
 .file-viewer-media-label { color: var(--fv-muted); }
 .file-viewer-media audio { width: min(100%, 560px); min-width: 0; }
@@ -93,3 +93,55 @@
 @keyframes file-viewer-spin { to { transform: rotate(360deg); } }
 @media (pointer: coarse) { .file-viewer .file-viewer-link { display: inline-flex; align-items: center; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .file-viewer-body, .file-viewer-body > *, .file-viewer-spinner { animation: none; } }
+
+/* Inside the phone page sheet the preview is read at arm's length, so it follows iOS type and control sizes. */
+@media (max-width: 959px) {
+  .modal-wide .file-viewer { color: #1c1c1e; font-size: 15px; }
+  .modal-wide .file-viewer-header { min-height: 44px; gap: 6px; padding: 0 4px 0 16px; border-bottom-color: #ececef; }
+  .modal-wide .file-viewer-path { font: 12px/1.5 var(--fv-mono); color: #6c6c70; }
+  .modal-wide .file-viewer-readonly { color: #8e8e93; font-size: 11px; }
+  .modal-wide .file-viewer .file-viewer-button { min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: 8px; color: #3c3c43; font-size: 15px; }
+  .modal-wide .file-viewer .file-viewer-button[aria-pressed="true"] { background: #e9e9eb; color: #1c1c1e; }
+  .modal-wide .file-viewer-toolbar { min-height: 48px; gap: 6px 10px; padding: 4px 10px 4px 16px; border-bottom-color: #ececef; color: #6c6c70; font-size: 13px; }
+  /* iOS segmented control for 预览 / 源码. */
+  .modal-wide .file-viewer-modes { padding: 2px; border-radius: 9px; background: #f0f0f2; }
+  .modal-wide .file-viewer-modes .file-viewer-button { min-width: 60px; min-height: 34px; padding: 0 12px; border-radius: 7px; color: #3c3c43; font-size: 13px; font-weight: 500; }
+  .modal-wide .file-viewer-modes .file-viewer-button[aria-pressed="true"] { background: #fff; color: #000; box-shadow: 0 1px 3px #0000001f; }
+  .modal-wide .file-viewer-zoom { padding: 2px; border-radius: 999px; background: #f0f0f2; }
+  .modal-wide .file-viewer-zoom > span { min-width: 46px; font: 12px var(--fv-mono); }
+  .modal-wide .file-viewer-zoom .file-viewer-button { min-width: 42px; min-height: 34px; padding: 0 10px; border-radius: 999px; font-size: 15px; }
+  .modal-wide .file-viewer-zoom .file-viewer-button[aria-pressed="true"] { background: #fff; color: #000; box-shadow: 0 1px 3px #0000001f; }
+  .modal-wide .file-viewer-notice { max-width: 100%; padding: 34px 22px; font-size: 15px; line-height: 1.7; }
+  .modal-wide .file-viewer-notice strong { color: #1c1c1e; font-size: 17px; font-weight: 600; }
+  .modal-wide .file-viewer-notice.is-error { color: #b3261e; }
+  .modal-wide .file-viewer-spinner { width: 16px; height: 16px; border-width: 2px; }
+  .modal-wide .file-viewer-code .cm-editor { color: #1c1c1e; font-size: 14px; line-height: 1.8; }
+  .modal-wide .file-viewer-code .cm-content { padding: 12px 0 calc(36px + env(safe-area-inset-bottom)); }
+  .modal-wide .file-viewer-code .cm-line { padding: 0 18px 0 12px; }
+  .modal-wide .file-viewer-code .cm-gutters { font-size: 11px; }
+  .modal-wide .file-viewer-code .cm-lineNumbers .cm-gutterElement { min-width: 40px; padding-right: 10px; }
+  .modal-wide .file-viewer-markdown { padding: 18px 20px calc(34px + env(safe-area-inset-bottom)); color: #1c1c1e; font-size: 17px; line-height: 1.72; }
+  .modal-wide .file-viewer-markdown :is(h1, h2, h3, h4, h5, h6) { color: #1c1c1e; letter-spacing: -.3px; }
+  .modal-wide .file-viewer-markdown h1 { font-size: 28px; }
+  .modal-wide .file-viewer-markdown h2 { font-size: 22px; }
+  .modal-wide .file-viewer-markdown h3 { font-size: 19px; }
+  .modal-wide .file-viewer-markdown :is(ul, ol) { padding-left: 26px; }
+  .modal-wide .file-viewer-markdown blockquote { padding-left: 14px; color: #706f75; }
+  .modal-wide .file-viewer-markdown code { font-size: .84em; }
+  .modal-wide .file-viewer-markdown pre { padding: 12px 14px; border-radius: 10px; }
+  .modal-wide .file-viewer-markdown pre code { line-height: 1.6; }
+  .modal-wide .file-viewer-markdown table { font-size: 15px; }
+  .modal-wide .file-viewer-image-stage { padding: 12px; background-color: #f2f2f7; }
+  .modal-wide .file-viewer-media { padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); background: #f2f2f7; }
+  .modal-wide .file-viewer-media audio { width: 100%; }
+  .modal-wide .file-viewer-pdf-controls { min-height: 52px; }
+  .modal-wide .file-viewer-pdf-controls > span { min-width: 84px; font-size: 13px; }
+  .modal-wide .file-viewer-pdf-stage { padding: 10px 10px calc(12px + env(safe-area-inset-bottom)); background: #ececef; }
+  .modal-wide .file-viewer-pdf-loading { font-size: 14px; }
+  .modal-wide .file-viewer-meta { min-height: 0; padding: 9px 16px calc(9px + env(safe-area-inset-bottom)); border-top-color: #ececef; color: #8e8e93; font-size: 11px; }
+}
+@media (max-width: 959px) and (hover: none) {
+  .modal-wide .file-viewer .file-viewer-button:hover:not(:disabled) { background: transparent; }
+  .modal-wide .file-viewer-modes .file-viewer-button[aria-pressed="true"]:hover { background: #fff; }
+  .modal-wide .file-viewer-zoom .file-viewer-button[aria-pressed="true"]:hover { background: #fff; }
+}

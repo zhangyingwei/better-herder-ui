@@ -1,0 +1,55 @@
+.settings-section + .settings-section { margin-top: 26px; }
+.settings-section h3 { margin: 0 0 6px; color: #262622; font-size: 13px; font-weight: 600; letter-spacing: -.1px; }
+.settings-hint { margin: 0 0 12px; color: #8c8c83; font-size: 11px; line-height: 1.7; }
+.settings-origins { display: flex; flex-direction: column; gap: 6px; }
+.settings-origin { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 6px 6px 11px; border: 1px solid #e8e8e0; border-radius: 8px; background: #fff; }
+.settings-origin > span { flex: 1; min-width: 0; color: #4a4a42; font: 11px/1.6 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); overflow-wrap: anywhere; }
+.settings-origin > small { flex: none; color: #a0a096; font-size: 9px; }
+.settings-origin.is-local { border-color: #ecece4; background: #fafaf7; }
+.settings-origin.is-local > span { color: #6c6c63; font: 11px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+.settings-origin-remove { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: #9a9a90; }
+.settings-origin-remove:hover:not(:disabled) { background: #f2f2ee; color: #55554c; }
+.settings-empty { margin: 0; padding: 12px; border: 1px dashed #e2e2d8; border-radius: 8px; color: #9a9a90; font-size: 11px; text-align: center; }
+.settings-add { display: flex; gap: 7px; margin-top: 10px; }
+.modal .settings-add input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #deded4; border-radius: 7px; background: #fff; color: #262622; font: 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+.modal .settings-add input::placeholder { color: #b0b0a6; }
+.settings-add .secondary-button { flex: none; min-height: 36px; padding: 0 12px; }
+.settings-loading { margin: 0; padding: 10px 0; color: #9a9a90; font-size: 11px; }
+.settings-load-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #edcdc3; border-radius: 8px; background: #f7eae5; color: #9d5045; font-size: 11px; }
+.settings-load-error span { flex: 1; min-width: 0; }
+.settings-load-error .secondary-button { min-height: 32px; }
+.settings-section .inline-error { margin-top: 10px; }
+.settings-page .diagnostics > p { font-size: 11px; }
+.settings-page .diagnostics > p:first-child { border-top: 0; }
+.settings-scope { display: flex; flex-direction: column; gap: 7px; }
+.settings-scope .settings-scope-option { position: relative; display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 10px 13px 10px 38px; border: 1px solid #e8e8e0; border-radius: 9px; background: #fff; cursor: pointer; }
+.settings-scope .settings-scope-option input[type="radio"] { position: absolute; left: 13px; top: 12px; display: block; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; background: none; accent-color: #3f7254; }
+.settings-scope-option strong { color: #33332d; font-size: 12px; font-weight: 550; }
+.settings-scope-option small { color: #8c8c83; font-size: 10.5px; line-height: 1.65; }
+.settings-scope .settings-scope-option.is-active { border-color: #9db8a4; background: #f7faf5; }
+.settings-scope-option:has(input:disabled) { opacity: .6; cursor: default; }
+.settings-scope-warning { margin: 9px 0 0; padding: 9px 11px; border: 1px solid #e9dcb9; border-radius: 8px; background: #faf6eb; color: #947431; font-size: 11px; line-height: 1.65; }
+
+@media (max-width: 959px) {
+  .modal-wide > .settings-page { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .settings-section h3 { margin-bottom: 8px; font-size: 13px; }
+  .settings-hint { font-size: 13px; line-height: 1.7; }
+  .settings-origin { min-height: 48px; padding: 4px 4px 4px 13px; border-radius: 10px; }
+  .settings-origin > span { font-size: 13px; }
+  .settings-origin.is-local > span { font-size: 13px; }
+  .settings-origin > small { font-size: 11px; }
+  .settings-origin-remove { width: 44px; height: 44px; border-radius: 8px; }
+  .settings-empty { padding: 16px; font-size: 13px; }
+  .modal .settings-add input { height: 44px; border-radius: 10px; font-size: 16px; }
+  .settings-add .secondary-button { min-height: 44px; font-size: 14px; }
+  .settings-loading { font-size: 13px; }
+  .settings-load-error { padding: 12px; font-size: 13px; }
+  .settings-load-error .secondary-button { min-height: 44px; }
+  .settings-page .diagnostics > p { padding: 12px 0; font-size: 13px; }
+  .settings-page .modal-actions { margin-top: 22px; }
+  .settings-scope .settings-scope-option { padding: 12px 14px 12px 42px; border-radius: 11px; }
+  .settings-scope .settings-scope-option input[type="radio"] { left: 15px; top: 14px; width: 18px; height: 18px; }
+  .settings-scope-option strong { font-size: 14px; }
+  .settings-scope-option small { font-size: 12.5px; }
+  .settings-scope-warning { font-size: 12.5px; }
+}

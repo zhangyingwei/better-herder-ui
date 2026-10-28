@@ -20,6 +20,7 @@ export interface ToolsProps {
   onUi: (patch: Partial<PanelUi>) => void;
   onClose: () => void;
   onOpenFile: (path: string) => void;
+  mobile: boolean;
 }
 
 const VIEWPORTS = ['375x812', '768x1024', '1280x800', '1440x900'] as const;
@@ -64,7 +65,7 @@ function fileSize(size: number): string {
 }
 
 export function Tools(props: ToolsProps) {
-  const { project, panel, agent, agents, ui, onUi, onClose, onOpenFile } = props;
+  const { project, panel, agent, agents, ui, onUi, onClose, onOpenFile, mobile } = props;
   const id = useId();
   const children = agent ? agents.filter(child => child.parentAgentId === agent.id) : [];
   const previousFile = useRef({ panel: panel.id, path: ui.selectedFile });
@@ -87,17 +88,17 @@ export function Tools(props: ToolsProps) {
           document.getElementById(`${id}-${tabs[next].tab}`)?.focus();
         }}>{label}{tab === 'subagents' && (agent?.source !== 'herdr' || children.length > 0) && <span className="tools-count">{children.length}</span>}</button>)}
       </div>
-      <button type="button" className="tools-icon-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>
+      <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${ui.toolTab}`}>
       {ui.toolTab === 'browser' && <Browser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} running={props.runs.some(run => run.panelId === panel.id && run.status === 'running') || agent?.status === 'running'} />}
-      {ui.toolTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} />}
+      {ui.toolTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
       {ui.toolTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <StateNotice>此会话尚无 Agent。启动 Agent 后可在这里查看子代理进度。</StateNotice>)}
     </div>
   </div>;
 }
 
-function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, initialOpen = false }: { projectId: string; path: string; depth: number; label?: string; selectedFile: string; onOpenFile: (path: string) => void; initialOpen?: boolean }) {
+function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, mobile, initialOpen = false }: { projectId: string; path: string; depth: number; label?: string; selectedFile: string; onOpenFile: (path: string) => void; mobile: boolean; initialOpen?: boolean }) {
   const [open, setOpen] = useState(initialOpen);
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [error, setError] = useState('');
@@ -112,21 +113,23 @@ function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, in
     return () => controller.abort();
   }, [projectId, path, open, entries, revision]);
   return <div className="tools-directory">
-    {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: 8 + depth * 13 }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={13} /><span>{label}</span></button>}
+    {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: (mobile ? 12 : 8) + depth * (mobile ? 16 : 13) }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={13} /><span>{label}</span></button>}
     {open && <div role="group" aria-label={label || '项目文件'}>
-      {error ? <StateNotice error retry={() => setRevision(value => value + 1)}>{error}</StateNotice> : !entries ? <StateNotice loading>加载目录…</StateNotice> : entries.length === 0 ? <div className="tools-tree-empty" style={{ paddingLeft: 12 + depth * 13 }}>空目录</div> : entries.map(entry => entry.type === 'directory'
-        ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} onOpenFile={onOpenFile} />
-        : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: (label ? 34 : 21) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={13} /><span>{entry.name}</span></button>)}
+      {error ? <StateNotice error retry={() => setRevision(value => value + 1)}>{error}</StateNotice> : !entries ? <StateNotice loading>加载目录…</StateNotice> : entries.length === 0 ? <div className="tools-tree-empty" style={{ paddingLeft: (mobile ? 16 : 12) + depth * (mobile ? 16 : 13) }}>空目录</div> : entries.map(entry => entry.type === 'directory'
+        ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} onOpenFile={onOpenFile} mobile={mobile} />
+        : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 34 : 21) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={13} /><span>{entry.name}</span></button>)}
     </div>}
   </div>;
 }
 
-function Files({ project, selectedFile, onSelectFile, onOpenFile }: { project: Project; selectedFile: string; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void }) {
+function Files({ project, selectedFile, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ entries: FileEntry[]; loading: boolean; error: string }>({ entries: [], loading: false, error: '' });
   const [revision, setRevision] = useState(0);
   const [fileRevision, setFileRevision] = useState(0);
   const searching = Boolean(query.trim());
+  // On phones the tree is full width; tapping a file hands off to the iOS full-screen preview.
+  const chooseFile = (path: string) => { onSelectFile(path); if (mobile) onOpenFile(path); };
   useEffect(() => {
     if (!query.trim()) { setSearch({ entries: [], loading: false, error: '' }); return; }
     const controller = new AbortController();
@@ -148,14 +151,14 @@ function Files({ project, selectedFile, onSelectFile, onOpenFile }: { project: P
         <div className="tools-tree-heading" title={project.path}>{searching ? '搜索结果' : project.name}</div>
         <div className="tools-tree-scroll">
           {searching ? search.loading ? <StateNotice loading>搜索中…</StateNotice> : search.error ? <StateNotice error retry={() => setRevision(value => value + 1)}>{search.error}</StateNotice> : !search.entries.length ? <StateNotice>没有匹配的文件</StateNotice> : search.entries.map(entry => entry.type === 'directory'
-            ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={onSelectFile} />
-            : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => onSelectFile(entry.path)}><Icon name="file" size={13} /><span>{entry.name}<small>{entry.path}</small></span></button>)
-            : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} onOpenFile={onSelectFile} initialOpen />}
+            ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} />
+            : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={13} /><span>{entry.name}<small>{entry.path}</small></span></button>)
+            : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} initialOpen />}
         </div>
       </nav>
-      <section className="tools-file-view" aria-label="选中文件预览">
+      {!mobile && <section className="tools-file-view" aria-label="选中文件预览">
         <FileViewer key={fileRevision} project={project} path={selectedFile} compact onOpenFile={onOpenFile} />
-      </section>
+      </section>}
     </div>
   </div>;
 }

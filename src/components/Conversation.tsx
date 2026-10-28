@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, Run, Status } from '../../shared/types';
+import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, PendingMessage, Run, Status } from '../../shared/types';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
@@ -24,6 +24,9 @@ export interface ConversationProps {
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
   onAnswer: (input: { keys?: string[]; text?: string; option?: number }) => Promise<void>;
+  pending: PendingMessage[];
+  onPendingSend: (id: string) => Promise<void>;
+  onPendingDiscard: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => void;
   onOpenFile: (path: string) => void;
   searchFiles: (query: string) => Promise<FileEntry[]>;
@@ -163,7 +166,6 @@ function MessageView({ message, agent, onOpenFile, streaming, onMount }: { messa
   return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agent.name} 的消息`}>
-    {message.role === 'assistant' && <div className="cv-author">{agent.name}</div>}
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
     {message.blocks.map((block, index) => message.presentation === 'terminal' && block.type === 'text' ? <pre className="cv-terminal-output" key={index}><FileText text={block.text} onOpenFile={onOpenFile} /></pre> : <Block key={index} block={block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
@@ -193,13 +195,13 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 };
 
-export function Composer({ agent, capability, draft, connected, onDraft, onSend, onStop, onAnswer, onConfigure, searchFiles, activeRun, stopping, inputRef }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, onDraft, onSend, onAnswer, onConfigure, searchFiles, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -221,6 +223,15 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [answerInput, setAnswerInput] = useState('');
   const [answering, setAnswering] = useState('');
   const [answerError, setAnswerError] = useState('');
+  const [queueAction, setQueueAction] = useState<{ id: string; action: 'send' | 'discard' } | null>(null);
+  // Shown immediately on send so the message lands in the queue before the server echoes it.
+  const [optimistic, setOptimistic] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    setOptimistic(items => {
+      const next = items.filter(item => !pending.some(entry => entry.text === item.text));
+      return next.length === items.length ? items : next;
+    });
+  }, [pending]);
   const menuId = useId();
   const hintId = useId();
   const caps = capability?.kind === agent.kind ? capability : undefined;
@@ -234,7 +245,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const files = fileSearch.query === fileQuery && fileSearch.status === 'done'
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
   const optionCount = token?.kind === 'file' ? files.length : commands.length;
-  const canSend = connected && caps?.available !== false && !!draft.text.trim() && !busy && !sending && !submitted;
+  const canSend = connected && caps?.available !== false && !!draft.text.trim() && !sending && !submitted;
 
   async function answer(input: { keys?: string[]; text?: string; option?: number }, marker: string) {
     if (answering) return;
@@ -319,16 +330,35 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     focusAt(start + insertion.length);
   }
 
+  async function runQueueAction(id: string, action: 'send' | 'discard', run: () => Promise<void>) {
+    if (queueAction) return;
+    setQueueAction({ id, action }); setSendError('');
+    const started = Date.now();
+    try { await run(); }
+    catch (error) { setSendError(userErrorText(error)); }
+    finally {
+      // Keep the spinner visible long enough to read even when the request is instant.
+      const wait = 250 - (Date.now() - started);
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      setQueueAction(null);
+    }
+  }
+
   async function send() {
     if (!canSend || composing.current || sendingRef.current || submittedRef.current === fingerprint) return;
     sendingRef.current = true;
     setSending(true);
     setSendError('');
+    const local = { id: `local-${Date.now()}-${Math.random().toString(16).slice(2)}`, text: draft.text };
+    setOptimistic(items => [...items, local]);
     try {
       await onSend();
       submittedRef.current = fingerprint;
       setSubmitted(true);
+      // The server echo normally replaces this row; drop it even if that echo is lost.
+      setTimeout(() => setOptimistic(items => items.filter(item => item.id !== local.id)), 5000);
     } catch (error) {
+      setOptimistic(items => items.filter(item => item.id !== local.id));
       setSendError(`发送失败：${errorText(error)} 草稿已保留。`);
     } finally {
       sendingRef.current = false;
@@ -374,6 +404,18 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </form>
       {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
     </section>}
+    {(optimistic.length > 0 || pending.length > 0) && <ol className="cv-queue" aria-label="排队消息">
+      {optimistic.map(item => <li key={item.id} className="cv-queue-item is-sending">
+        <span className="cv-queue-text" title={item.text}>{item.text}</span>
+        <span className="cv-queue-state" role="status"><span className="cv-spinner" />发送中…</span>
+      </li>)}
+      {pending.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
+        <span className="cv-queue-text" title={item.text}>{item.text}</span>
+        <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.state === 'error' ? item.error || '发送失败' : '已发送'}</span>
+        {(item.state === 'queued' || item.state === 'error') && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
+        {item.state !== 'sending' && item.state !== 'sent' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
+      </li>)}
+    </ol>}
     <form className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className="cv-composer-popup" ref={popupRef}>
         <div className="cv-popup-heading">{token?.kind === 'file' ? '添加文件上下文' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
@@ -395,6 +437,14 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
         onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
         onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)}
+        onPointerDown={event => {
+          // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
+          // Focus without scrolling on touch layouts so the header never moves.
+          if (window.matchMedia('(max-width: 959px)').matches && document.activeElement !== event.currentTarget) {
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+          }
+        }}
         onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
       <div className="cv-composer-tools">
         <button type="button" className="cv-icon-button" aria-label="添加文件上下文" title="添加文件上下文" onClick={insertFileTrigger}><Icon name="plus" /></button>
@@ -406,13 +456,12 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
           {!caps.reasoning.includes(agent.reasoning) && <option value={agent.reasoning} disabled>{agent.reasoning || '思考强度'}</option>}
           {caps.reasoning.map(reasoning => <option key={reasoning} value={reasoning}>{reasoning || '默认思考强度'}</option>)}
         </select></label>}
-        {activeRun ? <button type="button" className="cv-send cv-stop" aria-label="停止生成" title="停止生成" disabled={!connected || stopping} onClick={() => void onStop(activeRun.id)}>{stopping ? <span className="cv-spinner" /> : <Icon name="stop" />}</button>
-          : <button type="submit" className="cv-send" aria-label="发送消息" title={busy ? '正在运行' : '发送消息'} disabled={!canSend}>{sending ? <span className="cv-spinner" /> : <Icon name="send" />}</button>}
+        <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend}><Icon name="send" /></button>
       </div>
     </form>
     {sendError && <p className="cv-composer-error" role="alert">{sendError}</p>}
     <div className="cv-composer-hint" id={hintId}>
-      <span role="status">{!connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : busy ? '正在处理，可先编辑下一条消息。' : 'Enter 发送 · Shift + Enter 换行'}</span>
+      <span role="status">{!connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
     </div>
   </div>;
 }
@@ -590,7 +639,16 @@ function ConversationContent(props: ConversationProps) {
       }
       setShowLatest(false);
     }}><Icon name="down" />回到最新</button></div>}
-    <Composer {...props} inputRef={inputRef} activeRun={activeRun} stopping={activeRun ? pendingActions[activeRun.id] === 'stop' : false} onStop={runId => runAction(runId, 'stop')} />
+    {busy && <div className="cv-running-dock" role="status" aria-live="polite">
+      <div className="cv-running-pill">
+        <span className="cv-running-orb" aria-hidden="true" />
+        <span className="cv-running-label">正在进行中</span>
+        {activeRun && <button type="button" className="cv-running-stop" aria-label="停止生成" title="停止生成" disabled={!connected || pendingActions[activeRun.id] === 'stop'} onClick={() => void runAction(activeRun.id, 'stop')}>
+          {pendingActions[activeRun.id] === 'stop' ? <span className="cv-spinner" /> : <Icon name="stop" />}停止
+        </button>}
+      </div>
+    </div>}
+    <Composer {...props} inputRef={inputRef} activeRun={activeRun} />
   </section>;
 }
 
