@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, open, opendir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
-import type { FileContent, FileEntry, FilePreview } from '../shared/types.js';
+import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../shared/types.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
@@ -92,6 +92,44 @@ async function targetWithin(root: string, path: string): Promise<string> {
   return target;
 }
 
+export interface FileAccess {
+  scope: PreviewScope;
+  /** Canonical roots outside the project that "roots" scope may read. */
+  allowedRoots: string[];
+}
+
+function isAbsoluteInput(path: string): boolean {
+  return path === '~' || path.startsWith('~/') || path.startsWith('/');
+}
+
+/**
+ * Resolve a preview path. Relative paths stay inside the project. Absolute paths are only
+ * accepted when the preview scope widens the boundary, and "roots" still applies the hidden
+ * and dependency directory policy.
+ */
+async function resolveTarget(root: string, path: string, access?: FileAccess): Promise<{ target: string; display: string }> {
+  if (typeof path !== 'string') throw new FileServiceError('文件相对路径无效', 400);
+  if (!isAbsoluteInput(path)) {
+    const target = await targetWithin(root, path);
+    // Keep the caller's project-relative spelling (including symlink aliases) for display.
+    return { target, display: projectRelative(root, resolve(root, path)) };
+  }
+  const scope = access?.scope ?? 'project';
+  if (scope === 'project') throw new FileServiceError('文件路径必须位于项目目录内', 403);
+  const target = await realpath(absolutePath(path));
+  if (scope === 'roots') {
+    for (const input of access?.allowedRoots ?? []) {
+      let allowed: string;
+      try { allowed = await realpath(input); } catch { continue; }
+      if (!isWithin(allowed, target)) continue;
+      assertVisible(projectRelative(allowed, target));
+      return { target, display: target };
+    }
+    throw new FileServiceError('文件路径不在允许访问的目录内', 403);
+  }
+  return { target, display: target };
+}
+
 export async function validateProjectPath(input: string, allowedRoots: string[]): Promise<string> {
   return withSafeErrors(async () => {
     if (!Array.isArray(allowedRoots)) throw new FileServiceError('项目路径配置无效', 400);
@@ -157,22 +195,22 @@ const LANGUAGES: Record<string, string> = {
   '.xml': 'xml', '.svg': 'xml', '.go': 'go', '.rs': 'rust', '.java': 'java',
 };
 
-async function readProjectBytes(root: string, path: string, maxBytes: number): Promise<{ path: string; size: number; buffer: Buffer }> {
+async function readProjectBytes(root: string, path: string, maxBytes: number, access?: FileAccess): Promise<{ path: string; size: number; buffer: Buffer }> {
   return withSafeErrors(async () => {
     const tooLarge = () => new FileServiceError(`文件超过 ${maxBytes / (1024 * 1024)} MiB，无法预览`, 413);
     const canonicalRoot = await directoryRoot(root, true);
-    const target = await targetWithin(canonicalRoot, path);
-    const before = await stat(target);
+    const resolved = await resolveTarget(canonicalRoot, path, access);
+    const before = await stat(resolved.target);
     if (!before.isFile()) throw new FileServiceError('只能读取常规文件', 400);
     if (before.size > maxBytes) throw tooLarge();
     // NOFOLLOW blocks a swapped leaf symlink; NONBLOCK avoids waiting on a swapped FIFO.
-    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = await open(resolved.target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
       if (!info.isFile()) throw new FileServiceError('只能读取常规文件', 400);
-      const checkedTarget = await targetWithin(canonicalRoot, path);
+      const checkedTarget = (await resolveTarget(canonicalRoot, path, access)).target;
       const checkedInfo = await stat(checkedTarget);
-      if (checkedTarget !== target || info.dev !== checkedInfo.dev || info.ino !== checkedInfo.ino) {
+      if (checkedTarget !== resolved.target || info.dev !== checkedInfo.dev || info.ino !== checkedInfo.ino) {
         throw new FileServiceError('文件路径已变化，请重试', 403);
       }
       if (info.size > maxBytes) throw tooLarge();
@@ -187,9 +225,7 @@ async function readProjectBytes(root: string, path: string, maxBytes: number): P
         size += bytesRead;
       }
       if (size > maxBytes) throw tooLarge();
-      return {
-        path: projectRelative(canonicalRoot, resolve(canonicalRoot, path)), size, buffer: Buffer.concat(chunks, size),
-      };
+      return { path: resolved.display, size, buffer: Buffer.concat(chunks, size) };
     } finally { await file.close(); }
   });
 }
@@ -202,8 +238,8 @@ function decodeText(bytes: Buffer): string {
   catch { throw new FileServiceError('文件不是有效的 UTF-8 文本，请转换为 UTF-8 后重试', 415); }
 }
 
-export async function readProjectFile(root: string, path: string): Promise<FileContent> {
-  const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_FILE_BYTES);
+export async function readProjectFile(root: string, path: string, access?: FileAccess): Promise<FileContent> {
+  const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_FILE_BYTES, access);
   return {
     ...metadata, content: decodeText(buffer),
     language: LANGUAGES[extname(path).toLowerCase()] ?? 'plaintext', encoding: 'utf-8',
@@ -268,11 +304,11 @@ const MEDIA_FORMATS: Record<string, MediaFormat> = {
   '.mov': { kind: 'video', mime: 'video/quicktime', matches: b => ftypBrand(b, ['qt  ']) || (b.length >= 8 && ['moov', 'mdat', 'wide'].some(tag => signature(b, tag, 4)) && (b.readUInt32BE(0) === 0 || (b.readUInt32BE(0) >= 8 && b.readUInt32BE(0) <= b.length))) },
 };
 
-async function loadProjectPreview(root: string, path: string): Promise<{ preview: FilePreview; buffer: Buffer }> {
+async function loadProjectPreview(root: string, path: string, access?: FileAccess): Promise<{ preview: FilePreview; buffer: Buffer }> {
   return withSafeErrors(async () => {
     const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
     const format = MEDIA_FORMATS[extension];
-    const { buffer, ...metadata } = await readProjectBytes(root, path, format ? MAX_ASSET_BYTES : MAX_FILE_BYTES);
+    const { buffer, ...metadata } = await readProjectBytes(root, path, format ? MAX_ASSET_BYTES : MAX_FILE_BYTES, access);
     const unsupported = (reason: string): FilePreview => ({ ...metadata, kind: 'unsupported', mime: 'application/octet-stream', reason });
     if (format) {
       const detected = format.matches(buffer) ? format : format.kind === 'image'
@@ -295,12 +331,12 @@ async function loadProjectPreview(root: string, path: string): Promise<{ preview
   });
 }
 
-export async function getFilePreview(root: string, path: string): Promise<FilePreview> {
-  return (await loadProjectPreview(root, path)).preview;
+export async function getFilePreview(root: string, path: string, access?: FileAccess): Promise<FilePreview> {
+  return (await loadProjectPreview(root, path, access)).preview;
 }
 
-export async function readProjectAsset(root: string, path: string): Promise<{ path: string; mime: string; size: number; buffer: Buffer }> {
-  const { preview, buffer } = await loadProjectPreview(root, path);
+export async function readProjectAsset(root: string, path: string, access?: FileAccess): Promise<{ path: string; mime: string; size: number; buffer: Buffer }> {
+  const { preview, buffer } = await loadProjectPreview(root, path, access);
   if (preview.kind === 'unsupported') throw new FileServiceError(preview.reason ?? '不支持预览此文件格式', 415);
   return { path: preview.path, mime: preview.mime, size: preview.size, buffer };
 }

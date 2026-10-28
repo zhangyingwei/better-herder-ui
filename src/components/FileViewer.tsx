@@ -71,9 +71,12 @@ function errorLabel(error: unknown) {
 }
 
 export function FileViewer(props: FileViewerProps) {
-  const path = props.path ? resolveFileLink(props.path, props.project) : '';
   const location = props.path.match(/(?:#L|:)(\d+)(?:(?:C|:)\d+)?(?:-L\d+)?$/);
-  return <Viewer key={`${props.project.id}:${path ?? props.path}`} {...props} path={path ?? props.path} line={props.line ?? (location ? Number(location[1]) : undefined)} />;
+  // Absolute paths belong to the server's preview scope; never rebase them onto the project.
+  const external = /^(?:\/|~\/)/.test(props.path);
+  const source = external ? props.path.replace(/(?:#L\d+(?:C\d+)?(?:-L\d+)?|:\d+(?::\d+)?)$/i, '') : props.path;
+  const path = !source ? '' : external ? source : resolveFileLink(source, props.project) ?? props.path;
+  return <Viewer key={`${props.project.id}:${path}`} {...props} path={path} line={props.line ?? (location ? Number(location[1]) : undefined)} />;
 }
 
 function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewerProps) {
@@ -83,6 +86,57 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
   const [mediaError, setMediaError] = useState('');
   const [zoom, setZoom] = useState(0);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+  const imagePinch = useRef<{ distance: number; zoom: number } | null>(null);
+  const imageStage = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  // The point on the image held under the fingers (or the stage centre for the buttons).
+  const pinchFocus = useRef<{ nx: number; ny: number; x: number; y: number } | null>(null);
+  function anchorTo(x: number, y: number) {
+    const rect = imageRef.current?.getBoundingClientRect();
+    pinchFocus.current = rect && rect.width && rect.height ? { nx: (x - rect.left) / rect.width, ny: (y - rect.top) / rect.height, x, y } : null;
+  }
+  function zoomTo(next: number) {
+    const stage = imageStage.current;
+    if (next && stage) { const rect = stage.getBoundingClientRect(); anchorTo(rect.left + rect.width / 2, rect.top + rect.height / 2); }
+    else if (!next) pinchFocus.current = null;
+    setZoom(next);
+  }
+  useLayoutEffect(() => {
+    const focus = pinchFocus.current;
+    const stage = imageStage.current;
+    const image = imageRef.current;
+    if (!focus || !stage || !image || !zoom) return;
+    const rect = image.getBoundingClientRect();
+    stage.scrollLeft += rect.left - (focus.x - focus.nx * rect.width);
+    stage.scrollTop += rect.top - (focus.y - focus.ny * rect.height);
+  }, [zoom]);
+  // Browsers zoom the whole page for a two-finger gesture, so the canvas handles it locally instead.
+  function startImagePinch(event: React.TouchEvent<HTMLDivElement>) {
+    if (event.touches.length !== 2) return;
+    const [a, b] = [event.touches[0], event.touches[1]];
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!distance) return;
+    const stage = event.currentTarget;
+    const style = getComputedStyle(stage);
+    const fitWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const fitHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const fit = imageSize.width && imageSize.height && fitWidth > 0 && fitHeight > 0 ? Math.min(fitWidth / imageSize.width, fitHeight / imageSize.height) * 100 : 100;
+    anchorTo((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    imagePinch.current = { distance, zoom: zoom || fit };
+  }
+  function moveImagePinch(event: React.TouchEvent<HTMLDivElement>) {
+    const pinch = imagePinch.current;
+    if (!pinch || event.touches.length !== 2) return;
+    const [a, b] = [event.touches[0], event.touches[1]];
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!distance) return;
+    // Two fingers can also drag the image while pinching.
+    if (pinchFocus.current) { pinchFocus.current.x = (a.clientX + b.clientX) / 2; pinchFocus.current.y = (a.clientY + b.clientY) / 2; }
+    setZoom(Math.round(Math.min(400, Math.max(25, pinch.zoom * distance / pinch.distance))));
+  }
+  function endImagePinch(event: React.TouchEvent<HTMLDivElement>) {
+    if (event.touches.length < 2) imagePinch.current = null;
+  }
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
@@ -124,10 +178,10 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
       <span>{kindLabel[preview.kind] || '暂不支持'}</span>
       {hasSource && <div className="file-viewer-modes" aria-label="显示方式"><button type="button" className="file-viewer-button" aria-pressed={!source} onClick={() => setSource(false)}>预览</button><button type="button" className="file-viewer-button" aria-pressed={source} onClick={() => setSource(true)}>源码</button></div>}
       {preview.kind === 'image' && <div className="file-viewer-zoom" aria-label="图片缩放">
-        <button type="button" className="file-viewer-button" aria-label="缩小图片" disabled={zoom > 0 && zoom <= 25} onClick={() => setZoom(value => Math.max(25, (value || 100) - 25))}>−</button>
+        <button type="button" className="file-viewer-button" aria-label="缩小图片" disabled={zoom > 0 && zoom <= 25} onClick={() => zoomTo(Math.max(25, (zoom || 100) - 25))}>−</button>
         <span aria-live="polite">{zoom ? `${zoom}%` : '适应'}</span>
-        <button type="button" className="file-viewer-button" aria-label="放大图片" disabled={zoom >= 400} onClick={() => setZoom(value => Math.min(400, (value || 100) + 25))}>+</button>
-        <button type="button" className="file-viewer-button" aria-pressed={zoom === 0} onClick={() => setZoom(0)}>适应</button>
+        <button type="button" className="file-viewer-button" aria-label="放大图片" disabled={zoom >= 400} onClick={() => zoomTo(Math.min(400, (zoom || 100) + 25))}>+</button>
+        <button type="button" className="file-viewer-button" aria-pressed={zoom === 0} onClick={() => zoomTo(0)}>适应</button>
       </div>}
     </div>}
     <div className="file-viewer-body" key={`${path}:${revision}`}>
@@ -147,7 +201,7 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
                 },
               }}>{preview.content || ''}</ReactMarkdown></div>}
               {preview.kind === 'html' && !source && <StaticHtml content={preview.content || ''} />}
-              {preview.kind === 'image' && state.url && <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}`} tabIndex={0} aria-label="图片预览，可缩放与滚动"><img src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>}
+              {preview.kind === 'image' && state.url && <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>}
               {preview.kind === 'pdf' && state.url && <Suspense fallback={<div className="file-viewer-notice" role="status">正在加载 PDF 阅读器…</div>}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}
               {preview.kind === 'audio' && state.url && <div className="file-viewer-media"><span className="file-viewer-media-label">音频预览</span><audio src={state.url} controls preload="metadata" onError={() => setMediaError('浏览器无法播放此音频格式或文件已损坏。')} /></div>}
               {preview.kind === 'video' && state.url && <div className="file-viewer-media"><video src={state.url} controls playsInline preload="metadata" onError={() => setMediaError('浏览器无法播放此视频格式或文件已损坏。')} /></div>}

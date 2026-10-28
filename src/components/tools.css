@@ -163,3 +163,107 @@
   .tools .tools-agent-chip { min-height: 44px; }
   .tools-file-tree { width: 34%; min-width: 105px; }
 }
+
+/* Phones: the tools rail becomes an iOS page sheet with a segmented control. Desktop keeps the resizable rail. */
+@media (max-width: 959px) {
+  .workbench .right-tools { padding: 0; background: #f6f6f3; }
+  .tools { color: #262622; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; }
+  .tools-header { height: calc(50px + env(safe-area-inset-top)); min-height: 0; padding: env(safe-area-inset-top) 10px 0 14px; gap: 8px; background: rgba(246,246,243,.92); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); border-bottom: .5px solid rgba(85,85,75,.14); }
+  .tools-tabs { flex: 1; align-self: center; gap: 2px; height: 44px; padding: 2px; border-radius: 10px; background: #eeeee9; }
+  .tools .tools-tab { flex: 1; min-width: 0; min-height: 40px; justify-content: center; gap: 4px; padding: 0 6px; border: 0; border-radius: 8px; color: #6b6b62; font-size: 13px; font-weight: 500; }
+  .tools .tools-tab.is-active { background: #fff; border: 0; color: #262622; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .tools-count { color: #8c8c83; font-size: 11px; }
+  .tools .tools-icon-button { width: 44px; height: 44px; border-radius: 50%; color: #44443d; }
+  .tools .tools-close-button { position: relative; }
+  .tools .tools-close-button::before { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: #e9e9e4; }
+  .tools .tools-close-button svg { position: relative; width: 14px; height: 14px; }
+  .tools .tools-close-button:hover { background: transparent; }
+  .tools .tools-close-button:active:not(:disabled)::before { background: #deded7; }
+  /* Empty and error states sit centred, like an iOS table placeholder. */
+  .tools-body > .tools-notice, .tools-subagents > .tools-notice, .tools-browser-canvas > .tools-notice { margin: auto; padding: 30px 24px; max-width: 320px; justify-content: center; flex-wrap: wrap; gap: 10px; font-size: 14px; line-height: 1.7; text-align: center; color: #8c8c83; }
+  .tools-body > .tools-notice.is-error, .tools-subagents > .tools-notice.is-error, .tools-browser-canvas > .tools-notice.is-error { color: #a15950; }
+  .tools .tools-text-button { font-size: 14px; font-weight: 500; text-decoration: none; }
+  /* Browser */
+  .tools-browser-address { min-height: 44px; margin: 8px 12px 6px; padding: 0 4px 0 12px; gap: 8px; border: 0; border-radius: 10px; background: #f2f2ee; color: #8c8c83; }
+  .tools-browser-address:focus-within { background: #fff; box-shadow: 0 0 0 1.5px #b9ccbe; }
+  .tools-browser-address svg { width: 16px; height: 16px; }
+  .tools-browser-address input { height: 44px; padding: 0; color: #262622; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; }
+  .tools-browser-address input::placeholder { color: #a3a39b; }
+  .tools-browser-controls { min-height: 44px; gap: 8px; padding: 2px 12px 8px; border-bottom: .5px solid rgba(85,85,75,.14); color: #6b6b62; font-size: 13px; }
+  .tools-browser-controls label { gap: 6px; }
+  .tools-browser-controls select { min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px; background: #f2f2ee; color: #44443d; font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; }
+  .tools-browser-controls .tools-readonly { margin-left: auto; gap: 3px; padding: 3px 7px; border-radius: 6px; background: #f2f2ee; color: #8c8c83; font-size: 11px; }
+  .tools-browser-controls .tools-readonly svg { width: 12px; height: 12px; }
+  .tools-browser-canvas { display: flex; flex-direction: column; padding: 10px 6px 18px; background: #f2f2ee; }
+  .tools-preview-title { margin: 2px 4px 8px; color: #8c8c83; font-size: 12px; }
+  .tools-preview-loading { margin: 4px 4px 8px; font-size: 12px; }
+  .tools-device { border: .5px solid rgba(85,85,75,.18); border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  .tools-browser-footer { padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); border-top: .5px solid rgba(85,85,75,.14); background: #f6f6f3; color: #8c8c83; font-size: 11px; }
+  .tools-browser-footer svg { width: 12px; height: 12px; }
+  /* Files: the tree is full width and hands off to the iOS full-screen preview. */
+  .tools-file-toolbar { padding: 8px 12px; gap: 8px; border-bottom: .5px solid rgba(85,85,75,.14); }
+  .tools-search { height: 44px; padding: 0 12px; gap: 8px; border: 0; border-radius: 10px; background: #f2f2ee; color: #8c8c83; }
+  .tools-search svg { width: 16px; height: 16px; }
+  .tools-search input { height: 44px; color: #262622; font-size: 16px; }
+  .tools-search input::placeholder { color: #a3a39b; }
+  .tools-file-workspace { display: block; overflow: hidden; }
+  .tools-file-tree { width: 100%; max-width: none; min-width: 0; height: 100%; border-right: 0; background: #fff; }
+  .tools-tree-heading { height: auto; padding: 14px 14px 6px; color: #8c8c83; font-size: 13px; font-weight: 500; }
+  .tools-tree-scroll { padding: 0 0 calc(12px + env(safe-area-inset-bottom)); }
+  .tools .tools-tree-row { min-height: 48px; gap: 6px; padding-top: 0; padding-bottom: 0; padding-right: 12px; border-radius: 0; color: #262622; font-size: 15px; }
+  .tools .tools-tree-row svg { width: 16px; height: 16px; color: #8e8e83; }
+  .tools .tools-chevron { width: 12px; }
+  .tools .tools-chevron svg { width: 12px; height: 12px; }
+  .tools .tools-folder { font-weight: 550; }
+  .tools .tools-tree-row:hover { background: transparent; }
+  .tools .tools-tree-row.is-selected { background: #e8f0ea; color: #1f3b2b; font-weight: 500; }
+  .tools .tools-tree-row:active { background: #f2f2ee; }
+  .tools .tools-tree-row.is-selected:active { background: #dfe9e1; }
+  .tools-tree-empty { padding: 8px 14px; color: #8c8c83; font-size: 13px; }
+  .tools-file-tree .tools-notice { padding: 18px 14px; justify-content: center; flex-wrap: wrap; gap: 8px; font-size: 13px; text-align: center; }
+  .tools .tools-search-result { padding-left: 14px; }
+  .tools .tools-search-result small { width: 100%; overflow: hidden; color: #8c8c83; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  /* Subagents */
+  .tools-agent-list { min-height: 52px; gap: 6px; padding: 6px 12px; border-bottom: .5px solid rgba(85,85,75,.14); background: #f6f6f3; scrollbar-width: none; }
+  .tools .tools-agent-chip { min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: #fff; color: #44443d; font-size: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .tools-agent-chip small { color: #8c8c83; font-size: 12px; }
+  .tools .tools-agent-chip.is-active { border: 0; background: #e8f0ea; color: #1f3b2b; }
+  .tools-status-dot { width: 7px; height: 7px; }
+  .tools-agent-heading { min-height: 46px; padding: 10px 14px 4px; color: #8c8c83; font-size: 13px; }
+  .tools-agent-heading strong { color: #262622; font-size: 15px; }
+  .tools-live { font-size: 11px; }
+  .tools-agent-model { min-height: 0; padding: 0 14px 10px; border-bottom: .5px solid rgba(85,85,75,.14); color: #8c8c83; font-size: 12px; }
+  .tools-agent-thread { padding: 16px 14px 22px; }
+  .tools-message { margin-bottom: 18px; }
+  .tools-message.is-user { padding: 10px 14px; border-radius: 12px; background: #f2f2ee; }
+  .tools-message-heading { margin-bottom: 6px; color: #8c8c83; font-size: 12px; }
+  .tools-message-heading time { font-size: 10px; }
+  .tools-markdown { font-size: 14px; line-height: 1.75; }
+  .tools-markdown :is(h1, h2, h3, h4, h5, h6) { color: #36362f; font-size: 16px; }
+  .tools-markdown code { font-size: 12px; }
+  .tools-markdown pre { padding: 12px; border-radius: 8px; }
+  .tools-thinking { font-size: 13px; }
+  .tools-tool-call { padding: 8px 0; font-size: 13px; }
+  .tools-tool-call code { font-size: 12px; }
+  .tools-tool-call small { font-size: 11px; }
+  .tools .tools-file-card { padding: 12px; border-radius: 10px; }
+  .tools-file-card > span:not(.tools-file-changes) { font: 12px/1.6 var(--tools-mono); }
+  .tools-file-card small { font-size: 12px; }
+  .tools-run { padding: 12px; border-radius: 10px; }
+  .tools-run-heading { font-size: 12px; }
+  .tools-run li { font-size: 13px; }
+  .tools-run li small, .tools-status-label { font-size: 11px; }
+  .tools-run > p { font-size: 12px; }
+  .tools-streaming { font-size: 12px; }
+  .tools-agent-footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top-color: rgba(85,85,75,.14); background: #f6f6f3; color: #8c8c83; font-size: 11px; }
+}
+
+@media (max-width: 959px) {
+  .tools button { user-select: none; -webkit-user-select: none; }
+  .tools-browser-address input:focus-visible, .tools-search input:focus-visible { outline: none; }
+}
+
+@media (max-width: 959px) {
+  /* The footer already says the preview is read-only; the chip only crowds narrow phones. */
+  .tools-browser-controls .tools-readonly { display: none; }
+}

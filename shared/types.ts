@@ -18,6 +18,8 @@ export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[
 export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs';
 export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
 export interface FileEntry { name: string; path: string; type: 'directory' | 'file'; size: number }
+/** How far file previews may reach outside the current project. */
+export type PreviewScope = 'project' | 'roots' | 'any';
 export interface FileContent { path: string; content: string; size: number; language: string; encoding: string }
 export interface FilePreview { path: string; kind: 'text' | 'markdown' | 'html' | 'image' | 'pdf' | 'audio' | 'video' | 'unsupported'; mime: string; size: number; language?: string; encoding?: string; content?: string; reason?: string }
 export interface WorkspaceInfo { id: string; name: string; path: string; agents: { id: string; name: string; kind: string; status: Status; tabId?: string }[] }

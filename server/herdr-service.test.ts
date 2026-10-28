@@ -49,6 +49,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   native = nativeSnapshot();
   closeCount = 0;
   calls: { method: string; params: Record<string, unknown> }[] = [];
+  labels = new Map<string, string>();
   terminal = new Map<string, string>();
   terminalFailures = new Set<string>();
   snapshotGate?: () => Promise<void>;
@@ -64,6 +65,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       if (this.terminalFailures.has(String(params.target))) throw new Error('fake agent.read failure');
       return { read: { text: this.terminal.get(String(params.target)) ?? '' } } as T;
     }
+    if (method === 'pane.list') return { panes: this.native.panes.map(pane => ({ ...pane, label: this.labels.get(pane.pane_id) })) } as T;
     throw new Error(`Unexpected mutating or unsupported Herdr call: ${method}`);
   }
   close() { this.closeCount++; this.connected = false; }
@@ -109,6 +111,51 @@ test('empty Herdr stays empty and a single native Agent never becomes three pres
   assert.equal(f.service.snapshot().agents.length, 1);
   assert.equal(f.service.snapshot().agents[0].id, native.pane_id);
   assert.equal(f.service.snapshot().agents[0].kind, 'codex');
+});
+
+test('panels use the session topic until the Herdr tab is explicitly renamed', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  native.terminal_title_stripped = '重构登录页';
+  f.api.native = nativeSnapshot([native]);
+  f.api.native.tabs[0].label = '1';
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().panels[0].title, '重构登录页', 'a default numeric tab label falls back to the agent terminal title');
+
+  f.api.native.panes[0].terminal_title_stripped = '~/Developer/better-herder-ui';
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().panels[0].title, '面板 1', 'a shell working-directory title is not a session name');
+
+  f.api.native.panes[0].terminal_title_stripped = '重构登录页';
+  f.api.native.tabs[0].label = '登录流程';
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().panels[0].title, '登录流程', 'an explicit Herdr tab name always wins');
+});
+
+test('a pane renamed in Herdr names the panel until the tab itself is renamed', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  native.terminal_title_stripped = '会话主题';
+  f.api.native = nativeSnapshot([native]);
+  f.api.native.tabs[0].label = '1';
+  f.api.labels.set(native.pane_id, '我重命名的 Panel');
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().panels[0].title, '我重命名的 Panel', 'pane.list labels are not part of session.snapshot');
+
+  f.api.native.tabs[0].label = 'Tab 名字';
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().panels[0].title, 'Tab 名字', 'a tab rename outranks the pane label');
+});
+
+test('panels with the same session topic stay distinguishable', async t => {
+  const f = await fixture(t);
+  const first = pane(f.cwd);
+  const second = { ...pane(f.cwd), pane_id: 'native-workspace:tab-8:pane-20', tab_id: 'native-workspace:tab-8' };
+  first.terminal_title_stripped = '同一个主题'; second.terminal_title_stripped = '同一个主题';
+  f.api.native = nativeSnapshot([first, second]);
+  for (const tab of f.api.native.tabs) tab.label = '1';
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().panels.map(panel => panel.title).sort(), ['同一个主题 · 1', '同一个主题 · 2']);
 });
 
 test('native.agents metadata identifies a real Agent when its pane temporarily omits agent', async t => {
@@ -221,7 +268,7 @@ test('snapshot maps every workspace and tab using native pane/session/message ID
   assert.equal(snapshot.runs.find(run => run.agentId === first.pane_id)?.userMessageId, `${first.pane_id}:native-user`);
   assert.equal(f.transcriptCalls.find(input => input.agentId === first.pane_id)?.cwd, f.cwd);
   assert.deepEqual(f.transcriptCalls.find(input => input.agentId === first.pane_id)?.session, f.api.native.agents[0].agent_session);
-  assert.ok(f.api.calls.every(call => call.method === 'session.snapshot'));
+  assert.ok(f.api.calls.every(call => call.method === 'session.snapshot' || call.method === 'pane.list'));
   const ids = domainIds(snapshot);
   await f.service.refresh();
   assert.deepEqual(domainIds(f.service.snapshot()), ids, 'unchanged native messages retain IDs without duplicate appends');
@@ -474,7 +521,7 @@ test('Pi terminal trust confirmation disables input without changing native idle
   assert.equal(snapshot.agents[0].inputReady, true);
   assert.equal(snapshot.agents[0].readOnlyReason, undefined);
   assert.deepEqual(snapshot.messages[0].blocks, [{ type: 'text', text: ordinary }]);
-  assert.ok(f.api.calls.every(call => call.method === 'session.snapshot' || call.method === 'agent.read'), 'never answer the native menu');
+  assert.ok(f.api.calls.every(call => ['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)), 'never answer the native menu');
 });
 
 test('only layout preferences reach ui.json; drafts and native chat/domain records never reach disk', async t => {
@@ -515,6 +562,6 @@ test('close removes listeners and timers without stopping or prompting any Herdr
   f.api.emit('change'); f.api.emit('disconnected');
   await f.service.refresh();
   assert.deepEqual(f.api.calls, before);
-  assert.ok(f.api.calls.every(call => call.method === 'session.snapshot' || call.method === 'agent.read'));
+  assert.ok(f.api.calls.every(call => ['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)));
   assert.equal(f.api.calls.some(call => /stop|prompt|send|create|delete|close/.test(call.method)), false);
 });

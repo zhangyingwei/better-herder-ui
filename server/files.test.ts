@@ -28,6 +28,32 @@ async function rejectsSafely(action: () => Promise<unknown>, status: number, ...
   });
 }
 
+test('external previews follow the configured scope', async t => {
+  const { base, root, outside } = await fixture(t);
+  const canonicalRoot = await validateProjectPath(root, [base]);
+  const external = await realpath(join(outside, 'secret.txt'));
+
+  // The default scope keeps the project boundary even for absolute paths.
+  await rejectsSafely(() => readProjectFile(canonicalRoot, external), 403, base);
+  await rejectsSafely(() => readProjectFile(canonicalRoot, external, { scope: 'roots', allowedRoots: [root] }), 403, base);
+
+  const allowed = await readProjectFile(canonicalRoot, external, { scope: 'roots', allowedRoots: [base] });
+  assert.equal(allowed.content, 'outside secret');
+  assert.equal(allowed.path, external);
+
+  // Bypassing the allowlist needs the explicit "any" scope.
+  assert.equal((await readProjectFile(canonicalRoot, external, { scope: 'any', allowedRoots: [] })).content, 'outside secret');
+
+  // "roots" still hides dotfiles and dependency directories; "any" does not.
+  const hidden = join(outside, '.hidden.txt');
+  await writeFile(hidden, 'hidden secret');
+  await rejectsSafely(() => readProjectFile(canonicalRoot, hidden, { scope: 'roots', allowedRoots: [base] }), 403, base);
+  assert.equal((await readProjectFile(canonicalRoot, hidden, { scope: 'any', allowedRoots: [] })).content, 'hidden secret');
+
+  // Relative paths never escape the project, whichever scope is selected.
+  await rejectsSafely(() => readProjectFile(canonicalRoot, '../project-other/secret.txt', { scope: 'any', allowedRoots: [base] }), 403, base);
+});
+
 test('validates an existing project and canonicalizes a root alias', async t => {
   const { base, root } = await fixture(t);
   const alias = join(base, 'allowed-alias');

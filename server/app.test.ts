@@ -35,6 +35,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         result = { snapshot: structuredClone({ ...this.native, agents: this.native.panes.filter(pane => pane.agent) }) };
         break;
       case 'agent.read': result = { read: { text: this.output.get(String(params.target)) || '' } }; break;
+      case 'pane.list': result = { panes: this.native.panes.map(pane => ({ pane_id: pane.pane_id })) }; break;
       case 'workspace.create': {
         const suffix = ++this.serial, workspace = { workspace_id: `herdr-workspace-created-${suffix}`, label: String(params.label), active_tab_id: `herdr-tab-created-${suffix}` };
         const tab = { tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: 'Native tab', number: 1 };
@@ -73,6 +74,13 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
         this.native.panes = this.native.panes.filter(pane => !tabs.has(pane.tab_id));
         if (tabs.has(this.native.focused_tab_id || '')) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
+        result = { ok: true }; break;
+      }
+      case 'tab.close': {
+        const panes = new Set(this.native.panes.filter(pane => pane.tab_id === params.tab_id).map(pane => pane.pane_id));
+        this.native.tabs = this.native.tabs.filter(tab => tab.tab_id !== params.tab_id);
+        this.native.panes = this.native.panes.filter(pane => !panes.has(pane.pane_id));
+        if (this.native.focused_tab_id === params.tab_id) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
         result = { ok: true }; break;
       }
       default: throw new Error(`Unexpected native RPC: ${method}`);
@@ -136,7 +144,7 @@ async function rejectedSocket(peer: WebSocket) {
 }
 
 function noNativeMutation(herdr: FakeHerdr) {
-  assert.deepEqual(herdr.calls.filter(call => !['session.snapshot', 'agent.read'].includes(call.method)), []);
+  assert.deepEqual(herdr.calls.filter(call => !['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)), []);
 }
 
 test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do not authorize', async t => {
@@ -156,6 +164,33 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
   assert.equal(session.statusCode, 200); assert.equal(session.json().csrf, f.server.csrf);
   assert.equal(session.headers['cache-control'], 'no-store');
   noNativeMutation(f.herdr);
+});
+
+test('browser preview settings validate, persist and survive restart', async t => {
+  const f = await setup(t);
+  assert.equal((await f.server.app.inject({ url: '/api/settings' })).statusCode, 401);
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project' });
+
+  assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com/path'] })).statusCode, 400);
+  assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['http://127.0.0.1:4310'] })).statusCode, 400);
+  assert.equal((await f.server.app.inject({ method: 'PATCH', url: '/api/settings', payload: { browserOrigins: ['https://example.com'] }, headers: { authorization: `Bearer ${f.server.token}` } })).statusCode, 403);
+
+  const saved = await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com'] });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project' });
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'] });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project' });
+
+  // The preview scope saves independently; a partial update never clears the other section.
+  assert.equal((await f.call('PATCH', '/api/settings', { previewScope: 'everything' })).statusCode, 400);
+  const scoped = await f.call('PATCH', '/api/settings', { previewScope: 'roots' });
+  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots' });
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'], previewScope: 'roots' });
+  const originsOnly = await f.call('PATCH', '/api/settings', { browserOrigins: [] });
+  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots' });
+
+  await f.restart();
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots' });
 });
 
 test('WebSocket requires an authorized origin and single-use ticket; shutdown never stops Herdr Agents', { timeout: 5000 }, async t => {
@@ -487,6 +522,28 @@ test('running workspace close needs confirmation, stop sends native ctrl+c and a
   assert.equal(await readFile(join(f.root, 'one', 'hello.txt'), 'utf8'), 'hello one');
   const before = f.herdr.calls.length; await f.server.app.close();
   assert.deepEqual(f.herdr.calls.slice(before), []); assert.ok(f.herdr.closeCalls >= 1);
+});
+
+test('panels close through Herdr without emptying a project or silently killing a running Agent', async t => {
+  const f = await setup(t);
+  const created = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  assert.equal(created.statusCode, 200, created.body);
+  const tabId = created.json().id;
+  const closed = await f.call('DELETE', `/api/panels/${tabId}`, {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('tab.close')[0].params, { tab_id: tabId });
+  assert.equal((await f.call('DELETE', `/api/panels/${T1}`, {})).statusCode, 400, 'the last Panel of a project stays open');
+
+  const second = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  const secondId = second.json().id;
+  const pane = f.herdr.native.panes.find(pane => pane.tab_id === secondId)!;
+  Object.assign(pane, { agent: 'claude', agent_status: 'working', interactive_ready: true, agent_session: { agent: 'claude', kind: 'id', source: 'fixture', value: 'running-panel-session' } });
+  await f.server.source.refresh();
+  assert.equal((await f.call('DELETE', `/api/panels/${secondId}`, {})).statusCode, 409);
+  assert.equal(f.herdr.callsFor('tab.close').length, 1);
+  const forced = await f.call('DELETE', `/api/panels/${secondId}`, { force: true });
+  assert.equal(forced.statusCode, 200, forced.body);
+  assert.equal(f.herdr.callsFor('tab.close').length, 2);
 });
 
 test('native project preview and binary assets retain authentication, size and project path boundaries', async t => {

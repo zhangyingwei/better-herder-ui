@@ -6,16 +6,21 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { HerdrClient } from './herdr-client.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
+import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
 import { discoverRuntime } from './runtime.js';
 import { validateProjectPath, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { listDirectories } from './directories.js';
-import type { AgentCapability, PanelUi, PendingMessage, Snapshot, UiState } from '../shared/types.js';
+import type { AgentCapability, PanelUi, PendingMessage, PreviewScope, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容无效'); return value as Record<string, unknown>; }
 function text(value: unknown, max = 10000) { if (typeof value !== 'string' || value.length > max) fail('文本内容无效或过长'); return value; }
+function previewScope(value: unknown): PreviewScope {
+  if (value === 'project' || value === 'roots' || value === 'any') return value;
+  return fail('文件预览范围设置无效');
+}
 export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3] }
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
@@ -23,11 +28,19 @@ export async function createApp(options: AppOptions) {
   const csrf = createHash('sha256').update(`${token}:csrf`).digest('hex');
   const app = Fastify({ bodyLimit: 256 * 1024, logger: false });
   const preferences = new Preferences(join(options.dataDir, 'ui-preferences.json')); await preferences.load();
+  const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
   const transport = options.herdr ?? new HerdrClient({ socketPath: options.herdrSocket });
   const discovered = options.capabilities ?? (await discoverRuntime()).capabilities;
   const capabilities = discovered.map(cap => ({ ...cap, models: [], reasoning: [], commands: [], supportsSubagents: false }));
   const source = new HerdrService(transport, preferences, capabilities, options.readTranscript);
   const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310), 5173] });
+  // The launch environment seeds the list on first run. Once the settings page
+  // has saved a list, that file is authoritative and replaces the seed.
+  const storedBrowserOrigins = settings.settings.browserOrigins;
+  if (storedBrowserOrigins !== undefined) {
+    try { browsers.applyOrigins(browsers.validateOrigins(storedBrowserOrigins)); }
+    catch (error) { console.error('browser-origin-settings-invalid', error instanceof Error ? error.message : error); }
+  }
   const roots = await Promise.all(options.allowedRoots.map(p => realpath(p).catch(() => resolve(p))));
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
@@ -129,6 +142,19 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；无会话或消息存储' }));
+  app.get('/api/settings', async () => ({ browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' }));
+  app.patch('/api/settings', async request => {
+    const body = object(request.body);
+    // Partial updates: the settings page saves one section without clobbering the other.
+    const origins = body.browserOrigins === undefined ? undefined : browsers.validateOrigins(body.browserOrigins);
+    const scope = body.previewScope === undefined ? undefined : previewScope(body.previewScope);
+    const patch: AppSettings = {};
+    if (origins) patch.browserOrigins = origins;
+    if (scope) patch.previewScope = scope;
+    if (Object.keys(patch).length) await settings.update(patch);
+    if (origins) browsers.applyOrigins(origins);
+    return { browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' };
+  });
   app.post('/api/runtime/refresh', async () => { await source.refreshFresh(); return { capabilities, runtime: snapshot().runtime }; });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, roots));
@@ -160,6 +186,21 @@ export async function createApp(options: AppOptions) {
     const created = await transport.call<any>('tab.create', { workspace_id: owner.id, cwd: owner.path || null, focus: false });
     await source.refreshFresh(); const value = panel(created.tab.tab_id);
     await source.updateUi({ activePanelId: value.id, lastPanels: { [owner.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) }); return value;
+  });
+  app.delete<{ Params: { id: string } }>('/api/panels/:id', async request => {
+    await ready(); const tab = panel(request.params.id);
+    if (snapshot().panels.filter(item => item.projectId === tab.projectId).length <= 1) fail('每个项目至少保留一个 Panel');
+    const agents = snapshot().agents.filter(agent => agent.panelId === tab.id);
+    if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && object(request.body).force !== true) fail('这个 Panel 中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    await transport.call('tab.close', { tab_id: tab.id });
+    let dropped = false;
+    for (const agent of agents) {
+      for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
+      if (pending.delete(agent.id)) dropped = true;
+    }
+    if (dropped) publishPending();
+    await source.refreshFresh();
+    return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
     await ready(); const owner = project(request.params.id);
@@ -331,10 +372,11 @@ export async function createApp(options: AppOptions) {
   });
   app.post('/api/runs/:id/retry', async () => fail('请先在 Herdr 中确认上一条消息是否已发送，再决定是否重试。工作台不会自动重发。', 409));
   async function fileRoot(id: string) { return validateProjectPath(project(id).path, roots); }
+  const fileAccess = () => ({ scope: settings.settings.previewScope ?? 'project', allowedRoots: roots });
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/files', async request => listFiles(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? ''));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? ''); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
   app.post<{ Params: { id: string } }>('/api/browser/:id/preview', async request => {
     panel(request.params.id); const input = object(request.body), viewport = object(input.viewport), url = text(input.url, 4096);

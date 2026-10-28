@@ -48,6 +48,30 @@ class UrlPolicy {
     }
   }
 
+  // Settings changes are validated before they are persisted, then this set is
+  // swapped atomically. The proxy and every Chromium request use the same policy.
+  validateOrigins(values: unknown): string[] {
+    if (!Array.isArray(values)) throw new BrowserServiceError('允许地址必须是数组');
+    if (values.length > 32) throw new BrowserServiceError('允许地址最多 32 个');
+    const next = new Set<string>();
+    for (const value of values) {
+      if (typeof value !== 'string') throw new BrowserServiceError('允许地址必须是文本');
+      if (value.length > 2048) throw new BrowserServiceError('允许地址过长');
+      const url = this.parse(value, true);
+      if (url.pathname !== '/' || url.search || url.hash) throw new BrowserServiceError('允许地址必须是完整 origin，不能包含路径、查询或片段');
+      if (this.ports.has(Number(url.port || (url.protocol === 'https:' ? 443 : 80)))) throw new BrowserServiceError('这个端口不能加入预览白名单');
+      next.add(url.origin);
+    }
+    return [...next];
+  }
+
+  setAllowedOrigins(origins: string[]) {
+    this.origins.clear();
+    for (const origin of origins) this.origins.add(origin);
+  }
+
+  get allowedOrigins(): string[] { return [...this.origins]; }
+
   parse(value: string, configuring = false): URL {
     let url: URL;
     try {
@@ -59,7 +83,7 @@ class UrlPolicy {
     if (url.username || url.password || /^[a-z]+:\/\/[^/?#]*@/i.test(value)) throw new BrowserServiceError('预览地址不能包含用户名或密码');
     if (forbiddenHost(host)) throw new BrowserServiceError('这个地址不允许用于项目预览');
     if (!configuring && !loopback(host) && !this.origins.has(url.origin)) {
-      throw new BrowserServiceError('项目预览只支持本机地址或已允许的地址');
+      throw new BrowserServiceError('项目预览只支持本机地址或已在设置中允许的网站');
     }
     if (!configuring && this.ports.has(Number(url.port || (url.protocol === 'https:' ? 443 : 80)))) {
       throw new BrowserServiceError('这个端口不能用于项目预览，请换一个地址');
@@ -191,6 +215,12 @@ export class BrowserService {
   private closing?: Promise<void>;
 
   constructor(options: Options = {}) { this.policy = new UrlPolicy(options); }
+
+  validateOrigins(values: unknown): string[] { return this.policy.validateOrigins(values); }
+
+  applyOrigins(origins: string[]): void { this.policy.setAllowedOrigins(origins); }
+
+  get allowedOrigins(): string[] { return this.policy.allowedOrigins; }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.queue.then(operation);
