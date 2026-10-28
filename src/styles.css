@@ -153,3 +153,12 @@ button:active:not(:disabled){transform:scale(.98)}
 }
 @keyframes action-sheet-in{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
 @keyframes sheet-scrim-in{from{opacity:0}to{opacity:1}}
+/* Wordmark: outlined lettering, sized by height so every surface matches. */
+.wordmark{display:block;width:auto;flex:none}
+.sidebar .brand-line .wordmark{height:16px}
+.startup .wordmark{height:22px}
+.login-card .wordmark{height:20px}
+@media (max-width:959px){
+  .sidebar .brand-line .wordmark{height:14px}
+  .login-card .wordmark{height:19px}
+}

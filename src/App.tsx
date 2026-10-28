@@ -8,6 +8,7 @@ import { createRequestId } from './id';
 import { applyEvent } from './state';
 import { STATUS_TEXT } from './status-copy';
 import { ProjectForm } from './components/ProjectForm';
+import { Wordmark } from './components/Wordmark';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
 import { PreviewScopeSettings } from './components/PreviewScopeSettings';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
@@ -301,12 +302,12 @@ export default function App() {
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
   }, [mobile, panelUi.toolOpen, sidebarOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
-  if (loading) return <div className="startup"><span className="wordmark">better herdr<span>•</span></span><p>正在连接本地工作台…</p></div>;
-  if (!authenticated) return <div className="startup"><div className="login-card"><span className="wordmark">better herdr<span>•</span></span><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
+  if (loading) return <div className="startup"><Wordmark /><p>正在连接本地工作台…</p></div>;
+  if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
   return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className="workbench">
     <AnimatePresence>{sidebarOpen && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="drawer-scrim" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)} />}</AnimatePresence>
     <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="项目与会话" inert={mobile && (!sidebarOpen || panelUi.toolOpen)} aria-hidden={mobile && (!sidebarOpen || panelUi.toolOpen) || undefined} role={mobile && sidebarOpen ? 'dialog' : undefined} aria-modal={mobile && sidebarOpen || undefined}>
-      <div className="brand-line"><span className="wordmark">better herdr<span>•</span></span><button className="icon-button mobile-only" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)}><Glyph name="close" /></button></div>
+      <div className="brand-line"><Wordmark /><button className="icon-button mobile-only" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)}><Glyph name="close" /></button></div>
       <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
       <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>
       <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}</div>
