@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import { AnimatePresence, motion, MotionConfig, useIsPresent } from 'motion/react';
 import type { Agent, AgentCapability, FileEntry, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
-import { api, setAccessToken, setCsrf } from './api';
+import { api, getAccessToken, setAccessToken, setCsrf } from './api';
 import { userErrorText } from './error-copy';
 import { createRequestId } from './id';
 import { applyEvent } from './state';
@@ -14,6 +14,20 @@ const Tools = lazy(() => import('./components/Tools').then(module => ({ default:
 
 type Draft = { text: string; contexts: string[] };
 const emptyDraft: Draft = { text: '', contexts: [] };
+type PanelState = 'blocked' | 'error' | 'running' | 'done' | 'idle';
+/** A panel's state is its busiest Agent: waiting for the user first, then failures and work. */
+function panelState(agents: Agent[], panelId: string): PanelState {
+  const statuses = agents.filter(agent => agent.panelId === panelId && !agent.parentAgentId).map(agent => agent.status);
+  if (statuses.includes('queued')) return 'blocked';
+  if (statuses.includes('error')) return 'error';
+  if (statuses.includes('running')) return 'running';
+  if (statuses.includes('done')) return 'done';
+  return 'idle';
+}
+function PanelStateIcon({ state }: { state: PanelState }) {
+  const mark = state === 'blocked' ? '!' : state === 'error' ? '!' : state === 'done' ? '✓' : '';
+  return <span className={`panel-switch-icon is-${state}`} aria-hidden="true">{mark}</span>;
+}
 function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />, close: <path d="m6 6 12 12M18 6 6 18" />, menu: <path d="M4 6h16M4 12h16M4 18h16" />,
@@ -53,6 +67,27 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Mobile keyboards change only the visual viewport; follow it so the header stays pinned.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    const sync = () => {
+      root.style.setProperty('--app-height', `${Math.round(viewport.height)}px`);
+      root.style.setProperty('--app-top', `${Math.round(viewport.offsetTop)}px`);
+      root.dataset.keyboard = Math.abs(window.innerHeight - viewport.height) > 120 ? 'open' : 'closed';
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+      root.style.removeProperty('--app-height');
+      root.style.removeProperty('--app-top');
+      delete root.dataset.keyboard;
+    };
+  }, []);
   const [createOpen, setCreateOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [preview, setPreview] = useState<{ project: Project; path: string; line?: number }>();
@@ -90,7 +125,13 @@ export default function App() {
         const initial = new URLSearchParams(location.hash.slice(1)).get('token');
         if (initial) { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token: initial }) }); setAccessToken(initial); history.replaceState(null, '', location.pathname + location.search); }
         if (!cancelled) await load();
-      } catch (e) { if (!cancelled && userErrorText(e) !== '请使用本地访问令牌登录') setError(userErrorText(e)); }
+      } catch (e) {
+        const message = userErrorText(e);
+        if (!cancelled && message === '请使用本地访问令牌登录') {
+          // A stored token that no longer works is cleared so the next visit asks again.
+          if (getAccessToken()) { setAccessToken(''); setError('保存的令牌已失效，请重新输入。'); }
+        } else if (!cancelled) setError(message);
+      }
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
@@ -126,6 +167,7 @@ export default function App() {
   });
   const panel = state?.panels.find(p => p.id === state.ui.activePanelId) ?? state?.panels[0];
   const project = state?.projects.find(p => p.id === panel?.projectId);
+  const switchPanels = (state?.panels.filter(item => item.projectId === panel?.projectId) ?? []).slice().sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
   const panelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
   const agent = peers.find(a => a.id === panelUi.activeAgentId) ?? peers[0];
@@ -249,10 +291,13 @@ export default function App() {
     <main className="main-workspace" ref={mainRef}>
       <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => setSidebarOpen(true)}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{!connected && <span className="offline-label" role="status">离线</span>}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => patchPanelUi({ toolOpen: !panelUi.toolOpen })}><Glyph name="panel" /></button>}</header>
       <div className="workspace-body">
+        {panel && switchPanels.length > 1 && <div className="panel-switch-bar" role="tablist" aria-label="切换会话">
+          {switchPanels.map(item => <button key={item.id} role="tab" aria-selected={item.id === panel.id} className={item.id === panel.id ? 'active' : ''} onClick={() => void selectPanel(item)}><PanelStateIcon state={panelState(state?.agents ?? [], item.id)} /><span>{item.title}</span></button>)}
+        </div>}
         <section className="conversation-column" aria-label="Agent 对话" inert={mobile && (sidebarOpen || panelUi.toolOpen)}>
           {state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent">{peers.map(a => <button key={a.id} id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} className={agent?.id === a.id ? 'active' : ''} onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className={`agent-dot ${a.status}`} /><span>{a.name}</span><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button>)}</div>}
-          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={state!.messages.filter(m => m.agentId === agent.id)} runs={state!.runs.filter(r => r.agentId === agent.id)} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} onDraft={changeDraft} onSend={send} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => setToast(userErrorText(e))); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={state!.messages.filter(m => m.agentId === agent.id)} runs={state!.runs.filter(r => r.agentId === agent.id)} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} onDraft={changeDraft} onSend={send} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={state!.pending.filter(item => item.agentId === agent.id)} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => setToast(userErrorText(e))); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{panelUi.toolOpen && project && panel && <motion.aside initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 32 }} transition={{ duration: .2 }} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px` } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} /><Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={() => patchPanelUi({ toolOpen: false })} onOpenFile={openFile} /></Suspense></motion.aside>}</AnimatePresence>
       </div>

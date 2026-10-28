@@ -27,6 +27,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true,
     onDraft: () => {}, onSend: async () => {}, onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
+    pending: [], onPendingSend: async () => {}, onPendingDiscard: async () => {},
     onConfigure: () => {}, onOpenFile: () => {}, searchFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
@@ -68,12 +69,16 @@ test('configuration selectors follow capabilities and draft contexts can be remo
   assert.doesNotMatch(render(), /aria-label="模型"|aria-label="思考强度"/);
 });
 
-test('synthetic Herdr runs keep the composer stop control without a duplicate run card', () => {
+test('synthetic Herdr runs keep the stop control without a run card', () => {
   const run = { id: 'herdr-run', panelId: 'p', agentId: 'a', status: 'running' as const, steps: [{ id: 'herdr', label: 'Herdr 正在工作', status: 'running' as const }], startedAt: '', requestId: '', prompt: '', contexts: [], userMessageId: '' };
   const html = render({ runs: [run] });
   assert.doesNotMatch(html, /Herdr 正在工作/);
   assert.doesNotMatch(html, /aria-label="运行状态"/);
   assert.match(html, /aria-label="停止生成"/);
+  assert.match(html, /cv-running-dock/);
+  assert.match(html, /正在进行中/);
+  assert.doesNotMatch(html.slice(html.indexOf('cv-composer-area')), /aria-label="停止生成"/);
+  assert.doesNotMatch(render(), /cv-running-dock/);
 });
 
 test('runs show errors and retry controls, while active runs offer stop', () => {
@@ -82,7 +87,18 @@ test('runs show errors and retry controls, while active runs offer stop', () => 
   assert.match(html, /connection failed/);
   assert.match(html, /读取文件/);
   assert.match(html, /重试/);
-  assert.match(render({ runs: [{ ...run, status: 'running', error: undefined }] }), /停止生成/);
+  assert.match(render({ runs: [{ ...run, status: 'running', error: undefined }] }), /停止/);
+});
+
+test('a busy Agent still allows sending and shows queued messages', () => {
+  const agent = { ...props().agent, status: 'running' as const };
+  const html = render({ agent, draft: { text: 'next', contexts: [] } });
+  assert.doesNotMatch(html, /aria-label="发送消息"[^>]*disabled/);
+  assert.match(html, /新消息会排队/);
+  const queued = render({ agent, pending: [{ id: 'q', agentId: 'a', panelId: 'p', text: 'later please', contexts: [], state: 'queued', createdAt: '' }] });
+  assert.match(queued, /later please/);
+  assert.match(queued, /等待下一轮/);
+  assert.match(queued, /立即发送/);
 });
 
 test('a blocked Agent shows the terminal question and answer controls', () => {

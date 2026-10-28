@@ -413,7 +413,7 @@ test('concurrent and repeated stop requests for the same run send native ctrl+c 
 test('native prompts are idempotent by request ID, validate context files and never append local messages', async t => {
   const f = await setup(t), payload = { content: 'FIXTURE PROMPT', contexts: ['hello.txt'], requestId: 'native-request' };
   const replies = await Promise.all([f.call('POST', `/api/agents/${A1}/messages`, payload), f.call('POST', `/api/agents/${A1}/messages`, payload)]);
-  for (const response of replies) { assert.equal(response.statusCode, 200, response.body); assert.deepEqual(response.json(), { ok: true, source: 'herdr', agentId: A1 }); }
+  for (const response of replies) { assert.equal(response.statusCode, 200, response.body); const body = response.json(); assert.equal(body.ok, true); assert.equal(body.queued, false); assert.equal(typeof body.pendingId, 'string'); }
   const prompts = f.herdr.callsFor('agent.prompt'); assert.equal(prompts.length, 1);
   assert.deepEqual(prompts[0], { method: 'agent.prompt', params: { target: A1, text: 'FIXTURE PROMPT\n\n项目内参考文件：\n- hello.txt' }, timeoutMs: 10000 });
   assert.deepEqual(f.server.snapshot().messages, []);
@@ -441,11 +441,38 @@ test('uncertain prompt submission is never automatically resent, including dupli
   assert.deepEqual(f.server.snapshot().messages, []);
 });
 
+test('busy Agents queue messages, send on idle, and can be steered or discarded', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'queue me', requestId: 'queue-1' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(queued.json().queued, true);
+  const queuedId = queued.json().pendingId;
+  assert.deepEqual(f.server.snapshot().pending.map(item => [item.id, item.state]), [[queuedId, 'queued']]);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+
+  const steered = await f.call('POST', `/api/agents/${A1}/pending/${queuedId}/send`, {});
+  assert.equal(steered.statusCode, 200, steered.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  assert.equal(f.herdr.callsFor('agent.prompt')[0].params.text, 'queue me');
+
+  const waiting = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'auto send me', requestId: 'queue-2' });
+  assert.equal(waiting.json().queued, true);
+  f.herdr.native.panes[0].agent_status = 'idle'; await f.server.source.refresh();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 2);
+  assert.equal(f.herdr.callsFor('agent.prompt')[1].params.text, 'auto send me');
+
+  const discarded = await f.call('POST', `/api/agents/${A1}/pending/${queuedId}/discard`, {});
+  assert.equal(discarded.statusCode, 200, discarded.body);
+  assert.deepEqual(f.server.snapshot().pending.map(item => item.id), [waiting.json().pendingId]);
+});
+
 test('running workspace close needs confirmation, stop sends native ctrl+c and application close never kills Agents', async t => {
   const f = await setup(t);
   f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
   const busy = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'must not send', requestId: 'busy' });
-  assert.equal(busy.statusCode, 409); assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  assert.equal(busy.statusCode, 200, busy.body); assert.equal(busy.json().queued, true); assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
   assert.equal((await f.call('DELETE', `/api/projects/${W1}`, {})).statusCode, 409);
   assert.equal(f.herdr.callsFor('workspace.close').length, 0);
   const run = f.server.snapshot().runs.find(run => run.agentId === A1); assert.ok(run);
