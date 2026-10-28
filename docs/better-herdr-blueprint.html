@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Better Herdr 产品蓝图</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  :root{
+    color-scheme: light;
+    --bg:#f6f4ee;
+    --surface:#fffdf8;
+    --surface-2:#efede5;
+    --ink:#1d1d1a;
+    --muted:#6f6d65;
+    --faint:#99968c;
+    --line:#dfdcd2;
+    --line-strong:#c9c5b8;
+    --accent:#2f5d4a;
+    --accent-ink:#fffdf8;
+    --accent-soft:#e4ece6;
+    --amber:#9a651f;
+    --amber-soft:#f5ead8;
+    --red:#983f35;
+    --red-soft:#f4e3df;
+    --blue:#3f5f86;
+    --blue-soft:#e5ecf4;
+    --shadow:0 1px 2px rgba(29,29,26,.04),0 16px 44px rgba(29,29,26,.06);
+    --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+    --serif:"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      color-scheme: dark;
+      --bg:#151613;
+      --surface:#1c1e1a;
+      --surface-2:#242720;
+      --ink:#ecebe3;
+      --muted:#ada99e;
+      --faint:#817f75;
+      --line:#33362d;
+      --line-strong:#484c40;
+      --accent:#9bc7b1;
+      --accent-ink:#122019;
+      --accent-soft:#23342a;
+      --amber:#d6a45f;
+      --amber-soft:#3a2d1c;
+      --red:#e08b7f;
+      --red-soft:#3a2421;
+      --blue:#9db7d8;
+      --blue-soft:#22303f;
+      --shadow:0 1px 2px rgba(0,0,0,.2),0 16px 44px rgba(0,0,0,.18);
+    }
+  }
+  :root[data-theme="dark"]{
+    color-scheme: dark;
+    --bg:#151613;
+    --surface:#1c1e1a;
+    --surface-2:#242720;
+    --ink:#ecebe3;
+    --muted:#ada99e;
+    --faint:#817f75;
+    --line:#33362d;
+    --line-strong:#484c40;
+    --accent:#9bc7b1;
+    --accent-ink:#122019;
+    --accent-soft:#23342a;
+    --amber:#d6a45f;
+    --amber-soft:#3a2d1c;
+    --red:#e08b7f;
+    --red-soft:#3a2421;
+    --blue:#9db7d8;
+    --blue-soft:#22303f;
+    --shadow:0 1px 2px rgba(0,0,0,.2),0 16px 44px rgba(0,0,0,.18);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:15px;
+    line-height:1.8;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+    overflow-wrap:break-word;
+  }
+  ::selection{background:var(--accent);color:var(--accent-ink)}
+  a{color:inherit}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .skip{position:fixed;left:16px;top:12px;z-index:50;background:var(--ink);color:var(--bg);padding:8px 12px;border-radius:6px;text-decoration:none;transform:translateY(-160%);transition:transform .18s ease}
+  .skip:focus{transform:translateY(0)}
+  .progress{position:fixed;left:0;top:0;z-index:40;height:2px;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .1s linear}
+  .page{max-width:1240px;margin:0 auto;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
+  .hero{position:relative;padding:86px 0 58px;border-bottom:1px solid var(--line)}
+  .hero::after{content:"";position:absolute;left:0;bottom:-1px;width:88px;height:2px;background:var(--accent)}
+  .eyebrow,.kicker,.sec-num,.arch-label,.node-kicker,.card-num,.phase-num,.metric span,.wire-label,.pill,.badge{
+    font-family:var(--mono);
+    letter-spacing:.1em;
+  }
+  .eyebrow{font-size:10px;color:var(--accent);margin:0 0 24px;text-transform:uppercase}
+  .hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:72px;align-items:end}
+  h1{font-family:var(--serif);font-weight:600;font-size:clamp(46px,7.2vw,82px);line-height:1.02;letter-spacing:-.045em;margin:0 0 22px}
+  h1 span{display:block;color:var(--accent);letter-spacing:-.03em}
+  .lede{font-size:18px;line-height:1.8;color:var(--muted);max-width:700px;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11px;color:var(--muted);white-space:nowrap}
+  .chip i{width:5px;height:5px;border-radius:50%;background:var(--accent);flex-shrink:0}
+  .hero-note{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px 22px 18px;box-shadow:var(--shadow)}
+  .hero-note .kicker{font-size:9px;color:var(--faint);margin:0 0 8px;text-transform:uppercase}
+  .note-title{font-family:var(--serif);font-size:19px;line-height:1.4;margin:0 0 18px;letter-spacing:-.01em}
+  .hero-note ol{list-style:none;counter-reset:q;margin:0;padding:0;display:grid;gap:14px}
+  .hero-note li{counter-increment:q;display:grid;grid-template-columns:24px 1fr;gap:10px}
+  .hero-note li::before{content:"0" counter(q);font-family:var(--mono);font-size:9px;color:var(--accent);padding-top:4px}
+  .hero-note li div{display:flex;flex-direction:column;gap:1px}
+  .hero-note strong{font-size:12.5px;font-weight:600}
+  .hero-note li span{font-size:11.5px;color:var(--muted);line-height:1.6}
+  .note-foot{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:10.5px;color:var(--faint);line-height:1.6}
+  .doc{display:grid;grid-template-columns:190px minmax(0,1fr);gap:66px;align-items:start;padding-top:46px}
+  .toc{position:sticky;top:22px;padding-bottom:40px}
+  .toc-title{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;margin:0 0 12px 12px}
+  .toc nav{display:flex;flex-direction:column}
+  .toc a{display:flex;gap:7px;padding:5px 0 5px 12px;border-left:1px solid var(--line);color:var(--muted);text-decoration:none;font-size:11.5px;line-height:1.55;transition:color .15s ease,border-color .15s ease}
+  .toc a span{font-family:var(--mono);font-size:8.5px;color:var(--faint);padding-top:2px}
+  .toc a:hover{color:var(--ink)}
+  .toc a.active{color:var(--accent);border-left-color:var(--accent);font-weight:600}
+  .toc a.active span{color:var(--accent)}
+  main{min-width:0;max-width:900px;padding-bottom:30px}
+  section{padding-bottom:58px;margin-bottom:58px;border-bottom:1px solid var(--line);scroll-margin-top:26px}
+  section:last-of-type{border-bottom:0;margin-bottom:0;padding-bottom:16px}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:26px}
+  .sec-num{font-size:10px;color:var(--accent);white-space:nowrap}
+  h2{font-family:var(--serif);font-size:clamp(27px,3.2vw,34px);line-height:1.25;letter-spacing:-.02em;margin:0;font-weight:600}
+  h3{font-size:16px;line-height:1.5;margin:38px 0 12px;font-weight:600;letter-spacing:-.01em}
+  h4{font-size:14px;line-height:1.5;margin:0 0 7px;font-weight:600}
+  p{margin:0 0 14px}
+  .muted{color:var(--muted)}
+  .small{font-size:13px;line-height:1.75}
+  .callout{background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:14px;padding:18px 20px;margin:22px 0}
+  .callout p{margin:0}
+  .callout p+p{margin-top:8px}
+  .callout .kicker{font-size:9px;color:var(--accent);margin-bottom:8px;text-transform:uppercase}
+  .callout strong{font-weight:600}
+  .callout.warn{background:var(--amber-soft);border-color:color-mix(in srgb,var(--amber) 24%,var(--line))}
+  .callout.warn .kicker{color:var(--amber)}
+  .grid-2,.grid-3,.grid-4{display:grid;gap:14px}
+  .grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 19px;min-width:0}
+  .card p{margin:0;font-size:12.5px;line-height:1.75;color:var(--muted)}
+  .card .kicker{font-size:8.5px;color:var(--faint);margin-bottom:10px;text-transform:uppercase}
+  .card-num{display:block;font-size:9px;color:var(--accent);margin-bottom:12px}
+  .card h4{font-size:14.5px}
+  .mini{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+  .mini li{position:relative;padding-left:13px;font-size:12px;line-height:1.65;color:var(--muted)}
+  .mini li::before{content:"";position:absolute;left:0;top:.62em;width:4px;height:4px;border-radius:50%;background:var(--line-strong)}
+  .model-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin:26px 0 8px}
+  .model-node{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 15px;min-width:0}
+  .model-node:not(:last-child)::after{content:"→";position:absolute;right:-21px;top:42%;color:var(--faint);font-size:15px}
+  .model-node h4{font-family:var(--serif);font-size:18px;letter-spacing:-.01em;margin:0 0 5px}
+  .model-node p{font-size:11.5px;line-height:1.7;color:var(--muted);margin:0 0 10px}
+  .node-kicker{display:block;font-size:8px;color:var(--faint);margin-bottom:8px;text-transform:uppercase}
+  .node-meta{display:inline-block;font-family:var(--mono);font-size:9px;color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:2px 5px;line-height:1.5}
+  .rules{counter-reset:r;list-style:none;margin:22px 0 0;padding:0;display:grid;gap:12px}
+  .rules li{counter-increment:r;position:relative;padding-left:34px;font-size:13px;line-height:1.75;color:var(--muted)}
+  .rules li::before{content:"0" counter(r);position:absolute;left:0;top:2px;font-family:var(--mono);font-size:9px;color:var(--accent)}
+  .rules strong{color:var(--ink);font-weight:600}
+  .diagram-scroll{overflow-x:auto;padding-bottom:4px;margin:22px 0 8px;scrollbar-width:thin}
+  .wire{min-width:660px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:10px;box-shadow:var(--shadow)}
+  .wire-shell{display:grid;grid-template-columns:154px minmax(0,1fr) 196px;min-height:292px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+  .wire-side{background:var(--surface-2);border-right:1px solid var(--line);padding:12px 10px;font-size:9px;line-height:1.6;color:var(--muted)}
+  .wire-brand{font-size:10px;color:var(--ink);margin-bottom:14px}
+  .wire-label{display:flex;justify-content:space-between;gap:6px;font-size:7px;color:var(--faint);margin:10px 0 6px;letter-spacing:.06em}
+  .wire-label em{font-style:normal;color:var(--accent);letter-spacing:0;font-family:var(--sans);font-size:8px}
+  .wire-proj{display:flex;gap:4px;align-items:center;color:var(--ink);font-weight:600;margin-top:8px;font-size:9px}
+  .wire-proj span{margin-left:auto;color:var(--faint);font-family:var(--mono);font-size:7px}
+  .wire-thread{display:flex;justify-content:space-between;gap:4px;padding:4px 5px;border-radius:5px;margin:2px 0;font-size:8.5px}
+  .wire-thread.active{background:var(--surface);color:var(--ink)}
+  .wire-thread small{font-size:7px;color:var(--faint)}
+  .wire-thread.running small{color:var(--accent)}
+  .wire-center{display:flex;flex-direction:column;min-width:0;background:var(--surface)}
+  .wire-title{padding:12px 14px 9px;border-bottom:1px solid var(--line);font-size:11px;font-weight:600;line-height:1.35}
+  .wire-title span{display:block;font-family:var(--mono);font-size:7px;color:var(--faint);font-weight:400;margin-top:2px}
+  .wire-tabs{display:flex;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);font-size:8px;color:var(--faint);height:25px;align-items:center}
+  .wire-tabs b{color:var(--ink);border-bottom:1.5px solid var(--ink);height:25px;display:flex;align-items:center;font-weight:600}
+  .wire-msg{margin:12px 14px 0;font-size:8px;line-height:1.6;color:var(--muted);max-width:80%}
+  .wire-msg.user{align-self:flex-end;background:var(--surface-2);padding:6px 8px;border-radius:8px;color:var(--ink)}
+  .wire-msg.tool{display:flex;gap:4px;align-items:center;color:var(--faint);font-family:var(--mono);font-size:7px}
+  .wire-msg.tool i{width:5px;height:5px;border:1px solid var(--faint);border-radius:1px}
+  .wire-composer{margin:auto 12px 10px;border:1px solid var(--line);border-radius:8px;padding:8px 9px;font-size:7.5px;color:var(--faint);display:flex;justify-content:space-between;gap:6px}
+  .wire-right{background:var(--surface-2);border-left:1px solid var(--line);padding:10px;font-size:8px;min-width:0}
+  .wire-rtabs{display:flex;gap:8px;border-bottom:1px solid var(--line);padding-bottom:7px;font-size:8px;color:var(--faint)}
+  .wire-rtabs b{color:var(--ink);font-weight:600}
+  .wire-sub{padding:6px 7px;border:1px solid var(--line);border-radius:6px;margin-top:6px;display:flex;justify-content:space-between;gap:4px;background:var(--surface);font-size:7.5px}
+  .wire-sub.active{border-color:var(--accent)}
+  .wire-sub i{font-style:normal;color:var(--faint);font-size:7px}
+  .wire-run{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px;margin-top:10px;font-size:7.5px;color:var(--muted)}
+  .wire-run b{display:flex;align-items:center;gap:4px;font-weight:600;color:var(--ink);margin-bottom:5px;font-size:7.5px}
+  .wire-run b::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--accent)}
+  .wire-run span{display:block;margin-top:3px;padding-left:9px;position:relative}
+  .wire-run span::before{content:"";position:absolute;left:0;top:.6em;width:3px;height:3px;border-radius:50%;background:var(--line-strong)}
+  .wire-caption{display:grid;grid-template-columns:154px minmax(0,1fr) 196px;gap:10px;margin-top:8px;font-family:var(--mono);font-size:8px;color:var(--faint);letter-spacing:.04em;text-transform:uppercase}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin:18px 0 10px;scrollbar-width:thin}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.7}
+  .req-table{min-width:720px}
+  .map-table{min-width:640px}
+  .spec-table{min-width:620px}
+  .stack-table{min-width:640px}
+  .risk-table{min-width:680px}
+  thead th{text-align:left;font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:500;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:12px 14px;border-top:1px solid var(--line);vertical-align:top}
+  tbody tr:first-child td{border-top:0}
+  td:first-child{white-space:nowrap}
+  .req-table td:first-child{font-family:var(--mono);font-size:9.5px;color:var(--accent);letter-spacing:.02em}
+  .req-table td:nth-child(3){white-space:nowrap}
+  .req-title{font-weight:600;color:var(--ink)}
+  .req-desc{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;line-height:1.7}
+  .proto{display:inline-block;margin-left:5px;padding:1px 4px;border-radius:3px;font-family:var(--mono);font-size:7.5px;line-height:1.6;letter-spacing:.04em;color:var(--accent);background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 22%,transparent);vertical-align:1px;white-space:nowrap}
+  .proto.new{color:var(--blue);background:var(--blue-soft);border-color:color-mix(in srgb,var(--blue) 22%,transparent)}
+  .p{display:inline-block;padding:2px 5px;border-radius:3px;font-family:var(--mono);font-size:8px;line-height:1.5;letter-spacing:.04em;border:1px solid transparent;white-space:nowrap}
+  .p0{color:var(--red);background:var(--red-soft);border-color:color-mix(in srgb,var(--red) 18%,transparent)}
+  .p1{color:var(--amber);background:var(--amber-soft);border-color:color-mix(in srgb,var(--amber) 20%,transparent)}
+  .p2{color:var(--muted);background:var(--surface-2);border-color:var(--line)}
+  .legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:18px 0 6px;font-size:11px;color:var(--muted);line-height:1.6}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+  .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:22px 0 0}
+  .metric{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 14px}
+  .metric strong{display:block;font-family:var(--serif);font-size:20px;line-height:1.2;font-weight:600;color:var(--ink);letter-spacing:-.02em}
+  .metric span{display:block;margin-top:4px;font-size:8px;color:var(--faint);text-transform:uppercase;line-height:1.5}
+  .phase-list{position:relative;margin:28px 0 6px;padding-left:30px;display:grid;gap:0}
+  .phase-list::before{content:"";position:absolute;left:8px;top:6px;bottom:12px;width:1px;background:var(--line)}
+  .phase{position:relative;padding:0 0 28px}
+  .phase:last-child{padding-bottom:0}
+  .phase::before{content:"";position:absolute;left:-27px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);box-shadow:0 0 0 1px var(--accent)}
+  .phase-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;margin-bottom:4px}
+  .phase-num{font-size:9px;color:var(--accent)}
+  .phase h3{margin:0;font-size:16px}
+  .phase .dur{font-family:var(--mono);font-size:9px;color:var(--faint);white-space:nowrap}
+  .phase p{font-size:12.5px;line-height:1.75;color:var(--muted);margin:0 0 6px}
+  .phase ul{margin:0;padding-left:17px;color:var(--muted);font-size:12px;line-height:1.75}
+  .phase li{margin:2px 0}
+  .exit{display:block;margin-top:8px;border-left:2px solid var(--accent);padding:2px 0 2px 10px;font-size:11.5px;line-height:1.7;color:var(--ink)}
+  .exit b{font-family:var(--mono);font-size:8px;letter-spacing:.08em;color:var(--accent);margin-right:6px}
+  .arch{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px;margin:22px 0 10px}
+  .arch-layer{display:grid;grid-template-columns:76px minmax(0,1fr);gap:14px;align-items:start}
+  .arch-label{font-size:8px;color:var(--faint);padding-top:14px;text-transform:uppercase}
+  .arch-box{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+  .arch-box strong{display:block;font-size:11.5px;line-height:1.5}
+  .arch-box span{display:block;font-size:9.5px;line-height:1.55;color:var(--muted);margin-top:1px}
+  .arch-services{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .arch-arrow{display:flex;align-items:center;gap:8px;margin:9px 0 9px 90px;font-family:var(--mono);font-size:8px;color:var(--faint);letter-spacing:.04em}
+  .arch-arrow::before{content:"";width:1px;height:13px;background:var(--line-strong);margin-right:2px}
+  pre{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:15px 16px;overflow-x:auto;font:11.5px/1.75 var(--mono);margin:14px 0 10px;scrollbar-width:thin}
+  code{font-family:var(--mono)}
+  .pre-label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 0;font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;color:var(--faint);text-transform:uppercase}
+  .two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .stack-cell{font-family:var(--mono);font-size:9.5px;color:var(--accent);white-space:nowrap}
+  .verdict{font-family:var(--mono);font-size:9px;white-space:nowrap}
+  .verdict.yes{color:var(--accent)}
+  .verdict.no{color:var(--faint)}
+  .checklist{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:8px}
+  .checklist li{display:grid;grid-template-columns:18px 1fr;gap:9px;font-size:12.5px;line-height:1.75;color:var(--muted);padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+  .checklist li::before{content:"✓";font-family:var(--mono);font-size:10px;color:var(--accent);padding-top:3px}
+  .checklist strong{color:var(--ink);font-weight:600}
+  .decision{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;padding:15px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-top:9px}
+  .decision .num{font-family:var(--mono);font-size:9px;color:var(--accent);padding-top:3px}
+  .decision h4{margin:0 0 2px;font-size:13px}
+  .decision p{margin:0;font-size:11.5px;line-height:1.7;color:var(--muted)}
+  .decision p+p{margin-top:4px}
+  .decision b{color:var(--ink);font-weight:600}
+  .footer{border-top:1px solid var(--line);margin-top:8px;padding:26px 0 10px;display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;color:var(--faint);font-size:10.5px}
+  .footer span{line-height:1.7}
+  @media (max-width:1080px){
+    .hero-grid{gap:44px;grid-template-columns:minmax(0,1fr) 290px}
+    .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .doc{gap:42px;grid-template-columns:170px minmax(0,1fr)}
+    .arch-services{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:860px){
+    .hero{padding:64px 0 44px}
+    .hero-grid{grid-template-columns:1fr;gap:34px;align-items:start}
+    .hero-note{max-width:480px}
+    .doc{grid-template-columns:minmax(0,1fr);gap:30px;padding-top:30px;min-width:0}
+    .toc{position:static;padding-bottom:0;min-width:0;max-width:100%;overflow:hidden}
+    .toc-title{margin-left:0}
+    .toc nav{flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:6px;scrollbar-width:none;max-width:100%}
+    .toc nav::-webkit-scrollbar{display:none}
+    .toc a{flex:0 0 auto;border-left:0;border-bottom:1px solid var(--line);padding:5px 9px;white-space:nowrap}
+    .toc a.active{border-left:0;border-bottom-color:var(--accent)}
+    .grid-3{grid-template-columns:1fr}
+    .model-flow{grid-template-columns:1fr;gap:18px}
+    .model-node:not(:last-child)::after{content:"↓";right:auto;left:18px;top:auto;bottom:-17px}
+    .two-col{grid-template-columns:1fr}
+    .arch-layer{grid-template-columns:1fr;gap:6px}
+    .arch-label{padding-top:0}
+    .arch-arrow{margin-left:0}
+    .phase-list{padding-left:24px}
+    .phase::before{left:-21px}
+  }
+  @media (max-width:560px){
+    .page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+    .hero{padding:48px 0 36px}
+    h1{font-size:clamp(40px,12vw,58px)}
+    .lede{font-size:15.5px}
+    .chips{gap:6px;margin-top:20px}
+    .chip{font-size:10px;padding:5px 9px}
+    .grid-2,.grid-4,.metrics{grid-template-columns:1fr}
+    section{padding-bottom:40px;margin-bottom:40px}
+    h2{font-size:26px}
+    .sec-head{gap:10px;margin-bottom:18px}
+    .wire{min-width:620px}
+    .wire-caption{min-width:620px}
+    .callout{padding:15px 16px}
+    table{font-size:12px}
+    td{padding:10px 11px}
+    thead th{padding:9px 11px}
+    .footer{display:block}
+    .footer span{display:block;margin-top:4px}
+  }
+</style>
+</head>
+<body>
+
+<a class="skip" href="#main">跳到正文</a>
+<div class="progress" id="progress" aria-hidden="true"></div>
+<div class="page">
+  <header class="hero" id="top">
+    <div class="hero-grid">
+      <div>
+        <p class="eyebrow">Product blueprint · 2026.10</p>
+        <h1>Better Herdr<span>产品蓝图</span></h1>
+        <p class="lede">把 Herdr 从“能用的终端工具”推进为“可以每天运营的 Agent 工作台”：多项目并行，一个 Panel 内多 Agent 协作，子代理可观测，文件和内网页面就在手边。</p>
+        <div class="chips">
+          <span class="chip"><i></i>基于可交互原型 v23</span>
+          <span class="chip">需求规格 + 开发计划</span>
+          <span class="chip">2026-10-28</span>
+          <span class="chip">草案 v1 · 待评审</span>
+        </div>
+      </div>
+      <aside class="hero-note">
+        <p class="kicker">Reading guide</p>
+        <p class="note-title">这份文档回答三个问题</p>
+        <ol>
+          <li><div><strong>产品做什么</strong><span>目标用户、核心模型、边界与 P0 需求。</span></div></li>
+          <li><div><strong>原型保留什么</strong><span>只保留体验与 UI 决策，不复用原型代码。</span></div></li>
+          <li><div><strong>如何从零落地</strong><span>前端、后端、适配层、分期与验收。</span></div></li>
+        </ol>
+        <p class="note-foot">原型是功能与视觉基线，不是生产前端。正式开发前后端均使用新技术重写。</p>
+      </aside>
+    </div>
+  </header>
+
+  <div class="doc">
+    <aside class="toc">
+      <p class="toc-title">Contents</p>
+      <nav aria-label="文档目录">
+        <a href="#s1"><span>01</span>结论先行</a>
+        <a href="#s2"><span>02</span>产品定位</a>
+        <a href="#s3"><span>03</span>核心模型</a>
+        <a href="#s4"><span>04</span>信息架构</a>
+        <a href="#s5"><span>05</span>功能需求</a>
+        <a href="#s6"><span>06</span>非功能与安全</a>
+        <a href="#s7"><span>07</span>原型边界</a>
+        <a href="#s8"><span>08</span>技术方案</a>
+        <a href="#s9"><span>09</span>开发计划</a>
+        <a href="#s10"><span>10</span>风险与决策</a>
+        <a href="#s11"><span>11</span>MVP 验收</a>
+      </nav>
+    </aside>
+
+    <main id="main">
+      <section id="s1">
+        <div class="sec-head"><span class="sec-num">01</span><h2>结论先行</h2></div>
+        <p class="lede">Better Herdr 不是把终端搬进浏览器，也不是一个通用聊天壳。它是一套围绕“项目—会话—Agent—Subagent”组织的产品层：用项目列表管理并行工作，用 Panel 承载一次聚焦协作，用右栏把文件、内网页面和子代理观测收进同一个工作面。</p>
+        <div class="callout">
+          <p class="kicker">Product statement</p>
+          <p><strong>一个本地优先、面向多项目并行的 Agent 工作台。Herdr 负责驱动，产品层负责让工作可见、可控、可切换。</strong></p>
+        </div>
+        <div class="grid-4">
+          <article class="card"><span class="card-num">01 / SHAPE</span><h4>三栏工作台</h4><p>左侧项目与会话，中间 Panel 对话，右侧工具面板。桌面三栏，移动端抽屉与全屏右栏。</p></article>
+          <article class="card"><span class="card-num">02 / MODEL</span><h4>Agent 是核心单位</h4><p>一个 Panel 可包含多个 Agent；Agent 以标签页并列。子代理不抢主对话，只在右栏出现。</p></article>
+          <article class="card"><span class="card-num">03 / TOOLS</span><h4>右栏只做三件事</h4><p>浏览器、只读文件、子代理。可关闭、可拖宽；主对话最小宽度 420px。</p></article>
+          <article class="card"><span class="card-num">04 / BUILD</span><h4>从零重写</h4><p>前端 React/TS，后端 Node/TS + SQLite；原型代码不进入生产仓库，只保留体验决策。</p></article>
+        </div>
+        <h3>三个关键判断</h3>
+        <div class="grid-3">
+          <article class="card"><p class="kicker">Focus</p><h4>并行，但只聚焦一个</h4><p>多项目同时推进是价值，但界面一次只呈现一个 Panel。切换成本要低，信息不能混在一起。</p></article>
+          <article class="card"><p class="kicker">Hierarchy</p><h4>Agent 并列，Subagent 下钻</h4><p>Agent 是同级协作者，用标签切换；Subagent 是某个 Agent 的下级，用右栏查看，不进入主标签。</p></article>
+          <article class="card"><p class="kicker">Surface</p><h4>右栏是工具，不是第二对话区</h4><p>右栏可以看文件、看内网页面、看子代理，但不承载主对话。主对话始终是视觉与操作中心。</p></article>
+        </div>
+      </section>
+
+      <section id="s2">
+        <div class="sec-head"><span class="sec-num">02</span><h2>产品定位与用户</h2></div>
+        <p>目标用户是同时推进多个代码项目的技术型个人或小团队：他们熟悉 CLI，也愿意让 Agent 做事，但不想靠翻终端、猜状态、反复切窗口来管理并行工作。Better Herdr 卖的不是“另一个聊天框”，而是<strong>并行工作的可见性和切换效率</strong>。</p>
+        <div class="grid-3">
+          <article class="card"><span class="card-num">SCENE 01</span><h4>早晨巡检</h4><p>三个项目、五个会话在跑。用户打开工作台，先看项目行的运行点与 Threads 摘要，再进入需要处理的那个 Panel。</p></article>
+          <article class="card"><span class="card-num">SCENE 02</span><h4>一个 Panel，两个 Agent</h4><p>Claude Code 写实现，Codex 做移动端检查。两个标签各自保留消息与运行状态；右栏文件随时可查。</p></article>
+          <article class="card"><span class="card-num">SCENE 03</span><h4>远程看内网页面</h4><p>人不在项目机器旁，通过 Tailscale 打开工作台；右栏浏览器加载的是项目本地页面，而不是观察者所在网络。</p></article>
+        </div>
+        <h3>建议验收指标</h3>
+        <div class="metrics">
+          <div class="metric"><strong>≤ 2 次</strong><span>切换项目或会话</span></div>
+          <div class="metric"><strong>≤ 1 次</strong><span>从 Panel 打开子代理</span></div>
+          <div class="metric"><strong>≤ 1s</strong><span>运行状态可见延迟</span></div>
+          <div class="metric"><strong>0 丢失</strong><span>断线重连后的消息</span></div>
+        </div>
+        <p class="small muted" style="margin-top:10px">这些是 MVP 的目标值，不是当前原型的实测值。性能与安全指标在第 06 节展开。</p>
+      </section>
+
+      <section id="s3">
+        <div class="sec-head"><span class="sec-num">03</span><h2>核心模型</h2></div>
+        <p>整个产品只围绕四层对象组织。右栏工具是附着在 Panel/Agent 上的能力，不构成第五层。</p>
+        <div class="model-flow" aria-label="Project 到 Subagent 的层级关系">
+          <div class="model-node"><span class="node-kicker">01 / Container</span><h4>Project</h4><p>一个本地工作区，拥有自己的会话与路径。关闭项目不删除文件。</p><span class="node-meta">path · panels</span></div>
+          <div class="model-node"><span class="node-kicker">02 / Focus</span><h4>Panel</h4><p>一个页面/会话。承载主对话、多个 Agent 与右栏状态，一次只聚焦一个。</p><span class="node-meta">messages · agents</span></div>
+          <div class="model-node"><span class="node-kicker">03 / Peer</span><h4>Agent</h4><p>一个执行者，如 Claude Code、Codex、Python。同级 Agent 用标签页切换。</p><span class="node-meta">status · model</span></div>
+          <div class="model-node"><span class="node-kicker">04 / Child</span><h4>Subagent</h4><p>由某个 Agent 派生的下级执行者。拥有自己的消息与运行步骤，只在右栏查看。</p><span class="node-meta">parent · run</span></div>
+        </div>
+        <ol class="rules">
+          <li><strong>一次只聚焦一个 Panel。</strong>项目列表负责并行可见性，不负责同时展示多份对话。</li>
+          <li><strong>Agent 是 Panel 的子对象，Subagent 是 Agent 的子对象。</strong>标签页只给同级 Agent；子代理不进入主标签。</li>
+          <li><strong>右栏是工具层，不是第二对话区。</strong>文件、浏览器、子代理共享右栏；主对话永远是操作中心。</li>
+          <li><strong>子代理只有一个查看入口。</strong>右栏“子代理”标签是唯一入口；中心区不再出现子代理条、返回按钮或计数徽标。</li>
+          <li><strong>原型定义体验，不定义实现。</strong>生产代码从零开始，原型只作为交互、视觉与文案的参考。</li>
+        </ol>
+      </section>
+
+      <section id="s4">
+        <div class="sec-head"><span class="sec-num">04</span><h2>信息架构</h2></div>
+        <p>桌面端是稳定的三栏结构；移动端保留同一套信息层级，但把左侧栏变成抽屉、右栏变成全屏层。下面是目标形态的结构示意，不复刻浏览器外壳。</p>
+        <div class="diagram-scroll">
+          <div class="wire" aria-hidden="true">
+            <div class="wire-shell">
+              <aside class="wire-side">
+                <div class="wire-brand">＋ 新建项目</div>
+                <div class="wire-label"><span>THREADS</span><em>● 2 进行中</em></div>
+                <div class="wire-proj">▾ Acme Labs 官网 <span>2</span></div>
+                <div class="wire-thread active">构建落地页 <small>进行中</small></div>
+                <div class="wire-thread">规划 Mission Control <small>now</small></div>
+                <div class="wire-proj">▸ 松果商城 <span>1</span></div>
+                <div class="wire-proj">▸ 研究实验 <span>2</span></div>
+              </aside>
+              <div class="wire-center">
+                <div class="wire-title">构建落地页<span>feat/landing-page</span></div>
+                <div class="wire-tabs"><b>Claude Code</b><span>Codex</span><span>Python</span></div>
+                <div class="wire-msg tool"><i></i>Read · app/page.tsx</div>
+                <div class="wire-msg user">检查移动端的字号和间距。</div>
+                <div class="wire-msg">移动端标题和正文的字号已经检查，没有溢出。建议把首屏段落的行高从 1.8 调到 1.75。</div>
+                <div class="wire-msg tool"><i></i>Working · 更新 app/page.tsx</div>
+                <div class="wire-composer"><span>Ask Codex anything…</span><span>↑</span></div>
+              </div>
+              <aside class="wire-right">
+                <div class="wire-rtabs"><b>浏览器</b><span>文件</span><span>子代理 2</span></div>
+                <div class="wire-sub">Reviewer <i>已完成</i></div>
+                <div class="wire-sub active">Test writer <i>等待中</i></div>
+                <div class="wire-run"><b>Working</b><span>读取当前页面与上下文</span><span>规划修改</span><span>更新 app/page.tsx</span></div>
+              </aside>
+            </div>
+            <div class="wire-caption"><span>Projects / Threads</span><span>Panel / Agent tabs / Conversation</span><span>Browser / File / Subagents</span></div>
+          </div>
+        </div>
+        <h3>布局规格</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <caption class="sr-only">桌面与移动端布局规格</caption>
+            <thead><tr><th scope="col">区域</th><th scope="col">桌面</th><th scope="col">移动 &lt; 960px</th><th scope="col">行为</th></tr></thead>
+            <tbody>
+              <tr><td>左侧栏</td><td>260px，随宽度可缩至 218px</td><td>抽屉，带遮罩；汉堡按钮打开</td><td>新建项目、Threads 摘要、项目分组、会话列表</td></tr>
+              <tr><td>顶栏</td><td>62px</td><td>60px + 安全区</td><td>标题 + 只读分支 + 右栏开关；无项目切换、无前进后退、无终端</td></tr>
+              <tr><td>Agent 标签</td><td>36px，仅 Agent &gt; 1 时显示</td><td>同桌面，横向滚动</td><td>切换 Agent；不显示子代理计数</td></tr>
+              <tr><td>中间对话</td><td>最小宽度 420px</td><td>全宽</td><td>消息流、运行步骤、Composer</td></tr>
+              <tr><td>右栏</td><td>默认 420px；280–720px 可拖</td><td>全屏层，Esc/关闭按钮退出</td><td>浏览器、文件、子代理；可关闭；双击拖柄复位 420px</td></tr>
+              <tr><td>Composer</td><td>底部固定，输入框自适应</td><td>底部固定 + 安全区</td><td>Enter 发送、Shift+Enter 换行、IME 安全</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="s5">
+        <div class="sec-head"><span class="sec-num">05</span><h2>功能需求</h2></div>
+        <p>P0 是 MVP 必须交付的能力；P1 是紧随其后的增强；P2 是更远的方向。表中“原型”表示交互已在原型中演示，“新增”表示生产化必须补齐、原型未覆盖。</p>
+        <div class="legend">
+          <span><span class="p p0">P0</span>MVP 必须</span>
+          <span><span class="p p1">P1</span>下一阶段</span>
+          <span><span class="p p2">P2</span>更远</span>
+          <span><span class="proto">原型</span>交互已演示</span>
+          <span><span class="proto new">新增</span>生产化新增</span>
+        </div>
+        <p class="small muted" style="margin-top:8px">移动端表格可左右滑动查看；所有 P0 项都必须在 MVP 验收中逐条核对。</p>
+
+        <h3>5.1 项目导航</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">项目导航需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>PRJ-01</td><td><span class="req-title">新建项目</span><span class="proto">原型</span><span class="req-desc">名称 + 本地路径；空名称阻止；路径留空时补全为 ~/projects/&lt;slug&gt;；创建后进入空会话。</span></td><td><span class="p p0">P0</span></td><td>创建成功；非法名称有提示；项目出现在左侧并自动展开。</td></tr>
+              <tr><td>PRJ-02</td><td><span class="req-title">项目分组与折叠</span><span class="proto">原型</span><span class="req-desc">按项目分组会话；当前项目默认展开；折叠状态在重载后保留。</span></td><td><span class="p p0">P0</span></td><td>折叠/展开无跳动；刷新后状态一致；活动项目始终可见。</td></tr>
+              <tr><td>PRJ-03</td><td><span class="req-title">项目行快捷操作</span><span class="proto">原型</span><span class="req-desc">+ 新建会话；⋯ 菜单包含新建会话、复制路径、关闭项目；键盘可操作。</span></td><td><span class="p p0">P0</span></td><td>每个操作有明确结果；菜单不被裁切；Esc 关闭。</td></tr>
+              <tr><td>PRJ-04</td><td><span class="req-title">关闭项目保护</span><span class="proto">原型</span><span class="req-desc">关闭前确认；最后一个项目不可关闭；运行中的 Agent 需要先停止或二次确认；只移除工作台记录，不删除磁盘文件。</span></td><td><span class="p p0">P0</span></td><td>最后一个项目禁用；运行中项目有明确提示；磁盘文件不受影响。</td></tr>
+              <tr><td>PRJ-05</td><td><span class="req-title">运行状态摘要</span><span class="proto">原型</span><span class="req-desc">Threads 标题区显示 “● N 进行中”；项目行显示运行点；会话行显示 spinner 与“进行中”。</span></td><td><span class="p p0">P0</span></td><td>状态在 1s 内更新；无运行时这些元素完全消失，不占位。</td></tr>
+              <tr><td>PRJ-06</td><td><span class="req-title">项目路径校验</span><span class="proto new">新增</span><span class="req-desc">服务端校验目录存在、可读、位于允许根目录内；拒绝符号链接逃逸；错误可读。</span></td><td><span class="p p0">P0</span></td><td>不存在/无权限/越界路径均被拒绝；错误信息不泄露敏感路径。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.2 会话（Panel）</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">会话需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>PNL-01</td><td><span class="req-title">会话列表与切换</span><span class="proto">原型</span><span class="req-desc">展示标题、时间、运行状态；当前会话高亮；点击切换 Panel。</span></td><td><span class="p p0">P0</span></td><td>切换 ≤ 2 次点击；活动态清晰；不丢失当前输入草稿。</td></tr>
+              <tr><td>PNL-02</td><td><span class="req-title">新建会话与首条消息</span><span class="proto">原型</span><span class="req-desc">新建后显示空状态；首条消息生成标题（最多 40 字）；自动聚焦 Composer。</span></td><td><span class="p p0">P0</span></td><td>空状态不闪现有数据；标题生成后左侧列表即时更新。</td></tr>
+              <tr><td>PNL-03</td><td><span class="req-title">会话隔离与恢复</span><span class="proto">原型</span><span class="req-desc">消息、Agent、右栏状态按 Panel 隔离；切换后恢复滚动位置；不串消息。</span></td><td><span class="p p0">P0</span></td><td>两个 Panel 同时运行时不交叉；切换后回到原阅读位置。</td></tr>
+              <tr><td>PNL-04</td><td><span class="req-title">分支只读展示</span><span class="proto">原型</span><span class="req-desc">当前分支以小号字显示在标题下方；只展示，不允许切换。</span></td><td><span class="p p0">P0</span></td><td>分支变化后刷新可见；无切换入口。</td></tr>
+              <tr><td>PNL-05</td><td><span class="req-title">空状态建议</span><span class="proto">原型</span><span class="req-desc">空会话显示启动建议；可关闭；仅空状态出现。</span></td><td><span class="p p1">P1</span></td><td>关闭后不再出现；发送首条消息后自动消失。</td></tr>
+              <tr><td>PNL-06</td><td><span class="req-title">活动 Panel 恢复</span><span class="proto new">新增</span><span class="req-desc">按项目记住最后活动的 Panel；刷新/重启后恢复；右栏标签与宽度可后续恢复。</span></td><td><span class="p p0">P0</span></td><td>重载后回到离开时的 Panel；不存在时回退到第一个。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.3 Agent</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">Agent 需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>AGT-01</td><td><span class="req-title">多 Agent 标签页</span><span class="proto">原型</span><span class="req-desc">一个 Panel 支持多个同级 Agent；仅当 Agent &gt; 1 时显示标签栏；不显示子代理计数。</span></td><td><span class="p p0">P0</span></td><td>单 Agent 无空标签栏；多 Agent 可切换；标签可横向滚动。</td></tr>
+              <tr><td>AGT-02</td><td><span class="req-title">独立消息流</span><span class="proto">原型</span><span class="req-desc">每个 Agent 拥有独立历史；切换标签只改变当前视图，不合并消息。</span></td><td><span class="p p0">P0</span></td><td>两个 Agent 同时回复时各自落在正确标签；无串流。</td></tr>
+              <tr><td>AGT-03</td><td><span class="req-title">状态实时展示</span><span class="proto">原型</span><span class="req-desc">idle / running / queued / done / error；标签圆点 + 可访问文本；状态变化 ≤ 1s。</span></td><td><span class="p p0">P0</span></td><td>颜色不是唯一信息；读屏可识别状态；断线时显示离线。</td></tr>
+              <tr><td>AGT-04</td><td><span class="req-title">并发运行</span><span class="proto">原型</span><span class="req-desc">多个 Agent/多个 Run 可同时执行；每个 Run 有独立步骤与结束状态。</span></td><td><span class="p p0">P0</span></td><td>8 个并发 Run 下界面不冻结；完成顺序不影响归属。</td></tr>
+              <tr><td>AGT-05</td><td><span class="req-title">切换联动</span><span class="proto">原型</span><span class="req-desc">切换 Agent 时，中间对话、Composer 目标、模型/推理、右栏子代理列表同步切换；子代理选择重置。</span></td><td><span class="p p0">P0</span></td><td>不存在上一 Agent 的残留消息或子代理；目标 Agent 明确可见。</td></tr>
+              <tr><td>AGT-06</td><td><span class="req-title">能力驱动配置</span><span class="proto new">新增</span><span class="req-desc">模型、推理级别、命令由 Agent kind 的能力声明决定；Claude 不应显示 GPT 模型，Codex 同理。</span></td><td><span class="p p0">P0</span></td><td>切换 Agent 后选项正确；不可用能力隐藏；默认值来自服务端。</td></tr>
+              <tr><td>AGT-07</td><td><span class="req-title">Agent 生命周期</span><span class="proto new">新增</span><span class="req-desc">添加/停止/移除 Agent，或由 Herdr 自动注册；归属与权限需明确。</span></td><td><span class="p p1">P1</span></td><td>停止有确认与结果反馈；不会留下孤儿进程。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted">MVP 假设 Agent 由 Herdr 会话自动注册或由项目配置预置；UI 只负责展示、切换与停止，不在本阶段创建 Agent。</p>
+
+        <h3>5.4 对话与运行</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">对话与运行需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>MSG-01</td><td><span class="req-title">消息渲染</span><span class="proto">原型</span><span class="req-desc">用户/助手消息；Markdown、代码块、链接；严格净化，禁止脚本注入。</span></td><td><span class="p p0">P0</span></td><td>恶意 HTML 不执行；代码块可横向滚动；长链接换行。</td></tr>
+              <tr><td>MSG-02</td><td><span class="req-title">工具、思考与文件卡</span><span class="proto">原型</span><span class="req-desc">工具名 + 目标；思考时长；文件路径、增删行数、Applied 状态；点击文件卡打开右栏文件。</span></td><td><span class="p p0">P0</span></td><td>信息层级清晰；文件卡可键盘触发；不存在的文件有错误态。</td></tr>
+              <tr><td>MSG-03</td><td><span class="req-title">运行步骤</span><span class="proto">原型</span><span class="req-desc">每个 Run 显示步骤、当前步骤、完成/等待状态；多个 Run 可并存。</span></td><td><span class="p p0">P0</span></td><td>步骤推进与事件一致；结束后不再显示 Working。</td></tr>
+              <tr><td>MSG-04</td><td><span class="req-title">流式输出与滚动</span><span class="proto new">新增</span><span class="req-desc">增量渲染；用户停留在底部时自动跟随；向上阅读时不抢滚动；提供“回到最新”。</span></td><td><span class="p p0">P0</span></td><td>流式追加不导致全页重排；滚动位置稳定；跳转按钮可用。</td></tr>
+              <tr><td>MSG-05</td><td><span class="req-title">停止、重试与错误</span><span class="proto new">新增</span><span class="req-desc">可停止 Run；失败显示原因与重试；重试不重复写入用户消息。</span></td><td><span class="p p0">P0</span></td><td>停止后状态为 cancelled；重试幂等；错误可复制。</td></tr>
+              <tr><td>MSG-06</td><td><span class="req-title">长会话性能</span><span class="proto new">新增</span><span class="req-desc">消息列表虚拟化；支持 10,000 条历史；滚动与选中不抖动。</span></td><td><span class="p p1">P1</span></td><td>10k 消息下滚动可用；内存不持续增长。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.5 Composer</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">Composer 需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>CMP-01</td><td><span class="req-title">输入与发送</span><span class="proto">原型</span><span class="req-desc">Enter 发送、Shift+Enter 换行；IME 组合输入不误发；空内容不可发送。</span></td><td><span class="p p0">P0</span></td><td>中文输入法确认候选不会发送；空态按钮禁用。</td></tr>
+              <tr><td>CMP-02</td><td><span class="req-title">模型与推理选择</span><span class="proto">原型</span><span class="req-desc">按当前 Agent 能力展示；选择结果持久化；不同 Agent 不共享错误的模型列表。</span></td><td><span class="p p0">P0</span></td><td>切换 Agent 后选项正确；刷新后保留；不可用项不出现。</td></tr>
+              <tr><td>CMP-03</td><td><span class="req-title">上下文文件</span><span class="proto">原型</span><span class="req-desc">“@”打开项目文件搜索；选中后成为可移除的 chip；服务端校验路径。</span></td><td><span class="p p0">P0</span></td><td>搜索有 loading/empty；越界路径拒绝；发送内容带文件引用。</td></tr>
+              <tr><td>CMP-04</td><td><span class="req-title">草稿与发送状态</span><span class="proto new">新增</span><span class="req-desc">按 Panel/Agent 保存草稿；切换不丢；发送中/失败/重试状态明确；离线禁用。</span></td><td><span class="p p0">P0</span></td><td>切换会话再返回草稿仍在；失败不吞消息；重试不重复。</td></tr>
+              <tr><td>CMP-05</td><td><span class="req-title">Slash 命令与 Skills</span><span class="proto new">新增</span><span class="req-desc">“/”按 Agent 能力列出命令；选择后填入或执行；禁止任意 shell 拼接。</span></td><td><span class="p p1">P1</span></td><td>未知命令有提示；命令白名单生效；不可注入参数。</td></tr>
+              <tr><td>CMP-06</td><td><span class="req-title">多行自适应</span><span class="proto">原型</span><span class="req-desc">输入框随内容增高，上限约 170px，超出后内部滚动。</span></td><td><span class="p p1">P1</span></td><td>不遮挡发送按钮；长文本可编辑。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.6 子代理</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">子代理需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>SUB-01</td><td><span class="req-title">子代理列表</span><span class="proto">原型</span><span class="req-desc">右栏列出当前 Agent 的全部子代理；显示名称、状态、选中态；标签显示数量。</span></td><td><span class="p p0">P0</span></td><td>切换 Agent 后列表与数量正确；空状态文案明确。</td></tr>
+              <tr><td>SUB-02</td><td><span class="req-title">子代理详情</span><span class="proto">原型</span><span class="req-desc">展示该子代理的消息、工具调用、思考、文件卡；自动滚动到底部；无消息有空态。</span></td><td><span class="p p0">P0</span></td><td>点击即切换；不混入父 Agent 消息；长内容可滚动。</td></tr>
+              <tr><td>SUB-03</td><td><span class="req-title">实时状态</span><span class="proto">原型</span><span class="req-desc">运行中显示“实时”标识与 Run 步骤；状态变更 ≤ 1s；结束后保留结果。</span></td><td><span class="p p0">P0</span></td><td>运行→完成状态正确；不重复追加步骤；断线后能恢复。</td></tr>
+              <tr><td>SUB-04</td><td><span class="req-title">与 Agent 联动</span><span class="proto">原型</span><span class="req-desc">切换 Agent 时更新列表；原选择不存在则回退第一个；不保留上一个 Agent 的详情。</span></td><td><span class="p p0">P0</span></td><td>无闪烁旧内容；列表顺序稳定。</td></tr>
+              <tr><td>SUB-05</td><td><span class="req-title">唯一入口</span><span class="proto">原型</span><span class="req-desc">中心区不出现子代理条、chip、返回按钮或计数；右栏是唯一查看入口。</span></td><td><span class="p p0">P0</span></td><td>桌面/移动均无重复入口；Agent 标签仍正常工作。</td></tr>
+              <tr><td>SUB-06</td><td><span class="req-title">直接向子代理发消息</span><span class="proto new">新增</span><span class="req-desc">MVP 只读；若 Herdr 支持定向消息，再增加明确目标的输入框与权限控制。</span></td><td><span class="p p1">P1</span></td><td>无目标混淆；发送后只进入该子代理会话。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.7 右栏</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">右栏需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>RPN-01</td><td><span class="req-title">开关与独立性</span><span class="proto">原型</span><span class="req-desc">顶栏按钮切换显示；关闭后不占宽度；状态独立于消息；移动端全屏打开。</span></td><td><span class="p p0">P0</span></td><td>关闭/打开无布局跳动；Esc 可关闭移动端。</td></tr>
+              <tr><td>RPN-02</td><td><span class="req-title">拖拽调宽</span><span class="proto">原型</span><span class="req-desc">右栏 280–720px；中间区最小 420px；拖柄可双击复位 420px；键盘可调为 P1。</span></td><td><span class="p p0">P0</span></td><td>拖到极限不挤压主对话；窗口缩放后宽度合法。</td></tr>
+              <tr><td>RPN-03</td><td><span class="req-title">固定三标签</span><span class="proto">原型</span><span class="req-desc">浏览器、文件、子代理；只有子代理显示数量；不出现 Changes/Terminal。</span></td><td><span class="p p0">P0</span></td><td>标签可键盘切换；活动态明确；无多余功能。</td></tr>
+              <tr><td>RPN-04</td><td><span class="req-title">移动端右栏</span><span class="proto">原型</span><span class="req-desc">&lt; 960px 时为全屏层，带关闭按钮；处理安全区；打开时背景不滚动。</span></td><td><span class="p p0">P0</span></td><td>390px 宽无横向溢出；关闭后回到原滚动位置。</td></tr>
+              <tr><td>RPN-05</td><td><span class="req-title">按 Panel 记住右栏状态</span><span class="proto new">新增</span><span class="req-desc">标签、宽度、选中文件、浏览器 URL 按 Panel 恢复；默认值可配置。</span></td><td><span class="p p1">P1</span></td><td>切换回来状态一致；失效文件回退空态。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.8 文件</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">文件需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>FIL-01</td><td><span class="req-title">项目文件树</span><span class="proto">原型</span><span class="req-desc">读取真实工作区；目录可展开；当前文件高亮；loading/empty/error 三态。</span></td><td><span class="p p0">P0</span></td><td>大目录懒加载；无权限目录有提示；不显示项目外文件。</td></tr>
+              <tr><td>FIL-02</td><td><span class="req-title">只读代码查看</span><span class="proto">原型</span><span class="req-desc">行号、语法高亮、长行横向滚动、编码提示；只读标识；不提供保存。</span></td><td><span class="p p0">P0</span></td><td>大文件不阻塞 UI；二进制文件有提示；无编辑入口。</td></tr>
+              <tr><td>FIL-03</td><td><span class="req-title">从消息打开文件</span><span class="proto">原型</span><span class="req-desc">点击文件卡切换到“文件”标签并选中路径；路径不存在时显示错误态。</span></td><td><span class="p p0">P0</span></td><td>点击一次到位；移动端自动打开右栏。</td></tr>
+              <tr><td>FIL-04</td><td><span class="req-title">文件访问安全</span><span class="proto new">新增</span><span class="req-desc">以项目根目录为边界；realpath + 前缀校验；拒绝 symlink 逃逸、目录穿越、设备文件；单次读取上限 2MB，超出走提示或分段。</span></td><td><span class="p p0">P0</span></td><td>安全测试全部通过；错误不泄露绝对路径；超限有明确提示。</td></tr>
+              <tr><td>FIL-05</td><td><span class="req-title">搜索与大文件</span><span class="proto new">新增</span><span class="req-desc">文件名搜索；大文件分段/虚拟化；图片/二进制预览；文件变更提示刷新。</span></td><td><span class="p p1">P1</span></td><td>搜索 ≤ 300ms；100MB 文件不崩溃；图片可预览。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.9 内网浏览器</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">浏览器需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>BRW-01</td><td><span class="req-title">项目内网访问</span><span class="proto">原型</span><span class="req-desc">页面由项目侧浏览器服务加载，不使用观察者本机网络；默认地址来自项目配置。</span></td><td><span class="p p0">P0</span></td><td>远程打开时显示项目本地页面；不泄露观察者网络身份。</td></tr>
+              <tr><td>BRW-02</td><td><span class="req-title">地址栏与刷新</span><span class="proto">原型</span><span class="req-desc">输入 URL 回车导航；刷新；loading/error 状态；非法地址有提示。</span></td><td><span class="p p0">P0</span></td><td>错误不白屏；刷新可恢复；地址可编辑。</td></tr>
+              <tr><td>BRW-03</td><td><span class="req-title">分辨率预设</span><span class="proto">原型</span><span class="req-desc">375×812、768×1024、1280×800、1440×900；选择后画面与标注同步。</span></td><td><span class="p p0">P0</span></td><td>切换无裁切；画面可滚动查看；标注准确。</td></tr>
+              <tr><td>BRW-04</td><td><span class="req-title">缩放比例</span><span class="proto">原型</span><span class="req-desc">50/75/100/125/150%；缩放不改变逻辑分辨率；画面居中。</span></td><td><span class="p p0">P0</span></td><td>缩放后不溢出容器；文字可读；状态保留。</td></tr>
+              <tr><td>BRW-05</td><td><span class="req-title">页面渲染</span><span class="proto">原型</span><span class="req-desc">页面在模拟视口内滚动；缩放与分辨率标注一致；点击/输入转发列为 P1，不阻塞 MVP。</span></td><td><span class="p p0">P0</span></td><td>静态预览可用；滚动正确；画面不被裁切。</td></tr>
+              <tr><td>BRW-06</td><td><span class="req-title">浏览器安全边界</span><span class="proto new">新增</span><span class="req-desc">仅允许 loopback/项目配置的 origins；阻断 metadata、file、任意公网；隔离 cookie；限制资源占用。</span></td><td><span class="p p0">P0</span></td><td>SSRF 测试通过；非白名单地址被拒绝；进程可回收。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.10 平台、移动与可访问性</h3>
+        <div class="table-wrap">
+          <table class="req-table">
+            <caption class="sr-only">平台需求</caption>
+            <thead><tr><th scope="col">ID</th><th scope="col">需求与说明</th><th scope="col">优先级</th><th scope="col">验收标准</th></tr></thead>
+            <tbody>
+              <tr><td>PLT-01</td><td><span class="req-title">持久化与恢复</span><span class="proto new">新增</span><span class="req-desc">项目、Panel、Agent、消息、Run 入库；重启后恢复；不依赖浏览器内存。</span></td><td><span class="p p0">P0</span></td><td>重启后项目/会话/历史完整；运行中的 Run 有明确状态。</td></tr>
+              <tr><td>PLT-02</td><td><span class="req-title">事件流与重连</span><span class="proto new">新增</span><span class="req-desc">服务端权威事件序号；客户端断线重连从 last seq 补发；重复事件幂等。</span></td><td><span class="p p0">P0</span></td><td>断网 30s 后恢复不丢消息；重复不渲染两次。</td></tr>
+              <tr><td>PLT-03</td><td><span class="req-title">响应式与移动</span><span class="proto">原型</span><span class="req-desc">960px 断点；左侧抽屉；右栏全屏；触控目标 ≥ 44px；安全区适配。</span></td><td><span class="p p0">P0</span></td><td>390px 无横向滚动；横竖屏可用；输入不被键盘遮挡。</td></tr>
+              <tr><td>PLT-04</td><td><span class="req-title">可访问性</span><span class="proto new">新增</span><span class="req-desc">键盘可达；焦点陷阱正确；ARIA tabs/dialog；对比度；reduced-motion；状态不只靠颜色。</span></td><td><span class="p p0">P0</span></td><td>键盘完成主流程；读屏可读状态；对比度达标。</td></tr>
+              <tr><td>PLT-05</td><td><span class="req-title">性能预算</span><span class="proto new">新增</span><span class="req-desc">本地首屏 &lt; 1.5s；消息追加 &lt; 16ms；8 个并发 Run 不卡；10k 消息虚拟化。</span></td><td><span class="p p0">P0</span></td><td>性能测试达标；长任务不阻塞输入。</td></tr>
+              <tr><td>PLT-06</td><td><span class="req-title">本地认证与远程访问</span><span class="proto new">新增</span><span class="req-desc">默认仅监听 loopback；本地 token；远程通过 Tailscale/SSH 隧道；禁止默认公网监听。</span></td><td><span class="p p0">P0</span></td><td>未授权请求被拒绝；默认配置不暴露公网；文档有安全说明。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>P1 / P2 待办池</h3>
+        <div class="grid-2">
+          <article class="card"><span class="p p1">P1</span><h4 style="margin-top:8px">下一阶段</h4><ul class="mini"><li>Agent 生命周期：添加、停止、移除，或 Herdr 自动注册</li><li>子代理定向发消息（若 Herdr 支持）</li><li>文件搜索、大文件/图片预览、变更刷新</li><li>浏览器页面交互：点击、滚动、输入</li><li>按 Panel 记住右栏状态、自定义分辨率</li><li>快捷键、完成通知、多标签同步、消息搜索</li><li>Slash commands / skills、附件上传</li></ul></article>
+          <article class="card"><span class="p p2">P2</span><h4 style="margin-top:8px">更远方向</h4><ul class="mini"><li>项目搜索、排序、重命名与项目设置</li><li>Panel 重命名、归档、删除</li><li>多级子代理、子代理筛选</li><li>多浏览器标签、页面录制/导出</li><li>消息操作、导出、引用</li><li>多用户/团队、权限、主题</li><li>OIDC/SSO 等远程访问增强</li></ul></article>
+        </div>
+      </section>
+
+      <section id="s6">
+        <div class="sec-head"><span class="sec-num">06</span><h2>非功能与安全</h2></div>
+        <p>这类工具的可信度来自“不丢、不乱、不越界”。性能影响手感，安全决定它能不能被允许访问真实项目。</p>
+        <div class="grid-3">
+          <article class="card"><p class="kicker">Performance</p><h4>手感预算</h4><ul class="mini"><li>本地首屏 &lt; 1.5s；路由切换 &lt; 100ms</li><li>消息追加 &lt; 16ms；滚动 60fps</li><li>8 个并发 Run 不阻塞输入</li><li>10k 消息虚拟化，内存稳定</li></ul></article>
+          <article class="card"><p class="kicker">Reliability</p><h4>不丢消息</h4><ul class="mini"><li>服务端事件序号 + 重放</li><li>发送幂等键，重试不重复</li><li>Herdr 崩溃可检测、可重启</li><li>进程退出清理，不留孤儿</li></ul></article>
+          <article class="card"><p class="kicker">Accessibility</p><h4>可键盘完成主流程</h4><ul class="mini"><li>Tab 顺序与焦点陷阱</li><li>ARIA tabs / dialog / live region</li><li>颜色不是唯一状态信息</li><li>reduced-motion 与对比度</li></ul></article>
+          <article class="card"><p class="kicker">Compatibility</p><h4>现代浏览器</h4><ul class="mini"><li>Chrome / Edge / Safari 最近两个大版本</li><li>iOS Safari 390px 主流程</li><li>桌面 1280–1920 优先</li><li>不追求 IE / 旧 Android</li></ul></article>
+          <article class="card"><p class="kicker">Observability</p><h4>可诊断</h4><ul class="mini"><li>结构化日志与事件日志</li><li>Herdr 适配层错误可见</li><li>诊断页：版本、连接、进程</li><li>本地保留，不上传默认</li></ul></article>
+          <article class="card"><p class="kicker">Security</p><h4>默认不暴露</h4><ul class="mini"><li>loopback 监听 + token</li><li>远程走 Tailscale/SSH</li><li>WebSocket origin 校验</li><li>变更请求 CSRF 防护</li></ul></article>
+        </div>
+        <h3>安全边界</h3>
+        <div class="callout warn">
+          <p class="kicker">Threat model</p>
+          <p>默认场景是“单用户、本机运行、通过私有网络远程访问”。MVP 不假设公网多租户，也不把任意 URL、任意路径或任意 shell 命令暴露给浏览器。</p>
+        </div>
+        <ul class="mini" style="gap:9px">
+          <li><strong>路径：</strong>项目根目录 realpath 校验；阻断 <code>..</code>、symlink 逃逸、设备文件；文件只读，读取大小有上限。</li>
+          <li><strong>命令：</strong>所有 Agent 操作经 Herdr 适配层与白名单，不把 UI 输入拼接成 shell；停止/重启有明确目标。</li>
+          <li><strong>内容：</strong>Markdown/HTML 严格净化；外链新窗口；禁止内联脚本；CSP 默认拒绝。</li>
+          <li><strong>网络：</strong>内网浏览器只允许 loopback/项目配置 origins；阻断云 metadata、<code>file://</code> 与任意公网；限制并发与资源。</li>
+          <li><strong>会话：</strong>HttpOnly cookie 或 bearer token；WebSocket 校验 Origin；状态变更请求 CSRF 防护；远程访问文档明确要求 Tailscale/SSH。</li>
+          <li><strong>数据：</strong>消息、路径与命令日志脱敏；默认不上传遥测；删除项目不删除磁盘文件。</li>
+        </ul>
+      </section>
+
+      <section id="s7">
+        <div class="sec-head"><span class="sec-num">07</span><h2>原型边界</h2></div>
+        <p>原型已经验证了布局、视觉语言和关键交互，但它是一次性验证工具。正式开发不迁移任何原型代码，只迁移经过评审的设计决策。</p>
+        <div class="grid-3">
+          <article class="card"><span class="pill p0" style="padding:3px 7px;font-size:8px">保留</span><h4 style="margin-top:9px">体验基线</h4><ul class="mini"><li>三栏布局、视觉 token、字体层级</li><li>项目分组、Agent 标签、右栏位置</li><li>子代理只在右栏的产品决策</li><li>文案、空态、错误态的语气</li><li>桌面/移动断点与触控尺寸</li></ul></article>
+          <article class="card"><span class="pill p1" style="padding:3px 7px;font-size:8px">重写</span><h4 style="margin-top:9px">生产实现</h4><ul class="mini"><li>React/TS 前端与组件体系</li><li>服务端 API、事件流、SQLite</li><li>Herdr 适配层与能力注册</li><li>真实文件、真实浏览器、认证</li><li>测试、日志、打包与发布</li></ul></article>
+          <article class="card"><span class="pill p2" style="padding:3px 7px;font-size:8px">丢弃</span><h4 style="margin-top:9px">原型代码</h4><ul class="mini"><li>静态 HTML/CSS/ESM 文件</li><li>内存 reducer 与 setInterval</li><li>种子数据、静态文件内容</li><li>模拟浏览器页面与预览</li><li>DOM 字符串拼接渲染</li></ul></article>
+        </div>
+        <h3>MVP 明确不做</h3>
+        <div class="callout warn">
+          <p class="kicker">Non-goals</p>
+          <p>以下能力在原型评审中被移除或明确不属于 MVP。它们不是“以后一定做”，至少本阶段不进入范围。</p>
+        </div>
+        <div class="two-col">
+          <ul class="mini">
+            <li>左侧底部 Settings 入口</li>
+            <li>顶栏项目切换器、前进/后退箭头</li>
+            <li>顶栏终端按钮与“更多”菜单</li>
+            <li>Local / Default Permissions 状态</li>
+            <li>语音输入与麦克风按钮</li>
+          </ul>
+          <ul class="mini">
+            <li>Changes / Terminal 右栏标签</li>
+            <li>文件编辑与保存（只读）</li>
+            <li>中心区子代理条、chip、返回按钮</li>
+            <li>右栏任意公网浏览</li>
+            <li>多用户、团队、权限管理</li>
+          </ul>
+        </div>
+        <h3>原型模块 → 生产实现</h3>
+        <div class="table-wrap">
+          <table class="map-table">
+            <caption class="sr-only">原型模块到生产实现的映射</caption>
+            <thead><tr><th scope="col">原型模块</th><th scope="col">生产实现</th><th scope="col">处理</th></tr></thead>
+            <tbody>
+              <tr><td>左侧项目/会话列表</td><td>React 组件 + Project/Panel API</td><td>重写，保留视觉与交互</td></tr>
+              <tr><td>Agent 标签与状态</td><td>Agent 服务 + 能力注册 + 事件流</td><td>重写，保留标签规则</td></tr>
+              <tr><td>右栏子代理面板</td><td>子 Agent 查询 + WebSocket 增量</td><td>重写，保留唯一入口</td></tr>
+              <tr><td>只读文件查看器</td><td>File service + CodeMirror 6</td><td>重写，保留树/阅读布局</td></tr>
+              <tr><td>内网浏览器</td><td>Browser service + Chromium/CDP</td><td>重写，保留地址/分辨率/缩放</td></tr>
+              <tr><td>内存 reducer + tick</td><td>服务端领域模型 + SQLite + 事件日志</td><td>替换，不迁移</td></tr>
+              <tr><td>种子数据与模拟页面</td><td>开发 fixtures / fake adapter</td><td>只用于测试，不进生产</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <p class="kicker">Design contract</p>
+          <p>原型 v23 是 UI 基线。正式 UI 的布局、层级、文案与关键交互需与基线对齐；任何偏离在设计评审中记录原因，避免“重写即重设计”。</p>
+        </div>
+      </section>
+
+      <section id="s8">
+        <div class="sec-head"><span class="sec-num">08</span><h2>技术方案</h2></div>
+        <p>推荐基线是 TypeScript 全栈：前后端共享契约，实时事件与进程管理在同一语言内闭环。若 Herdr 的官方驱动是 Python/Go，则只替换服务端与适配层，前端契约不变。最终选型在 Phase 0 用真实接口验证后锁定。</p>
+        <div class="callout">
+          <p class="kicker">Why rewrite</p>
+          <p>原型是静态页面 + 内存状态 + 模拟数据，没有构建、实时、持久化、认证与测试。继续在原型上叠加会把演示代码变成技术债；从零建立契约、领域模型与测试，才是可维护的产品基础。</p>
+        </div>
+        <h3>推荐技术栈</h3>
+        <div class="table-wrap">
+          <table class="stack-table">
+            <caption class="sr-only">推荐技术栈</caption>
+            <thead><tr><th scope="col">层</th><th scope="col">推荐</th><th scope="col">理由</th></tr></thead>
+            <tbody>
+              <tr><td>前端框架</td><td class="stack-cell">React 19 + TypeScript + Vite</td><td>复杂状态、组件生态、快速本地开发；SPA 比 SSR 更贴合本地工具。</td></tr>
+              <tr><td>路由/数据</td><td class="stack-cell">TanStack Router + Query</td><td>类型安全路由；服务端状态缓存与失效清晰。</td></tr>
+              <tr><td>UI 状态</td><td class="stack-cell">Zustand + WebSocket store</td><td>只放临时 UI 状态；事件流单独管理，避免全局大对象。</td></tr>
+              <tr><td>组件与样式</td><td class="stack-cell">Radix primitives + CSS Modules + tokens</td><td>可访问性原语；保留定制的视觉语言，不被组件库绑架。</td></tr>
+              <tr><td>文件查看</td><td class="stack-cell">CodeMirror 6（read-only）</td><td>成熟的行号、语法高亮、大文件处理；无需自研编辑器。</td></tr>
+              <tr><td>消息渲染</td><td class="stack-cell">react-markdown + rehype-sanitize</td><td>安全 Markdown；代码块、链接可控。</td></tr>
+              <tr><td>列表性能</td><td class="stack-cell">TanStack Virtual</td><td>长会话与文件树虚拟化。</td></tr>
+              <tr><td>后端</td><td class="stack-cell">Node 22 + Fastify + TypeScript</td><td>共享类型；进程、WebSocket、文件与浏览器自动化生态完整。</td></tr>
+              <tr><td>数据库</td><td class="stack-cell">SQLite + Drizzle ORM</td><td>本地优先、零运维；WAL 支持读写并发；迁移可控。</td></tr>
+              <tr><td>实时</td><td class="stack-cell">WebSocket + 事件序号</td><td>双向、低延迟；重连补发；比 SSE 更适合后续输入转发。</td></tr>
+              <tr><td>浏览器服务</td><td class="stack-cell">Playwright + Chromium CDP</td><td>可控视口、截图流、输入转发；与前端解耦。</td></tr>
+              <tr><td>测试</td><td class="stack-cell">Vitest + RTL + Playwright</td><td>单元、组件、端到端同一套工具链。</td></tr>
+              <tr><td>工程</td><td class="stack-cell">pnpm monorepo + GitHub Actions</td><td>web / server / contracts / adapter 分包；契约先行。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>系统结构</h3>
+        <div class="arch" aria-label="系统架构示意">
+          <div class="arch-layer">
+            <span class="arch-label">Client</span>
+            <div class="arch-box"><strong>Web UI</strong><span>React 19 · TypeScript · Vite · CSS tokens · TanStack Query · WS store</span></div>
+          </div>
+          <div class="arch-arrow">REST commands + WebSocket events</div>
+          <div class="arch-layer">
+            <span class="arch-label">Server</span>
+            <div class="arch-services">
+              <div class="arch-box"><strong>Project / Panel</strong><span>CRUD、排序、活动状态</span></div>
+              <div class="arch-box"><strong>Agent / Run</strong><span>会话、模型能力、运行状态</span></div>
+              <div class="arch-box"><strong>File service</strong><span>根目录约束、只读读取</span></div>
+              <div class="arch-box"><strong>Browser service</strong><span>视口、导航、截图/输入</span></div>
+            </div>
+          </div>
+          <div class="arch-arrow">adapter contract · capability discovery</div>
+          <div class="arch-layer">
+            <span class="arch-label">Runtime</span>
+            <div class="arch-services">
+              <div class="arch-box"><strong>Herdr adapter</strong><span>进程、消息、子代理、事件归一化</span></div>
+              <div class="arch-box"><strong>SQLite</strong><span>领域数据 + 事件日志</span></div>
+              <div class="arch-box"><strong>Workspace</strong><span>项目文件与 git 元数据</span></div>
+              <div class="arch-box"><strong>Chromium</strong><span>项目侧页面与隔离会话</span></div>
+            </div>
+          </div>
+        </div>
+
+        <h3>领域模型</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <caption class="sr-only">领域模型</caption>
+            <thead><tr><th scope="col">实体</th><th scope="col">关键字段</th><th scope="col">说明</th></tr></thead>
+            <tbody>
+              <tr><td class="stack-cell">Project</td><td>id, name, root_path, created_at</td><td>本地工作区；关闭只移除工作台记录。</td></tr>
+              <tr><td class="stack-cell">Panel</td><td>id, project_id, title, branch, last_active_at</td><td>页面/会话；拥有消息、Agent 与右栏状态。</td></tr>
+              <tr><td class="stack-cell">Agent</td><td>id, panel_id, parent_agent_id, kind, name, status, model, reasoning</td><td>顶层 Agent 的 parent 为空；Subagent 是 parent 非空的 Agent。</td></tr>
+              <tr><td class="stack-cell">Message</td><td>id, panel_id, agent_id, role, content_json, seq</td><td>内容块数组；服务端序号用于重放。</td></tr>
+              <tr><td class="stack-cell">Run</td><td>id, panel_id, agent_id, status, steps_json, started_at, ended_at</td><td>一次执行；与 Agent 多对一；支持并发。</td></tr>
+              <tr><td class="stack-cell">Event</td><td>seq, type, panel_id, agent_id, payload_json</td><td>追加日志；客户端从 last seq 恢复。</td></tr>
+              <tr><td class="stack-cell">BrowserSession</td><td>id, panel_id, url, viewport, zoom, status</td><td>项目侧浏览器会话；与 UI 状态解耦。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted">把 Subagent 建模为 <code>parent_agent_id</code> 非空的 Agent，可以复用消息、运行与状态逻辑；UI 只展示顶层 Agent 标签，右栏查询其 children。MVP 限制一层，未来可扩展多级。</p>
+
+        <h3>API 与事件契约</h3>
+        <p class="pre-label"><span>REST sketch</span><span>versioned · zod</span></p>
+        <pre><code>GET    /api/projects
+POST   /api/projects                     { name, path }
+GET    /api/projects/:id/panels
+POST   /api/projects/:id/panels
+GET    /api/panels/:id
+GET    /api/panels/:id/messages?after=&lt;seq&gt;
+POST   /api/panels/:id/messages          { agentId, text, attachments, idempotencyKey }
+POST   /api/runs/:id/stop
+GET    /api/agents/:id/messages
+GET    /api/agents/:id/children
+GET    /api/files/tree?panelId=&lt;id&gt;&amp;path=&lt;dir&gt;
+GET    /api/files/content?panelId=&lt;id&gt;&amp;path=&lt;file&gt;
+POST   /api/browser/sessions             { panelId, url, viewport, zoom }
+WS     /api/events?after=&lt;seq&gt;</code></pre>
+        <p class="pre-label"><span>Event envelope</span><span>server authoritative</span></p>
+        <pre><code>{
+  "seq": 1842,
+  "type": "message.delta",
+  "panelId": "p_123",
+  "agentId": "a_claude",
+  "ts": "2026-10-28T09:12:31.004Z",
+  "payload": { "messageId": "m_9", "text": "移动端标题…" }
+}</code></pre>
+        <ul class="mini" style="margin-top:8px">
+          <li>事件类型：<code>panel.updated</code>、<code>agent.status</code>、<code>message.created</code>、<code>message.delta</code>、<code>run.started</code>、<code>run.step</code>、<code>run.finished</code>、<code>subagent.created</code>、<code>file.changed</code>、<code>browser.frame</code>、<code>error</code>。</li>
+          <li>客户端按 <code>seq</code> 去重；POST 消息带幂等键；断线后从最后确认序号补发。</li>
+          <li>Herdr 原始事件只在适配层出现，前端只消费归一化后的领域事件。</li>
+        </ul>
+
+        <h3>内网浏览器：三种方案</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <caption class="sr-only">内网浏览器方案对比</caption>
+            <thead><tr><th scope="col">方案</th><th scope="col">延迟</th><th scope="col">保真/安全</th><th scope="col">复杂度</th><th scope="col">结论</th></tr></thead>
+            <tbody>
+              <tr><td>反向代理 + iframe</td><td>低</td><td>受 X-Frame-Options、CSP、Cookie、WebSocket 影响；需重写 URL</td><td>中高</td><td class="verdict no">不作为首选</td></tr>
+              <tr><td>Headless Chromium + CDP 截图/输入</td><td>中</td><td>保真高；网络与 Cookie 可隔离；可限制 origin</td><td>高</td><td class="verdict yes">推荐 MVP</td></tr>
+              <tr><td>远程桌面 / WebRTC</td><td>中低</td><td>保真最高；资源与运维最重</td><td>很高</td><td class="verdict no">后续再评估</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted">MVP 用服务端 Chromium 加载项目本地页面，按视口截图并通过 WebSocket 推帧；缩放与分辨率在服务端生效。P1 增加点击/滚动/输入转发。若目标项目是简单静态页，可先走“截图 + 刷新”以降低复杂度。</p>
+      </section>
+
+      <section id="s9">
+        <div class="sec-head"><span class="sec-num">09</span><h2>开发计划</h2></div>
+        <p>按“2 名工程师（1 前端 + 1 后端/适配）+ 0.5 设计/QA”估算，MVP 约 9–10 周（含 1 周技术验证）。若由 1 名全栈独立完成，按 1.6–2 倍估算，约 15–19 周。以下用相对周，不锁定具体日期。</p>
+        <div class="callout">
+          <p class="kicker">Critical path</p>
+          <p><strong>Herdr 契约验证 → 事件流与领域模型 → 多 Agent 对话 → 子代理 → 内网浏览器。</strong>浏览器与 Herdr 适配是两条最大不确定性，Phase 0 必须先用真实环境打通最小闭环。</p>
+        </div>
+        <div class="phase-list">
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 0</span><h3>契约验证与技术选型</h3><span class="dur">1 周</span></div>
+            <p>不做正式 UI，先用最小脚本验证 Herdr、浏览器与文件访问的真实边界。</p>
+            <ul><li>Herdr 接口/进程模型/事件能力盘点；确认 Agent、Subagent、Run 的数据可得性。</li><li>内网浏览器方案 spike：加载一个项目本地页面并截一帧。</li><li>确定后端语言、认证模型、项目根目录策略。</li><li>建立 monorepo、CI、Zod 契约与 fake adapter。</li></ul>
+            <span class="exit"><b>EXIT</b>能启动一个 fake Agent、流式写入一条消息、读取一个文件、渲染一张项目页面截图；三项 ADR 通过评审。</span>
+          </article>
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 1</span><h3>应用骨架与项目/会话</h3><span class="dur">2 周</span></div>
+            <p>搭出可日常打开的工作台外壳，所有数据来自真实 API，不再使用种子数据。</p>
+            <ul><li>前端：设计 token、三栏布局、响应式、路由、项目/会话列表、空态/错误态。</li><li>后端：Project/Panel API、SQLite schema、迁移、基础事件总线。</li><li>文件服务最小闭环：树 + 只读内容 + 安全校验。</li><li>E2E：新建项目 → 新建会话 → 切换 → 重启恢复。</li></ul>
+            <span class="exit"><b>EXIT</b>三个项目、每个两个会话可创建、切换、重启恢复；无 mock 数据；键盘可完成主流程。</span>
+          </article>
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 2</span><h3>对话、多 Agent 与运行状态</h3><span class="dur">2 周</span></div>
+            <p>把“能看”变成“能工作”：真实消息、真实 Agent、真实运行。</p>
+            <ul><li>Herdr adapter 正式接入；能力发现；Agent 状态归一化。</li><li>Agent 标签、独立消息流、并发 Run、流式输出、停止/重试。</li><li>Composer：发送、草稿、模型/推理、上下文文件、错误态。</li><li>事件重连与补发；幂等发送；性能基线。</li></ul>
+            <span class="exit"><b>EXIT</b>同一 Panel 两个 Agent 并发运行、消息隔离；断网 30s 恢复不丢消息；8 个并发 Run 可用。</span>
+          </article>
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 3</span><h3>右栏：文件与子代理</h3><span class="dur">1.5 周</span></div>
+            <p>把右栏从“演示”变成真实工具，并锁定子代理唯一入口。</p>
+            <ul><li>真实文件树、CodeMirror 只读查看、文件卡跳转、错误态。</li><li>子代理列表/详情/实时 Run；Agent 切换联动。</li><li>右栏开关、拖拽宽度、移动端全屏、状态恢复。</li><li>安全测试：路径穿越、symlink、超大文件。</li></ul>
+            <span class="exit"><b>EXIT</b>从消息打开真实文件；子代理运行中可实时查看；桌面/移动无重复入口；安全测试通过。</span>
+          </article>
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 4</span><h3>内网浏览器</h3><span class="dur">2 周</span></div>
+            <p>交付“远程也能看项目本地页面”的核心差异能力。</p>
+            <ul><li>Browser service：会话、导航、视口、缩放、截图流、错误态。</li><li>前端地址栏、分辨率/缩放选择器、画布缩放与滚动。</li><li>Origin 白名单、SSRF 防护、资源上限、进程回收。</li><li>P1（如时间允许）：点击/滚动/输入转发。</li></ul>
+            <span class="exit"><b>EXIT</b>远程用户以 375×812 / 100% 查看项目页面；非白名单地址被拒绝；浏览器进程可回收；无 SSRF。</span>
+          </article>
+          <article class="phase">
+            <div class="phase-head"><span class="phase-num">PHASE 5</span><h3>稳定化与发布</h3><span class="dur">1 周</span></div>
+            <p>从“能跑”到“敢每天用”。</p>
+            <ul><li>性能、可访问性、跨浏览器、移动端回归。</li><li>日志、诊断页、错误提示、发布脚本与运行手册。</li><li>完整 E2E、安全回归、视觉回归。</li><li>MVP 验收清单逐项签字。</li></ul>
+            <span class="exit"><b>EXIT</b>P0 全绿、无 P0 缺陷、重启/断网/移动端/安全测试通过，可发布。</span>
+          </article>
+        </div>
+
+        <h3>并行工作流</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <caption class="sr-only">各阶段并行工作流</caption>
+            <thead><tr><th scope="col">阶段</th><th scope="col">前端</th><th scope="col">后端 / 适配</th><th scope="col">测试 / 交付</th></tr></thead>
+            <tbody>
+              <tr><td>0</td><td>设计 token、组件盘点、原型走查</td><td>Herdr spike、浏览器 spike、契约</td><td>ADR、fake adapter、CI</td></tr>
+              <tr><td>1</td><td>外壳、项目/会话、响应式</td><td>Project/Panel API、SQLite、文件读</td><td>E2E 骨架、视觉基线</td></tr>
+              <tr><td>2</td><td>对话、Composer、Agent 标签</td><td>Herdr adapter、事件流、Run 控制</td><td>契约测试、断线重连测试</td></tr>
+              <tr><td>3</td><td>文件查看、子代理、右栏交互</td><td>文件安全、子代理查询、状态恢复</td><td>安全测试、移动端回归</td></tr>
+              <tr><td>4</td><td>浏览器 UI、视口/缩放</td><td>Chromium 服务、白名单、资源限制</td><td>SSRF 测试、性能测试</td></tr>
+              <tr><td>5</td><td>打磨、可访问性</td><td>诊断、打包</td><td>全量回归、发布</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>测试策略</h3>
+        <div class="grid-3">
+          <article class="card"><p class="kicker">Unit</p><h4>领域与纯函数</h4><ul class="mini"><li>事件归一化、状态机、路径校验</li><li>Composer IME、标题生成</li><li>能力映射与模型列表</li></ul></article>
+          <article class="card"><p class="kicker">Contract</p><h4>适配层</h4><ul class="mini"><li>fake Herdr + 真实 fixture</li><li>事件顺序、断线补发、幂等</li><li>Herdr 版本变化回归</li></ul></article>
+          <article class="card"><p class="kicker">E2E</p><h4>主流程</h4><ul class="mini"><li>建项目 → 建会话 → 发消息</li><li>并发 Agent → 子代理 → 文件</li><li>浏览器 → 重启 → 移动端</li></ul></article>
+        </div>
+        <p class="small muted" style="margin-top:12px">每个 P0 需求的完成定义：单元或契约测试覆盖 + 至少一条 E2E 或手工验收记录 + loading/empty/error 三态 + 键盘可达 + 无控制台错误。安全相关需求必须有自动化负例测试。</p>
+      </section>
+
+      <section id="s10">
+        <div class="sec-head"><span class="sec-num">10</span><h2>风险与决策</h2></div>
+        <p>最大的风险不在 UI，而在 Herdr 的真实能力边界与内网浏览器的复杂度。计划用 Phase 0 把这两件事变成可验证的事实，而不是假设。</p>
+        <div class="table-wrap">
+          <table class="risk-table">
+            <caption class="sr-only">风险与缓解</caption>
+            <thead><tr><th scope="col">风险</th><th scope="col">概率/影响</th><th scope="col">缓解</th><th scope="col">触发信号</th></tr></thead>
+            <tbody>
+              <tr><td>Herdr 接口不足或不稳定</td><td>高 / 高</td><td>Phase 0 真实 spike；适配层隔离；CLI + 日志解析兜底；契约测试</td><td>无法获取子代理消息或运行步骤</td></tr>
+              <tr><td>内网浏览器 SSRF/资源问题</td><td>中 / 高</td><td>Origin 白名单；独立进程；CPU/内存上限；禁止 metadata/file</td><td>页面可访问任意地址或进程不退出</td></tr>
+              <tr><td>事件丢失或乱序</td><td>中 / 高</td><td>服务端 seq；重放；幂等键；断线测试</td><td>重连后消息缺失或重复</td></tr>
+              <tr><td>进程/会话孤儿</td><td>中 / 中</td><td>Supervisor；启动清理；停止确认；诊断页</td><td>关闭项目后仍有 Agent 在跑</td></tr>
+              <tr><td>范围蔓延（终端、设置、语音等）</td><td>高 / 中</td><td>非目标清单；变更控制；P0 冻结</td><td>Phase 2 后仍新增核心模块</td></tr>
+              <tr><td>重写变成重设计</td><td>中 / 中</td><td>原型基线；设计 token；视觉回归</td><td>布局/层级与 v23 明显偏离且无记录</td></tr>
+              <tr><td>远程访问暴露</td><td>中 / 高</td><td>默认 loopback；token；Tailscale/SSH；Origin/CSRF</td><td>0.0.0.0 监听或匿名访问成功</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>需要在 Phase 0 拍板的决策</h3>
+        <div class="decision"><span class="num">01</span><div><h4>后端语言：TypeScript / Python / Go？</h4><p><b>建议 TypeScript</b>，与前端共享契约，进程/WS/浏览器生态完整。若 Herdr 官方驱动是 Python/Go，则只替换服务端与适配层。</p><p><b>影响：</b>团队技能、打包方式、契约生成。</p></div></div>
+        <div class="decision"><span class="num">02</span><div><h4>内网浏览器：截图流还是代理？</h4><p><b>建议 Headless Chromium + CDP 截图流</b>，先交付只读预览，再做输入转发。代理方案在 Cookie/CSP/WS 上风险更高。</p><p><b>影响：</b>Phase 4 工期、资源占用、远程体验。</p></div></div>
+        <div class="decision"><span class="num">03</span><div><h4>远程访问：本地 token 还是 OIDC？</h4><p><b>MVP 用本地 token + Tailscale/SSH</b>；OIDC 留到多用户阶段。默认绝不公网监听。</p><p><b>影响：</b>安全模型、部署文档、后续团队化。</p></div></div>
+        <div class="decision"><span class="num">04</span><div><h4>Agent 生命周期：UI 管理还是 Herdr 自动注册？</h4><p><b>建议 MVP 只读展示 + 停止</b>，添加/移除由 Herdr 或项目配置驱动；避免 UI 与驱动层争夺所有权。</p><p><b>影响：</b>多 Agent 的入口、权限与孤儿进程策略。</p></div></div>
+        <div class="decision"><span class="num">05</span><div><h4>子代理：只读还是可直接对话？</h4><p><b>MVP 只读观测</b>；若 Herdr 支持定向消息，P1 再增加明确目标的输入框。不要让子代理成为第二个主对话。</p><p><b>影响：</b>右栏交互、消息路由、权限控制。</p></div></div>
+        <div class="callout warn" style="margin-top:22px">
+          <p class="kicker">Change control</p>
+          <p>P0 范围冻结后，任何新增 P0 必须同时移除或推迟一项现有 P0，并在计划评审中记录。否则 9–10 周的 MVP 会自然膨胀成 12 周以上。</p>
+        </div>
+      </section>
+
+      <section id="s11">
+        <div class="sec-head"><span class="sec-num">11</span><h2>MVP 验收</h2></div>
+        <p>以下清单全部通过，才称为“可用于日常”的 MVP；演示可用不算完成。</p>
+        <ul class="checklist">
+          <li><strong>项目：</strong>创建 3 个项目，每个 2 个会话；折叠、切换、重启恢复；关闭保护生效。</li>
+          <li><strong>会话：</strong>新建空会话，首条消息生成标题；切换后消息、滚动、草稿不串。</li>
+          <li><strong>Agent：</strong>一个 Panel 内两个 Agent 并发运行；标签状态正确；消息隔离；模型/推理按能力展示。</li>
+          <li><strong>对话：</strong>流式输出、运行步骤、停止/重试、错误态；工具/思考/文件卡渲染正确。</li>
+          <li><strong>子代理：</strong>右栏列出当前 Agent 全部子代理；详情与实时 Run 正确；中心区无重复入口。</li>
+          <li><strong>右栏：</strong>三标签、开关、280–720px 拖拽、中间最小 420px；移动端全屏可关闭。</li>
+          <li><strong>文件：</strong>真实文件树与只读查看；从消息文件卡一跳到位；路径逃逸测试全部拒绝。</li>
+          <li><strong>浏览器：</strong>项目本地页面可加载；四个分辨率与五档缩放正确；非白名单地址被拒绝。</li>
+          <li><strong>可靠性：</strong>断网 30s 重连不丢消息；重复事件不重复渲染；Herdr 重启可恢复或明确报错。</li>
+          <li><strong>体验：</strong>390px 无横向滚动；键盘可完成主流程；无控制台错误；对比度与 reduced-motion 达标。</li>
+          <li><strong>性能：</strong>本地首屏 &lt; 1.5s；8 个并发 Run 输入不卡；10k 消息虚拟化可用。</li>
+          <li><strong>安全：</strong>默认 loopback；未授权请求拒绝；XSS/CSRF/SSRF/路径穿越负例测试通过。</li>
+        </ul>
+        <div class="callout" style="margin-top:24px">
+          <p class="kicker">Next step</p>
+          <p><strong>先拍板三件事：</strong>后端语言、浏览器方案、远程访问模型。然后启动 Phase 0，用真实 Herdr 与一个项目本地页面跑通最小闭环；闭环通过后再投入正式 UI。</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Better Herdr · 产品蓝图 · 基于原型 v23</span>
+        <span>2026-10-28 · 草案 v1 · 待产品/技术评审</span>
+      </footer>
+    </main>
+  </div>
+</div>
+<script>
+  (() => {
+    const progress = document.getElementById("progress");
+    const links = Array.from(document.querySelectorAll(".toc a"));
+    const sections = links.map(link => document.querySelector(link.getAttribute("href"))).filter(Boolean);
+    let ticking = false;
+    function update() {
+      ticking = false;
+      const y = window.scrollY + 130;
+      let current = sections[0];
+      for (const section of sections) {
+        if (section.offsetTop <= y) current = section;
+      }
+      for (const link of links) {
+        link.classList.toggle("active", link.getAttribute("href") === "#" + current.id);
+      }
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      progress.style.transform = "scaleX(" + (max > 0 ? Math.min(1, window.scrollY / max) : 0) + ")";
+    }
+    function onScroll() {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(update);
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    update();
+  })();
+</script>
+
+</body>
+</html>

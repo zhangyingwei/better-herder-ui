@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.better-herdr/
+*.sqlite*
+.env
+.ovis/
+.DS_Store

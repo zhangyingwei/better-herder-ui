@@ -1,0 +1,466 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WebSocket } from 'ws';
+import { createApp, type AppOptions } from './app.js';
+import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
+import type { AgentCapability, Snapshot } from '../shared/types.js';
+
+const W1 = 'herdr-workspace-one', W2 = 'herdr-workspace-two';
+const T1 = 'herdr-tab-one', T2 = 'herdr-tab-two', A1 = 'herdr-pane-agent';
+const capability: AgentCapability = { kind: 'claude', name: 'Claude Code', available: true, models: [], reasoning: [], commands: [], supportsSubagents: true };
+type Rpc = { method: string; params: Record<string, unknown>; timeoutMs?: number };
+
+class FakeHerdr extends EventEmitter implements HerdrTransport {
+  connected = true;
+  closeCalls = 0;
+  calls: Rpc[] = [];
+  output = new Map<string, string>();
+  onStart?: (params: Record<string, unknown>) => void | Promise<void>;
+  onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+  private serial = 0;
+  constructor(readonly native: NativeSnapshot) { super(); }
+  callsFor(method: string) { return this.calls.filter(call => call.method === method); }
+  close() { this.closeCalls++; this.connected = false; }
+  async call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+    assert.ok(this.connected, 'The application must not use a closed transport');
+    this.calls.push({ method, params: structuredClone(params), timeoutMs });
+    let result: unknown;
+    switch (method) {
+      case 'session.snapshot':
+        result = { snapshot: structuredClone({ ...this.native, agents: this.native.panes.filter(pane => pane.agent) }) };
+        break;
+      case 'agent.read': result = { read: { text: this.output.get(String(params.target)) || '' } }; break;
+      case 'workspace.create': {
+        const suffix = ++this.serial, workspace = { workspace_id: `herdr-workspace-created-${suffix}`, label: String(params.label), active_tab_id: `herdr-tab-created-${suffix}` };
+        const tab = { tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: 'Native tab', number: 1 };
+        const pane: HerdrPane = { pane_id: `herdr-pane-created-${suffix}`, workspace_id: workspace.workspace_id, tab_id: tab.tab_id, cwd: String(params.cwd), agent_status: 'idle' };
+        this.native.workspaces.push(workspace); this.native.tabs.push(tab); this.native.panes.push(pane);
+        result = { workspace, tab, pane }; break;
+      }
+      case 'tab.create': {
+        const suffix = ++this.serial, tab = { tab_id: `herdr-tab-added-${suffix}`, workspace_id: String(params.workspace_id), label: 'Native added tab', number: this.native.tabs.length + 1 };
+        const pane: HerdrPane = { pane_id: `herdr-pane-added-${suffix}`, workspace_id: tab.workspace_id, tab_id: tab.tab_id, cwd: String(params.cwd), agent_status: 'idle' };
+        this.native.tabs.push(tab); this.native.panes.push(pane); result = { tab, pane }; break;
+      }
+      case 'pane.split': {
+        const target = this.native.panes.find(pane => pane.pane_id === params.target_pane_id);
+        assert.ok(target, 'Split must address a real fixture pane');
+        const pane: HerdrPane = { ...target, pane_id: `herdr-pane-split-${++this.serial}`, cwd: String(params.cwd), agent: undefined, agent_session: undefined, agent_status: 'idle' };
+        this.native.panes.push(pane); result = { pane }; break;
+      }
+      case 'agent.start': {
+        await this.onStart?.(params);
+        const pane = this.native.panes.find(pane => pane.pane_id === params.pane_id);
+        assert.ok(pane, 'Agent must start in an existing pane');
+        assert.equal(pane.agent, undefined, 'Do not replace a running or existing Agent');
+        Object.assign(pane, { agent: String(params.kind), agent_status: 'idle', interactive_ready: true, name: String(params.name), agent_session: { agent: String(params.kind), kind: 'id', source: 'fixture', value: `fixture-session-${pane.pane_id}` } });
+        result = { agent: { pane_id: pane.pane_id } }; break;
+      }
+      case 'agent.prompt': result = this.onPrompt ? await this.onPrompt(params) : { ok: true }; break;
+      case 'agent.send_keys': {
+        const pane = this.native.panes.find(pane => pane.pane_id === params.target);
+        assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
+      }
+      case 'workspace.close': {
+        const tabs = new Set(this.native.tabs.filter(tab => tab.workspace_id === params.workspace_id).map(tab => tab.tab_id));
+        this.native.workspaces = this.native.workspaces.filter(workspace => workspace.workspace_id !== params.workspace_id);
+        this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
+        this.native.panes = this.native.panes.filter(pane => !tabs.has(pane.tab_id));
+        if (tabs.has(this.native.focused_tab_id || '')) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
+        result = { ok: true }; break;
+      }
+      default: throw new Error(`Unexpected native RPC: ${method}`);
+    }
+    return result as T;
+  }
+}
+
+async function setup(t: TestContext, legacy = false) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bh-native-api-')));
+  const dataDir = join(root, 'data');
+  await mkdir(dataDir);
+  for (const name of ['one', 'two', 'three']) {
+    await mkdir(join(root, name));
+    await writeFile(join(root, name, 'hello.txt'), `hello ${name}`);
+  }
+  if (legacy) {
+    const db = new DatabaseSync(join(dataDir, 'state.sqlite'));
+    try {
+      db.exec('CREATE TABLE records (entity TEXT, id TEXT, data TEXT); CREATE TABLE settings (key TEXT, data TEXT);');
+      const insert = db.prepare('INSERT INTO records VALUES (?, ?, ?)');
+      insert.run('projects', 'legacy-project', JSON.stringify({ id: 'legacy-project', name: 'LOCAL-LEGACY-PROJECT', path: join(root, 'three') }));
+      insert.run('messages', 'legacy-message', JSON.stringify({ id: 'legacy-message', blocks: [{ type: 'text', text: 'LOCAL-LEGACY-MESSAGE' }] }));
+      db.prepare('INSERT INTO settings VALUES (?, ?)').run('ui', JSON.stringify({ drafts: { [A1]: { text: 'LOCAL-LEGACY-DRAFT', contexts: [] } } }));
+    } finally { db.close(); }
+  }
+  const native: NativeSnapshot = {
+    version: 'fixture-herdr-1', protocol: 1, focused_tab_id: T1,
+    workspaces: [{ workspace_id: W1, label: 'one', active_tab_id: T1 }, { workspace_id: W2, label: 'two', active_tab_id: T2 }],
+    tabs: [{ tab_id: T1, workspace_id: W1, label: 'Original tab', number: 1 }, { tab_id: T2, workspace_id: W2, label: 'Second tab', number: 1 }],
+    panes: [
+      { pane_id: A1, workspace_id: W1, tab_id: T1, cwd: join(root, 'one'), agent: 'claude', agent_status: 'idle', interactive_ready: true, revision: 0, agent_session: { agent: 'claude', kind: 'id', source: 'fixture', value: 'fixture-original-session' } },
+      { pane_id: 'herdr-pane-empty', workspace_id: W2, tab_id: T2, cwd: join(root, 'two'), agent_status: 'idle' },
+    ], agents: [],
+  };
+  let herdr = new FakeHerdr(native);
+  const transcriptCalls: unknown[] = [];
+  const options: AppOptions = { dataDir, allowedRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
+    readTranscript: async input => { transcriptCalls.push(input); return { messages: [], source: 'unavailable' }; } };
+  const peers = new Set<WebSocket>();
+  let server: Awaited<ReturnType<typeof createApp>>;
+  try { server = await createApp({ ...options, herdr }); }
+  catch (error) { herdr.close(); await rm(root, { recursive: true, force: true }); throw error; }
+  t.after(async () => {
+    for (const peer of peers) peer.terminate();
+    try { await server.app.close(); } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: Record<string, unknown>, headers: Record<string, string> = {}) => server.app.inject({ method, url, payload, headers: { authorization: `Bearer ${server.token}`, 'x-csrf-token': server.csrf, ...headers } });
+  return { root, dataDir, peers, call, transcriptCalls, get server() { return server; }, get herdr() { return herdr; },
+    restart: async () => {
+      const state = structuredClone(herdr.native);
+      await server.app.close(); herdr = new FakeHerdr(state); server = await createApp({ ...options, herdr });
+    },
+    socket: (url: string, origin?: string) => { const peer = new WebSocket(url, origin ? { headers: { origin } } : {}); peers.add(peer); return peer; },
+  };
+}
+
+async function rejectedSocket(peer: WebSocket) {
+  const [error] = await once(peer, 'error');
+  assert.match(error.message, /401/);
+}
+
+function noNativeMutation(herdr: FakeHerdr) {
+  assert.deepEqual(herdr.calls.filter(call => !['session.snapshot', 'agent.read'].includes(call.method)), []);
+}
+
+test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do not authorize', async t => {
+  const f = await setup(t);
+  for (const headers of [{}, { cookie: `bh_session=${f.server.token}` }, { authorization: 'Bearer wrong' }]) {
+    assert.equal((await f.server.app.inject({ url: '/api/state', headers })).statusCode, 401);
+  }
+  assert.equal((await f.server.app.inject({ url: `/api/state?token=${f.server.token}` })).statusCode, 401);
+  assert.equal((await f.server.app.inject({ method: 'POST', url: '/api/auth', payload: { token: 'wrong' } })).statusCode, 401);
+  const auth = await f.server.app.inject({ method: 'POST', url: '/api/auth', payload: { token: f.server.token } });
+  assert.equal(auth.statusCode, 200); assert.equal(auth.json().csrf, f.server.csrf);
+  assert.match(String(auth.headers['set-cookie']), /Max-Age=0/);
+  assert.equal((await f.call('GET', '/api/state', undefined, { origin: 'https://untrusted.invalid' })).statusCode, 403);
+  assert.equal((await f.call('POST', '/api/events-ticket', {}, { 'x-csrf-token': '' })).statusCode, 403);
+  assert.equal((await f.call('POST', '/api/events-ticket', {}, { 'x-csrf-token': 'wrong' })).statusCode, 403);
+  const session = await f.call('GET', '/api/session');
+  assert.equal(session.statusCode, 200); assert.equal(session.json().csrf, f.server.csrf);
+  assert.equal(session.headers['cache-control'], 'no-store');
+  noNativeMutation(f.herdr);
+});
+
+test('WebSocket requires an authorized origin and single-use ticket; shutdown never stops Herdr Agents', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refresh();
+  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}`, events = `ws://127.0.0.1:${address.port}/api/events`;
+  const ticket = async () => { const response = await f.call('POST', '/api/events-ticket', {}); assert.equal(response.statusCode, 200); return response.json().ticket as string; };
+  await rejectedSocket(f.socket(`${events}?token=${f.server.token}`, origin));
+  await rejectedSocket(f.socket(`${events}?ticket=${await ticket()}`));
+  await rejectedSocket(f.socket(`${events}?ticket=${await ticket()}`, 'https://untrusted.invalid'));
+  const key = await ticket(), url = `${events}?ticket=${key}`;
+  const peer = f.socket(url, origin);
+  const message = once(peer, 'message');
+  await once(peer, 'open');
+  const [frame] = await message, reset = JSON.parse(String(frame));
+  assert.equal(reset.type, 'reset'); assert.equal(reset.snapshot.projects[0].id, W1);
+  await rejectedSocket(f.socket(url, origin));
+  const closed = once(peer, 'close');
+  await f.server.app.close(); await closed;
+  assert.equal(f.herdr.connected, false); assert.ok(f.herdr.closeCalls >= 1);
+  assert.equal(f.herdr.native.panes[0].agent_status, 'working');
+  noNativeMutation(f.herdr);
+});
+
+test('state uses original Herdr IDs, ignores old SQLite and refreshes only injected terminal content', async t => {
+  const f = await setup(t, true), legacy = await readFile(join(f.dataDir, 'state.sqlite'));
+  const response = await f.call('GET', '/api/state'); assert.equal(response.statusCode, 200, response.body);
+  const state = response.json<Snapshot>();
+  assert.deepEqual(state.projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(state.panels.map(panel => panel.id), [T1, T2]);
+  assert.deepEqual(state.agents.map(agent => agent.id), [A1]);
+  assert.equal(state.agents[0].sessionId, 'fixture-original-session');
+  assert.equal(state.agents[0].source, 'herdr'); assert.equal(state.runtime.name, 'Herdr');
+  assert.deepEqual(state.messages, []); assert.deepEqual(state.ui.drafts, {});
+  assert.equal('store' in f.server, false); assert.ok(f.transcriptCalls.length > 0);
+  f.herdr.output.set(A1, 'FIXTURE TERMINAL OUTPUT'); f.herdr.native.panes[0].revision = 1;
+  await f.server.source.refresh();
+  assert.deepEqual(f.server.snapshot().messages.map(message => ({ agentId: message.agentId, presentation: message.presentation, blocks: message.blocks })), [{ agentId: A1, presentation: 'terminal', blocks: [{ type: 'text', text: 'FIXTURE TERMINAL OUTPUT' }] }]);
+  assert.deepEqual(f.herdr.callsFor('agent.read').at(-1)?.params, { target: A1, source: 'recent_unwrapped', lines: 1000, format: 'text', strip_ansi: true });
+  assert.doesNotMatch(JSON.stringify(f.server.snapshot()), /LOCAL-LEGACY-/);
+  await f.restart();
+  assert.deepEqual(f.server.snapshot().projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(await readFile(join(f.dataDir, 'state.sqlite')), legacy);
+  assert.deepEqual((await readdir(f.dataDir)).sort(), ['state.sqlite', 'ui-preferences.json']);
+});
+
+test('existing paths activate the original workspace; new paths create an unfocused native workspace without starting Agents', async t => {
+  const f = await setup(t);
+  const existing = await f.call('POST', '/api/projects', { path: join(f.root, 'two') });
+  assert.equal(existing.statusCode, 200, existing.body);
+  assert.equal(existing.json().project.id, W2); assert.equal(existing.json().panel.id, T2);
+  assert.equal(f.server.snapshot().ui.activePanelId, T2);
+  assert.equal(f.herdr.callsFor('workspace.create').length, 0);
+  const created = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
+  assert.equal(created.statusCode, 200, created.body);
+  assert.match(created.json().project.id, /^herdr-workspace-created-/);
+  assert.equal(created.json().panel.projectId, created.json().project.id);
+  assert.deepEqual(f.herdr.callsFor('workspace.create')[0].params, { cwd: join(f.root, 'three'), label: 'three', focus: false });
+  assert.equal(f.herdr.native.focused_tab_id, T1, 'Native focus must remain unchanged');
+  assert.equal(f.herdr.callsFor('agent.start').length, 0);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0);
+});
+
+test('new panels call tab.create; Agents start only on explicit selection and split occupied panes without replacing them', async t => {
+  const f = await setup(t);
+  assert.equal(f.herdr.callsFor('agent.start').length, 0);
+  const created = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  assert.equal(created.statusCode, 200, created.body);
+  const panelId = created.json().id as string;
+  assert.deepEqual(f.herdr.callsFor('tab.create')[0].params, { workspace_id: W1, cwd: join(f.root, 'one'), focus: false });
+  assert.equal(f.herdr.callsFor('agent.start').length, 0);
+  const selected = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude' });
+  assert.equal(selected.statusCode, 200, selected.body);
+  const first = selected.json(), start = f.herdr.callsFor('agent.start')[0];
+  assert.equal(first.id, start.params.pane_id); assert.equal(first.panelId, panelId);
+  assert.equal(start.params.kind, 'claude'); assert.equal(start.params.timeout_ms, 30000); assert.equal(start.timeoutMs, 35000);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0);
+  const again = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude' });
+  assert.equal(again.json().id, first.id); assert.equal(f.herdr.callsFor('agent.start').length, 1);
+  const second = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'codex' });
+  assert.equal(second.statusCode, 200, second.body); assert.notEqual(second.json().id, first.id);
+  assert.deepEqual(f.herdr.callsFor('pane.split')[0].params, { target_pane_id: first.id, direction: 'right', cwd: join(f.root, 'one'), focus: false });
+  assert.equal(f.herdr.callsFor('agent.start').length, 2);
+  assert.equal(f.herdr.native.panes.find(pane => pane.pane_id === first.id)?.agent, 'claude');
+});
+
+test('a new shell pre-spawn rejection refreshes its empty pane and retries with the identical Agent start name', async t => {
+  const f = await setup(t);
+  const created = await f.call('POST', `/api/projects/${W2}/panels`, {});
+  assert.equal(created.statusCode, 200, created.body);
+  const panelId = created.json().id as string;
+  f.herdr.onStart = params => {
+    assert.equal(f.herdr.native.panes.find(pane => pane.pane_id === params.pane_id)?.agent, undefined);
+    if (f.herdr.callsFor('agent.start').length === 1) throw new Error('fixture pane is not an available shell');
+  };
+  const response = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'pi' });
+  assert.equal(response.statusCode, 200, response.body);
+  const attempts = f.herdr.callsFor('agent.start');
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0], 'The retry must reuse the name, pane, kind and timeouts');
+  assert.match(String(attempts[0].params.name), /^web-pi-/);
+  assert.equal(response.json().id, attempts[0].params.pane_id);
+  assert.equal(response.json().kind, 'pi');
+  const first = f.herdr.calls.indexOf(attempts[0]), second = f.herdr.calls.indexOf(attempts[1]);
+  assert.ok(f.herdr.calls.slice(first + 1, second).some(call => call.method === 'session.snapshot'), 'Re-read native pane state before retrying');
+});
+
+test('Agent start timeouts and disconnects are uncertain results and are never retried', async t => {
+  const f = await setup(t);
+  for (const code of ['timeout', 'disconnected']) {
+    f.herdr.onStart = () => { throw Object.assign(new Error(`fixture Agent start ${code}`), { code }); };
+    const before = f.herdr.callsFor('agent.start').length;
+    const response = await f.call('POST', `/api/panels/${T2}/agents`, { kind: 'pi' });
+    assert.ok(response.statusCode >= 500, response.body);
+    assert.match(response.json().error, new RegExp(code));
+    assert.equal(f.herdr.callsFor('agent.start').length, before + 1, code);
+    assert.equal(f.herdr.native.panes.find(pane => pane.tab_id === T2)?.agent, undefined);
+  }
+});
+
+test('successful Agent start waits for its delayed snapshot projection without sending start again', async t => {
+  const f = await setup(t);
+  const created = await f.call('POST', `/api/projects/${W2}/panels`, {});
+  assert.equal(created.statusCode, 200, created.body);
+  const panelId = created.json().id as string;
+  const call = f.herdr.call.bind(f.herdr);
+  let startedPane: string | undefined;
+  const projections: boolean[] = [];
+  t.mock.method(f.herdr, 'call', async <T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T> => {
+    const result = await call<T>(method, params, timeoutMs);
+    if (method === 'agent.start') startedPane = String(params.pane_id);
+    if (method === 'session.snapshot' && startedPane) {
+      const native = (result as { snapshot: NativeSnapshot }).snapshot;
+      if (!projections.length) {
+        const pane = native.panes.find(pane => pane.pane_id === startedPane);
+        assert.ok(pane);
+        pane.agent = undefined; pane.agent_session = undefined;
+        native.agents = native.agents.filter(agent => agent.pane_id !== startedPane);
+      }
+      projections.push(native.panes.some(pane => pane.pane_id === startedPane && pane.agent === 'pi'));
+    }
+    return result;
+  });
+  const response = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'pi' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(projections.slice(0, 2), [false, true]);
+  assert.equal(f.herdr.callsFor('agent.start').length, 1);
+  assert.equal(response.json().id, startedPane);
+  assert.equal(response.json().kind, 'pi');
+  assert.equal(f.server.snapshot().ui.panels[panelId].activeAgentId, startedPane);
+});
+
+test('stop refreshes a stale running state and never sends ctrl+c to a settled run', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refreshFresh();
+  const running = f.server.snapshot().runs.find(run => run.agentId === A1);
+  assert.ok(running);
+  f.herdr.native.panes[0].agent_status = 'done';
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  // The empty transcript fixture has no completed history; supply that record at the route boundary.
+  t.mock.method(f.server.source, 'snapshot', () => {
+    const fresh = snapshot();
+    return fresh.agents.find(agent => agent.id === A1)?.status === 'done'
+      ? { ...fresh, runs: [{ ...running, status: 'done' as const }] }
+      : fresh;
+  });
+  const before = f.herdr.callsFor('session.snapshot').length;
+  const response = await f.call('POST', `/api/runs/${encodeURIComponent(running.id)}/stop`, {});
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json(), { ok: true, alreadySettled: true });
+  assert.ok(f.herdr.callsFor('session.snapshot').length > before);
+  assert.equal(snapshot().agents.find(agent => agent.id === A1)?.status, 'done');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0);
+});
+
+test('concurrent and repeated stop requests for the same run send native ctrl+c exactly once', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refreshFresh();
+  const run = f.server.snapshot().runs.find(run => run.agentId === A1);
+  assert.ok(run);
+  const call = f.herdr.call.bind(f.herdr);
+  let entered!: () => void, release!: () => void, keyAttempts = 0;
+  const submitted = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(f.herdr, 'call', async <T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T> => {
+    if (method === 'agent.send_keys') { keyAttempts++; entered(); await gate; }
+    return call<T>(method, params, timeoutMs);
+  });
+  const url = `/api/runs/${encodeURIComponent(run.id)}/stop`;
+  const pending = Promise.all([0, 1, 2].map(() => f.call('POST', url, {})));
+  try {
+    await Promise.race([submitted, pending.then(() => assert.fail('Stop did not reach the native transport'))]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(keyAttempts, 1, 'Concurrent callers must share the in-flight stop');
+  } finally { release(); }
+  const responses = await pending;
+  for (const response of responses) {
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { ok: true });
+  }
+  const repeated = await f.call('POST', url, {});
+  assert.equal(repeated.statusCode, 200, repeated.body);
+  assert.deepEqual(repeated.json(), { ok: true });
+  assert.equal(keyAttempts, 1);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['ctrl+c'] }]);
+});
+
+test('native prompts are idempotent by request ID, validate context files and never append local messages', async t => {
+  const f = await setup(t), payload = { content: 'FIXTURE PROMPT', contexts: ['hello.txt'], requestId: 'native-request' };
+  const replies = await Promise.all([f.call('POST', `/api/agents/${A1}/messages`, payload), f.call('POST', `/api/agents/${A1}/messages`, payload)]);
+  for (const response of replies) { assert.equal(response.statusCode, 200, response.body); assert.deepEqual(response.json(), { ok: true, source: 'herdr', agentId: A1 }); }
+  const prompts = f.herdr.callsFor('agent.prompt'); assert.equal(prompts.length, 1);
+  assert.deepEqual(prompts[0], { method: 'agent.prompt', params: { target: A1, text: 'FIXTURE PROMPT\n\n项目内参考文件：\n- hello.txt' }, timeoutMs: 10000 });
+  assert.deepEqual(f.server.snapshot().messages, []);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, { ...payload, content: 'changed' })).statusCode, 409);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, { content: 'bad context', requestId: 'bad-context', contexts: ['../two/hello.txt'] })).statusCode, 403);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
+  assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
+  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+});
+
+test('uncertain prompt submission is never automatically resent, including duplicate requests and retry endpoints', async t => {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
+  const payload = { content: 'UNCERTAIN PROMPT', requestId: 'uncertain-request' };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+    assert.equal(response.statusCode, 502, response.body);
+    assert.match(response.json().error, /未确认|原生会话/);
+  }
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  await f.server.source.refresh();
+  assert.equal((await f.call('POST', '/api/runs/unknown/retry', { requestId: 'retry-request' })).statusCode, 409);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  assert.deepEqual(f.server.snapshot().messages, []);
+});
+
+test('running workspace close needs confirmation, stop sends native ctrl+c and application close never kills Agents', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
+  const busy = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'must not send', requestId: 'busy' });
+  assert.equal(busy.statusCode, 409); assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  assert.equal((await f.call('DELETE', `/api/projects/${W1}`, {})).statusCode, 409);
+  assert.equal(f.herdr.callsFor('workspace.close').length, 0);
+  const run = f.server.snapshot().runs.find(run => run.agentId === A1); assert.ok(run);
+  const stop = await f.call('POST', `/api/runs/${encodeURIComponent(run.id)}/stop`, {});
+  assert.equal(stop.statusCode, 200, stop.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys')[0].params, { target: A1, keys: ['ctrl+c'] });
+  f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
+  const closed = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('workspace.close')[0].params, { workspace_id: W1, close_group: false });
+  assert.equal((await f.call('DELETE', `/api/projects/${W2}`, { force: true })).statusCode, 400);
+  assert.equal(await readFile(join(f.root, 'one', 'hello.txt'), 'utf8'), 'hello one');
+  const before = f.herdr.calls.length; await f.server.app.close();
+  assert.deepEqual(f.herdr.calls.slice(before), []); assert.ok(f.herdr.closeCalls >= 1);
+});
+
+test('native project preview and binary assets retain authentication, size and project path boundaries', async t => {
+  const f = await setup(t), folder = join(f.root, 'one');
+  await writeFile(join(folder, '.private.txt'), 'PRIVATE FIXTURE');
+  await symlink(join(f.root, 'two', 'hello.txt'), join(folder, 'outside.txt'));
+  await writeFile(join(folder, 'huge.txt'), Buffer.alloc(2 * 1024 * 1024 + 1, 65));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=', 'base64');
+  await writeFile(join(folder, 'pixel.png'), png);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/preview?path=hello.txt` })).statusCode, 401);
+  const preview = await f.call('GET', `/api/projects/${W1}/preview?path=hello.txt`);
+  assert.equal(preview.statusCode, 200, preview.body); assert.equal(preview.json().content, 'hello one');
+  const asset = await f.call('GET', `/api/projects/${W1}/asset?path=pixel.png`);
+  assert.equal(asset.statusCode, 200, asset.body); assert.deepEqual(asset.rawPayload, png);
+  assert.match(String(asset.headers['content-type']), /^image\/png/);
+  assert.match(String(asset.headers['content-security-policy']), /sandbox/);
+  for (const path of ['../two/hello.txt', join(f.root, 'two', 'hello.txt'), '.private.txt', 'outside.txt']) {
+    for (const route of ['preview', 'asset']) {
+      const denied = await f.call('GET', `/api/projects/${W1}/${route}?path=${encodeURIComponent(path)}`);
+      assert.equal(denied.statusCode, 403, denied.body); assert.doesNotMatch(denied.body, /hello two|PRIVATE FIXTURE/);
+    }
+  }
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt`)).statusCode, 413);
+  assert.equal((await f.call('GET', '/api/projects/not-native/preview?path=hello.txt')).statusCode, 404);
+  noNativeMutation(f.herdr);
+});
+
+test('only layout reaches ui-preferences.json; drafts and terminal content remain in memory and disappear on restart', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, 'TERMINAL-ONLY-IN-MEMORY'); f.herdr.native.panes[0].revision = 1; await f.server.source.refresh();
+  const response = await f.call('PATCH', '/api/ui', {
+    activePanelId: T1, collapsed: [W2], panels: { [T1]: { toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'hello.txt' } },
+    drafts: { [A1]: { text: 'DRAFT-ONLY-IN-MEMORY', contexts: ['hello.txt'] } },
+    messages: [{ text: 'DO-NOT-PERSIST-MESSAGES' }], agents: [{ id: 'DO-NOT-PERSIST-AGENTS' }], runs: [{ prompt: 'DO-NOT-PERSIST-RUNS' }],
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(f.server.snapshot().ui.drafts[A1].text, 'DRAFT-ONLY-IN-MEMORY');
+  const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'), saved = JSON.parse(disk);
+  assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
+  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'collapsed', 'lastPanels', 'panels', 'suggestionsDismissed']);
+  assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
+  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+  await f.restart();
+  assert.deepEqual(f.server.snapshot().ui.drafts, {}); assert.deepEqual(f.server.snapshot().messages, []);
+  assert.equal(f.server.snapshot().ui.panels[T1].toolWidth, 510);
+  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+});

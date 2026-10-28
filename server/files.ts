@@ -1,0 +1,348 @@
+import { constants } from 'node:fs';
+import { access, open, opendir, realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, extname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
+import type { FileContent, FileEntry, FilePreview } from '../shared/types.js';
+
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+const MAX_SEARCH_RESULTS = 100;
+const MAX_SCANNED_ENTRIES = 10_000;
+const MAX_SEARCH_DIRECTORIES = 512;
+const MAX_SEARCH_DEPTH = 8;
+const IGNORED_NAMES = new Set(['node_modules', 'vendor', 'dist', 'build', 'coverage', '__pycache__']);
+
+export class FileServiceError extends Error {
+  constructor(message: string, public readonly statusCode: number) {
+    super(message);
+    this.name = 'FileServiceError';
+  }
+}
+
+function sanitizedError(error: unknown): FileServiceError {
+  if (error instanceof FileServiceError) return error;
+  switch ((error as NodeJS.ErrnoException | null)?.code) {
+    case 'ENOENT': return new FileServiceError('项目路径或文件不存在', 404);
+    case 'EACCES':
+    case 'EPERM': return new FileServiceError('没有读取项目路径或文件的权限', 403);
+    case 'ELOOP': return new FileServiceError('不允许访问此符号链接', 403);
+    case 'ENOTDIR': return new FileServiceError('路径必须指向目录', 400);
+    case 'ENAMETOOLONG': return new FileServiceError('路径过长', 400);
+    default: return new FileServiceError('无法读取项目路径或文件', 500);
+  }
+}
+
+async function withSafeErrors<T>(action: () => Promise<T>): Promise<T> {
+  try { return await action(); }
+  catch (error) { throw sanitizedError(error); }
+}
+
+function absolutePath(input: string): string {
+  if (typeof input !== 'string' || !input || input.includes('\0') || input.includes('\\')) {
+    throw new FileServiceError('请提供有效的项目绝对路径', 400);
+  }
+  if (input === '~') input = homedir();
+  else if (input.startsWith('~/')) input = resolve(homedir(), input.slice(2));
+  if (!isAbsolute(input)) throw new FileServiceError('项目路径必须是绝对路径，可使用 ~ 表示主目录', 400);
+  return resolve(input);
+}
+
+function isWithin(root: string, target: string): boolean {
+  const path = relative(root, target);
+  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`));
+}
+
+function ignored(name: string): boolean {
+  return name.startsWith('.') || IGNORED_NAMES.has(name);
+}
+
+function assertVisible(path: string): void {
+  if (path.split(/[\\/]/).filter(part => part && part !== '.').some(ignored)) {
+    throw new FileServiceError('不允许访问隐藏、依赖或构建路径', 403);
+  }
+}
+
+function projectRelative(root: string, path: string): string {
+  return relative(root, path).split(sep).join('/');
+}
+
+async function directoryRoot(input: string, requireCanonical = false): Promise<string> {
+  const expandedRoot = absolutePath(input);
+  const root = await realpath(expandedRoot);
+  if (requireCanonical && root !== expandedRoot) {
+    throw new FileServiceError('项目根目录已变化，请重新接入', 403);
+  }
+  if (!(await stat(root)).isDirectory()) throw new FileServiceError('项目路径必须是目录', 400);
+  await access(root, constants.R_OK | constants.X_OK);
+  return root;
+}
+
+async function targetWithin(root: string, path: string): Promise<string> {
+  if (typeof path !== 'string' || path.includes('\0') || path.includes('\\')) {
+    throw new FileServiceError('文件相对路径无效', 400);
+  }
+  if (isAbsolute(path) || win32.isAbsolute(path) || path.split('/').includes('..')) {
+    throw new FileServiceError('文件路径必须位于项目目录内', 403);
+  }
+  assertVisible(path);
+  const target = await realpath(resolve(root, path));
+  if (!isWithin(root, target)) throw new FileServiceError('文件路径必须位于项目目录内', 403);
+  // Apply the same policy to link targets so an alias cannot expose .env or .git.
+  assertVisible(projectRelative(root, target));
+  return target;
+}
+
+export async function validateProjectPath(input: string, allowedRoots: string[]): Promise<string> {
+  return withSafeErrors(async () => {
+    if (!Array.isArray(allowedRoots)) throw new FileServiceError('项目允许目录配置无效', 400);
+    const project = await directoryRoot(input);
+    for (const configuredRoot of allowedRoots) {
+      let allowed: string;
+      try { allowed = await directoryRoot(configuredRoot); }
+      catch (error) {
+        if (sanitizedError(error).statusCode === 500) throw error;
+        continue;
+      }
+      if (isWithin(allowed, project)) return project;
+    }
+    throw new FileServiceError('项目路径不在允许访问的目录内', 403);
+  });
+}
+
+async function describe(root: string, path: string): Promise<FileEntry | null> {
+  try {
+    const target = await targetWithin(root, path);
+    const info = await stat(target);
+    if (!info.isFile() && !info.isDirectory()) return null;
+    return {
+      name: basename(path), path: projectRelative(root, resolve(root, path)),
+      type: info.isDirectory() ? 'directory' : 'file', size: info.isFile() ? info.size : 0,
+    };
+  } catch (error) {
+    const safe = sanitizedError(error);
+    if ([400, 403, 404].includes(safe.statusCode)) return null;
+    throw safe;
+  }
+}
+
+function sortEntries(entries: FileEntry[]): FileEntry[] {
+  return entries.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+    return a.path.localeCompare(b.path, 'en');
+  });
+}
+
+// File APIs take the project root returned by validateProjectPath at the HTTP boundary.
+export async function listFiles(root: string, path = ''): Promise<FileEntry[]> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    if (!(await stat(target)).isDirectory()) throw new FileServiceError('只能列出目录中的文件', 400);
+    const entries: FileEntry[] = [];
+    const directory = await opendir(target);
+    for await (const item of directory) {
+      if (ignored(item.name)) continue;
+      const entry = await describe(canonicalRoot, path ? `${path}/${item.name}` : item.name);
+      if (entry) entries.push(entry);
+    }
+    return sortEntries(entries);
+  });
+}
+
+const LANGUAGES: Record<string, string> = {
+  '.ts': 'typescript', '.tsx': 'typescript', '.js': 'javascript', '.jsx': 'javascript',
+  '.mjs': 'javascript', '.cjs': 'javascript', '.json': 'json', '.md': 'markdown',
+  '.mdx': 'markdown', '.markdown': 'markdown', '.html': 'html', '.htm': 'html', '.css': 'css', '.scss': 'scss', '.py': 'python',
+  '.sh': 'shell', '.yml': 'yaml', '.yaml': 'yaml', '.toml': 'toml', '.sql': 'sql',
+  '.xml': 'xml', '.svg': 'xml', '.go': 'go', '.rs': 'rust', '.java': 'java',
+};
+
+async function readProjectBytes(root: string, path: string, maxBytes: number): Promise<{ path: string; size: number; buffer: Buffer }> {
+  return withSafeErrors(async () => {
+    const tooLarge = () => new FileServiceError(`文件超过 ${maxBytes / (1024 * 1024)} MiB，无法预览`, 413);
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    const before = await stat(target);
+    if (!before.isFile()) throw new FileServiceError('只能读取常规文件', 400);
+    if (before.size > maxBytes) throw tooLarge();
+    // NOFOLLOW blocks a swapped leaf symlink; NONBLOCK avoids waiting on a swapped FIFO.
+    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile()) throw new FileServiceError('只能读取常规文件', 400);
+      const checkedTarget = await targetWithin(canonicalRoot, path);
+      const checkedInfo = await stat(checkedTarget);
+      if (checkedTarget !== target || info.dev !== checkedInfo.dev || info.ino !== checkedInfo.ino) {
+        throw new FileServiceError('文件路径已变化，请重试', 403);
+      }
+      if (info.size > maxBytes) throw tooLarge();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      // Read one extra byte to catch files that grow after stat, without retaining 25 MiB for a tiny image.
+      while (size <= maxBytes) {
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - size));
+        const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+        if (!bytesRead) break;
+        chunks.push(chunk.subarray(0, bytesRead));
+        size += bytesRead;
+      }
+      if (size > maxBytes) throw tooLarge();
+      return {
+        path: projectRelative(canonicalRoot, resolve(canonicalRoot, path)), size, buffer: Buffer.concat(chunks, size),
+      };
+    } finally { await file.close(); }
+  });
+}
+
+function decodeText(bytes: Buffer): string {
+  if (bytes.some(byte => (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127)) {
+    throw new FileServiceError('二进制文件不能作为文本预览', 415);
+  }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new FileServiceError('文件不是有效的 UTF-8 文本，请转换为 UTF-8 后重试', 415); }
+}
+
+export async function readProjectFile(root: string, path: string): Promise<FileContent> {
+  const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_FILE_BYTES);
+  return {
+    ...metadata, content: decodeText(buffer),
+    language: LANGUAGES[extname(path).toLowerCase()] ?? 'plaintext', encoding: 'utf-8',
+  };
+}
+
+function signature(bytes: Buffer, value: string, offset = 0): boolean {
+  return bytes.toString('latin1', offset, offset + value.length) === value;
+}
+
+function ftypBrand(bytes: Buffer, brands: string[]): boolean {
+  if (bytes.length < 16 || !signature(bytes, 'ftyp', 4)) return false;
+  const end = bytes.readUInt32BE(0);
+  if (end < 16 || end > bytes.length || end % 4 !== 0) return false;
+  if (brands.includes(bytes.toString('latin1', 8, 12))) return true;
+  for (let offset = 16; offset < end; offset += 4) {
+    if (brands.includes(bytes.toString('latin1', offset, offset + 4))) return true;
+  }
+  return false;
+}
+
+function mp3Signature(bytes: Buffer): boolean {
+  let offset = 0;
+  if (signature(bytes, 'ID3')) {
+    if (bytes.length < 10 || ![2, 3, 4].includes(bytes[3]) || bytes.subarray(6, 10).some(byte => byte > 127)) return false;
+    offset = 10 + (bytes[6] << 21) + (bytes[7] << 14) + (bytes[8] << 7) + bytes[9];
+    if (bytes[3] === 4 && (bytes[5] & 0x10)) offset += 10;
+  }
+  return bytes.length >= offset + 4 && bytes[offset] === 0xff && (bytes[offset + 1] & 0xe0) === 0xe0
+    && (bytes[offset + 1] & 0x18) !== 0x08 && (bytes[offset + 1] & 0x06) !== 0
+    && (bytes[offset + 2] & 0xf0) !== 0xf0 && (bytes[offset + 2] & 0x0c) !== 0x0c;
+}
+
+function svgSignature(bytes: Buffer): boolean {
+  let text: string;
+  try { text = decodeText(bytes); }
+  catch { return false; }
+  const body = text.replace(/^\s*(?:(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg[^>]*>)\s*)*/i, '');
+  return /^<svg(?:\s|\/?>)/.test(body);
+}
+
+type MediaFormat = { kind: 'image' | 'pdf' | 'audio' | 'video'; mime: string; matches: (bytes: Buffer) => boolean };
+const JPEG: MediaFormat = { kind: 'image', mime: 'image/jpeg', matches: b => b.length >= 4 && signature(b, '\xff\xd8\xff') };
+// These are container/signature checks; codec support and rendering belong to the browser.
+const MEDIA_FORMATS: Record<string, MediaFormat> = {
+  '.png': { kind: 'image', mime: 'image/png', matches: b => b.length >= 24 && signature(b, '\x89PNG\r\n\x1a\n') && signature(b, 'IHDR', 12) },
+  '.jpg': JPEG, '.jpeg': JPEG,
+  '.gif': { kind: 'image', mime: 'image/gif', matches: b => b.length >= 13 && (signature(b, 'GIF87a') || signature(b, 'GIF89a')) },
+  '.webp': { kind: 'image', mime: 'image/webp', matches: b => b.length >= 16 && signature(b, 'RIFF') && signature(b, 'WEBP', 8) && ['VP8 ', 'VP8L', 'VP8X'].some(tag => signature(b, tag, 12)) },
+  '.bmp': { kind: 'image', mime: 'image/bmp', matches: b => b.length >= 26 && signature(b, 'BM') },
+  '.avif': { kind: 'image', mime: 'image/avif', matches: b => ftypBrand(b, ['avif', 'avis']) },
+  '.ico': { kind: 'image', mime: 'image/x-icon', matches: b => b.length >= 22 && signature(b, '\0\0\x01\0') && b.readUInt16LE(4) > 0 },
+  '.svg': { kind: 'image', mime: 'image/svg+xml', matches: svgSignature },
+  '.pdf': { kind: 'pdf', mime: 'application/pdf', matches: b => /^%PDF-\d\.\d(?:\s|$)/.test(b.toString('latin1', 0, 16)) },
+  '.mp3': { kind: 'audio', mime: 'audio/mpeg', matches: mp3Signature },
+  '.wav': { kind: 'audio', mime: 'audio/wav', matches: b => b.length >= 12 && (signature(b, 'RIFF') || signature(b, 'RF64')) && signature(b, 'WAVE', 8) },
+  '.m4a': { kind: 'audio', mime: 'audio/mp4', matches: b => ftypBrand(b, ['M4A ', 'M4B ', 'isom', 'iso2', 'mp41', 'mp42']) },
+  '.ogg': { kind: 'audio', mime: 'audio/ogg', matches: b => b.length >= 27 && signature(b, 'OggS') && b[4] === 0 },
+  '.flac': { kind: 'audio', mime: 'audio/flac', matches: b => b.length >= 8 && signature(b, 'fLaC') },
+  '.mp4': { kind: 'video', mime: 'video/mp4', matches: b => !ftypBrand(b, ['avif', 'avis', 'heic', 'heix', 'mif1']) && ftypBrand(b, ['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'MSNV', 'dash']) },
+  '.webm': { kind: 'video', mime: 'video/webm', matches: b => signature(b, '\x1a\x45\xdf\xa3') && b.subarray(4, 4096).includes(Buffer.from([0x42, 0x82, 0x84, ...Buffer.from('webm')])) },
+  '.mov': { kind: 'video', mime: 'video/quicktime', matches: b => ftypBrand(b, ['qt  ']) || (b.length >= 8 && ['moov', 'mdat', 'wide'].some(tag => signature(b, tag, 4)) && (b.readUInt32BE(0) === 0 || (b.readUInt32BE(0) >= 8 && b.readUInt32BE(0) <= b.length))) },
+};
+
+async function loadProjectPreview(root: string, path: string): Promise<{ preview: FilePreview; buffer: Buffer }> {
+  return withSafeErrors(async () => {
+    const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
+    const format = MEDIA_FORMATS[extension];
+    const { buffer, ...metadata } = await readProjectBytes(root, path, format ? MAX_ASSET_BYTES : MAX_FILE_BYTES);
+    const unsupported = (reason: string): FilePreview => ({ ...metadata, kind: 'unsupported', mime: 'application/octet-stream', reason });
+    if (format) {
+      const detected = format.matches(buffer) ? format : format.kind === 'image'
+        ? Object.values(MEDIA_FORMATS).find(candidate => candidate.kind === 'image' && candidate.matches(buffer))
+        : undefined;
+      const preview: FilePreview = detected
+        ? { ...metadata, kind: detected.kind, mime: detected.mime }
+        : unsupported('文件内容与扩展名不匹配或格式已损坏，无法预览');
+      return { preview, buffer };
+    }
+    let content: string;
+    try { content = decodeText(buffer); }
+    catch (error) { return { preview: unsupported(sanitizedError(error).message), buffer }; }
+    const language = LANGUAGES[extension] ?? 'plaintext';
+    const kind = language === 'markdown' ? 'markdown' : language === 'html' ? 'html' : 'text';
+    const mime = kind === 'markdown' ? 'text/markdown' : kind === 'html' ? 'text/html'
+      : extension === '.json' ? 'application/json' : extension === '.css' ? 'text/css'
+      : extension === '.xml' ? 'application/xml' : 'text/plain';
+    return { preview: { ...metadata, kind, mime, content, language, encoding: 'utf-8' }, buffer };
+  });
+}
+
+export async function getFilePreview(root: string, path: string): Promise<FilePreview> {
+  return (await loadProjectPreview(root, path)).preview;
+}
+
+export async function readProjectAsset(root: string, path: string): Promise<{ path: string; mime: string; size: number; buffer: Buffer }> {
+  const { preview, buffer } = await loadProjectPreview(root, path);
+  if (preview.kind === 'unsupported') throw new FileServiceError(preview.reason ?? '不支持预览此文件格式', 415);
+  return { path: preview.path, mime: preview.mime, size: preview.size, buffer };
+}
+
+export async function searchFiles(root: string, query: string): Promise<FileEntry[]> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    if (typeof query !== 'string' || query.length > 200 || query.includes('\0')) {
+      throw new FileServiceError('搜索内容无效，最多允许 200 个字符', 400);
+    }
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const entries: FileEntry[] = [];
+    const directories = [{ path: '', depth: 0 }];
+    let scanned = 0;
+    for (let index = 0; index < directories.length && index < MAX_SEARCH_DIRECTORIES; index++) {
+      const current = directories[index];
+      let directory;
+      try { directory = await opendir(await targetWithin(canonicalRoot, current.path)); }
+      catch (error) {
+        const safe = sanitizedError(error);
+        if (current.path && [400, 403, 404].includes(safe.statusCode)) continue;
+        throw safe;
+      }
+      for await (const item of directory) {
+        if (++scanned > MAX_SCANNED_ENTRIES) return sortEntries(entries);
+        if (ignored(item.name)) continue;
+        const path = current.path ? `${current.path}/${item.name}` : item.name;
+        if (!item.isDirectory() && !item.isSymbolicLink() && !path.toLowerCase().includes(needle)) continue;
+        const entry = await describe(canonicalRoot, path);
+        if (!entry) continue;
+        if (entry.type === 'directory') {
+          // Search real directories only: symlink aliases can loop or multiply traversal work.
+          if (!item.isSymbolicLink() && current.depth < MAX_SEARCH_DEPTH && directories.length < MAX_SEARCH_DIRECTORIES) {
+            directories.push({ path, depth: current.depth + 1 });
+          }
+        } else if (entry.path.toLowerCase().includes(needle)) {
+          entries.push(entry);
+          if (entries.length >= MAX_SEARCH_RESULTS) return sortEntries(entries);
+        }
+      }
+    }
+    return sortEntries(entries);
+  });
+}

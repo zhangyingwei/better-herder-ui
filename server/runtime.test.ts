@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, mkdir, writeFile, chmod, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { buildRuntimeCommand, createEventParser, discoverRuntime, startRuntime, type RuntimeEvent, type RuntimeOptions } from './runtime.js';
+
+const options = (cwd = tmpdir(), extra: Partial<RuntimeOptions> = {}): RuntimeOptions => ({
+  runId: 'test-run', agentId: 'test-agent', kind: 'codex', cwd, prompt: 'hello', model: '', reasoning: '', contexts: [], ...extra,
+});
+
+test('command builder uses stdin, explicit session IDs and kind-specific flags', () => {
+  const hostile = '$(touch /tmp/SHOULD_NOT_EXIST); `id`\n"hello"';
+  const fresh = buildRuntimeCommand(options(tmpdir(), { prompt: hostile }));
+  assert.equal(fresh.command, 'codex');
+  assert.equal(fresh.input, hostile);
+  assert.ok(!fresh.args.includes(hostile));
+  assert.ok(fresh.args.includes('--json'));
+  assert.ok(!fresh.args.includes('--last'));
+  const id = 'c3c5627c-586e-4cc4-aef4-47db6e98d265';
+  const resumed = buildRuntimeCommand(options(tmpdir(), { sessionId: id }));
+  assert.deepEqual(fresh.args.slice(0, 3), ['exec', '--sandbox', 'workspace-write']);
+  assert.deepEqual(resumed.args.slice(0, 5), ['exec', '--sandbox', 'workspace-write', 'resume', id]);
+  assert.throws(() => buildRuntimeCommand(options(tmpdir(), { sessionId: '--last' })), /session|会话/i);
+  assert.throws(() => buildRuntimeCommand(options(tmpdir(), { kind: 'claude', reasoning: 'minimal' })), /reason|推理/i);
+  const claude = buildRuntimeCommand(options(tmpdir(), { kind: 'claude' }));
+  assert.ok(claude.args.includes('stream-json'));
+  assert.ok(claude.args.includes('--forward-subagent-text'));
+  const pi = buildRuntimeCommand(options(tmpdir(), { kind: 'pi' }));
+  assert.ok(pi.args.includes('json'));
+  assert.ok(!pi.args.includes('--no-tools'));
+  for (const kind of ['claude', 'codex', 'pi'] as const) {
+    assert.ok(!buildRuntimeCommand(options(tmpdir(), { kind })).args.includes('--model'));
+  }
+});
+
+test('Codex normalizes actual JSONL message, tool, reasoning and file shapes', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('codex', e => events.push(e));
+  parser.push({ type: 'thread.started', thread_id: 'owned-session' });
+  parser.push({ type: 'item.started', item: { id: 'cmd', type: 'command_execution', command: 'pwd', status: 'in_progress' } });
+  parser.push({ type: 'item.completed', item: { id: 'cmd', type: 'command_execution', command: 'pwd', status: 'completed', exit_code: 0 } });
+  parser.push({ type: 'item.completed', item: { id: 'thought', type: 'reasoning', text: 'Reported summary' } });
+  parser.push({ type: 'item.completed', item: { id: 'files', type: 'file_change', status: 'completed', changes: [{ path: 'a.ts', kind: 'update', diff: '@@\n-old\n+new\n+another' }] } });
+  parser.push({ type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: '真实文本' } });
+  parser.push({ type: 'turn.completed', usage: {} });
+  assert.deepEqual(events.filter(e => e.type === 'tool').map(e => e.id), ['cmd', 'cmd']);
+  assert.ok(events.some(e => e.type === 'text' && e.text === '真实文本'));
+  assert.ok(events.some(e => e.type === 'thinking' && e.text === 'Reported summary'));
+  assert.ok(events.some(e => e.type === 'file' && e.path === 'a.ts' && e.added === 2 && e.removed === 1 && e.applied));
+  assert.equal(parser.completed, true);
+  assert.ok(!events.some(e => e.type === 'done'));
+});
+
+test('Claude deduplicates streaming snapshots and routes child text to its own blocks', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('claude', e => events.push(e));
+  const wire = (event: object, parent_tool_use_id: string | null = null) => parser.push({ type: 'stream_event', event, parent_tool_use_id });
+  wire({ type: 'message_start', message: { id: 'main' } });
+  wire({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hello\u2028世界' } });
+  parser.push({ type: 'assistant', message: { id: 'main', content: [{ type: 'text', text: 'hello\u2028世界' }] }, parent_tool_use_id: null });
+  wire({ type: 'message_start', message: { id: 'child' } }, 'tool-child');
+  wire({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'private child output' } }, 'tool-child');
+  parser.push({ type: 'assistant', parent_tool_use_id: 'tool-child', message: { id: 'child', content: [{ type: 'text', text: 'private child output' }] } });
+  parser.push({ type: 'result', subtype: 'success', is_error: false, result: 'hello\u2028世界' });
+  assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), 'hello\u2028世界');
+  const children = events.filter(e => e.type === 'subagent');
+  assert.ok(children.some(e => e.id === 'tool-child' && JSON.stringify(e.blocks).includes('private child output')));
+  assert.equal(parser.completed, true);
+});
+
+test('Claude async task and SendMessage aliases retain the original Agent tool identity', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('claude', e => events.push(e));
+  parser.push({ type: 'assistant', message: { id: 'launch', content: [{ type: 'tool_use', id: 'original-agent-call', name: 'Agent', input: { description: 'Read-only check' } }] } });
+  parser.push({ type: 'system', subtype: 'task_started', task_id: 'native-agent', tool_use_id: 'original-agent-call', description: 'Read-only check' });
+  parser.push({ type: 'user', tool_use_result: { isAsync: true, status: 'async_launched', agentId: 'native-agent' }, message: { content: [{ type: 'tool_result', tool_use_id: 'original-agent-call' }] } });
+  assert.ok(events.some(e => e.type === 'subagent' && e.id === 'original-agent-call' && e.status === 'running'));
+  parser.push({ type: 'assistant', parent_tool_use_id: 'original-agent-call', agent_id: 'native-agent', message: { id: 'child-one', content: [{ type: 'text', text: 'first result' }] } });
+  assert.ok(!events.some(e => e.type === 'subagent' && e.status === 'done'));
+  parser.push({ type: 'system', subtype: 'task_progress', task_id: 'native-agent', tool_use_id: 'progress-read-call', description: 'Reading a file' });
+  parser.push({ type: 'assistant', message: { id: 'send', content: [{ type: 'tool_use', id: 'send-call', name: 'SendMessage', input: {} }] } });
+  parser.push({ type: 'system', subtype: 'task_started', task_id: 'native-agent', tool_use_id: 'send-call', description: 'Different task description' });
+  parser.push({ type: 'user', tool_use_result: { success: true, resumedAgentId: 'native-agent' }, message: { content: [{ type: 'tool_result', tool_use_id: 'send-call' }] } });
+  parser.push({ type: 'assistant', parent_tool_use_id: 'send-call', agent_id: 'native-agent', message: { id: 'child-two', content: [{ type: 'text', text: 'second result' }] } });
+  parser.push({ type: 'system', subtype: 'task_notification', task_id: 'native-agent', tool_use_id: 'send-call', status: 'completed' });
+  const children = events.filter(e => e.type === 'subagent');
+  assert.deepEqual([...new Set(children.map(e => e.id))], ['original-agent-call']);
+  assert.equal(children.at(-1)?.status, 'done');
+  assert.ok(JSON.stringify(children.at(-1)?.blocks).includes('second result'));
+});
+
+test('Claude hides unresolved empty task placeholders without merging by name', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('claude', e => events.push(e));
+  parser.push({ type: 'system', subtype: 'task_started', task_id: 'unrelated-task', tool_use_id: 'placeholder-call', description: 'Same name' });
+  parser.push({ type: 'system', subtype: 'task_notification', task_id: 'unrelated-task', status: 'completed' });
+  for (const id of ['real-one', 'real-two']) parser.push({ type: 'assistant', parent_tool_use_id: id, message: { id, content: [{ type: 'text', text: 'Same name' }] } });
+  assert.deepEqual([...new Set(events.filter(e => e.type === 'subagent').map(e => e.id))], ['real-one', 'real-two']);
+});
+
+test('Pi delta and authoritative message are emitted once; error stop reason overrides exit zero', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('pi', e => events.push(e));
+  parser.push({ type: 'session', id: 'own-pi' });
+  parser.push({ type: 'message_start', message: { role: 'assistant', content: [] } });
+  parser.push({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'pi text' } });
+  parser.push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'pi text' }], stopReason: 'stop' } });
+  parser.push({ type: 'agent_settled', aborted: false });
+  assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), 'pi text');
+  assert.equal(parser.completed, true);
+  const failed = createEventParser('pi', e => events.push(e));
+  failed.push({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'provider authentication failed' } });
+  failed.push({ type: 'agent_settled', aborted: false });
+  assert.equal(failed.failed, true);
+  assert.ok(events.some(e => e.type === 'error' && /authentication/.test(e.error)));
+});
+
+test('Claude streamed tool arguments correlate with results and expose actual file application', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('claude', e => events.push(e));
+  const wire = (event: object) => parser.push({ type: 'stream_event', event });
+  wire({ type: 'message_start', message: { id: 'edit-message' } });
+  wire({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'edit-id', name: 'Edit', input: {} } });
+  wire({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"file_path":"src/' } });
+  wire({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'index.ts"}' } });
+  wire({ type: 'content_block_stop', index: 1 });
+  parser.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'edit-id', content: 'Done' }] } });
+  assert.deepEqual(events.filter(e => e.type === 'tool'), [
+    { type: 'tool', id: 'edit-id', name: 'Edit', target: '', status: 'running' },
+    { type: 'tool', id: 'edit-id', name: 'Edit', target: 'src/index.ts', status: 'running' },
+    { type: 'tool', id: 'edit-id', name: 'Edit', target: 'src/index.ts', status: 'done' },
+  ]);
+  assert.ok(events.some(e => e.type === 'file' && e.path === 'src/index.ts' && e.applied));
+  assert.ok(!events.some(e => e.type === 'file' && e.added !== undefined));
+});
+
+test('context files must exist inside the project and directories are rejected', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-context-'));
+  try {
+    await writeFile(join(cwd, 'readme.md'), 'context');
+    const result = buildRuntimeCommand(options(cwd, { contexts: ['readme.md'] }));
+    assert.match(result.input, /readme\.md/);
+    assert.throws(() => buildRuntimeCommand(options(cwd, { contexts: ['../outside.md'] })), /ENOENT|项目内/);
+    assert.throws(() => buildRuntimeCommand(options(cwd, { contexts: ['.'] })), /项目内/);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+// These processes are protocol fixtures, never production replies. Live tests below use installed CLIs.
+async function fixture(body: string, fn: (cwd: string) => Promise<void>) {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-runtime-test-'));
+  const binary = join(cwd, 'codex');
+  await writeFile(binary, `#!${process.execPath}\n${body}\n`);
+  await chmod(binary, 0o700);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${cwd}:${oldPath ?? ''}`;
+  try { await fn(cwd); } finally { process.env.PATH = oldPath; await rm(cwd, { recursive: true, force: true }); }
+}
+
+test('process framing preserves split UTF-8/Unicode separators and rejects malformed protocol', async () => {
+  await fixture(`process.stdin.resume(); process.stdin.on('end', () => { const b = Buffer.from(JSON.stringify({type:'item.completed',item:{id:'x',type:'agent_message',text:'中\\u2028文'}})+'\\n'+JSON.stringify({type:'turn.completed'})+'\\n'); process.stdout.write(b.subarray(0,45)); setTimeout(() => process.stdout.end(b.subarray(45)), 20); });`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(cwd), e => events.push(e)).done;
+    assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), '中\u2028文');
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+  await fixture(`console.log('not JSON');`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(cwd), e => events.push(e)).done;
+    assert.ok(events.some(e => e.type === 'error' && /JSON|协议/i.test(e.error)));
+    assert.ok(!events.some(e => e.type === 'done'));
+  });
+});
+
+test('concurrent runs have separate stdin, parsers and output; no shell expansion', async () => {
+  await fixture(`let s='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>setTimeout(()=>{console.log(JSON.stringify({type:'item.completed',item:{id:'x',type:'agent_message',text:s}}));console.log(JSON.stringify({type:'turn.completed'}));}, s.includes('first')?40:10));`, async cwd => {
+    const a: RuntimeEvent[] = [], b: RuntimeEvent[] = [];
+    const literal = `first $(touch ${join(cwd, 'INJECTED')}); \`id\``;
+    await Promise.all([
+      startRuntime(options(cwd, { runId: 'a', prompt: literal }), e => a.push(e)).done,
+      startRuntime(options(cwd, { runId: 'b', prompt: 'second' }), e => b.push(e)).done,
+    ]);
+    assert.equal(a.filter(e => e.type === 'text').map(e => e.text).join(''), literal);
+    assert.equal(b.filter(e => e.type === 'text').map(e => e.text).join(''), 'second');
+    await assert.rejects(readFile(join(cwd, 'INJECTED')), /ENOENT/);
+  });
+});
+
+test('stop terminates the owned process group including a SIGTERM-resistant child', { skip: process.platform === 'win32' }, async () => {
+  await fixture(`import {spawn} from 'node:child_process'; import {writeFileSync} from 'node:fs'; const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'inherit'});writeFileSync('pids',JSON.stringify([process.pid,child.pid])); process.on('SIGTERM',()=>{});setInterval(()=>{},1000);`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    const handle = startRuntime(options(cwd), e => events.push(e));
+    let pids: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      try { pids = JSON.parse(await readFile(join(cwd, 'pids'), 'utf8')); break; } catch { await delay(20); }
+    }
+    assert.equal(pids.length, 2);
+    await delay(100);
+    handle.stop(); handle.stop();
+    await Promise.race([handle.done, delay(5000).then(() => { throw new Error('stop did not terminate process'); })]);
+    for (const pid of pids) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    assert.ok(!events.some(e => e.type === 'done' || e.type === 'text'));
+  });
+});
+
+test('nonzero exits and missing executable produce useful error events', async () => {
+  await fixture(`process.stderr.write('Provider login required');process.exit(7);`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(cwd), e => events.push(e)).done;
+    assert.ok(events.some(e => e.type === 'error' && /login required/.test(e.error) && /7/.test(e.error)));
+  });
+  const oldPath = process.env.PATH;
+  process.env.PATH = '/nonexistent-better-herdr-test';
+  try {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(), e => events.push(e)).done;
+    assert.ok(events.some(e => e.type === 'error' && /codex/.test(e.error)));
+  } finally { process.env.PATH = oldPath; }
+});
+
+test('wire failure terminates the owned process rather than abandoning a running CLI', async () => {
+  await fixture(`console.log(JSON.stringify({type:'turn.failed',error:{message:'Quota exceeded'}}));setInterval(()=>{},1000);`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(cwd), e => events.push(e)).done;
+    assert.deepEqual(events, [{ type: 'error', error: 'Quota exceeded' }]);
+  });
+  await fixture(`console.log(JSON.stringify({type:'thread.started',thread_id:'fresh'}));`, async cwd => {
+    const events: RuntimeEvent[] = [];
+    await startRuntime(options(cwd), e => events.push(e)).done;
+    assert.ok(events.some(e => e.type === 'error' && /完成事件/.test(e.error)));
+  });
+});
+
+test('discovery keeps CLI default first and never controls Herdr sessions', async () => {
+  const info = await discoverRuntime();
+  assert.deepEqual(info.capabilities.map(c => c.kind).sort(), ['claude', 'codex', 'pi']);
+  for (const cap of info.capabilities) {
+    assert.deepEqual(cap.models[0], { id: '', name: 'CLI 默认' });
+    assert.equal(new Set(cap.models.map(m => m.id)).size, cap.models.length);
+    assert.ok(cap.models.length <= 25);
+    assert.equal(cap.reasoning[0], '');
+  }
+  assert.match(info.runtime.detail, /Herdr|herdr/);
+});
+
+test('local model discovery stays within each CLI, preserves configured models and excludes secrets', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-models-'));
+  const keys = ['PATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'ANTHROPIC_MODEL'] as const;
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const dirs = { codex: join(cwd, 'codex-home'), claude: join(cwd, 'claude-home'), pi: join(cwd, 'pi-home') };
+  try {
+    for (const dir of Object.values(dirs)) await mkdir(dir);
+    await writeFile(join(dirs.codex, 'config.toml'), 'model = "codex-current"\n[provider]\nmodel = "not-top-level"\napi_key = "SECRET_SENTINEL"');
+    await writeFile(join(dirs.codex, 'models_cache.json'), JSON.stringify({ identity: 'SECRET_SENTINEL', models: [
+      { slug: 'codex-listed', display_name: 'Codex Listed', visibility: 'list', priority: 2 },
+      { slug: 'codex-hidden', visibility: 'hide', priority: 1 },
+      { slug: 'codex-current', visibility: 'list', priority: 3 },
+      { slug: 'missing-visibility' },
+    ] }));
+    await writeFile(join(dirs.claude, 'settings.json'), JSON.stringify({ model: 'claude-current', env: { ANTHROPIC_AUTH_TOKEN: 'SECRET_SENTINEL' } }));
+    await writeFile(join(dirs.pi, 'settings.json'), JSON.stringify({ defaultProvider: 'private', defaultModel: 'pi-current', apiKey: 'SECRET_SENTINEL' }));
+    const help: Record<string, string> = {
+      codex: '--json --skip-git-repo-check',
+      claude: "stream-json --include-partial-messages --forward-subagent-text\n  --model <model>  Model alias (e.g. 'opus' or 'sonnet')\n  -n, --name Name",
+      pi: '--mode --session-id --list-models',
+    };
+    for (const kind of ['codex', 'claude', 'pi']) {
+      const path = join(cwd, kind);
+      const body = `if(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('--list-models')) console.log('provider  model  context  max-out  thinking  images\\nprivate  pi-listed  100K  10K  yes  no\\nprivate  pi-current  100K  10K  yes  no'); else console.log(${JSON.stringify(help[kind])});`;
+      await writeFile(path, `#!${process.execPath}\n${body}\n`); await chmod(path, 0o700);
+    }
+    process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
+    process.env.CODEX_HOME = dirs.codex; process.env.CLAUDE_CONFIG_DIR = dirs.claude; process.env.PI_CODING_AGENT_DIR = dirs.pi;
+    delete process.env.ANTHROPIC_MODEL;
+    const info = await discoverRuntime();
+    const ids = (kind: string) => info.capabilities.find(c => c.kind === kind)!.models.map(m => m.id);
+    assert.deepEqual(ids('codex'), ['', 'codex-current', 'codex-listed']);
+    assert.deepEqual(ids('claude'), ['', 'claude-current', 'opus', 'sonnet']);
+    assert.deepEqual(ids('pi'), ['', 'private/pi-current', 'private/pi-listed']);
+    assert.ok(!JSON.stringify(info).includes('SECRET_SENTINEL'));
+    // Broken optional model sources must not make an installed CLI unavailable.
+    await writeFile(join(dirs.codex, 'config.toml'), '[provider]\nmodel="nested-only"');
+    await writeFile(join(dirs.codex, 'models_cache.json'), '{broken JSON');
+    await writeFile(join(dirs.claude, 'settings.json'), '{broken JSON');
+    await writeFile(join(cwd, 'pi'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('--list-models')) process.exit(1); else console.log('--mode --session-id --list-models');\n`);
+    const fallback = await discoverRuntime();
+    assert.deepEqual(fallback.capabilities.find(c => c.kind === 'codex')!.models, [{ id: '', name: 'CLI 默认' }]);
+    assert.deepEqual(fallback.capabilities.find(c => c.kind === 'claude')!.models.map(m => m.id), ['', 'opus', 'sonnet']);
+    assert.deepEqual(fallback.capabilities.find(c => c.kind === 'pi')!.models, [{ id: '', name: 'CLI 默认' }]);
+    assert.ok(fallback.capabilities.every(c => c.available));
+  } finally {
+    for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('real installed CLIs produce structured text in isolated temporary directories', { skip: process.env.BETTER_HERDR_LIVE !== '1', timeout: 180000 }, async t => {
+  const { capabilities } = await discoverRuntime();
+  for (const cap of capabilities.filter(c => c.available)) {
+    await t.test(cap.kind, { timeout: 55000 }, async () => {
+      const cwd = await mkdtemp(join(tmpdir(), `better-herdr-live-${cap.kind}-`));
+      const events: RuntimeEvent[] = [];
+      const handle = startRuntime(options(cwd, { kind: cap.kind, prompt: 'Reply with exactly BETTER_HERDR_LIVE_OK. Do not use any tools or access any files.' }), e => events.push(e));
+      const timeout = setTimeout(() => handle.stop(), 45000);
+      try {
+        await handle.done;
+        assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join('').trim(), 'BETTER_HERDR_LIVE_OK', JSON.stringify(events));
+        assert.equal(events.at(-1)?.type, 'done', JSON.stringify(events));
+      } finally { clearTimeout(timeout); handle.stop(); await rm(cwd, { recursive: true, force: true }); }
+    });
+  }
+});
+
+test('real Codex resume retains workspace-write for apply_patch in its isolated temporary directory', {
+  skip: process.env.BETTER_HERDR_LIVE_CODEX_RESUME !== '1', timeout: 120000,
+}, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-codex-resume-'));
+  const marker = `BETTER_HERDR_RESUME_${crypto.randomUUID()}`;
+  await writeFile(join(cwd, 'marker.txt'), `${marker}\n`);
+  async function run(prompt: string, sessionId?: string) {
+    const events: RuntimeEvent[] = [];
+    const handle = startRuntime(options(cwd, { prompt, sessionId }), e => events.push(e));
+    const timer = setTimeout(() => handle.stop(), 50000);
+    try {
+      await handle.done;
+      assert.equal(events.at(-1)?.type, 'done', JSON.stringify(events));
+      return events;
+    } finally { clearTimeout(timer); handle.stop(); }
+  }
+  try {
+    const first = await run('Read marker.txt with a read-only tool. Reply with only its exact contents. Do not modify or create any files.');
+    assert.ok(first.some(e => e.type === 'text' && e.text.includes(marker)));
+    const session = first.find(e => e.type === 'session');
+    assert.ok(session?.type === 'session');
+    const second = await run('Use the apply_patch tool to create resumed-write.txt in this temporary working directory. Its only content must be the exact marker read in the preceding turn followed by a newline. Only modify this temporary directory. Do not use shell redirection or another writing tool. After apply_patch succeeds reply with RESUME_WRITE_OK.', session.sessionId);
+    assert.equal(await readFile(join(cwd, 'resumed-write.txt'), 'utf8'), `${marker}\n`);
+    assert.ok(second.some(e => e.type === 'file' && e.path.endsWith('resumed-write.txt') && e.applied), JSON.stringify(second));
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('Claude shows a confirmed asynchronous child before its first content arrives', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('claude', e => events.push(e));
+  parser.push({ type: 'assistant', message: { id: 'parent-message', content: [{ type: 'tool_use', id: 'agent-call', name: 'Agent', input: { description: 'Confirmed child' } }] } });
+  parser.push({ type: 'user', tool_use_result: { agentId: 'native-child', isAsync: true, status: 'async_launched' }, message: { content: [{ type: 'tool_result', tool_use_id: 'agent-call', content: 'Launched' }] } });
+  const child = events.find(e => e.type === 'subagent');
+  assert.ok(child && child.type === 'subagent');
+  assert.equal(child.id, 'agent-call'); assert.equal(child.status, 'running'); assert.deepEqual(child.blocks, []);
+});
