@@ -10,6 +10,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import type { FilePreview, Project } from '../../shared/types';
 import { api, apiBlob } from '../api';
+import { userErrorText } from '../error-copy';
 import './file-viewer.css';
 
 const PdfPreview = lazy(() => import('./PdfPreview').then(module => ({ default: module.PdfPreview })));
@@ -66,7 +67,7 @@ function sizeLabel(size: number) {
 function errorLabel(error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
   if (/FILE_TOO_LARGE|too large|exceed|超限|过大|超过|413/i.test(text)) return /超过|超限|过大/.test(text) ? text : '文件超过预览大小限制，请选择较小的文件。';
-  return text || '无法读取文件，请重试。';
+  return userErrorText(error, '无法读取文件，请重试。');
 }
 
 export function FileViewer(props: FileViewerProps) {
@@ -153,7 +154,7 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
               {(!['text', 'markdown', 'html', 'image', 'pdf', 'audio', 'video'].includes(preview.kind)) && <div className="file-viewer-notice" role="status"><strong>此文件暂不支持预览</strong><span>{preview.reason || '支持文本、Markdown、静态 HTML、图片、PDF、音频和视频。'}</span><button type="button" className="file-viewer-button" onClick={retry}>重新检查</button></div>}
             </>}
     </div>
-    {preview && <footer className="file-viewer-meta"><span>{preview.mime}</span><span>{sizeLabel(preview.size)}</span>{typeof preview.content === 'string' && <span>{preview.content ? `${preview.content.split('\n').length} 行` : '空文件'}</span>}{preview.kind === 'html' && <span>脚本与外部资源已禁用</span>}</footer>}
+    {preview && <footer className="file-viewer-meta"><span>{sizeLabel(preview.size)}</span>{typeof preview.content === 'string' && <span>{preview.content ? `${preview.content.split('\n').length} 行` : '空文件'}</span>}{preview.kind === 'html' && <span>脚本与外部资源已禁用</span>}</footer>}
   </section>;
 }
 

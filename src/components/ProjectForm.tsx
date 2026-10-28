@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { DirectoryListing, WorkspaceInfo } from '../../shared/types';
 import { api } from '../api';
+import { userErrorText } from '../error-copy';
 
 export function ProjectForm({ busy, error, onSubmit, onCancel }: { busy: boolean; error: string; onSubmit: (path: string) => void; onCancel: () => void }) {
   const [path, setPath] = useState('');
@@ -19,14 +20,14 @@ export function ProjectForm({ busy, error, onSubmit, onCancel }: { busy: boolean
     if (!path.trim()) { setChecking(false); return; }
     const controller = new AbortController(); setChecking(true);
     const timer = setTimeout(() => {
-      void api<{ path: string; name: string }>(`/api/project-info?path=${encodeURIComponent(path.trim())}`, { signal: controller.signal }).then(setInfo).catch(e => { if (!controller.signal.aborted) setPathError(e.message); }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
+      void api<{ path: string; name: string }>(`/api/project-info?path=${encodeURIComponent(path.trim())}`, { signal: controller.signal }).then(setInfo).catch(e => { if (!controller.signal.aborted) setPathError(userErrorText(e)); }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [path]);
   async function browse(next = '') {
     setBrowsing(true); setDirectoryBusy(true); setDirectoryError('');
     try { const result = await api<DirectoryListing>(`/api/directories?path=${encodeURIComponent(next)}`); setListing(result); setDirectoryPath(result.path); }
-    catch (e) { setDirectoryError((e as Error).message); }
+    catch (e) { setDirectoryError(userErrorText(e)); }
     finally { setDirectoryBusy(false); }
   }
   if (browsing) return <div className="directory-picker view-enter">
@@ -44,8 +45,8 @@ export function ProjectForm({ busy, error, onSubmit, onCancel }: { busy: boolean
     <div className="modal-actions"><button className="secondary-button" onClick={() => setBrowsing(false)}>返回</button><button className="primary-button" disabled={!listing || directoryBusy} onClick={() => { setPath(listing!.path); setBrowsing(false); }}>选择此文件夹</button></div>
   </div>;
   return <form className="project-form view-enter" onSubmit={e => { e.preventDefault(); if (info && !checking) onSubmit(info.path); }}>
-    <p className="form-description">接入本地目录，项目名称会跟随实际 Workspace 或文件夹名称。</p>
-    {!!workspaces.length && <><label>现有 Workspace</label><div className="workspace-choices">{workspaces.map(w => <button type="button" className={path === w.path ? 'selected' : ''} key={w.id} title={w.path} onClick={() => setPath(w.path)}><strong>{w.name}</strong><span>{w.path}</span></button>)}</div></>}
+    <p className="form-description">接入本地目录，项目名称会自动识别。</p>
+    {!!workspaces.length && <><label>已打开的项目</label><div className="workspace-choices">{workspaces.map(w => <button type="button" className={path === w.path ? 'selected' : ''} key={w.id} title={w.path} onClick={() => setPath(w.path)}><strong>{w.name}</strong><span>{w.path}</span></button>)}</div></>}
     <label htmlFor="project-path">本地路径</label><div className="path-entry"><input id="project-path" value={path} onChange={e => setPath(e.target.value)} placeholder="~/Developer/my-project" required autoComplete="off" /><button type="button" className="secondary-button" onClick={() => void browse(path.trim())}>选择文件夹</button></div>
     <p className="field-hint">支持直接输入路径，也可以浏览电脑文件夹。</p>
     <label htmlFor="project-name">项目名称 <span>自动识别</span></label><input id="project-name" value={info?.name ?? ''} placeholder={checking ? '正在识别…' : '选择目录后自动识别'} readOnly />

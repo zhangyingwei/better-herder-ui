@@ -50,8 +50,9 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
     }
     void load().catch(cause => {
       if (!active) return;
+      console.error(cause);
       setBusy(false);
-      setError(cause?.name === 'PasswordException' ? '此 PDF 需要密码，暂不支持预览加密文件。' : `无法读取 PDF：${cause instanceof Error ? cause.message : '请重试。'}`);
+      setError(cause?.name === 'PasswordException' ? '此 PDF 需要密码，暂不支持预览加密文件。' : '无法读取这个 PDF，请重试。');
     });
     return () => {
       active = false;
@@ -93,8 +94,9 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
     }
     void render().catch(cause => {
       if (!active || cause?.name === 'RenderingCancelledException') return;
+      console.error(cause);
       setBusy(false);
-      setError(`PDF 页面渲染失败：${cause instanceof Error ? cause.message : '请重试。'}`);
+      setError('PDF 页面无法显示，请重试。');
     }).finally(() => {
       pdfPage?.cleanup();
       if (renderTask.current === task) renderTask.current = null;

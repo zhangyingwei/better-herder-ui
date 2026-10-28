@@ -77,6 +77,23 @@ test('Claude merges native assistant IDs, text, thinking, completed tools and ap
   assert.deepEqual(await f.read(f.input), result);
 });
 
+test('Claude question tool calls become interactions answered only by their tool result', async t => {
+  const f = await fixture(t);
+  const input = { questions: [{ header: 'Route', question: 'Pick a path', multiSelect: false, options: [{ label: 'Fast', description: 'Shortest' }, { label: 'Safe' }] }] };
+  const expected = [{ header: 'Route', question: 'Pick a path', options: [{ label: 'Fast', description: 'Shortest' }, { label: 'Safe' }] }];
+  const rows = [
+    f.claude('user', { uuid: 'user-uuid', message: { role: 'user', content: 'Choose' } }),
+    f.claude('assistant', { uuid: 'q1', message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'tool_use', id: 'ask-1', name: 'AskUserQuestion', input }] } }),
+  ];
+  await jsonl(f.claudePath(), rows);
+  let result = await f.read(f.input);
+  assert.deepEqual(result.messages[1].blocks, [{ type: 'interaction', id: 'ask-1', questions: expected, answered: false }]);
+
+  await jsonl(f.claudePath(), [...rows, f.claude('user', { uuid: 'answer', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'ask-1', content: 'Fast' }] } })]);
+  result = await f.read(f.input);
+  assert.deepEqual(result.messages[1].blocks, [{ type: 'interaction', id: 'ask-1', questions: expected, answered: true }]);
+});
+
 test('Claude assistant snapshots extend blocks without duplicating partial content', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), ['Hello', 'Hello world', 'Hello world'].map((text, i) => f.claude('assistant', {

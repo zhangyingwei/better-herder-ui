@@ -53,16 +53,16 @@ class UrlPolicy {
     try {
       if (typeof value !== 'string' || !value || value !== value.trim() || /[\\\u0000-\u0020\u007f]/.test(value)) throw new Error();
       url = new URL(value);
-    } catch { throw new BrowserServiceError('URL 地址无效，请提供完整的 http:// 或 https:// 地址'); }
+    } catch { throw new BrowserServiceError('请输入有效的完整地址'); }
     const host = hostname(url);
-    if (!['http:', 'https:'].includes(url.protocol)) throw new BrowserServiceError('URL 仅允许 HTTP/HTTPS 地址');
-    if (url.username || url.password || /^[a-z]+:\/\/[^/?#]*@/i.test(value)) throw new BrowserServiceError('URL 不允许包含用户名或密码凭据');
-    if (forbiddenHost(host)) throw new BrowserServiceError('URL 不允许访问 metadata、链路本地或保留地址');
+    if (!['http:', 'https:'].includes(url.protocol)) throw new BrowserServiceError('项目预览只支持 HTTP 或 HTTPS 地址');
+    if (url.username || url.password || /^[a-z]+:\/\/[^/?#]*@/i.test(value)) throw new BrowserServiceError('预览地址不能包含用户名或密码');
+    if (forbiddenHost(host)) throw new BrowserServiceError('这个地址不允许用于项目预览');
     if (!configuring && !loopback(host) && !this.origins.has(url.origin)) {
-      throw new BrowserServiceError('URL 仅允许 loopback 本机地址或明确配置的 allowedOrigins');
+      throw new BrowserServiceError('项目预览只支持本机地址或已允许的地址');
     }
     if (!configuring && this.ports.has(Number(url.port || (url.protocol === 'https:' ? 443 : 80)))) {
-      throw new BrowserServiceError('URL 端口已被 blockedPorts 禁止');
+      throw new BrowserServiceError('这个端口不能用于项目预览，请换一个地址');
     }
     return url;
   }
@@ -213,9 +213,10 @@ export class BrowserService {
       });
       return this.browser;
     } catch {
+      console.error('Chromium is unavailable for project preview. Run `npx playwright install chromium` in the project directory.');
       await proxy.close();
       this.proxy = undefined;
-      throw new BrowserServiceError('Chromium 浏览器不可用。请在项目目录运行 npx playwright install chromium，然后重试。', 503);
+      throw new BrowserServiceError('页面预览组件不可用，请联系管理员。', 503);
     }
   }
 
@@ -301,14 +302,14 @@ export class BrowserService {
 
   async preview(sessionId: string, input: PreviewInput): Promise<BrowserPreview> {
     if (this.closed) throw new BrowserServiceError('浏览器服务已关闭', 503);
-    if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 256) throw new BrowserServiceError('session 会话 ID 必须为 1–256 个字符');
+    if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 256) throw new BrowserServiceError('预览会话无效，请刷新后重试');
     const url = this.policy.parse(input?.url);
     const { width, height } = input.viewport ?? {};
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 240 || width > 2560 || height < 240 || height > 2160) {
-      throw new BrowserServiceError('viewport 视口范围：宽 240–2560，高 240–2160，单位为整数像素');
+      throw new BrowserServiceError('预览视口无效，请选择支持的尺寸');
     }
     const scrollY = input.scrollY ?? 0;
-    if (!Number.isFinite(scrollY) || scrollY < 0 || scrollY > 10_000_000) throw new BrowserServiceError('scrollY 滚动位置必须为 0–10000000 的有限数值');
+    if (!Number.isFinite(scrollY) || scrollY < 0 || scrollY > 10_000_000) throw new BrowserServiceError('预览滚动位置无效，请刷新后重试');
     // Copy caller-owned input before it enters the asynchronous queue.
     const viewport = { width, height };
     return this.serialize(async () => {
@@ -337,7 +338,8 @@ export class BrowserService {
         this.sessions.delete(sessionId);
         await session?.context.close().catch(() => undefined);
         if (error instanceof BrowserServiceError) throw error;
-        throw new BrowserServiceError(`浏览器预览失败：${session?.blockedReason || (error instanceof Error ? error.message.split('\n')[0] : '页面无法加载')}`, 502);
+        console.error(JSON.stringify({ level: 'error', message: 'browser preview failed', detail: session?.blockedReason || (error instanceof Error ? error.message.split('\n')[0] : 'unknown') }));
+        throw new BrowserServiceError('页面无法打开，请检查地址后重试。', 502);
       }
     });
   }

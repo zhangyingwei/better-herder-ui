@@ -130,6 +130,64 @@ test('native.agents metadata identifies a real Agent when its pane temporarily o
   assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
 });
 
+test('a synthetic run exists only while the Agent is working', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].status, 'idle');
+  assert.deepEqual(f.service.snapshot().runs, [], 'an idle Agent shows no run card');
+
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  await f.service.refresh();
+  const active = f.service.snapshot().runs.find(run => run.agentId === native.pane_id);
+  assert.equal(active?.status, 'running');
+  assert.deepEqual(active?.steps.map(step => step.label), ['Herdr 正在工作']);
+
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().runs, [], 'the run card disappears once the Agent is idle again');
+});
+
+test('blocked Agents expose the terminal question until they are unblocked', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminal.set(native.pane_id, 'Do you want to proceed?\n  1. Yes\n  2. No\n');
+  await f.service.refresh();
+  let agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.inputReady, false);
+  assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/);
+  assert.match(agent.pendingInput?.text ?? '', /2\. No/);
+  assert.ok(f.api.calls.some(call => call.method === 'agent.read'), 'blocked state reads the terminal question');
+
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  agent = f.service.snapshot().agents[0];
+  assert.equal(agent.pendingInput, undefined);
+  assert.equal(agent.inputReady, true);
+});
+
+test('an unanswered native question surfaces as pendingInput until its tool result arrives', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const base: Message[] = [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: false }] },
+  ];
+  f.history.set(native.pane_id, base);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].status, 'idle');
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+
+  f.history.set(native.pane_id, [base[0], { ...base[1], blocks: [{ type: 'interaction', id: 'ask', questions, answered: true }] }]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
+});
+
 test('snapshot maps every workspace and tab using native pane/session/message IDs and current metadata', async t => {
   const f = await fixture(t);
   const first = pane(f.cwd);
@@ -338,7 +396,7 @@ test('same-pane session A to B never reuses A terminal body when the new read fa
   assert.deepEqual(f.service.snapshot().messages[0].blocks, [{ type: 'text', text: 'SESSION_A_PRIVATE_TERMINAL_BODY' }]);
   assert.equal(f.service.snapshot().agents[0].inputReady, true);
   const activeRunA = f.service.snapshot().runs.find(run => run.agentId === native.pane_id && run.status === 'running');
-  assert.ok(activeRunA, 'session A exposes its active native run');
+  assert.ok(activeRunA, 'session A exposes its active run');
 
   // Keep revision and time unchanged: the new identity alone must invalidate the cache.
   f.api.native = nativeSnapshot([{ ...sessionA, agent_session: { ...sessionA.agent_session, value: 'native-session-B' } }]);
@@ -356,7 +414,7 @@ test('same-pane session A to B never reuses A terminal body when the new read fa
   assert.deepEqual(snapshot.messages, []);
   assert.doesNotMatch(JSON.stringify(snapshot), /SESSION_A_PRIVATE_TERMINAL_BODY/);
   const activeRunB = snapshot.runs.find(run => run.agentId === native.pane_id && run.status === 'running');
-  assert.ok(activeRunB, 'session B exposes its active native run');
+  assert.ok(activeRunB, 'session B exposes its active run');
   assert.notEqual(activeRunB.id, activeRunA.id, 'an old Stop request must not address a new Actor in the same pane');
 });
 

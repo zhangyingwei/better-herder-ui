@@ -8,6 +8,8 @@ import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
 import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, Run, Status } from '../../shared/types';
 import { findFileReferences, parseFileReference } from '../file-links';
+import { userErrorText } from '../error-copy';
+import { STATUS_TEXT, statusLabel } from '../status-copy';
 import './conversation.css';
 
 export interface ConversationProps {
@@ -21,6 +23,7 @@ export interface ConversationProps {
   onSend: () => Promise<void>;
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
+  onAnswer: (input: { keys?: string[]; text?: string; option?: number }) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => void;
   onOpenFile: (path: string) => void;
   searchFiles: (query: string) => Promise<FileEntry[]>;
@@ -46,11 +49,9 @@ export function getCommandSuggestions(commands: AgentCapability['commands'], que
   });
 }
 
-const statusText: Record<Status, string> = {
-  idle: '待开始', running: '正在处理', queued: '排队中', done: '已完成', error: '运行失败', cancelled: '已停止',
-};
 const isActive = (status: Status) => status === 'running' || status === 'queued';
-const errorText = (error: unknown) => error instanceof Error ? error.message : typeof error === 'string' ? error : '请稍后重试。';
+const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0].id === 'herdr';
+const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 
 function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'close' | 'plus' | 'spark' | 'tool' | 'retry'; className?: string }) {
   const paths = {
@@ -139,9 +140,15 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
       return <div className="cv-tool">
       <Icon name="tool" /><strong>{block.name}</strong><code title={block.target}>{reference
         ? <FileLink reference={reference.reference} onOpenFile={onOpenFile}>{block.target}</FileLink> : block.target}</code>
-      {block.status && <span className="cv-tool-status">{statusText[block.status as Status] ?? block.status}</span>}
+      {block.status && <span className="cv-tool-status">{statusLabel(block.status)}</span>}
     </div>;
     }
+    case 'interaction': return block.answered ? <div className="cv-interaction">
+      {block.questions.map((question, index) => <div className="cv-interaction-question" key={index}>
+        <span className="cv-interaction-mark" aria-hidden="true">?</span>
+        <div><strong>{question.question}</strong>{!!question.options.length && <span className="cv-interaction-options">{question.options.map(option => option.label).join(' · ')}</span>}</div>
+      </div>)}
+    </div> : null;
     case 'file': return <button type="button" className="cv-file-card" onClick={() => onOpenFile(block.path)} title={block.path}>
       <Icon name="file" /><span className="cv-file-path">{block.path}</span><span className="cv-file-stats">
         {block.added !== undefined && <span className="cv-added">+{block.added}</span>}
@@ -157,7 +164,7 @@ function MessageView({ message, agent, onOpenFile, streaming, onMount }: { messa
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agent.name} 的消息`}>
     {message.role === 'assistant' && <div className="cv-author">{agent.name}</div>}
-    {message.presentation === 'terminal' && <div className="cv-terminal-heading">Herdr 实时终端输出</div>}
+    {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
     {message.blocks.map((block, index) => message.presentation === 'terminal' && block.type === 'text' ? <pre className="cv-terminal-output" key={index}><FileText text={block.text} onOpenFile={onOpenFile} /></pre> : <Block key={index} block={block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
@@ -173,26 +180,26 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   return <section className={`cv-run cv-run-${run.status}`} aria-label="运行状态" data-run-id={run.id}>
     <div className="cv-run-header">
       {active ? <span className="cv-run-dot cv-run-pulse" aria-hidden="true" /> : <span className="cv-run-dot" aria-hidden="true" />}
-      <span role="status">{run.steps.length === 1 && run.steps[0].id === 'herdr' ? run.steps[0].label : statusText[run.status]}</span>
+      <span role="status">{STATUS_TEXT[run.status]}</span>
       {active && <button type="button" className="cv-text-button" disabled={!connected || !!pending} onClick={() => void onAction(run.id, 'stop')}>{pending === 'stop' ? '正在停止…' : '停止'}</button>}
       {(run.status === 'error' || run.status === 'cancelled') && <button type="button" className="cv-text-button" disabled={!connected || busy || !!pending} onClick={() => void onAction(run.id, 'retry')}><Icon name="retry" />{pending === 'retry' ? '正在重试…' : '重试'}</button>}
     </div>
     {!!run.steps.length && <ol className="cv-run-steps" aria-label="运行步骤">{run.steps.map(step => <li key={step.id} className={`cv-step cv-step-${step.status}`}>
       <span aria-hidden="true">{step.status === 'done' ? '✓' : step.status === 'error' ? '!' : step.status === 'cancelled' ? '−' : '·'}</span>
-      <span>{step.label}</span><span className="cv-sr-only">（{statusText[step.status]}）</span>
+      <span>{step.label}</span><span className="cv-sr-only">（{STATUS_TEXT[step.status]}）</span>
     </li>)}</ol>}
     {run.error && <p className="cv-error">{run.error}</p>}
     {error && <p className="cv-error" role="alert">{error}</p>}
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onStop' | 'onConfigure' | 'searchFiles'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 };
 
-export function Composer({ agent, capability, draft, connected, onDraft, onSend, onStop, onConfigure, searchFiles, activeRun, stopping, inputRef }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, onDraft, onSend, onStop, onAnswer, onConfigure, searchFiles, activeRun, stopping, inputRef }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -211,6 +218,9 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [searchRevision, setSearchRevision] = useState(0);
   const [fileSearch, setFileSearch] = useState<{ query: string; status: 'loading' | 'done' | 'error'; files: FileEntry[]; error?: string }>({ query: '', status: 'loading', files: [] });
+  const [answerInput, setAnswerInput] = useState('');
+  const [answering, setAnswering] = useState('');
+  const [answerError, setAnswerError] = useState('');
   const menuId = useId();
   const hintId = useId();
   const caps = capability?.kind === agent.kind ? capability : undefined;
@@ -225,6 +235,14 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
   const optionCount = token?.kind === 'file' ? files.length : commands.length;
   const canSend = connected && caps?.available !== false && !!draft.text.trim() && !busy && !sending && !submitted;
+
+  async function answer(input: { keys?: string[]; text?: string; option?: number }, marker: string) {
+    if (answering) return;
+    setAnswering(marker); setAnswerError('');
+    try { await onAnswer(input); setAnswerInput(''); }
+    catch (error) { setAnswerError(userErrorText(error)); }
+    finally { setAnswering(''); }
+  }
 
   useLayoutEffect(() => {
     const input = textareaRef.current;
@@ -334,6 +352,28 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
 
   const configurationDisabled = !connected || caps?.available === false || busy || sending;
   return <div className="cv-composer-area">
+    {agent.pendingInput && <section className="cv-pending" aria-label="Agent 等待回答">
+      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{agent.name} 正在等待你的回答</strong><span>选择选项或发送按键，回答会直接交给 Agent。</span></div>
+      {agent.pendingInput.questions?.map((question, questionIndex) => <div className="cv-pending-question" key={`${question.question}-${questionIndex}`}>
+        <p className="cv-pending-q">{question.header && <span className="cv-pending-q-head">{question.header}</span>}{question.question}</p>
+        <div className="cv-pending-options" role="group" aria-label={question.question}>
+          {question.options.map((option, optionIndex) => <button type="button" key={option.label} disabled={!connected || !!answering} onClick={() => void answer({ option: optionIndex }, `option-${questionIndex}-${optionIndex}`)}>
+            <strong>{optionIndex + 1}. {option.label}</strong>
+            {option.description && <span>{option.description}</span>}
+          </button>)}
+        </div>
+        {question.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering} onClick={() => void answer({ keys: ['right'] }, `submit-${questionIndex}`)}>{answering === `submit-${questionIndex}` ? <span className="cv-spinner" /> : '提交选择（→）'}</button>}
+      </div>)}
+      {agent.pendingInput.text && <pre className="cv-pending-output">{agent.pendingInput.text}</pre>}
+      {!agent.pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
+        {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
+      </div>}
+      <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput }, 'text'); }}>
+        <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
+        <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
+      </form>
+      {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
+    </section>}
     <form className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className="cv-composer-popup" ref={popupRef}>
         <div className="cv-popup-heading">{token?.kind === 'file' ? '添加文件上下文' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
@@ -405,6 +445,7 @@ function ConversationContent(props: ConversationProps) {
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
   const ownMessages = useMemo(() => messages.filter(message => message.agentId === agent.id), [messages, agent.id]);
   const ownRuns = useMemo(() => runs.filter(run => run.agentId === agent.id), [runs, agent.id]);
+  const displayRuns = useMemo(() => ownRuns.filter(run => !isSyntheticHerdrRun(run)), [ownRuns]);
   const activeRun = ownRuns.findLast(run => isActive(run.status));
   const busy = !!activeRun || isActive(agent.status);
   const streamingMessageId = busy ? ownMessages.findLast(message => message.role === 'assistant' && (!activeRun || message.runId === activeRun.id))?.id : undefined;
@@ -418,7 +459,7 @@ function ConversationContent(props: ConversationProps) {
     // Record offscreen arrivals too, so virtual row remounts never replay their entrance.
     for (const message of ownMessages) seenMessages.current.add(message.id);
   }, [ownMessages]);
-  const empty = ownMessages.length === 0 && ownRuns.length === 0;
+  const empty = ownMessages.length === 0 && displayRuns.length === 0 && !activeRun;
   const virtualized = ownMessages.length > 100;
   const rows = useMemo(() => {
     const lastMessageForRun = new Map<string, string>();
@@ -426,7 +467,7 @@ function ConversationContent(props: ConversationProps) {
     for (const message of ownMessages) if (message.runId) lastMessageForRun.set(message.runId, message.id);
     const runsAfterMessage = new Map<string, Run[]>();
     const unplacedRuns: Run[] = [];
-    for (const run of ownRuns) {
+    for (const run of displayRuns) {
       const anchor = lastMessageForRun.get(run.id) ?? (messageIds.has(run.userMessageId) ? run.userMessageId : undefined);
       if (anchor) runsAfterMessage.set(anchor, [...(runsAfterMessage.get(anchor) ?? []), run]);
       else unplacedRuns.push(run);
@@ -434,7 +475,7 @@ function ConversationContent(props: ConversationProps) {
     const result: { key: string; message?: Message; runs: Run[] }[] = ownMessages.map(message => ({ key: `message:${message.id}`, message, runs: runsAfterMessage.get(message.id) ?? [] }));
     for (const run of unplacedRuns) result.push({ key: `run:${run.id}`, runs: [run] });
     return result;
-  }, [ownMessages, ownRuns]);
+  }, [ownMessages, displayRuns]);
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: virtualized ? rows.length : 0,
@@ -476,7 +517,7 @@ function ConversationContent(props: ConversationProps) {
       if (virtualized) virtualizer.scrollToEnd();
       else scroller.scrollTop = scroller.scrollHeight;
     }
-  }, [ownMessages, ownRuns, virtualized, virtualizer]);
+  }, [ownMessages, displayRuns, virtualized, virtualizer]);
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;

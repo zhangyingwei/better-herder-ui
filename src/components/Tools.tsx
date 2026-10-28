@@ -2,8 +2,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
-import type { Agent, BrowserPreview, FileEntry, Message, MessageBlock, Panel, PanelUi, Project, Run, Status, ToolTab } from '../../shared/types';
+import type { Agent, BrowserPreview, FileEntry, Message, MessageBlock, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { api } from '../api';
+import { userErrorText } from '../error-copy';
+import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { FileViewer, fileLinkReference, fileMarkdownSchema, resolveFileLink } from './FileViewer';
 import './tools.css';
 
@@ -22,7 +24,7 @@ export interface ToolsProps {
 
 const VIEWPORTS = ['375x812', '768x1024', '1280x800', '1440x900'] as const;
 const ZOOMS = [50, 75, 100, 125, 150];
-const STATUS: Record<Status, string> = { idle: '空闲', running: '运行中', queued: '等待中', done: '已完成', error: '出错', cancelled: '已取消' };
+const KIND_LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
 
 function Icon({ name, size = 15 }: { name: 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'globe' | 'agents' | 'lock' | 'tool'; size?: number }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -54,7 +56,7 @@ function errorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if (/FILE_TOO_LARGE|too large|exceeds|2\s*MB|超限|过大/i.test(text)) return '文件超过 2 MB，暂不支持预览。';
   if (/BINARY|binary|二进制|unsupported encoding/i.test(text)) return '这是二进制文件，暂不支持文本预览。';
-  return text || '请求失败，请重试。';
+  return userErrorText(error, '请求失败，请重试。');
 }
 
 function fileSize(size: number): string {
@@ -192,7 +194,7 @@ function Browser({ project, panel, ui, onUi, running }: { project: Project; pane
     </div>
     {error && <StateNotice error>{error}</StateNotice>}
     {url ? <Screenshot key={`${panel.id}-${url}-${viewport}`} panelId={panel.id} url={url} width={width} height={height} zoom={zoom} running={running} revision={revision} /> : <StateNotice>输入项目地址后按 Enter，查看真实页面截图。</StateNotice>}
-    <div className="tools-browser-footer"><Icon name="lock" size={11} /><span>只读截图 · 在视口内滚动查看页面{running ? ' · 运行中每 3 秒刷新' : ''}</span></div>
+    <div className="tools-browser-footer"><Icon name="lock" size={11} /><span>只读截图 · 可滚动查看页面</span></div>
   </div>;
 }
 
@@ -254,14 +256,14 @@ function Subagents({ project, parent, agents, messages, runs, onOpenFile }: { pr
   const [selection, setSelection] = useState<{ parentId: string; id?: string }>({ parentId: parent.id, id: agents[0]?.id });
   const selected = (selection.parentId === parent.id && agents.find(agent => agent.id === selection.id)) || agents[0];
   useEffect(() => { setSelection({ parentId: parent.id, id: undefined }); }, [parent.id]);
-  if (!selected) return <StateNotice>{parent.source === 'herdr' ? 'Herdr 暂未提供这个 Agent 的独立子代理会话记录。可在主对话或原生终端中查看已有输出。' : '当前代理还没有子代理。子代理启动后会显示在这里。'}</StateNotice>;
+  if (!selected) return <StateNotice>{parent.source === 'herdr' ? '暂无可查看的子代理记录，子代理的输出会显示在主对话中。' : '当前 Agent 还没有子代理。子代理启动后会显示在这里。'}</StateNotice>;
   const thread = messages.filter(message => message.agentId === selected.id && message.panelId === selected.panelId);
   const activity = runs.filter(run => run.agentId === selected.id && run.panelId === selected.panelId);
   const live = selected.status === 'running' || activity.some(run => run.status === 'running');
   return <div className="tools-subagents">
-    <div className="tools-agent-list" aria-label="选择子代理">{agents.map(agent => <button type="button" key={agent.id} className={`tools-agent-chip${selected.id === agent.id ? ' is-active' : ''}`} aria-pressed={selected.id === agent.id} onClick={() => setSelection({ parentId: parent.id, id: agent.id })}><span className={`tools-status-dot is-${agent.status}`} /><span>{agent.name}</span><small>{STATUS[agent.status]}</small></button>)}</div>
-    <div className="tools-agent-heading"><Icon name="agents" size={14} /><strong>{selected.name}</strong><span>{STATUS[selected.status]}</span>{live && <span className="tools-live"><span className="tools-status-dot is-running" />实时</span>}<ReadOnly /></div>
-    <div className="tools-agent-model">{[selected.kind, selected.model, selected.reasoning].filter(Boolean).join(' · ')}</div>
+    <div className="tools-agent-list" aria-label="选择子代理">{agents.map(agent => <button type="button" key={agent.id} className={`tools-agent-chip${selected.id === agent.id ? ' is-active' : ''}`} aria-pressed={selected.id === agent.id} onClick={() => setSelection({ parentId: parent.id, id: agent.id })}><span className={`tools-status-dot is-${agent.status}`} /><span>{agent.name}</span><small>{STATUS_TEXT[agent.status]}</small></button>)}</div>
+    <div className="tools-agent-heading"><Icon name="agents" size={14} /><strong>{selected.name}</strong><span>{STATUS_TEXT[selected.status]}</span>{live && <span className="tools-live"><span className="tools-status-dot is-running" />实时</span>}<ReadOnly /></div>
+    <div className="tools-agent-model">{[KIND_LABELS[selected.kind] ?? selected.kind, selected.model, selected.reasoning].filter(Boolean).join(' · ')}</div>
     <SubagentThread key={selected.id} project={project} messages={thread} runs={activity} live={live} onOpenFile={onOpenFile} />
     <div className="tools-agent-footer">只读查看子代理进度，在主对话中继续交流。</div>
   </div>;
@@ -278,8 +280,8 @@ function SubagentThread({ project, messages, runs, live, onOpenFile }: { project
       {message.blocks.map((block, index) => <MessageContent project={project} block={block} key={index} onOpenFile={onOpenFile} />)}
     </article>)}
     {runs.map(run => <section className="tools-run" aria-label="运行步骤" key={run.id}>
-      <div className="tools-run-heading"><strong>运行步骤</strong><span className={`tools-status-label is-${run.status}`}>{STATUS[run.status]}</span></div>
-      {run.steps.length ? <ol>{run.steps.map(step => <li key={step.id}><span className={`tools-status-dot is-${step.status}`} /><span>{step.label}</span><small>{STATUS[step.status]}</small></li>)}</ol> : <p>暂无步骤记录</p>}
+      <div className="tools-run-heading"><strong>运行步骤</strong><span className={`tools-status-label is-${run.status}`}>{STATUS_TEXT[run.status]}</span></div>
+      {run.steps.length ? <ol>{run.steps.map(step => <li key={step.id}><span className={`tools-status-dot is-${step.status}`} /><span>{step.label}</span><small>{STATUS_TEXT[step.status]}</small></li>)}</ol> : <p>暂无步骤记录</p>}
       {run.error && <div className="tools-run-error" role="alert">{run.error}</div>}
     </section>)}
     {live && <div className="tools-streaming" role="status"><span className="tools-spinner" />正在接收子代理进度…</div>}
@@ -292,9 +294,10 @@ function MessageContent({ project, block, onOpenFile }: { project: Project; bloc
     return path ? <button type="button" className="tools-file-link" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(href!, project)!)}>{children}</button> : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
   }, img: ({ alt }) => <span className="tools-image-alt">{alt ? `[图片：${alt}]` : '[图片]'}</span> }}>{block.text}</ReactMarkdown></div>;
   if (block.type === 'thinking') return <details className="tools-thinking"><summary>思考过程{block.seconds != null && <span>{block.seconds} 秒</span>}</summary><div>{block.text}</div></details>;
+  if (block.type === 'interaction') return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>询问</strong><code>{block.questions.map(question => question.question).join(' · ')}</code></span>{block.answered !== false && <small>已回答</small>}</div>;
   if (block.type === 'tool') {
     const path = block.target && /^(?:file:\/\/|\/|\.\.?\/|[^\s/]+\/|[^\s/]+\.[a-z\d]+(?::\d+(?::\d+)?)?$)/i.test(block.target) ? resolveFileLink(block.target, project) : null;
-    return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!)}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{block.status}</small>}</div>;
+    return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!)}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{statusLabel(block.status)}</small>}</div>;
   }
   return <button type="button" className="tools-file-card" onClick={() => onOpenFile(block.path)} title={`打开 ${block.path}`}><Icon name="file" size={17} /><span>{block.path}<small>{block.applied ? '已应用 · 点击只读查看' : '点击只读查看'}</small></span>{(block.added != null || block.removed != null) && <span className="tools-file-changes">{block.added != null && <span className="is-added">+{block.added}</span>}{block.removed != null && <span className="is-removed">−{block.removed}</span>}</span>}</button>;
 }

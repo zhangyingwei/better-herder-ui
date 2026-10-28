@@ -62,6 +62,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         result = { agent: { pane_id: pane.pane_id } }; break;
       }
       case 'agent.prompt': result = this.onPrompt ? await this.onPrompt(params) : { ok: true }; break;
+      case 'pane.send_text': result = { ok: true }; break;
       case 'agent.send_keys': {
         const pane = this.native.panes.find(pane => pane.pane_id === params.target);
         assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
@@ -272,7 +273,7 @@ test('Agent start timeouts and disconnects are uncertain results and are never r
     const before = f.herdr.callsFor('agent.start').length;
     const response = await f.call('POST', `/api/panels/${T2}/agents`, { kind: 'pi' });
     assert.ok(response.statusCode >= 500, response.body);
-    assert.match(response.json().error, new RegExp(code));
+    assert.match(response.json().error, code === 'timeout' ? /超时|timeout/i : /断开|disconnect/i);
     assert.equal(f.herdr.callsFor('agent.start').length, before + 1, code);
     assert.equal(f.herdr.native.panes.find(pane => pane.tab_id === T2)?.agent, undefined);
   }
@@ -308,6 +309,48 @@ test('successful Agent start waits for its delayed snapshot projection without s
   assert.equal(response.json().id, startedPane);
   assert.equal(response.json().kind, 'pi');
   assert.equal(f.server.snapshot().ui.panels[panelId].activeAgentId, startedPane);
+});
+
+test('blocked Agents expose their terminal question and accept only whitelisted keys or text', async t => {
+  const f = await setup(t);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { keys: ['1'] })).statusCode, 409);
+
+  f.herdr.native.panes[0].agent_status = 'blocked';
+  f.herdr.output.set(A1, 'Do you want to proceed?\n  1. Yes\n  2. No');
+  await f.server.source.refresh();
+  const blocked = f.server.snapshot().agents.find(agent => agent.id === A1)!;
+  assert.equal(blocked.status, 'queued');
+  assert.equal(blocked.inputReady, false);
+  assert.match(blocked.pendingInput?.text ?? '', /Do you want to proceed\?/);
+
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { keys: ['ctrl+c'] })).statusCode, 400);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, {})).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/agents/missing/input', { keys: ['1'] })).statusCode, 404);
+
+  const keyed = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['1'] });
+  assert.equal(keyed.statusCode, 200, keyed.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['1'] });
+
+  f.herdr.native.panes[0].agent_status = 'blocked';
+  await f.server.source.refresh();
+  const answered = await f.call('POST', `/api/agents/${A1}/input`, { text: '使用第二种方案' });
+  assert.equal(answered.statusCode, 200, answered.body);
+  assert.equal(f.herdr.callsFor('pane.send_text').at(-1)?.params.text, '使用第二种方案');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+});
+
+test('a working Agent with a native question accepts a navigated option', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1 });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'enter'] });
 });
 
 test('stop refreshes a stale running state and never sends ctrl+c to a settled run', async t => {

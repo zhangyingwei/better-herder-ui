@@ -94,7 +94,7 @@ async function targetWithin(root: string, path: string): Promise<string> {
 
 export async function validateProjectPath(input: string, allowedRoots: string[]): Promise<string> {
   return withSafeErrors(async () => {
-    if (!Array.isArray(allowedRoots)) throw new FileServiceError('项目允许目录配置无效', 400);
+    if (!Array.isArray(allowedRoots)) throw new FileServiceError('项目路径配置无效', 400);
     const project = await directoryRoot(input);
     for (const configuredRoot of allowedRoots) {
       let allowed: string;

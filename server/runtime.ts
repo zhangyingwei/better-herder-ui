@@ -96,10 +96,17 @@ export async function discoverRuntime(): Promise<{ capabilities: AgentCapability
       const required = kind === 'codex' ? ['--json', '--skip-git-repo-check'] : kind === 'claude'
         ? ['stream-json', '--include-partial-messages', '--forward-subagent-text'] : ['--mode', '--session-id'];
       available = required.every(flag => help.stdout.includes(flag));
-      if (!available) reason = `${LABELS[kind]} 版本缺少所需结构化输出参数，请升级此 CLI。`;
+      if (!available) reason = `${LABELS[kind]} 版本过旧，请升级后重试。`;
       versions.push(`${LABELS[kind]} ${version.stdout.trim()}`);
       if (available) models = await localModels(kind, help.stdout);
-    } catch (error) { reason = `${LABELS[kind]} 不可用：${readableError(error)}`; }
+    } catch (error) {
+      const message = readableError(error);
+      reason = /ENOENT|not found|command not found/i.test(message)
+        ? `${LABELS[kind]} 未安装或不在 PATH 中。`
+        : /timed out|timeout/i.test(message)
+          ? `${LABELS[kind]} 检测超时，请稍后重试。`
+          : `${LABELS[kind]} 暂时不可用，请检查安装状态。`;
+    }
     return { kind, name: LABELS[kind], available, reason, models,
       reasoning: available ? [...REASONING[kind]] : [''], commands: [], supportsSubagents: available && kind === 'claude' };
   }));

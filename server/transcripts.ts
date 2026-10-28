@@ -2,7 +2,7 @@ import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Agent, Message, MessageBlock, Run } from '../shared/types.js';
+import type { Agent, InteractionOption, InteractionQuestion, Message, MessageBlock, Run } from '../shared/types.js';
 
 export interface TranscriptInput {
   kind: string;
@@ -135,10 +135,23 @@ function argumentsOf(value: unknown): Wire {
 function targetOf(input: Wire): string {
   return text(input.file_path || input.path || input.command || input.cmd || input.query || input.pattern || input.description || input.url);
 }
+function questionsOf(input: Wire): InteractionQuestion[] | undefined {
+  const questions = array(input.questions).map(raw => {
+    const question = object(raw), prompt = text(question.question);
+    if (!prompt) return undefined;
+    const options = array(question.options).map(raw => {
+      const option = object(raw), label = text(option.label);
+      return label ? { label, ...(text(option.description) ? { description: text(option.description) } : {}) } : undefined;
+    }).filter((option): option is InteractionOption => !!option);
+    return { question: prompt, ...(text(question.header) ? { header: text(question.header) } : {}), ...(question.multiSelect === true ? { multiSelect: true } : {}), options };
+  }).filter((question): question is InteractionQuestion => !!question);
+  return questions.length ? questions : undefined;
+}
 function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
   for (const existing of message.blocks) {
     if (existing.type !== block.type) continue;
     if (existing.type === 'tool' && block.type === 'tool' && block.id && existing.id === block.id) return existing;
+    if (existing.type === 'interaction' && block.type === 'interaction' && existing.id === block.id) return existing;
     if (existing.type === 'file' && block.type === 'file' && existing.path === block.path) { Object.assign(existing, block); return existing; }
     if ((existing.type === 'text' || existing.type === 'thinking') && (block.type === 'text' || block.type === 'thinking')) {
       if (existing.text === block.text || existing.text.startsWith(block.text)) return existing;
@@ -152,6 +165,7 @@ function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
 function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
   const messages = new Map<string, Message>();
   const tools = new Map<string, { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[] }>();
+  const interactions = new Map<string, Extract<MessageBlock, { type: 'interaction' }>>();
   function message(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
     if (!blocks.length) return;
     const id = text(nativeId) || `${input.kind}:${sessionId}:${row.line}`;
@@ -182,13 +196,30 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     found.block.status = error ? 'error' : 'done';
     if (!error && applied) for (const path of found.files) mergeBlock(found.message, { type: 'file', path, applied: true });
   }
+  /** A question UI is answered exactly when its tool_result arrives; that is what ends the blocked wait. */
+  function interaction(row: RecordLine, nativeId: unknown, callId: unknown, args: unknown): boolean {
+    const id = text(callId), questions = questionsOf(argumentsOf(args));
+    if (!id || !questions) return false;
+    const block: Extract<MessageBlock, { type: 'interaction' }> = { type: 'interaction', id, questions, answered: false };
+    const owner = message(row, 'assistant', nativeId, [block])!;
+    const merged = owner.blocks.find(b => b.type === 'interaction' && b.id === id) as typeof block;
+    interactions.set(id, merged);
+    return true;
+  }
+  function answered(callId: unknown) {
+    const block = interactions.get(text(callId));
+    if (block) block.answered = true;
+  }
   function content(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, value: unknown) {
     if (typeof value === 'string') { if (value) message(row, role, nativeId, [{ type: 'text', text: value }]); return; }
     for (const block of array(value)) {
       if (['text', 'input_text', 'output_text'].includes(text(block.type)) && typeof block.text === 'string' && block.text) message(row, role, nativeId, [{ type: 'text', text: block.text }]);
       if (role === 'assistant' && block.type === 'thinking' && !block.redacted && text(block.thinking || block.text)) message(row, role, nativeId, [{ type: 'thinking', text: text(block.thinking || block.text) }]);
-      if (role === 'assistant' && (block.type === 'tool_use' || block.type === 'toolCall')) tool(row, nativeId, block.id, block.name, block.input || block.arguments);
-      if (block.type === 'tool_result') result(block.tool_use_id, block.is_error === true);
+      if (role === 'assistant' && (block.type === 'tool_use' || block.type === 'toolCall')) {
+        if (text(block.name) === 'AskUserQuestion' && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
+        tool(row, nativeId, block.id, block.name, block.input || block.arguments);
+      }
+      if (block.type === 'tool_result') { result(block.tool_use_id, block.is_error === true); answered(block.tool_use_id); }
     }
   }
   return { message, tool, result, content, messages: () => [...messages.values()] };

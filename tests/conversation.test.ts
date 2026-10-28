@@ -26,7 +26,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true,
-    onDraft: () => {}, onSend: async () => {}, onStop: async () => {}, onRetry: async () => {},
+    onDraft: () => {}, onSend: async () => {}, onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
     onConfigure: () => {}, onOpenFile: () => {}, searchFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
@@ -68,6 +68,14 @@ test('configuration selectors follow capabilities and draft contexts can be remo
   assert.doesNotMatch(render(), /aria-label="模型"|aria-label="思考强度"/);
 });
 
+test('synthetic Herdr runs keep the composer stop control without a duplicate run card', () => {
+  const run = { id: 'herdr-run', panelId: 'p', agentId: 'a', status: 'running' as const, steps: [{ id: 'herdr', label: 'Herdr 正在工作', status: 'running' as const }], startedAt: '', requestId: '', prompt: '', contexts: [], userMessageId: '' };
+  const html = render({ runs: [run] });
+  assert.doesNotMatch(html, /Herdr 正在工作/);
+  assert.doesNotMatch(html, /aria-label="运行状态"/);
+  assert.match(html, /aria-label="停止生成"/);
+});
+
 test('runs show errors and retry controls, while active runs offer stop', () => {
   const run = { id: 'r', panelId: 'p', agentId: 'a', status: 'error' as const, steps: [{ id: 's', label: '读取文件', status: 'done' as const }], startedAt: '', requestId: 'request', prompt: 'hello', contexts: [], userMessageId: 'm', error: 'connection failed' };
   const html = render({ runs: [run] });
@@ -75,6 +83,27 @@ test('runs show errors and retry controls, while active runs offer stop', () => 
   assert.match(html, /读取文件/);
   assert.match(html, /重试/);
   assert.match(render({ runs: [{ ...run, status: 'running', error: undefined }] }), /停止生成/);
+});
+
+test('a blocked Agent shows the terminal question and answer controls', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, readOnlyReason: 'Agent 正在等待审批或回答，请在下方直接处理。', pendingInput: { text: 'Do you want to proceed?\n  1. Yes\n  2. No' } };
+  const html = render({ agent });
+  assert.match(html, /正在等待你的回答/);
+  assert.match(html, /Do you want to proceed\?/);
+  assert.match(html, /aria-label="快捷回答"/);
+  assert.match(html, /aria-label="回答内容"/);
+  assert.match(html, /发送回答/);
+  assert.doesNotMatch(render(), /aria-label="快捷回答"/);
+});
+
+test('a pending question renders its options for direct answering', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, pendingInput: { questions: [{ header: 'Route', question: 'Pick a path', options: [{ label: 'Fast', description: 'Shortest' }, { label: 'Safe' }] }], callId: 'ask' } };
+  const html = render({ agent });
+  assert.match(html, /Pick a path/);
+  assert.match(html, /1\. Fast/);
+  assert.match(html, /Shortest/);
+  assert.match(html, /2\. Safe/);
+  assert.doesNotMatch(html, /aria-label="快捷回答"/);
 });
 
 test('tool, thinking, and changed file blocks keep their content', () => {

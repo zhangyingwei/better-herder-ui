@@ -66,7 +66,7 @@ test('validates viewport, scroll and session ID without launching Chromium', asy
   await assert.rejects(browser.preview('s', input), /关闭|closed/i);
 });
 
-test('missing Chromium produces an actionable error and shuts its proxy down', { timeout: 15_000 }, async () => {
+test('missing Chromium produces a user-facing error and shuts its proxy down', { timeout: 15_000 }, async () => {
   const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     import { BrowserService } from './server/browser.ts';
     const browser = new BrowserService();
@@ -80,8 +80,8 @@ test('missing Chromium produces an actionable error and shuts its proxy down', {
     env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(tmpdir(), `better-herdr-no-chromium-${randomUUID()}`) },
   });
   const error = JSON.parse(stdout);
-  assert.match(error.message, /Chromium.*不可用/);
-  assert.match(error.message, /npx playwright install chromium/);
+  assert.match(error.message, /页面预览组件不可用/);
+  assert.doesNotMatch(error.message, /npx playwright|Chromium/);
   assert.equal(error.statusCode, 503);
   assert.equal(error.expose, true);
 });

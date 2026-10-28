@@ -52,7 +52,14 @@ export async function createApp(options: AppOptions) {
   app.setErrorHandler((caught, _request, reply) => {
     const error = caught as Error & { statusCode?: number; expose?: boolean };
     const status = error.statusCode ?? 500;
-    const message = status < 500 || error.expose ? error.message : `操作未完成：${error.message || '请检查 Herdr 状态'}`;
+    const raw = error.message || '';
+    const message = status < 500 || error.expose
+      ? raw
+      : /timed out|timeout/i.test(raw)
+        ? '操作超时，请稍后重试。'
+        : /disconnected|connection failed|socket/i.test(raw)
+          ? '连接已断开，请稍后重试。'
+          : '操作未完成，请稍后重试。';
     reply.code(status).send({ error: message });
   });
   app.post('/api/auth', async request => { if (!equal(text(object(request.body).token, 256), token)) fail('访问令牌不正确', 401); return { csrf }; });
@@ -73,9 +80,9 @@ export async function createApp(options: AppOptions) {
     const name = snapshot().projects.find(p => p.path === path)?.name || basename(path) || path;
     return { path, name };
   });
-  function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('Herdr 工作区不存在或已关闭', 404); return value; }
-  function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('Herdr 标签页不存在或已关闭', 404); return value; }
-  function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Herdr Agent 不存在或已退出', 404); return value; }
+  function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('项目不存在或已关闭', 404); return value; }
+  function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('会话不存在或已关闭', 404); return value; }
+  function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   app.post('/api/projects', async request => {
     const path = await validateProjectPath(text(object(request.body).path, 4096).trim(), roots); await ready();
@@ -99,22 +106,22 @@ export async function createApp(options: AppOptions) {
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
     await ready(); const owner = project(request.params.id);
-    if (snapshot().projects.length <= 1) fail('至少保留一个 Herdr 工作区');
+    if (snapshot().projects.length <= 1) fail('至少保留一个项目');
     const tabIds = new Set(snapshot().panels.filter(p => p.projectId === owner.id).map(p => p.id));
-    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('Herdr 工作区有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
     await transport.call('workspace.close', { workspace_id: owner.id, close_group: false }); await source.refreshFresh(); return { ok: true };
   });
   app.post<{ Params: { id: string } }>('/api/panels/:id/agents', async request => {
     await ready(); const tab = panel(request.params.id), owner = project(tab.projectId), kind = text(object(request.body).kind, 50);
     const cap = capabilities.find(c => c.kind === kind); if (!cap?.available) fail(cap?.reason || '这个 Agent 当前不可用', 503);
-    if (startingAgents.has(tab.id)) fail('正在这个标签页启动 Agent，请稍候', 409);
+    if (startingAgents.has(tab.id)) fail('正在当前会话启动 Agent，请稍候', 409);
     startingAgents.add(tab.id);
     try {
       const existing = snapshot().agents.find(a => a.panelId === tab.id && a.kind === kind && !a.parentAgentId);
       if (existing) { await source.updateUi({ panels: { [tab.id]: { ...DEFAULT_PANEL_UI, ...preferences.ui.panels[tab.id], activeAgentId: existing.id } } }); return existing; }
       let pane = source.raw?.panes.find(p => p.tab_id === tab.id && !p.agent);
       if (!pane) {
-        const target = source.raw?.panes.find(p => p.tab_id === tab.id); if (!target) fail('Herdr 标签页没有可用 Pane');
+        const target = source.raw?.panes.find(p => p.tab_id === tab.id); if (!target) fail('当前标签页没有可用的终端面板');
         const split = await transport.call<any>('pane.split', { target_pane_id: target.pane_id, direction: 'right', cwd: owner.path || null, focus: false }); pane = split.pane;
       }
       const params = { name: `web-${kind}-${randomUUID().slice(0, 8)}`, kind, pane_id: pane!.pane_id, timeout_ms: 30000 };
@@ -128,7 +135,7 @@ export async function createApp(options: AppOptions) {
           if (!(error instanceof Error) || !/not an available shell/.test(error.message) || Date.now() >= shellDeadline) throw error;
           await new Promise(resolve => setTimeout(resolve, 250));
           await source.refreshFresh();
-          if (snapshot().agents.some(a => a.id === params.pane_id)) fail('Herdr Pane 已被 Agent 占用，请刷新后选择', 409);
+          if (snapshot().agents.some(a => a.id === params.pane_id)) fail('这个终端面板已被其他 Agent 占用，请刷新后重试', 409);
         }
       }
       await source.refreshFresh();
@@ -164,36 +171,87 @@ export async function createApp(options: AppOptions) {
     if (Array.isArray(input.suggestionsDismissed)) patch.suggestionsDismissed = input.suggestionsDismissed.filter((v): v is string => typeof v === 'string');
     return source.updateUi(patch);
   });
-  app.patch('/api/agents/:id', async () => fail('模型与推理设置由 Herdr 中的原生 Agent 管理', 409));
+  app.patch('/api/agents/:id', async () => fail('模型与推理设置请在 Herdr 中调整', 409));
   app.post<{ Params: { id: string } }>('/api/agents/:id/messages', async request => {
-    const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息和请求标识不能为空');
+    const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息内容不能为空');
     const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts])).digest('hex');
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
-    const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('请求标识已用于其他消息', 409); return previous.result; }
+    const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
-      await ready(); const target = agent(request.params.id); if (target.inputReady === false || ['running', 'queued'].includes(target.status)) fail(target.readOnlyReason || 'Herdr Agent 正在运行，请等待或停止后发送', 409);
+      await ready(); const target = agent(request.params.id); if (target.inputReady === false || ['running', 'queued'].includes(target.status)) fail(target.readOnlyReason || 'Agent 正在运行，请等待或停止后发送', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
       for (const path of paths) await readProjectFile(await validateProjectPath(owner.path, roots), path);
       const prompt = content + (paths.length ? `\n\n项目内参考文件：\n${paths.map(p => `- ${p}`).join('\n')}` : '');
       try { await transport.call('agent.prompt', { target: target.id, text: prompt }, 10000); }
-      catch (error) { fail(`Herdr 未确认消息提交结果，请先查看原生会话再决定是否重发：${error instanceof Error ? error.message : '连接异常'}`, 502); }
+      catch (error) {
+        console.error(JSON.stringify({ level: 'error', message: 'agent.prompt submission uncertain', detail: error instanceof Error ? error.message : String(error) }));
+        fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502);
+      }
       await source.refreshFresh(); return { ok: true, source: 'herdr', agentId: target.id };
     })();
     submissions.set(requestId, { hash: digest, result, expires: Date.now() + 300000 }); return result;
+  });
+  // Blocked Agents only accept terminal input; agent.prompt is rejected with agent_blocked.
+  const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  /** Claude navigates its question menu with arrows; the cursor row is the only reliable anchor. */
+  async function questionMenu(paneId: string): Promise<{ current: number; count: number; custom?: number } | null> {
+    // recent_unwrapped is rejected while the Agent is not idle; the visible screen is the only source.
+    const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
+    const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+    const rows = screen.split('\n').map(line => {
+      const match = /^\s*([❯›>])?\s*(\d+)\.\s+(.+)$/.exec(line);
+      return match ? { selected: !!match[1], index: Number(match[2]) - 1, label: match[3].trim() } : null;
+    }).filter((row): row is { selected: boolean; index: number; label: string } => !!row).slice(-20);
+    const special = rows.findIndex(row => /^(?:Type something\.?|Chat about this)$/i.test(row.label));
+    const options = special >= 0 ? rows.slice(0, special) : rows;
+    const selected = options.find(row => row.selected);
+    if (!selected) return null;
+    const custom = special >= 0 && /^Type something\.?$/i.test(rows[special].label) ? rows[special].index : undefined;
+    return { current: selected.index, count: options.length, ...(custom === undefined ? {} : { custom }) };
+  }
+  const moves = (delta: number) => Array.from({ length: Math.abs(delta) }, () => delta > 0 ? 'down' : 'up');
+  app.post<{ Params: { id: string } }>('/api/agents/:id/input', async request => {
+    const input = object(request.body);
+    const raw = input.keys === undefined ? [] : Array.isArray(input.keys) ? input.keys : fail('按键格式不正确');
+    const keys = raw.filter((key): key is string => typeof key === 'string' && answerKeys.has(key));
+    if (keys.length !== raw.length) fail('包含不支持的按键');
+    const answer = typeof input.text === 'string' ? input.text : '';
+    if (answer.length > 5000) fail('回答内容过长');
+    const option = input.option;
+    if (option !== undefined && (!Number.isInteger(option) || (option as number) < 0)) fail('选项无效');
+    if (!keys.length && !answer.trim() && option === undefined) fail('没有可发送的回答');
+    await ready(); const target = agent(request.params.id);
+    if (!target.pendingInput) fail('Agent 当前不在等待回答', 409);
+    if (option !== undefined) {
+      const menu = await questionMenu(target.id);
+      if (!menu) fail('没有定位到等待回答的选项，请在终端中处理', 409);
+      if ((option as number) >= menu.count) fail('选项超出范围');
+      await transport.call('agent.send_keys', { target: target.id, keys: [...moves((option as number) - menu.current), 'enter'] });
+    } else if (answer.trim()) {
+      // Typing into the menu itself does nothing: open the custom answer row, clear its draft, then type.
+      const menu = await questionMenu(target.id);
+      if (menu?.custom !== undefined) {
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(menu.custom - menu.current), 'enter'] });
+        await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
+      }
+      await transport.call('pane.send_text', { pane_id: target.id, text: answer }); await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+    }
+    else await transport.call('agent.send_keys', { target: target.id, keys });
+    await source.refreshFresh(); return { ok: true };
   });
   app.post<{ Params: { id: string } }>('/api/runs/:id/stop', async request => {
     const runId = request.params.id;
     for (const [id, value] of stoppingRuns) if (value.expires <= Date.now()) stoppingRuns.delete(id);
     const pending = stoppingRuns.get(runId); if (pending) return pending.result;
     const result = (async () => {
-      await ready(); const run = snapshot().runs.find(r => r.id === runId); if (!run) fail('Herdr 运行状态已变化，请刷新后重试', 404);
+      await ready(); const run = snapshot().runs.find(r => r.id === runId); if (!run) fail('运行状态已变化，请刷新后重试', 404);
       if (!['running', 'queued'].includes(run.status)) return { ok: true, alreadySettled: true };
       agent(run.agentId); await transport.call('agent.send_keys', { target: run.agentId, keys: ['ctrl+c'] }); await source.refreshFresh(); return { ok: true };
     })();
     stoppingRuns.set(runId, { result, expires: Date.now() + 30000 }); return result;
   });
-  app.post('/api/runs/:id/retry', async () => fail('请在 Herdr 会话中确认上一条消息状态后重新发送，工作台不保存或自动重放历史请求', 409));
+  app.post('/api/runs/:id/retry', async () => fail('请先在 Herdr 中确认上一条消息是否已发送，再决定是否重试。工作台不会自动重发。', 409));
   async function fileRoot(id: string) { return validateProjectPath(project(id).path, roots); }
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/files', async request => listFiles(await fileRoot(request.params.id), request.query.path ?? ''));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? ''));
@@ -214,7 +272,7 @@ export async function createApp(options: AppOptions) {
       let file = path; try { if (!(await stat(file)).isFile()) file = join(root, 'index.html'); } catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
       const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
-      try { return reply.type(mime[extname(file)] || 'application/octet-stream').send(await readFile(file)); } catch { return reply.code(503).type('text/plain').send('请先运行 npm run build'); }
+      try { return reply.type(mime[extname(file)] || 'application/octet-stream').send(await readFile(file)); } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }
     });
   }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });

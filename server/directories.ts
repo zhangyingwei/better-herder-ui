@@ -50,7 +50,7 @@ async function readable(path: string): Promise<void> {
 
 export async function listDirectories(path: string | undefined, allowedRoots: string[]): Promise<DirectoryListing> {
   try {
-    if (!Array.isArray(allowedRoots)) throw new DirectoryServiceError('允许目录配置无效', 400);
+    if (!Array.isArray(allowedRoots)) throw new DirectoryServiceError('目录配置无效', 400);
     const roots: { path: string; aliases: string[] }[] = [];
     for (const input of allowedRoots) {
       try {
@@ -63,7 +63,7 @@ export async function listDirectories(path: string | undefined, allowedRoots: st
         if (safeError(error).statusCode >= 500) throw error;
       }
     }
-    if (!roots.length) throw new DirectoryServiceError('没有可读取的允许目录，请检查目录配置', 403);
+    if (!roots.length) throw new DirectoryServiceError('没有可读取的目录，请检查服务配置', 403);
     const requested = path === undefined || path === '' ? roots[0].path : absolutePath(path);
     const candidates = roots.filter(root => root.aliases.some(alias => within(alias, requested)));
     if (!candidates.length) throw new DirectoryServiceError('目录不在允许访问的范围内', 403);

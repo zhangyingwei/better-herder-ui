@@ -22,6 +22,7 @@ export class HerdrService extends EventEmitter {
   private firstSeen = new Map<string, string>();
   private branches = new Map<string, { value: string; expires: number }>();
   private fallback = new Map<string, { identity: string; revision: number; text: string; at: number }>();
+  private blockedReads = new Map<string, { identity: string; text: string; at: number }>();
   private view: Snapshot;
   private fingerprint = '';
   private seq = Date.now();
@@ -39,6 +40,23 @@ export class HerdrService extends EventEmitter {
     this.branches.set(path, { value, expires: Date.now() + 30000 }); return value;
   }
   private schedule = () => { if (this.closed || this.refreshTimer) return; this.refreshTimer = setTimeout(() => { this.refreshTimer = undefined; void this.refresh(); }, 80); };
+  /** Terminal UI (approval or question) is not part of native transcripts; read its visible screen while blocked. */
+  private async blockedText(pane: HerdrPane): Promise<string> {
+    const identity = JSON.stringify([pane.agent ?? null, pane.agent_session?.value ?? null]);
+    const cached = this.blockedReads.get(pane.pane_id);
+    if (cached && cached.identity === identity && Date.now() - cached.at < 2500) return cached.text;
+    try {
+      // recent_unwrapped is rejected while the Agent is not idle; the visible screen is the only source.
+      const read = await this.api.call<any>('agent.read', { target: pane.pane_id, source: 'visible', format: 'text', strip_ansi: true });
+      const text = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      const tail = text.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
+      this.blockedReads.set(pane.pane_id, { identity, text: tail, at: Date.now() });
+      return tail;
+    } catch {
+      this.blockedReads.delete(pane.pane_id);
+      return '';
+    }
+  }
   async start() { await this.refresh(); this.timer = setInterval(() => void this.refresh(), 750); this.timer.unref(); }
   refresh(): Promise<void> {
     if (this.refreshing) return this.refreshing;
@@ -72,7 +90,11 @@ export class HerdrService extends EventEmitter {
         const actual = pane;
         const kind = actual.agent!;
         const agent: Agent = { id: pane.pane_id, panelId: pane.tab_id, parentAgentId: null, kind: kind as Agent['kind'], name: actual.name || kindName(kind), status: status(actual.agent_status), model: '', reasoning: '', sessionId: actual.agent_session?.value, source: 'herdr', inputReady: actual.interactive_ready !== false && !['blocked', 'unknown'].includes(actual.agent_status) };
-        if (!agent.inputReady) agent.readOnlyReason = actual.agent_status === 'blocked' ? 'Herdr 正在等待审批或回答，请在 Herdr 中处理后继续。' : 'Herdr 尚未确认这个 Agent 可以接收输入。';
+        if (!agent.inputReady) agent.readOnlyReason = actual.agent_status === 'blocked' ? 'Agent 正在等待审批或回答，请在下方直接处理。' : '这个 Agent 暂时不能接收消息，请稍后重试。';
+        if (actual.agent_status === 'blocked') {
+          const text = await this.blockedText(actual);
+          if (text) agent.pendingInput = { text };
+        }
         let history: Awaited<ReturnType<typeof readAgentTranscript>> | undefined;
         if (actual.agent_session && (actual.cwd || actual.foreground_cwd)) history = await this.readTranscript({ kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }).catch(() => undefined);
         if (history?.source === 'native') {
@@ -86,26 +108,33 @@ export class HerdrService extends EventEmitter {
           let output = old?.text ?? '';
           if (!old || old.revision !== actual.revision || Date.now() - old.at > 2500) {
             try {
-              const read = await this.api.call<any>('agent.read', { target: agent.id, source: 'recent_unwrapped', lines: 1000, format: 'text', strip_ansi: true });
+              let read: any;
+              try { read = await this.api.call<any>('agent.read', { target: agent.id, source: 'recent_unwrapped', lines: 1000, format: 'text', strip_ansi: true }); }
+              catch (error) {
+                // History is unavailable until the Agent is idle; the visible screen is still readable.
+                if ((error as { code?: string })?.code !== 'agent_not_idle') throw error;
+                read = await this.api.call<any>('agent.read', { target: agent.id, source: 'visible', format: 'text', strip_ansi: true });
+              }
               output = read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '';
               this.fallback.set(agent.id, { identity, revision: actual.revision ?? 0, text: String(output), at: Date.now() });
             } catch {
               output = ''; this.fallback.delete(agent.id); agent.inputReady = false;
-              agent.readOnlyReason = '暂时无法读取 Herdr 终端输出，正在重试；恢复后可继续发送。';
+              agent.readOnlyReason = '暂时无法读取终端输出，正在重试；恢复后可继续发送。';
             }
           }
           if (kind === 'pi' && /Trust project folder\?/.test(String(output))) {
             agent.inputReady = false;
-            agent.readOnlyReason = 'Pi 正在等待项目目录信任确认，请先在 Herdr 中处理；工作台不会代答。';
+            agent.readOnlyReason = 'Pi 正在等待目录信任确认，请先在 Herdr 中确认。';
           }
           if (output) messages.push({ id: `${agent.id}:terminal`, panelId: agent.panelId, agentId: agent.id, role: 'system', presentation: 'terminal', blocks: [{ type: 'text', text: String(output) }], createdAt: this.seen(agent.id) });
         }
+        const pending = messages.filter(m => m.agentId === agent.id).findLast(m => m.blocks.some(b => b.type === 'interaction' && !b.answered))?.blocks.findLast((b): b is Extract<import('../shared/types.js').MessageBlock, { type: 'interaction' }> => b.type === 'interaction' && !b.answered);
+        if (pending) agent.pendingInput = { questions: pending.questions, callId: pending.id };
         agents.push(agent);
-        const own = messages.filter(m => m.agentId === agent.id), lastUser = own.findLast(m => m.role === 'user'), last = own.at(-1);
-        if (lastUser || ['running', 'queued'].includes(agent.status)) {
-          const active = ['running', 'queued'].includes(agent.status);
+        if (['running', 'queued'].includes(agent.status)) {
+          const own = messages.filter(m => m.agentId === agent.id), lastUser = own.findLast(m => m.role === 'user');
           const actorKey = hash([kind, actual.agent_session ?? null, actual.name ?? null]).slice(0, 12);
-          runs.push({ id: `${agent.id}:herdr-run:${actorKey}:${actual.state_change_seq ?? (lastUser ? hash(lastUser.id).slice(0, 20) : 'current')}`, panelId: agent.panelId, agentId: agent.id, status: active ? agent.status : 'done', startedAt: lastUser?.createdAt || this.seen(agent.id), ...(!active ? { endedAt: last?.createdAt || this.seen(agent.id) } : {}), steps: [{ id: 'herdr', label: agent.status === 'queued' ? 'Herdr 等待处理' : active ? 'Herdr 正在工作' : 'Herdr 已就绪', status: active ? agent.status : 'done' }], prompt: '', contexts: [], requestId: '', userMessageId: lastUser?.id ?? '' });
+          runs.push({ id: `${agent.id}:herdr-run:${actorKey}:${actual.state_change_seq ?? (lastUser ? hash(lastUser.id).slice(0, 20) : 'current')}`, panelId: agent.panelId, agentId: agent.id, status: agent.status, startedAt: lastUser?.createdAt || this.seen(agent.id), steps: [{ id: 'herdr', label: agent.status === 'queued' ? 'Herdr 等待处理' : 'Herdr 正在工作', status: agent.status }], prompt: '', contexts: [], requestId: '', userMessageId: lastUser?.id ?? '' });
         }
       }));
       agents.sort((a, b) => a.panelId.localeCompare(b.panelId) || a.id.localeCompare(b.id));

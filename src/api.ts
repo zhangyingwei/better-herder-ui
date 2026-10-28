@@ -7,15 +7,15 @@ export function setAccessToken(value: string) {
 }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { credentials: 'omit', ...options, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...options.headers } });
-  const body = await response.json().catch(() => ({ error: '服务返回了无法读取的内容' }));
-  if (!response.ok) throw new Error(body.error || `请求失败 (${response.status})`);
+  const body = await response.json().catch(() => ({ error: '服务返回了异常内容，请稍后重试' }));
+  if (!response.ok) throw new Error(body.error || '请求失败，请稍后重试');
   return body as T;
 }
 export async function apiBlob(path: string, options: RequestInit = {}): Promise<Blob> {
   const response = await fetch(path, { credentials: 'omit', ...options, headers: { ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...options.headers } });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `文件读取失败 (${response.status})`);
+    throw new Error(body.error || '文件读取失败，请稍后重试');
   }
   return response.blob();
 }
