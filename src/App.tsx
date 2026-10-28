@@ -10,6 +10,7 @@ import { STATUS_TEXT } from './status-copy';
 import { shouldCloseDrawer, shouldOpenDrawer } from './edge-gestures';
 import { useEdgeDrawers, useSidebarCloseDrag } from './use-edge-drawers';
 import { ProjectForm } from './components/ProjectForm';
+import { PanelSwitcher } from './components/PanelSwitcher';
 import { Wordmark } from './components/Wordmark';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
 import { PreviewScopeSettings } from './components/PreviewScopeSettings';
@@ -19,20 +20,6 @@ const Tools = lazy(() => import('./components/Tools').then(module => ({ default:
 
 type Draft = { text: string; contexts: string[] };
 const emptyDraft: Draft = { text: '', contexts: [] };
-type PanelState = 'blocked' | 'error' | 'running' | 'done' | 'idle';
-/** A panel's state is its busiest Agent: waiting for the user first, then failures and work. */
-function panelState(agents: Agent[], panelId: string): PanelState {
-  const statuses = agents.filter(agent => agent.panelId === panelId && !agent.parentAgentId).map(agent => agent.status);
-  if (statuses.includes('queued')) return 'blocked';
-  if (statuses.includes('error')) return 'error';
-  if (statuses.includes('running')) return 'running';
-  if (statuses.includes('done')) return 'done';
-  return 'idle';
-}
-function PanelStateIcon({ state }: { state: PanelState }) {
-  const mark = state === 'blocked' ? '!' : state === 'error' ? '!' : state === 'done' ? '✓' : '';
-  return <span className={`panel-switch-icon is-${state}`} aria-hidden="true">{mark}</span>;
-}
 function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />, close: <path d="m6 6 12 12M18 6 6 18" />, menu: <path d="M4 6h16M4 12h16M4 18h16" />,
@@ -209,12 +196,6 @@ export default function App() {
   const panel = state?.panels.find(p => p.id === state.ui.activePanelId) ?? state?.panels[0];
   const project = state?.projects.find(p => p.id === panel?.projectId);
   const switchPanels = state?.panels.filter(item => item.projectId === panel?.projectId) ?? [];
-  const switchBarRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // With many panels the switcher scrolls; keep the panel you are viewing in sight.
-    const active = switchBarRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    active?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  }, [panel?.id, switchPanels.length]);
   const panelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
   useEffect(() => {
     if (!mobile || sidebarDragging) return;
@@ -429,11 +410,8 @@ export default function App() {
       <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
     </motion.aside>
     <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{!connected && <span className="offline-label" role="status">离线</span>}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{!connected && <span className="offline-label" role="status">离线</span>}{mobile && panel && <PanelSwitcher panels={switchPanels} activeId={panel.id} agents={state?.agents ?? []} onSelect={item => { void selectPanel(item); }} onNewPanel={() => { void newPanel(panel.projectId); }} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <div className="workspace-body">
-        {panel && switchPanels.length > 1 && <div className="panel-switch-bar" role="tablist" aria-label="切换会话" ref={switchBarRef}>
-          {switchPanels.map(item => <button key={item.id} role="tab" aria-selected={item.id === panel.id} className={item.id === panel.id ? 'active' : ''} onClick={() => void selectPanel(item)}><PanelStateIcon state={panelState(state?.agents ?? [], item.id)} /><span>{item.title}</span></button>)}
-        </div>}
         <section className="conversation-column" aria-label="Agent 对话" inert={mobile && (sidebarOpen || panelUi.toolOpen)}>
           {state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent">{peers.map(a => <button key={a.id} id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} className={agent?.id === a.id ? 'active' : ''} onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className={`agent-dot ${a.status}`} /><span>{a.name}</span><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button>)}</div>}
