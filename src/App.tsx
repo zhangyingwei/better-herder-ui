@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion, MotionConfig, useAnimationControls, useIsPresent } from 'motion/react';
+import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useIsPresent, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import type { Agent, AgentCapability, FileEntry, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import { api, getAccessToken, setAccessToken, setCsrf } from './api';
@@ -7,6 +7,8 @@ import { userErrorText } from './error-copy';
 import { createRequestId } from './id';
 import { applyEvent } from './state';
 import { STATUS_TEXT } from './status-copy';
+import { shouldCloseDrawer, shouldOpenDrawer } from './edge-gestures';
+import { useEdgeDrawers, useSidebarCloseDrag } from './use-edge-drawers';
 import { ProjectForm } from './components/ProjectForm';
 import { Wordmark } from './components/Wordmark';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
@@ -65,6 +67,8 @@ function Modal({ title, children, onClose, wide = false, sheet = false, focusInp
   const exit = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .98, y: 6 };
   return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} style={{ pointerEvents: present ? 'auto' : 'none' }} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={`modal ${wide ? 'modal-wide' : ''}${sheet ? ' modal-sheet' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}><header><h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
 }
+const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
+
 export default function App() {
   const [state, setState] = useState<Snapshot>();
   const [authenticated, setAuthenticated] = useState(false);
@@ -125,6 +129,21 @@ export default function App() {
   const sendIds = useRef(new Map<string, string>());
   const mainRef = useRef<HTMLElement>(null);
   const rightRef = useRef<HTMLElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarHeaderRef = useRef<HTMLDivElement>(null);
+  const sidebarWidth = useRef(Math.min(window.innerWidth - 48, 360));
+  const toolsWidth = useRef(window.innerWidth);
+  const [sidebarDragging, setSidebarDragging] = useState(false);
+  const [toolsDragging, setToolsDragging] = useState(false);
+  const closingTools = useRef(false);
+  const reducedMotion = useReducedMotion();
+  const drawerTransition = reducedMotion ? { duration: 0 } : IOS_DRAWER_SPRING;
+  const sidebarX = useMotionValue(-window.innerWidth);
+  const toolsX = useMotionValue(window.innerWidth);
+  const sidebarScrimOpacity = useTransform(sidebarX, x => {
+    const width = sidebarWidth.current || 1;
+    return Math.max(0, Math.min(1, 1 + x / Math.max(width, 1)));
+  });
   useEffect(() => { const m = matchMedia('(max-width: 959px)'); const resize = () => setMobile(m.matches); m.addEventListener('change', resize); return () => m.removeEventListener('change', resize); }, []);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => {
@@ -197,16 +216,29 @@ export default function App() {
     active?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }, [panel?.id, switchPanels.length]);
   const panelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
+  useEffect(() => {
+    if (!mobile || sidebarDragging) return;
+    const width = sidebarRef.current?.offsetWidth ?? sidebarWidth.current;
+    sidebarWidth.current = width;
+    const controls = animate(sidebarX, sidebarOpen ? 0 : -width, drawerTransition);
+    return () => controls.stop();
+  }, [mobile, sidebarOpen, sidebarDragging, reducedMotion]);
+  useEffect(() => {
+    if (!mobile || !panelUi.toolOpen || toolsDragging) return;
+    const width = window.innerWidth;
+    toolsX.set(width);
+    const controls = animate(toolsX, 0, drawerTransition);
+    return () => controls.stop();
+  }, [mobile, panelUi.toolOpen, reducedMotion]);
+  useEffect(() => { if (!sidebarOpen) setSwipedPanel(''); }, [sidebarOpen]);
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
   const agent = peers.find(a => a.id === panelUi.activeAgentId) ?? peers[0];
   const detectedCapability = state?.capabilities.find(c => c.kind === agent?.kind);
   const capability = agent?.inputReady === false ? { ...(detectedCapability ?? { kind: agent.kind, name: agent.name, models: [], reasoning: [], commands: [], supportsSubagents: false }), available: false, reason: agent.readOnlyReason } : detectedCapability;
   const herdrConnected = connected && state?.runtime.status === 'ready';
   const running = state?.runs.filter(r => ['running', 'queued'].includes(r.status) && state.agents.some(a => a.id === r.agentId && !a.parentAgentId)) ?? [];
-  // On phones the tools panel is an iOS page sheet that rises from the bottom edge.
-  const toolsMotion = mobile
-    ? { initial: { opacity: 0, y: '100%' }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: '100%' }, transition: { type: 'spring' as const, stiffness: 330, damping: 36 } }
-    : { initial: { opacity: 0, x: 24 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 32 }, transition: { duration: .2 } };
+  // On phones the tools panel is a right-hand drawer driven by toolsX; desktop keeps its rail entrance.
+  const toolsMotion = { initial: { opacity: 0, x: 24 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 32 }, transition: { duration: .2 } };
   useEffect(() => {
     if (!createOpen && panel && !state?.messages.some(m => m.panelId === panel.id)) {
       const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息"]')?.focus({ preventScroll: true }));
@@ -218,6 +250,17 @@ export default function App() {
     try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch (e) { setToast(userErrorText(e)); }
   }
   function patchPanelUi(patch: Partial<PanelUi>) { if (panel) void updateUi({ panels: { [panel.id]: { ...panelUi, ...patch } } }); }
+  function closeTools() {
+    if (!panelUi.toolOpen && !toolsDragging) return;
+    if (!mobile) { patchPanelUi({ toolOpen: false }); return; }
+    if (closingTools.current) return;
+    closingTools.current = true;
+    void animate(toolsX, window.innerWidth, drawerTransition).finished.then(() => {
+      patchPanelUi({ toolOpen: false });
+      setToolsDragging(false);
+      closingTools.current = false;
+    }).catch(() => { closingTools.current = false; });
+  }
   async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
   function changeDraft(next: Draft) {
     if (!agent) return;
@@ -302,13 +345,74 @@ export default function App() {
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
   }, [mobile, panelUi.toolOpen, sidebarOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
+  const toolsVisible = panelUi.toolOpen || toolsDragging;
+  const overlayOpen = Boolean(createOpen || closingProject || closingPanel || settingsOpen || agentPickerOpen || preview || menuProject);
+  const canOpenSidebar = mobile && !sidebarOpen && !panelUi.toolOpen && !overlayOpen;
+  const canOpenTools = mobile && !sidebarOpen && !panelUi.toolOpen && !overlayOpen && Boolean(panel && project);
+  useEdgeDrawers({
+    enabled: canOpenSidebar || canOpenTools,
+    canOpenSidebar,
+    canOpenTools,
+    onSidebarStart: () => {
+      const width = sidebarRef.current?.offsetWidth ?? sidebarWidth.current;
+      sidebarWidth.current = width;
+      sidebarX.set(-width);
+      setSidebarDragging(true);
+    },
+    onSidebarMove: offset => {
+      const width = sidebarWidth.current;
+      sidebarX.set(Math.min(0, Math.max(-width, -width + offset)));
+    },
+    onSidebarEnd: (offset, velocity) => {
+      const width = sidebarWidth.current;
+      setSidebarOpen(shouldOpenDrawer(offset, width, velocity));
+      setSidebarDragging(false);
+    },
+    onSidebarCancel: () => {
+      setSidebarOpen(false);
+      setSidebarDragging(false);
+    },
+    onToolsStart: () => {
+      toolsWidth.current = window.innerWidth;
+      toolsX.set(toolsWidth.current);
+      setToolsDragging(true);
+      // Warm the lazy Tools chunk while the finger is still moving.
+      void import('./components/Tools').catch(() => {});
+    },
+    onToolsMove: offset => {
+      toolsX.set(Math.max(0, toolsWidth.current - offset));
+    },
+    onToolsEnd: (offset, velocity) => {
+      const width = toolsWidth.current;
+      if (shouldOpenDrawer(offset, width, velocity)) {
+        patchPanelUi({ toolOpen: true });
+        void animate(toolsX, 0, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
+      } else {
+        void animate(toolsX, width, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
+      }
+    },
+    onToolsCancel: () => {
+      void animate(toolsX, toolsWidth.current, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
+    },
+  });
+  useSidebarCloseDrag({
+    target: sidebarHeaderRef,
+    enabled: mobile && sidebarOpen && !panelUi.toolOpen && !overlayOpen,
+    onStart: () => { sidebarX.set(0); setSidebarDragging(true); },
+    onMove: offset => { const width = sidebarWidth.current; sidebarX.set(-Math.min(width, Math.max(0, offset))); },
+    onEnd: (offset, velocity) => { const width = sidebarWidth.current; setSidebarDragging(false); setSidebarOpen(!shouldCloseDrawer(offset, width, velocity)); },
+    onCancel: () => { setSidebarDragging(false); setSidebarOpen(true); },
+  });
   if (loading) return <div className="startup"><Wordmark /><p>正在连接本地工作台…</p></div>;
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
   return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className="workbench">
-    <AnimatePresence>{sidebarOpen && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="drawer-scrim" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)} />}</AnimatePresence>
-    <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="项目与会话" inert={mobile && (!sidebarOpen || panelUi.toolOpen)} aria-hidden={mobile && (!sidebarOpen || panelUi.toolOpen) || undefined} role={mobile && sidebarOpen ? 'dialog' : undefined} aria-modal={mobile && sidebarOpen || undefined}>
-      <div className="brand-line"><Wordmark /><button className="icon-button mobile-only" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)}><Glyph name="close" /></button></div>
-      <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
+    {mobile && !panelUi.toolOpen && <motion.button className="drawer-scrim" style={{ opacity: sidebarScrimOpacity, pointerEvents: sidebarOpen ? 'auto' : 'none' }} aria-label="关闭项目导航" aria-hidden={sidebarOpen ? undefined : true} tabIndex={sidebarOpen ? 0 : -1} onClick={() => setSidebarOpen(false)} />}
+    <motion.aside ref={sidebarRef} style={mobile ? { x: sidebarX } : undefined} className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="项目与会话" inert={mobile && (!sidebarOpen || panelUi.toolOpen)} aria-hidden={mobile && (!sidebarOpen || panelUi.toolOpen) || undefined} role={mobile && sidebarOpen ? 'dialog' : undefined} aria-modal={mobile && sidebarOpen || undefined}>
+      <div className="sidebar-drag-zone" ref={sidebarHeaderRef}>
+        <div className="brand-line"><Wordmark /><button className="icon-button mobile-only" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)}><Glyph name="close" /></button></div>
+        <div className="sidebar-grabber mobile-only" aria-hidden="true" />
+        <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
+      </div>
       <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>
       <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}</div>
       <nav className="project-list" aria-label="项目列表">
@@ -323,9 +427,9 @@ export default function App() {
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
       </nav>
       <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
-    </aside>
+    </motion.aside>
     <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{!connected && <span className="offline-label" role="status">离线</span>}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => patchPanelUi({ toolOpen: !panelUi.toolOpen })}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{!connected && <span className="offline-label" role="status">离线</span>}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <div className="workspace-body">
         {panel && switchPanels.length > 1 && <div className="panel-switch-bar" role="tablist" aria-label="切换会话" ref={switchBarRef}>
           {switchPanels.map(item => <button key={item.id} role="tab" aria-selected={item.id === panel.id} className={item.id === panel.id ? 'active' : ''} onClick={() => void selectPanel(item)}><PanelStateIcon state={panelState(state?.agents ?? [], item.id)} /><span>{item.title}</span></button>)}
@@ -335,7 +439,7 @@ export default function App() {
           {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent">{peers.map(a => <button key={a.id} id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} className={agent?.id === a.id ? 'active' : ''} onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className={`agent-dot ${a.status}`} /><span>{a.name}</span><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button>)}</div>}
           {agent && panel ? <Conversation key={agent.id} agent={agent} messages={state!.messages.filter(m => m.agentId === agent.id)} runs={state!.runs.filter(r => r.agentId === agent.id)} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} onDraft={changeDraft} onSend={send} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={state!.pending.filter(item => item.agentId === agent.id)} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => setToast(userErrorText(e))); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
-        <AnimatePresence initial={false}>{panelUi.toolOpen && project && panel && <motion.aside initial={toolsMotion.initial} animate={toolsMotion.animate} exit={toolsMotion.exit} transition={toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px` } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} /><Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={() => patchPanelUi({ toolOpen: false })} onOpenFile={openFile} mobile={mobile} /></Suspense></motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <AnimatePresence>{toast && <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="toast" role="status">{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><Glyph name="close" size={13} /></button></motion.div>}</AnimatePresence>

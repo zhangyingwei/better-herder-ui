@@ -162,3 +162,13 @@ button:active:not(:disabled){transform:scale(.98)}
   .sidebar .brand-line .wordmark{height:16px}
   .login-card .wordmark{height:20px}
 }
+
+@media (max-width:959px){
+  /* Edge-swipe drawers are driven by Motion; keep CSS from animating the same transform twice. */
+  .sidebar{transition:none;background:#f6f6f3;-webkit-backdrop-filter:none;backdrop-filter:none;touch-action:pan-y}
+  .sidebar-drag-zone{touch-action:pan-y;-webkit-user-select:none;user-select:none}
+  .sidebar-grabber{width:36px;height:4px;border-radius:2px;background:rgba(60,60,50,.22);margin:0 auto 8px}
+  .sidebar .panel-row{touch-action:pan-y;-webkit-touch-callout:none}
+  .sidebar,.right-tools{will-change:transform}
+  .tools-drag-shell{flex:1;min-height:0;background:#f6f6f3}
+}
