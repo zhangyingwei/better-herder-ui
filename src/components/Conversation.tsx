@@ -13,6 +13,8 @@ import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { useScrimDismiss } from '../scrim';
 import { ConfigPicker } from './ConfigPicker';
+import { flightRect, startDraftFlight } from './draft-flight';
+import type { DraftFlight } from './draft-flight';
 import './conversation.css';
 
 export interface ConversationProps {
@@ -223,6 +225,8 @@ export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'dr
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** The message list hands the flying draft over to the bubble it became. */
+  flight?: RefObject<DraftFlight | null>;
 };
 
 type Attachment = { id: number; name: string; image: boolean; previewUrl?: string; path?: string; status: 'uploading' | 'ready' | 'error'; error?: string };
@@ -239,7 +243,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, flight }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -256,6 +260,12 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [sentText, setSentText] = useState('');
   // A long draft is scrolled inside the textarea; the ghost keeps the same visible lines.
   const [sentScroll, setSentScroll] = useState(0);
+  // A flying draft replaces the in-place ghost: the same text is already in the air.
+  const [flying, setFlying] = useState(false);
+  // The queue card only appears once the draft has landed on it.
+  const [queueArrived, setQueueArrived] = useState(false);
+  const queueFlight = useRef<DraftFlight | null>(null);
+  const queueTargeted = useRef(false);
   const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(launchTimer.current), []);
   const [submitted, setSubmitted] = useState(false);
@@ -644,7 +654,27 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       setSentText(draft.text);
       setSentScroll(textareaRef.current?.scrollTop ?? 0);
       setLaunching(true);
+      setQueueArrived(false);
+      queueTargeted.current = false;
       launchTimer.current = setTimeout(() => setLaunching(false), 420);
+      const textarea = textareaRef.current;
+      let handle: DraftFlight | null = null;
+      if (textarea) {
+        handle = startDraftFlight({
+          text: draft.text, origin: flightRect(textarea),
+          onDone: () => {
+            setFlying(false);
+            setQueueArrived(true);
+            if (queueFlight.current === handle) queueFlight.current = null;
+            if (flight?.current === handle) flight.current = null;
+          },
+        });
+      }
+      if (handle) {
+        setFlying(true);
+        queueFlight.current = handle;
+        if (flight) flight.current = handle;
+      }
     }
     setSendError('');
     const local = { id: `local-${Date.now()}-${Math.random().toString(16).slice(2)}`, text: draft.text };
@@ -764,9 +794,18 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   </>;
   if (queueLive) queueRows.current = liveRows;
   const showQueue = queueLive || !queueSettled;
+  // Leg one: the draft lands on the queue card that has been waiting invisibly for it.
+  useLayoutEffect(() => {
+    if (queueTargeted.current || !flying || !queueLive) return;
+    const rows = document.querySelectorAll<HTMLElement>('.conversation .cv-queue-text');
+    const row = rows[rows.length - 1];
+    if (!row) return;
+    queueTargeted.current = true;
+    queueFlight.current?.retarget(flightRect(row));
+  });
   // While the sent text is still in the composer, the ghost stands in for it, so the draft reads
   // as gone without waiting for the send round-trip to clear it.
-  const ghosting = sentText !== '' && draft.text === sentText && (launching || sending);
+  const ghosting = sentText !== '' && draft.text === sentText && (launching || sending || flying);
   return <div className="cv-composer-area">
     {confirmCommand && <div className="cv-command-confirm" role="alert">
       <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
@@ -810,7 +849,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </form>}
       {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
     </section>}
-    {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
+    {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}${flying ? ' is-awaiting' : ''}${queueArrived && queueLive ? ' is-arrived' : ''}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
     <form ref={composerRef} className={`cv-composer${launching ? ' is-launching' : ''}${ghosting ? ' is-ghosted' : ''}`} aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
         <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
@@ -868,7 +907,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
             }
           }}
           onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
-        {launching && sentText && <div className="cv-draft-ghost" aria-hidden="true"><div style={{ transform: `translateY(-${sentScroll}px)` }}>{sentText}</div></div>}
+        {launching && !flying && sentText && <div className="cv-draft-ghost" aria-hidden="true"><div style={{ transform: `translateY(-${sentScroll}px)` }}>{sentText}</div></div>}
       </div>
       <div className="cv-composer-tools">
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
@@ -934,6 +973,8 @@ function ConversationContent(props: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // A draft in the air; the first user message that mounts becomes its landing target.
+  const flightRef = useRef<DraftFlight | null>(null);
   const [initialScroll] = useState(() => readScroll(agent.id));
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
@@ -1010,6 +1051,31 @@ function ConversationContent(props: ConversationProps) {
   const mountMessage = useCallback((id: string, node: HTMLElement | null) => {
     if (!node || seenMessages.current!.has(id)) return;
     seenMessages.current!.add(id);
+    // The message just sent is what the draft became: let it land on the bubble and skip the
+    // entrance, so the bubble arrives once instead of being animated twice.
+    if (following.current && node.classList.contains('cv-message-user') && listRef.current[listRef.current.length - 1]?.id === id) {
+      const reveal = () => node.classList.remove('cv-message-awaiting');
+      const airborne = flightRef.current;
+      if (airborne) {
+        // The draft has not reached the queue yet: fly it straight to the message instead.
+        node.classList.add('cv-message-awaiting');
+        requestAnimationFrame(() => { if (node.isConnected) airborne.retarget(flightRect(node), reveal); });
+        return;
+      }
+      // Leg two: the queued copy leaves the queue for the bubble it became.
+      const text = (node.querySelector('.cv-user-text')?.textContent ?? node.textContent ?? '').trim();
+      const row = [...document.querySelectorAll<HTMLElement>('.conversation .cv-queue-item')]
+        .find(item => item.querySelector('.cv-queue-text')?.textContent?.trim() === text);
+      const from = row?.querySelector<HTMLElement>('.cv-queue-text');
+      const handle = from ? startDraftFlight({ text, origin: flightRect(from), onDone: () => {} }) : null;
+      if (handle && row) {
+        node.classList.add('cv-message-awaiting');
+        // The queue has handed its copy over; only the flying one stays visible.
+        row.style.visibility = 'hidden';
+        requestAnimationFrame(() => { if (node.isConnected) handle.retarget(flightRect(node), reveal); });
+        return;
+      }
+    }
     if (following.current && !reducedMotion()) node.classList.add('cv-message-enter');
   }, []);
   useLayoutEffect(() => {
@@ -1164,7 +1230,7 @@ function ConversationContent(props: ConversationProps) {
         </button>}
       </div>
     </div>}
-    <Composer {...props} inputRef={inputRef} activeRun={activeRun} />
+    <Composer {...props} inputRef={inputRef} activeRun={activeRun} flight={flightRef} />
   </section>;
 }
 

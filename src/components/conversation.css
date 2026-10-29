@@ -37,6 +37,8 @@
 /* A new message rises into place. One curve for content, one for chrome; never both at once. */
 .cv-message-enter { animation: conversation-enter .38s cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 100%; }
 .cv-message-user.cv-message-enter { transform-origin: 100% 100%; }
+/* Hidden while the flying copy is still on its way, so the same text is never shown twice. */
+.cv-message-awaiting { opacity: 0; }
 @keyframes conversation-enter {
   0% { opacity: 0; transform: translateY(20px) scale(.95); }
   60% { opacity: 1; transform: translateY(-1.5px) scale(1.006); }
@@ -142,6 +144,14 @@
 .cv-composer { transition: border-color .18s ease, box-shadow .18s ease; }
 .cv-composer:focus-within { border-color: #c9c9c1; }
 .cv-composer:focus-within { box-shadow: 0 2px 16px #0000000a; }
+/* The flying draft is a real bubble: same padding, type and paper tone as the message it becomes. */
+.cv-flight {
+  position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; overflow: hidden; box-sizing: border-box;
+  padding: 12px 17px; border-radius: 18px; background: #f3f3f0; color: var(--cv-ink, #262624);
+  font: 14px/1.85 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  white-space: pre-wrap; overflow-wrap: anywhere; will-change: transform, opacity;
+}
+@media (max-width: 640px) { .cv-flight { padding: 10px 14px; } }
 /* Sending lifts a ghost copy of the draft up and out; it leads, everything else waits its turn. */
 .cv-draft-shell { position: relative; }
 .cv-draft-ghost { position: absolute; inset: 0; max-height: 170px; overflow: hidden; color: var(--cv-ink); font: 14px/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; animation: cv-draft-lift .26s cubic-bezier(.32, .72, 0, 1) both; }
@@ -183,7 +193,10 @@
 .cv-config-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px; border-radius: 7px; color: #3d3d38; font-size: 12px; text-align: left; }
 .cv-config-option:hover { background: #f5f5f1; }
 .cv-config-option.is-selected { background: #f0f4ec; color: #2f4a37; }
-.cv-config-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-config-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cv-config-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-config-option-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a3a39a; font-size: 10px; }
+.cv-config-option.is-selected .cv-config-option-description { color: #6f8574; }
 .cv-config-option > svg { width: 15px; height: 15px; flex: none; color: #3f7254; }
 .cv-config-empty, .cv-config-note { margin: 4px 8px 6px; color: #a3a39a; font-size: 11px; }
 .cv-config-levels { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
@@ -264,6 +277,9 @@
 .cv-picker-chevron { display: none; }
 
 .cv-queue { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 780px; margin: 0 auto 10px; padding: 0; list-style: none; animation: cv-queue-in .22s cubic-bezier(.32, .72, 0, 1) .16s both; }
+/* The card waits invisibly for the draft, then appears only where that copy landed. */
+.cv-queue.is-awaiting { opacity: 0; animation: none; pointer-events: none; }
+.cv-queue.is-arrived { animation: cv-queue-in .16s ease-out both; }
 .cv-queue.is-leaving { animation: cv-queue-out .2s ease both; }
 /* A quiet fade; the vertical move in this corner belongs to the draft and the running dock. */
 @keyframes cv-queue-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -426,6 +442,7 @@
   .cv-config-sheet .cv-config-option:hover { background: transparent; }
   .cv-config-sheet .cv-config-option:active:not(:disabled) { transform: none; background: #f2f2ee; }
   .cv-config-sheet .cv-config-option.is-selected { background: transparent; color: #262624; }
+  .cv-config-sheet .cv-config-option-description { font-size: 12px; }
   .cv-config-sheet .cv-config-option > svg { width: 20px; height: 20px; color: #3f7254; }
   .cv-config-sheet .cv-config-empty, .cv-config-sheet .cv-config-note { margin: 6px 2px; font-size: 12px; }
   .cv-config-sheet .cv-config-levels { gap: 8px; padding: 2px 0 8px; }

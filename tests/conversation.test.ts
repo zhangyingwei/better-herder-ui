@@ -499,8 +499,16 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.locator('textarea').press('Enter');
     await page.waitForFunction('window.qa.sent === 1');
     assert.equal(await page.locator('.cv-composer').evaluate(element => element.classList.contains('is-launching')), true, 'sending lifts the draft out of the composer');
-    assert.equal(await page.locator('.cv-draft-ghost').evaluate(element => getComputedStyle(element).animationName), 'cv-draft-lift', 'the draft text lifts away');
-    assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'the queue card rises into place');
+    await page.locator('.cv-flight').waitFor();
+    assert.equal(await page.locator('.cv-flight').evaluate(element => element.textContent?.trim()), 'hello', 'the draft flies as a bubble');
+    assert.equal(await page.locator('.cv-queue').evaluate(element => element.classList.contains('is-awaiting')), true, 'the queue waits for the copy to land');
+    await page.waitForFunction(`document.querySelector('.cv-queue')?.classList.contains('is-arrived')`);
+    assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'the queue card appears where the draft landed');
+    // Leg two: the queued copy leaves the queue for the bubble it became.
+    await page.evaluate(`window.qa.append({ id: 'relay', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'hello' }] })`);
+    await page.locator('.cv-flight').waitFor();
+    await page.waitForFunction(`!document.querySelector('.cv-flight')`);
+    assert.equal(await page.locator('article[data-message-id="relay"]').evaluate(element => getComputedStyle(element).opacity), '1', 'the bubble appears where the queued copy landed');
     await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'sent', createdAt: '' }] })`);
     await page.waitForFunction(`document.querySelectorAll('.cv-queue-item').length === 1`);
     await page.evaluate(`window.qa.update({ pending: [] })`);
