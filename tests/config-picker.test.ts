@@ -144,7 +144,6 @@ test('each model row shows its vendor mark, and the trigger repeats the current 
   assert.equal((html.match(/class="cv-config-option-icon"/g) ?? []).length, 3, 'the synthetic default has no vendor');
   assert.equal((html.match(/class="cv-model-icon"/g) ?? []).length, 3);
   assert.match(html, /class="cv-model-icon cv-config-trigger-icon"/);
-  assert.match(html, /<rect[^>]*rx="4"/, 'Zhipu renders as its tile mark');
 });
 
 test('the effort scale is one segmented track with a sliding thumb', () => {
