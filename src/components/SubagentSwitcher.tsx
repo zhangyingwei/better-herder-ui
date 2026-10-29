@@ -8,12 +8,6 @@ import { useHistoryDismiss } from '../use-history-dismiss';
 import { SubagentDetail } from './SubagentView';
 import './subagents.css';
 
-const CloseIcon = () => (
-  <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-    <path d="m6 6 12 12M18 6 6 18" />
-  </svg>
-);
-
 const BackIcon = () => (
   <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="m14 6-6 6 6 6" />
@@ -119,7 +113,7 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
       <header>
         {selected && <button ref={backRef} type="button" className="icon-button subagent-sheet-back" aria-label="返回子代理列表" onClick={() => onSelect(undefined)}><BackIcon /></button>}
         <h2>{selected ? '子代理进度' : '子代理'}</h2>
-        <button type="button" className="icon-button" aria-label="关闭子代理面板" onClick={onClose}><CloseIcon /></button>
+        <button type="button" className="subagent-sheet-done" aria-label="完成，关闭子代理面板" onClick={onClose}>完成</button>
       </header>
       <div className="subagent-sheet-body">
         {selected

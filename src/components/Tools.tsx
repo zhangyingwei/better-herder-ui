@@ -68,7 +68,10 @@ export function Tools(props: ToolsProps) {
           document.getElementById(`${id}-${ordered[next].tab}`)?.focus();
         }}>{label}{tab === 'subagents' && (agent?.source !== 'herdr' || children.length > 0) && <span className="tools-count">{children.length}</span>}</button>)}
       </div>
-      <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>
+      {/* iPhone navigation bars dismiss a full-screen tool with a trailing Done action, not a corner close glyph. */}
+      {mobile
+        ? <button type="button" className="tools-nav-done" aria-label="完成，关闭工具面板" onClick={onClose}>完成</button>
+        : <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>}
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}

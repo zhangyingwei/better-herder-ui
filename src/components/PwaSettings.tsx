@@ -25,15 +25,18 @@ export function PwaSettings() {
     }
   }
 
-  return <section className="settings-section" aria-labelledby="pwa-heading">
-    <h3 id="pwa-heading">应用</h3>
-    <p className="settings-hint">主屏幕应用可以全屏运行；新版本只在你点「重新加载」后生效，不会打断正在运行的对话。</p>
-    <div className="settings-push-row">
-      <span className="settings-push-status"><i />运行方式：{standalone ? '主屏幕应用' : '浏览器标签页'}</span>
-      <button type="button" className="secondary-button" disabled={checking} onClick={() => void check()}>
-        {checking ? '正在检查…' : '检查更新'}
-      </button>
+  return <>
+    <div className="settings-card">
+      <div className="settings-row is-static">
+        <span className="settings-row-copy"><strong>运行方式</strong></span>
+        <span className="settings-row-trailing">
+          <span className="settings-row-value">{standalone ? '主屏幕应用' : '浏览器标签页'}</span>
+          <button type="button" className="settings-inline-action" disabled={checking} onClick={() => void check()}>
+            {checking ? '检查中…' : '检查更新'}
+          </button>
+        </span>
+      </div>
     </div>
-    {message && <p className="settings-hint" role="status">{message}</p>}
-  </section>;
+    {message && <p className="settings-footnote" role="status">{message}</p>}
+  </>;
 }

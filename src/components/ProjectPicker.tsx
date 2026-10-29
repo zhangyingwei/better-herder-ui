@@ -35,6 +35,8 @@ export interface ProjectPickerProps {
  */
 export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit, onClearError, onCancel }: ProjectPickerProps) {
   const mobile = useIsMobile();
+  // Rotation may cross the phone breakpoint, but it must not reset the folder the dialog opened in.
+  const mobileAtMount = useRef(mobile).current;
   const [view, setView] = useState<'locations' | 'folder'>(() => (mobile ? 'locations' : 'folder'));
   const [listing, setListing] = useState<DirectoryListing>();
   const [roots, setRoots] = useState<DirectoryListing['roots']>([]);
@@ -92,10 +94,10 @@ export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit
     void (async () => {
       const last = loadLastFolder();
       if (last) {
-        const failure = await browse(last, { quiet: true, reveal: !mobile });
+        const failure = await browse(last, { quiet: true, reveal: !mobileAtMount });
         if (!alive || !failure) return;
       }
-      await browse('', { reveal: !mobile });
+      await browse('', { reveal: !mobileAtMount });
     })();
     return () => {
       alive = false;
@@ -103,7 +105,7 @@ export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit
       abortRef.current?.abort();
     };
     // The dialog is short-lived; only the first render should choose its starting folder.
-  }, [browse, mobile]);
+  }, [browse]);
 
   useEffect(() => { if (!mobile) setView('folder'); }, [mobile]);
   useEffect(() => { if (mode === 'new') newInputRef.current?.focus(); }, [mode]);

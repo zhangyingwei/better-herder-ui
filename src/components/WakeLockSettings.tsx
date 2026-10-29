@@ -30,13 +30,13 @@ export function WakeLockSettings() {
         ? '等待页面重新可见'
         : '关闭';
 
-  return <section className="settings-section" aria-labelledby="wake-lock-heading">
-    <h3 id="wake-lock-heading">屏幕</h3>
-    <p className="settings-hint">观看长任务时保持屏幕常亮。只在工作台可见时生效，锁屏或切到后台会自动释放。</p>
-    <button type="button" role="switch" aria-checked={enabled} aria-labelledby="wake-lock-heading" disabled={!supported} className={`settings-switch-row${enabled ? ' is-on' : ''}`} onClick={toggle}>
-      <span className="settings-switch-copy"><strong>保持屏幕常亮</strong><small>{detail}</small></span>
-      <span className="settings-switch" aria-hidden="true"><i /></span>
-    </button>
+  return <>
+    <div className="settings-card">
+      <button type="button" role="switch" aria-checked={enabled} disabled={!supported} className={`settings-row settings-switch-row${enabled ? ' is-on' : ''}`} onClick={toggle}>
+        <span className="settings-row-copy"><strong>保持屏幕常亮</strong><small>{detail}</small></span>
+        <span className="settings-switch" aria-hidden="true"><i /></span>
+      </button>
+    </div>
     {error && <p className="inline-error" role="alert">{error}</p>}
-  </section>;
+  </>;
 }

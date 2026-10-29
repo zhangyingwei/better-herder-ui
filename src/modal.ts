@@ -24,9 +24,11 @@ export function useIsMobile(): boolean {
  * a bottom sheet for forms and pickers, a centered alert for destructive choices.
  * Wide dialogs already have their own full-screen phone layout. The project
  * picker gets a Finder-sized desktop card but stays a bottom sheet on phones.
+ * Settings keeps the desktop card, just wider than a one-field form.
  */
-export function modalClassNames({ mobile, wide, alert, picker }: { mobile: boolean; wide: boolean; alert: boolean; picker?: boolean }): string {
+export function modalClassNames({ mobile, wide, alert, picker, settings }: { mobile: boolean; wide: boolean; alert: boolean; picker?: boolean; settings?: boolean }): string {
   if (!mobile) {
+    if (settings) return 'modal modal-settings';
     if (picker) return 'modal modal-picker';
     return wide ? 'modal modal-wide' : 'modal';
   }

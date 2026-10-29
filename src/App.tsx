@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useDragControls, useMotionValue, useReducedMotion, useTransform, type PanInfo } from 'motion/react';
 import type { Agent, AgentCapability, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
@@ -26,11 +27,7 @@ import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { AttentionBanner } from './components/AttentionBanner';
 import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
-import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
-import { PreviewScopeSettings } from './components/PreviewScopeSettings';
-import { NotificationSettings } from './components/NotificationSettings';
-import { PwaSettings } from './components/PwaSettings';
-import { WakeLockSettings } from './components/WakeLockSettings';
+import { SettingsPage } from './components/SettingsPage';
 import { NoticeStack, useNotices } from './components/Notices';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
 import { Conversation } from './components/Conversation';
@@ -49,7 +46,7 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.plus}</svg>;
 }
-function Modal({ title, children, onClose, wide = false, picker = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; alert?: boolean; focusInput?: boolean }) {
+function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useScrimDismiss(onClose);
   const dragControls = useDragControls();
@@ -94,7 +91,14 @@ function Modal({ title, children, onClose, wide = false, picker = false, alert =
   const exit = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .98, y: 6 };
   // The scrim keeps catching taps until AnimatePresence unmounts it, so the
   // release that closes it can never reach the content underneath.
-  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert, picker })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
+  // iPhones put Cancel on the leading edge of a sheet and Done on the trailing edge of a full-screen view.
+  // The desktop card keeps its corner close button.
+  const headerAction = mobile
+    ? sheet && !wide
+      ? <button type="button" className="modal-nav-action is-leading" onClick={onClose}>取消</button>
+      : !alert && <button type="button" className="modal-nav-action is-trailing" onClick={onClose}>完成</button>
+    : <button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button>;
+  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert, picker, settings })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2>{headerAction}</header>{children}</motion.div></motion.div>;
 }
 const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
 
@@ -150,6 +154,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
+  // The menu is portalled out of the sidebar, so it anchors to the button's viewport rect.
+  // It opens downward unless the button is close to the bottom edge, then flips up.
+  const [menuAnchor, setMenuAnchor] = useState<{ top?: number; bottom?: number; right: number }>();
   const [closingProject, setClosingProject] = useState('');
   const [closingPanel, setClosingPanel] = useState<Panel>();
   const [closingAgent, setClosingAgent] = useState<Agent>();
@@ -685,6 +692,13 @@ export default function App() {
   // System back closes the topmost overlay instead of leaving the app. These
   // run before the early returns so the hook order stays stable while loading.
   useHistoryDismiss(Boolean(menuProject), () => setMenuProject(''));
+  // The portalled menu is anchored to a viewport rect; a resize would leave it detached.
+  useEffect(() => {
+    if (!menuProject) return;
+    const dismiss = () => setMenuProject('');
+    window.addEventListener('resize', dismiss);
+    return () => window.removeEventListener('resize', dismiss);
+  }, [menuProject]);
   useHistoryDismiss(mobile && sidebarOpen, () => setSidebarOpen(false));
   useHistoryDismiss(Boolean(panelUi.toolOpen), closeTools);
   if (loading) return <Startup />;
@@ -694,7 +708,7 @@ export default function App() {
     {mobile && !panelUi.toolOpen && <motion.button className="drawer-scrim" style={{ opacity: sidebarScrimOpacity, pointerEvents: sidebarScrimPointer }} aria-label="关闭项目导航" aria-hidden={sidebarOpen ? undefined : true} tabIndex={sidebarOpen ? 0 : -1} onClick={() => setSidebarOpen(false)} />}
     <motion.aside ref={sidebarRef} style={mobile ? { x: sidebarX } : undefined} className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="项目与会话" inert={mobile && (!sidebarOpen || panelUi.toolOpen)} aria-hidden={mobile && (!sidebarOpen || panelUi.toolOpen) || undefined} role={mobile && sidebarOpen ? 'dialog' : undefined} aria-modal={mobile && sidebarOpen || undefined}>
       <div className="sidebar-drag-zone" ref={sidebarHeaderRef}>
-        <div className="brand-line"><Wordmark /><button className="icon-button mobile-only" aria-label="关闭项目导航" onClick={() => setSidebarOpen(false)}><Glyph name="close" /></button></div>
+        <div className="brand-line"><Wordmark /><button className="sidebar-close mobile-only" aria-label="完成，关闭项目导航" onClick={() => setSidebarOpen(false)}>完成</button></div>
         <div className="sidebar-grabber mobile-only" aria-hidden="true" />
         <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
       </div>
@@ -706,8 +720,8 @@ export default function App() {
           const collapsed = state.ui.collapsed.includes(p.id);
           const projectRunning = running.some(r => panels.some(t => t.id === r.panelId));
           const projectUnread = countProjectUnread(state.agents, state.panels, p.id, completionSeen);
-          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={() => setMenuProject(menuProject === p.id ? '' : p.id)}><Glyph name="more" size={15} /></button></div>
-          {menuProject === p.id && <><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`}><span className="action-sheet-title">{p.name}</span><div className="action-sheet-group"><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>}
+          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => { if (menuProject === p.id) { setMenuProject(''); return; } const rect = event.currentTarget.getBoundingClientRect(); const right = window.innerWidth - rect.right; const room = window.innerHeight - rect.bottom; setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right }); setMenuProject(p.id); }}><Glyph name="more" size={15} /></button></div>
+          {menuProject === p.id && createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}><div className="action-sheet-group"><span className="action-sheet-title">{p.name}</span><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>, document.body)}
           <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
         })}
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
@@ -740,7 +754,7 @@ export default function App() {
     {closingProject && <Modal key="close-project" alert title="关闭项目" onClose={() => setClosingProject('')}><p>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</p>{running.some(r => state?.panels.some(p => p.id === r.panelId && p.projectId === closingProject)) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingProject('')}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true)}>{busy ? '关闭中…' : '关闭项目'}</button></div></Modal>}
     {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
     {closingAgent && <Modal key="close-agent" alert title="关闭 Agent 标签页" onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : '关闭标签页'}</button></div></Modal>}
-    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} focusInput={false} onClose={() => setSettingsOpen(false)}><div className="settings-page"><BrowserOriginsSettings onNotify={notify} /><PreviewScopeSettings onNotify={notify} /><NotificationSettings onNotify={notify} /><PwaSettings /><WakeLockSettings /><section className="settings-section"><div className="settings-section-head"><h3>连接状态</h3><button className={`settings-refresh${refreshing ? ' is-busy' : ''}`} disabled={refreshing} onClick={() => void refreshCapabilities()}><Glyph name="refresh" size={13} />重新检测</button></div><div className="diagnostics"><p><strong>连接</strong><span>{connected ? '已连接' : '正在重连'}</span></p>{state?.capabilities.map(c => <p key={c.kind}><strong>{c.name}</strong><span>{c.available ? '可用' : c.reason || '不可用'}</span></p>)}{running.length > 0 && <p><strong>正在运行</strong><span>{running.length} 个任务</span></p>}</div></section></div></Modal>}
+    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage onNotify={notify} connected={connected} capabilities={state?.capabilities ?? []} runningCount={running.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} /></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
 }

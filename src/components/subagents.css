@@ -22,6 +22,8 @@
 .subagent-sheet>header{display:flex;align-items:center;gap:4px;padding:0 4px 4px 8px}
 .subagent-sheet>header .icon-button{width:40px;height:40px;flex:none}
 .subagent-sheet>header h2{flex:1;min-width:0;margin:0;overflow:hidden;font-size:15px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.subagent-sheet>header .subagent-sheet-done{flex:none;min-height:40px;padding:0 8px;border-radius:8px;color:#3f7254;font-size:16px;font-weight:600;letter-spacing:-.2px}
+.subagent-sheet>header .subagent-sheet-done:active:not(:disabled){background:rgba(120,120,128,.12)}
 .subagent-sheet-body{display:flex;flex:1;min-height:0;overflow:hidden}
 .subagent-sheet-list{flex:1;min-height:0;margin:0;padding:0;overflow-y:auto;list-style:none}
 .subagent-sheet-row{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border-radius:9px;text-align:left;font-size:13px;color:#3c3c35}

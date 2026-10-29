@@ -214,11 +214,8 @@
   .tools .tools-tab.is-active { background: #fff; border: 0; color: #262622; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
   .tools-count { color: #8c8c83; font-size: 11px; }
   .tools .tools-icon-button { width: 44px; height: 44px; border-radius: 50%; color: #44443d; }
-  .tools .tools-close-button { position: relative; }
-  .tools .tools-close-button::before { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: #e9e9e4; }
-  .tools .tools-close-button svg { position: relative; width: 14px; height: 14px; }
-  .tools .tools-close-button:hover { background: transparent; }
-  .tools .tools-close-button:active:not(:disabled)::before { background: #deded7; }
+  .tools .tools-nav-done { flex: none; min-height: 44px; padding: 0 6px; border-radius: 8px; color: #3f7254; font-size: 16px; font-weight: 600; letter-spacing: -.2px; }
+  .tools .tools-nav-done:active:not(:disabled) { background: rgba(120,120,128,.12); }
   /* Empty and error states sit centred, like an iOS table placeholder. */
   .tools-body > .tools-notice, .tools-subagents > .tools-notice, .tools-browser-canvas > .tools-notice { margin: auto; padding: 30px 24px; max-width: 320px; justify-content: center; flex-wrap: wrap; gap: 10px; font-size: 14px; line-height: 1.7; text-align: center; color: #8c8c83; }
   .tools-body > .tools-notice.is-error, .tools-subagents > .tools-notice.is-error, .tools-browser-canvas > .tools-notice.is-error { color: #a15950; }

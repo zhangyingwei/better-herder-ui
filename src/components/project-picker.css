@@ -9,7 +9,7 @@
   padding: 0;
 }
 
-.modal-picker > header {
+.modal.modal-picker > header {
   flex: none;
   min-height: 52px;
   margin: 0;

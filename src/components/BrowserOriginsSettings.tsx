@@ -59,24 +59,28 @@ export function BrowserOriginsSettings({ onNotify }: { onNotify?: (input: Notice
     await persist(origins.filter(item => item !== origin));
   }
 
-  return <section className="settings-section" aria-labelledby="browser-origins-heading">
-    <h3 id="browser-origins-heading">浏览器预览</h3>
-    <p className="settings-hint">右栏是独立的远程浏览器，只能打开本机地址和下方列出的网站。页面脚本、表单和 WebSocket 都会真实执行，跳转或加载的其他域名也要分别添加。外部网站能像普通浏览器一样访问本机服务，只添加你信任的完整 origin。</p>
+  return <>
     {loadError
       ? <div className="settings-load-error" role="alert"><span>{loadError}</span><button type="button" className="secondary-button" onClick={() => setReload(value => value + 1)}>重试</button></div>
       : origins === null
         ? <p className="settings-loading" role="status">正在读取设置…</p>
         : <>
-          <div className="settings-origins">
-            <div className="settings-origin is-local"><span>localhost / 127.0.0.1 / ::1</span><small>始终允许</small></div>
-            {origins.map(origin => <div className="settings-origin" key={origin}><span title={origin}>{origin}</span><button type="button" className="settings-origin-remove" aria-label={`移除 ${origin}`} title="移除" disabled={busy} onClick={() => void remove(origin)}><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></div>)}
-            {!origins.length && <p className="settings-empty">还没有额外允许的网站。</p>}
+          <div className="settings-card">
+            <div className="settings-row is-static">
+              <span className="settings-row-value is-mono">localhost / 127.0.0.1 / ::1</span>
+              <span className="settings-row-note">始终允许</span>
+            </div>
+            {origins.map(origin => <div className="settings-row" key={origin}>
+              <span className="settings-row-value is-mono" title={origin}>{origin}</span>
+              <button type="button" className="settings-row-action" aria-label={`移除 ${origin}`} title="移除" disabled={busy} onClick={() => void remove(origin)}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+            </div>)}
+            {!origins.length && <div className="settings-row is-static"><span className="settings-row-note">还没有额外允许的网站</span></div>}
           </div>
-          <form className="settings-add" onSubmit={event => void add(event)}>
+          <form className="settings-card settings-add-row" onSubmit={event => void add(event)}>
             <input type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="要允许的网站地址" placeholder="https://example.com" value={value} onChange={event => { setValue(event.target.value); setError(''); }} disabled={busy} />
-            <button type="submit" className="secondary-button" disabled={busy || !value.trim()}>添加</button>
+            <button type="submit" className="settings-add-button" disabled={busy || !value.trim()}>添加</button>
           </form>
         </>}
     {error && <p className="inline-error" role="alert">{error}</p>}
-  </section>;
+  </>;
 }
