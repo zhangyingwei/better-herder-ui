@@ -19,10 +19,15 @@
 :where(.conversation, .cv-composer-area) :is(button, select, textarea, [tabindex]):focus-visible { outline: 2px solid #9aa9bb; outline-offset: 3px; }
 :where(.conversation, .cv-composer-area) svg { display: block; flex: none; }
 .cv-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.cv-scroll-shell { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .cv-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: #d8d8d2 transparent; padding: 26px 28px 18px; }
+/* The run status floats over the messages, so the content keeps room for it at the end. */
+.cv-scroll.is-docked { padding-bottom: 56px; }
 .cv-content { width: 100%; max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
 .cv-content-empty { min-height: 100%; }
 .cv-scroll[data-virtualized="true"] { padding-block: 0; }
+/* Virtual rows measure from the content box, so only the tail keeps the dock's room. */
+.cv-scroll[data-virtualized="true"].is-docked { padding-bottom: 56px; }
 .cv-content-virtual { position: relative; display: block; }
 .cv-virtual-row { position: absolute; top: 0; left: 0; width: 100%; display: flex; flex-direction: column; gap: 22px; }
 .cv-message { min-width: 0; font-size: 14px; line-height: 1.85; overflow-wrap: anywhere; }
@@ -145,7 +150,9 @@
 /* The "load earlier" pill owns the top edge; the capsule drops below it instead of overlapping. */
 .cv-capsule.is-below-earlier { top: 47px; }
 .cv-capsule-text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; color: inherit; }
-.cv-latest { position: absolute; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e0e0da; border-radius: 20px; padding: 6px 11px; background: #fff; box-shadow: 0 2px 8px #00000009; color: #75756e; font-size: 11px; }
+.cv-latest { position: absolute; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e0e0da; border-radius: 20px; padding: 6px 11px; background: #fff; box-shadow: 0 2px 8px #00000009; color: #75756e; font-size: 11px; transition: background-color .16s ease, bottom .22s cubic-bezier(.32, .72, 0, 1); }
+/* The run pill owns the bottom edge; this one steps up above it instead of stacking on top. */
+.cv-latest-wrap.is-raised .cv-latest { bottom: 62px; }
 .cv-latest svg { width: 13px; height: 13px; }
 .cv-latest:hover { background: #f8f8f5; }
 .cv-composer-area { flex: none; padding: 8px 24px max(9px, env(safe-area-inset-bottom, 0px)); background: #fff; z-index: 3; min-width: 0; }
@@ -313,11 +320,12 @@
 .cv-queue-action { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 64px; height: 26px; padding: 0 10px; border: 1px solid #dcdcd2; border-radius: 999px; background: #fff; color: #55554c; font-size: 11px; white-space: nowrap; }
 .cv-queue-discard { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #9a9a90; }
 .cv-queue-discard:hover { background: #ecece5; color: #55554c; }
-.cv-running-dock { flex: none; display: flex; justify-content: center; max-height: 60px; overflow: hidden; padding: 0 24px 6px; background: #fff; z-index: 3; animation: cv-dock-in .26s cubic-bezier(.32, .72, 0, 1) .18s both; }
-.cv-running-dock.is-leaving { animation: cv-dock-out .2s ease both; }
-@keyframes cv-dock-in { from { max-height: 0; padding-bottom: 0; opacity: 0; } to { max-height: 60px; padding-bottom: 6px; opacity: 1; } }
-@keyframes cv-dock-out { from { max-height: 60px; padding-bottom: 6px; opacity: 1; } to { max-height: 0; padding-bottom: 0; opacity: 0; } }
-.cv-running-pill { position: relative; display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: min(100%, 780px); padding: 5px 6px 5px 13px; border: 1px solid #e5e7de; border-radius: 999px; background: linear-gradient(110deg, #fff 0%, #fff 38%, #f7f9f3 52%, #fff 66%, #fff 100%); background-size: 240% 100%; box-shadow: inset 0 1px 0 #fff, 0 10px 24px -20px #2c3226; animation: cv-running-sheen 6s ease-in-out .44s infinite; }
+/* The run status floats over the messages: no strip of its own, the reply scrolls behind it. */
+.cv-running-dock { position: absolute; left: 0; right: 0; bottom: 10px; z-index: 3; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; animation: cv-dock-in .22s cubic-bezier(.32, .72, 0, 1) .14s both; }
+.cv-running-dock.is-leaving { animation: cv-dock-out .18s ease both; }
+@keyframes cv-dock-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cv-dock-out { to { opacity: 0; transform: translateY(6px); } }
+.cv-running-pill { position: relative; display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: min(100%, 780px); padding: 5px 6px 5px 13px; border: 1px solid #e5e7de; border-radius: 999px; background: linear-gradient(110deg, #fff 0%, #fff 38%, #f7f9f3 52%, #fff 66%, #fff 100%); background-size: 240% 100%; box-shadow: inset 0 1px 0 #fff, 0 10px 24px -20px #2c3226, 0 6px 18px -10px #2c32261f; pointer-events: auto; animation: cv-running-sheen 6s ease-in-out .44s infinite; }
 /* The dock's own reveal is the entrance; a second slide here would read as two separate motions. */
 @keyframes cv-running-sheen { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
 .cv-running-orb { position: relative; display: grid; flex: none; place-items: center; width: 15px; height: 15px; }
@@ -369,10 +377,11 @@
 
 @media (max-width: 640px) {
   .cv-scroll { padding: 56px 16px 14px; }
+  .cv-scroll.is-docked { padding-bottom: 52px; }
   .cv-capsule { right: 16px; top: 12px; max-width: 70%; }
   .cv-message-user { max-width: 92%; font-size: 14px; padding: 10px 14px; }
   .cv-composer-area { padding-inline: 10px; }
-  .cv-running-dock { padding: 0 10px 5px; }
+  .cv-running-dock { bottom: 8px; padding: 0 10px; }
   .cv-running-stop { height: 32px; padding-inline: 13px 12px; }
   .cv-composer { padding: 12px 12px 8px; border-radius: 20px; }
   .cv-textarea { font-size: 16px; }

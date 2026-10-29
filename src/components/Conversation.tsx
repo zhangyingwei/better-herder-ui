@@ -1260,6 +1260,15 @@ function ConversationContent(props: ConversationProps) {
 
   useEffect(() => () => { pinCancel.current?.(); }, []);
 
+  // The run status floats over the message area, so the scroller keeps a matching bottom inset:
+  // keep the newest message above the pill rather than letting it cover the tail of the reply.
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || !following.current || jumping.current) return;
+    if (virtualized) virtualizer.scrollToEnd();
+    else scroller.scrollTop = scroller.scrollHeight;
+  }, [showDock]);
+
   // Taking the wheel (or a key) mid-glide hands control straight back to the reader.
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -1375,7 +1384,8 @@ function ConversationContent(props: ConversationProps) {
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
     {agent.history?.hasMore && <div className="cv-earlier-wrap"><button type="button" className="cv-earlier" disabled={earlier === 'loading'} onClick={() => void loadEarlier()}>{earlier === 'loading' ? <><span className="cv-spinner" />正在加载更早的消息…</> : earlier === 'error' ? '加载失败，点击重试' : <><Icon name="up" />加载更早的消息</>}</button></div>}
-    <div className="cv-scroll" ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
+    <div className="cv-scroll-shell">
+    <div className={`cv-scroll${showDock ? ' is-docked' : ''}`} ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
       const scroller = event.currentTarget;
       if (jumping.current) {
         // Our own glide: keep the intent that started it, and consider it done once it lands.
@@ -1412,10 +1422,7 @@ function ConversationContent(props: ConversationProps) {
         </Fragment>)}
       </div>
     </div>
-    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${agent.history?.hasMore ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
-      <span className="cv-capsule-text">{capsuleSnippet}</span>
-    </button>}
-    {showLatest && <div className="cv-latest-wrap"><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
+    {/* The run status floats over the message area instead of taking a strip of its own. */}
     {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
       <div className="cv-running-pill">
         <span className="cv-running-orb" aria-hidden="true" />
@@ -1425,6 +1432,11 @@ function ConversationContent(props: ConversationProps) {
         </button>}
       </div>
     </div>}
+    </div>
+    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${agent.history?.hasMore ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+      <span className="cv-capsule-text">{capsuleSnippet}</span>
+    </button>}
+    {showLatest && <div className={`cv-latest-wrap${showDock ? ' is-raised' : ''}`}><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
     <Composer {...props} inputRef={inputRef} activeRun={activeRun} flight={flightRef} />
   </section>;
 }
