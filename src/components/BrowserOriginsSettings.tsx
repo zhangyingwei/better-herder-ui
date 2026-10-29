@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
+import type { NoticeInput } from '../notifications';
 import './settings.css';
 
 type Settings = { browserOrigins: string[] };
 
-/** Extra origins the read-only project browser may open. Localhost is always allowed. */
-export function BrowserOriginsSettings({ onToast }: { onToast?: (message: string) => void }) {
+/** Extra origins the interactive project browser may open. Localhost is always allowed. */
+export function BrowserOriginsSettings({ onNotify }: { onNotify?: (input: NoticeInput) => void }) {
   const [origins, setOrigins] = useState<string[] | null>(null);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,7 @@ export function BrowserOriginsSettings({ onToast }: { onToast?: (message: string
     try {
       const result = await api<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify({ browserOrigins: next }) });
       setOrigins(result.browserOrigins);
-      onToast?.('浏览器预览允许地址已更新');
+      onNotify?.({ tone: 'success', message: '浏览器预览允许地址已更新' });
       return true;
     } catch (caught) {
       setError(userErrorText(caught));
@@ -48,7 +49,7 @@ export function BrowserOriginsSettings({ onToast }: { onToast?: (message: string
       const url = new URL(raw);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
       origin = url.origin;
-    } catch { setError('请输入完整 origin，例如 https://example.com'); return; }
+    } catch { setError('请输入完整的网站地址（origin），例如 https://example.com'); return; }
     if (origins.includes(origin)) { setError('这个地址已经在允许列表里。'); return; }
     if (await persist([...origins, origin])) setValue('');
   }
@@ -60,7 +61,7 @@ export function BrowserOriginsSettings({ onToast }: { onToast?: (message: string
 
   return <section className="settings-section" aria-labelledby="browser-origins-heading">
     <h3 id="browser-origins-heading">浏览器预览</h3>
-    <p className="settings-hint">右栏浏览器只允许本机地址或下面列出的网站。只添加你信任的完整 origin；页面引用的其他域名也需要分别添加。</p>
+    <p className="settings-hint">右栏是独立的远程浏览器，只能打开本机地址和下方列出的网站。页面脚本、表单和 WebSocket 都会真实执行，跳转或加载的其他域名也要分别添加。外部网站能像普通浏览器一样访问本机服务，只添加你信任的完整 origin。</p>
     {loadError
       ? <div className="settings-load-error" role="alert"><span>{loadError}</span><button type="button" className="secondary-button" onClick={() => setReload(value => value + 1)}>重试</button></div>
       : origins === null

@@ -1,12 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
-import type { Agent, BrowserPreview, FileEntry, Message, MessageBlock, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
+import type { Agent, FileEntry, Message, MessageBlock, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { api } from '../api';
+import { KIND_LABELS } from '../agent-kind';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { FileViewer, fileLinkReference, fileMarkdownSchema, resolveFileLink } from './FileViewer';
+import { LiveBrowser } from './LiveBrowser';
+import { InlineNotice } from './Notices';
 import './tools.css';
 
 export interface ToolsProps {
@@ -23,11 +26,7 @@ export interface ToolsProps {
   mobile: boolean;
 }
 
-const VIEWPORTS = ['375x812', '768x1024', '1280x800', '1440x900'] as const;
-const ZOOMS = [50, 75, 100, 125, 150];
-const KIND_LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
-
-function Icon({ name, size = 15 }: { name: 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'globe' | 'agents' | 'lock' | 'tool'; size?: number }) {
+function Icon({ name, size = 15, className }: { name: 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'agents' | 'lock' | 'tool'; size?: number; className?: string }) {
   const paths: Record<typeof name, ReactNode> = {
     close: <path d="m6 6 12 12M18 6 6 18" />,
     refresh: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 6.1A8 8 0 0 1 19.8 11M4.2 13A8 8 0 0 0 17.9 17.9" /></>,
@@ -35,20 +34,15 @@ function Icon({ name, size = 15 }: { name: 'close' | 'refresh' | 'search' | 'fil
     file: <><path d="M14 3H6v18h12V7zM14 3v5h4M9 12h6M9 16h6" /></>,
     folder: <path d="M3 6h7l2 2h9v12H3z" />,
     chevron: <path d="m9 5 7 7-7 7" />,
-    globe: <><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></>,
     agents: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 15a5 5 0 0 1 4 5" /></>,
     lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
     tool: <path d="m14 5 5 5M4 20l7-7a6 6 0 0 0 8-8l-4 4-3-3 4-4a6 6 0 0 0-8 8l-7 7z" />,
   };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
 function StateNotice({ children, error = false, loading = false, retry }: { children: ReactNode; error?: boolean; loading?: boolean; retry?: () => void }) {
-  return <div className={`tools-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}>
-    {loading && <span className="tools-spinner" aria-hidden="true" />}
-    <span>{children}</span>
-    {retry && <button type="button" className="tools-text-button" onClick={retry}>重试</button>}
-  </div>;
+  return <InlineNotice tone={error ? 'error' : 'info'} loading={loading} retry={retry}>{children}</InlineNotice>;
 }
 
 function ReadOnly() { return <span className="tools-readonly"><Icon name="lock" size={11} />只读</span>; }
@@ -91,7 +85,7 @@ export function Tools(props: ToolsProps) {
       <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${ui.toolTab}`}>
-      {ui.toolTab === 'browser' && <Browser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} running={props.runs.some(run => run.panelId === panel.id && run.status === 'running') || agent?.status === 'running'} />}
+      {ui.toolTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
       {ui.toolTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
       {ui.toolTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <StateNotice>此会话尚无 Agent。启动 Agent 后可在这里查看子代理进度。</StateNotice>)}
     </div>
@@ -163,103 +157,11 @@ function Files({ project, selectedFile, onSelectFile, onOpenFile, mobile }: { pr
   </div>;
 }
 
-function Browser({ project, panel, ui, onUi, running }: { project: Project; panel: Panel; ui: PanelUi; onUi: ToolsProps['onUi']; running: boolean }) {
-  const url = ui.browserUrl || project.browserUrl || '';
-  const [address, setAddress] = useState(url);
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
-  useEffect(() => { setAddress(url); setError(''); }, [url]);
-  const viewport = VIEWPORTS.find(value => value === ui.viewport) || VIEWPORTS[0];
-  const [width, height] = viewport.split('x').map(Number);
-  const zoom = ZOOMS.includes(ui.zoom) ? ui.zoom : 100;
-  function navigate(event?: FormEvent) {
-    event?.preventDefault();
-    if (!address.trim()) { setError('输入项目预览地址。'); return; }
-    try {
-      const candidate = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(address.trim()) ? address.trim() : `http://${address.trim()}`);
-      if (!['http:', 'https:'].includes(candidate.protocol) || candidate.username || candidate.password) throw new Error();
-      setError('');
-      setAddress(candidate.href);
-      onUi({ browserUrl: candidate.href });
-      setRevision(value => value + 1);
-    } catch { setError('请输入有效的 http 或 https 地址。'); }
-  }
-  return <div className="tools-browser">
-    <form className="tools-browser-address" onSubmit={navigate}>
-      <Icon name="globe" size={14} />
-      <input type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="项目预览地址" placeholder="http://localhost:3000" value={address} onChange={event => setAddress(event.target.value)} />
-      <button type="submit" className="tools-icon-button" aria-label="刷新预览" title="打开或刷新预览"><Icon name="refresh" size={14} /></button>
-    </form>
-    <div className="tools-browser-controls">
-      <label>视口<select aria-label="预览视口" value={viewport} onChange={event => onUi({ viewport: event.target.value })}>{VIEWPORTS.map(value => <option key={value} value={value}>{value.replace('x', ' × ')}</option>)}</select></label>
-      <label>缩放<select aria-label="预览缩放" value={zoom} onChange={event => onUi({ zoom: Number(event.target.value) })}>{ZOOMS.map(value => <option key={value} value={value}>{value}%</option>)}</select></label>
-      <ReadOnly />
-    </div>
-    {error && <StateNotice error>{error}</StateNotice>}
-    {url ? <Screenshot key={`${panel.id}-${url}-${viewport}`} panelId={panel.id} url={url} width={width} height={height} zoom={zoom} running={running} revision={revision} /> : <StateNotice>输入项目地址后按 Enter，查看真实页面截图。</StateNotice>}
-    <div className="tools-browser-footer"><Icon name="lock" size={11} /><span>只读截图 · 可滚动查看页面</span></div>
-  </div>;
-}
-
-function Screenshot({ panelId, url, width, height, zoom, running, revision }: { panelId: string; url: string; width: number; height: number; zoom: number; running: boolean; revision: number }) {
-  const [preview, setPreview] = useState<BrowserPreview | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [scrollY, setScrollY] = useState(0);
-  const [tick, setTick] = useState(0);
-  const busy = useRef(false);
-  const scrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    busy.current = true;
-    setLoading(true);
-    setError('');
-    api<BrowserPreview>(`/api/browser/${encodeURIComponent(panelId)}/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, viewport: { width, height }, scrollY }), signal: controller.signal })
-      .then(result => {
-        if (controller.signal.aborted) return;
-        if (!/^(data:image\/(png|jpe?g|webp);base64,|\/(?!\/))/.test(result.image)) throw new Error('预览未返回有效截图，请刷新重试。');
-        setPreview(result);
-      })
-      .catch(error => { if (!controller.signal.aborted) setError(errorText(error)); })
-      .finally(() => { if (!controller.signal.aborted) { busy.current = false; setLoading(false); } });
-    return () => { controller.abort(); busy.current = false; };
-  }, [panelId, url, width, height, scrollY, revision, tick]);
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => { if (!busy.current) setTick(value => value + 1); }, 3000);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  useEffect(() => () => { if (scrollTimer.current) clearTimeout(scrollTimer.current); }, []);
-  const scale = zoom / 100;
-  return <div className="tools-browser-canvas" aria-busy={loading}>
-    {loading && <div className="tools-preview-loading" role="status"><span className="tools-spinner" />{preview ? '更新截图…' : '正在加载页面…'}</div>}
-    {error && <StateNotice error retry={() => setTick(value => value + 1)}>{error}</StateNotice>}
-    {preview && <>
-      <div className="tools-preview-title" title={preview.url}>{preview.title || preview.url}</div>
-      <div className="tools-device" style={{ width: width * scale, height: height * scale }}>
-        <div className="tools-device-page" style={{ width, height, transform: `scale(${scale})` }}>
-          <div className="tools-preview-scroll" ref={scroller} style={{ width, height }} tabIndex={0} aria-label="只读页面截图，可滚动" onScroll={event => {
-            const top = Math.round(event.currentTarget.scrollTop);
-            if (scrollTimer.current) clearTimeout(scrollTimer.current);
-            scrollTimer.current = setTimeout(() => setScrollY(top), 220);
-          }}>
-            <div className="tools-preview-document" style={{ height: Math.max(height, preview.scrollHeight) }}>
-              <img className="tools-preview-image" src={preview.image} alt={`${preview.title || '项目页面'}，滚动位置 ${preview.scrollY}px`} draggable={false} style={{ width, height }} onError={() => setError('截图无法显示，请刷新重试。')} />
-            </div>
-          </div>
-          {loading && <div className="tools-preview-pending" aria-hidden="true" />}
-        </div>
-      </div>
-    </>}
-  </div>;
-}
-
 function Subagents({ project, parent, agents, messages, runs, onOpenFile }: { project: Project; parent: Agent; agents: Agent[]; messages: Message[]; runs: Run[]; onOpenFile: (path: string) => void }) {
   const [selection, setSelection] = useState<{ parentId: string; id?: string }>({ parentId: parent.id, id: agents[0]?.id });
   const selected = (selection.parentId === parent.id && agents.find(agent => agent.id === selection.id)) || agents[0];
   useEffect(() => { setSelection({ parentId: parent.id, id: undefined }); }, [parent.id]);
-  if (!selected) return <StateNotice>{parent.source === 'herdr' ? '暂无可查看的子代理记录，子代理的输出会显示在主对话中。' : '当前 Agent 还没有子代理。子代理启动后会显示在这里。'}</StateNotice>;
+  if (!selected) return <StateNotice>尚未读取到可显示的子代理内容。Claude 子代理写入原生记录后会显示在这里。</StateNotice>;
   const thread = messages.filter(message => message.agentId === selected.id && message.panelId === selected.panelId);
   const activity = runs.filter(run => run.agentId === selected.id && run.panelId === selected.panelId);
   const live = selected.status === 'running' || activity.some(run => run.status === 'running');
@@ -279,8 +181,8 @@ function SubagentThread({ project, messages, runs, live, onOpenFile }: { project
   return <div className="tools-agent-thread" ref={host} onScroll={event => { const element = event.currentTarget; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; }}>
     {!messages.length && !runs.length && <StateNotice>{live ? '子代理正在开始工作…' : '暂无消息与运行记录。'}</StateNotice>}
     {messages.map(message => <article className={`tools-message is-${message.role}`} key={message.id}>
-      <div className="tools-message-heading"><span>{message.role === 'user' ? '任务' : message.role === 'system' ? '系统' : '子代理'}</span><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
-      {message.blocks.map((block, index) => <MessageContent project={project} block={block} key={index} onOpenFile={onOpenFile} />)}
+      {message.role !== 'assistant' && <div className="tools-message-heading"><span>{message.role === 'user' ? '任务' : '系统'}</span><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>}
+      {messageContents(message.blocks, project, onOpenFile)}
     </article>)}
     {runs.map(run => <section className="tools-run" aria-label="运行步骤" key={run.id}>
       <div className="tools-run-heading"><strong>运行步骤</strong><span className={`tools-status-label is-${run.status}`}>{STATUS_TEXT[run.status]}</span></div>
@@ -289,6 +191,69 @@ function SubagentThread({ project, messages, runs, live, onOpenFile }: { project
     </section>)}
     {live && <div className="tools-streaming" role="status"><span className="tools-spinner" />正在接收子代理进度…</div>}
   </div>;
+}
+
+/** Tool calls are progress noise; group consecutive ones behind a closed disclosure. */
+function messageContents(blocks: MessageBlock[], project: Project, onOpenFile: (path: string) => void) {
+  const nodes: ReactNode[] = [];
+  let tools: Extract<MessageBlock, { type: 'tool' }>[] = [];
+  const flush = () => {
+    if (!tools.length) return;
+    nodes.push(<ToolGroup key={`tools-${nodes.length}`} blocks={tools} project={project} onOpenFile={onOpenFile} />);
+    tools = [];
+  };
+  blocks.forEach((block, index) => {
+    if (block.type === 'tool' && /^(bash|edit|multiedit|write)$/i.test(block.name)) {
+      // Commands and file edits explain what the subagent is doing; keep one line visible.
+      flush();
+      nodes.push(<ToolLine key={`tool-${index}`} block={block} />);
+      return;
+    }
+    if (block.type === 'tool') { tools.push(block); return; }
+    flush();
+    nodes.push(<MessageContent key={`block-${index}`} project={project} block={block} onOpenFile={onOpenFile} />);
+  });
+  flush();
+  return nodes;
+}
+
+function toolStatusKind(statuses: string[]): 'error' | 'cancelled' | 'running' | 'done' | '' {
+  if (statuses.some(value => /fail|error/i.test(value))) return 'error';
+  if (statuses.some(value => /cancel|stop|abort/i.test(value))) return 'cancelled';
+  if (statuses.some(value => !/done|complete|success/i.test(value))) return 'running';
+  return statuses.length ? 'done' : '';
+}
+
+/** Bash and edits stay visible: one ellipsized target line, expanded for the full text. */
+function ToolLine({ block }: { block: Extract<MessageBlock, { type: 'tool' }> }) {
+  const target = block.target.trim();
+  const status = toolStatusKind(block.status ? [block.status] : []);
+  return <details className="tools-tool-line">
+    <summary>
+      <Icon name="tool" size={13} />
+      <strong>{block.name}</strong>
+      <code title={target}>{target}</code>
+      {block.status && <span className={`tools-tool-group-status is-${status}`}><span className={`tools-status-dot is-${status}`} />{statusLabel(block.status)}</span>}
+      <Icon name="chevron" size={12} className="tools-tool-line-caret" />
+    </summary>
+    <pre>{target}</pre>
+  </details>;
+}
+
+function ToolGroup({ blocks, project, onOpenFile }: { blocks: Extract<MessageBlock, { type: 'tool' }>[]; project: Project; onOpenFile: (path: string) => void }) {
+  const status = toolStatusKind(blocks.flatMap(block => block.status ? [block.status] : []));
+  const names = [...new Set(blocks.map(block => block.name))].join(' · ');
+  return <details className="tools-tool-group">
+    <summary>
+      <Icon name="tool" size={13} />
+      <strong>工具调用</strong>
+      <span className="tools-tool-count">{blocks.length}</span>
+      <em title={names}>{names}</em>
+      {status && <span className={`tools-tool-group-status is-${status}`}><span className={`tools-status-dot is-${status}`} />{STATUS_TEXT[status]}</span>}
+      <Icon name="chevron" size={12} className="tools-tool-group-caret" />
+    </summary>
+    <div className="tools-tool-group-body">{blocks.map((block, index) => <MessageContent key={`${block.id ?? 'tool'}-${index}`} project={project} block={block} onOpenFile={onOpenFile} />)}</div>
+  </details>;
 }
 
 function MessageContent({ project, block, onOpenFile }: { project: Project; block: MessageBlock; onOpenFile: (path: string) => void }) {

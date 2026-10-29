@@ -1,0 +1,160 @@
+/* Transient feedback: a quiet stack on desktop, an iOS-style banner on phones. */
+:root {
+  --notice-surface: #fcfcf8;
+  --notice-line: #e5e5da;
+  --notice-ink: #33332d;
+  --notice-muted: #8c8c83;
+  --notice-success: #3f7254;
+  --notice-success-soft: #edf3ee;
+  --notice-info: #6d7c87;
+  --notice-info-soft: #eef1f3;
+  --notice-progress: #5f7d69;
+  --notice-progress-soft: #edf2ee;
+  --notice-error: #a64f44;
+  --notice-error-soft: #fbefeb;
+}
+
+.notice-stack {
+  position: fixed;
+  top: 76px;
+  right: 16px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.notice-card {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 8px 11px 12px;
+  border: 1px solid var(--notice-line);
+  border-radius: 12px;
+  background: var(--notice-surface);
+  box-shadow: 0 8px 28px #23231b14, 0 1px 2px #23231b08;
+  color: var(--notice-ink);
+  text-align: left;
+}
+
+.notice-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--notice-info-soft);
+  color: var(--notice-info);
+}
+
+.notice-card.is-success .notice-icon { background: var(--notice-success-soft); color: var(--notice-success); }
+.notice-card.is-progress .notice-icon { background: var(--notice-progress-soft); color: var(--notice-progress); }
+.notice-card.is-error .notice-icon { background: var(--notice-error-soft); color: var(--notice-error); }
+
+.notice-message {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.notice-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -3px 0;
+  border-radius: 50%;
+  color: #9a9a90;
+}
+
+.notice-close:hover { background: #f0f0ea; color: #52524a; }
+.notice-close:active { transform: scale(.94); }
+
+.notice-spinner {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: notice-spin .9s linear infinite;
+}
+
+@keyframes notice-spin { to { transform: rotate(360deg); } }
+
+/* Inline companions reuse the tools notice layout, with the same tone colors. */
+.tools-notice.notice-inline { align-items: center; }
+.notice-inline-icon { display: grid; flex: none; place-items: center; color: currentColor; }
+.tools-notice.notice-inline.is-success { color: var(--notice-success); }
+.tools-notice.notice-inline.is-progress { color: var(--notice-progress); }
+.tools-notice.notice-inline.is-error { color: var(--notice-error); }
+.tools-notice.notice-inline.is-info { color: var(--tools-muted, var(--notice-info)); }
+.notice-inline > span:not(.notice-inline-icon) { min-width: 0; }
+
+@media (max-width: 959px) {
+  .notice-stack {
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    left: 12px;
+    right: 12px;
+    width: auto;
+    gap: 8px;
+  }
+
+  /* Material weight: a light translucent surface floating over scrolling content. */
+  .notice-card {
+    align-items: center;
+    gap: 11px;
+    min-height: 54px;
+    padding: 10px 6px 10px 12px;
+    border-color: #ffffff66;
+    border-radius: 16px;
+    background: #fcfcf8db;
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 0 10px 34px #20201a26, inset 0 1px 0 #ffffffb3;
+  }
+
+  .notice-icon {
+    width: 30px;
+    height: 30px;
+    margin-top: 0;
+    border-radius: 9px;
+  }
+
+  .notice-message {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: -.1px;
+  }
+
+  .notice-close {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    color: #8a8a80;
+  }
+
+  .notice-close:active { transform: none; background: #e8e8e2; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .notice-card { background: var(--notice-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (prefers-contrast: more) {
+  .notice-card { border-color: #6d6d63; background: var(--notice-surface); }
+}
