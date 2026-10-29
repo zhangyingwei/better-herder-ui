@@ -129,6 +129,24 @@ test('a failed switch offers retry with the failed values', () => {
   assert.doesNotMatch(html, /class="cv-config-apply">应用</);
 });
 
+test('each model row shows its vendor mark, and the trigger repeats the current one', () => {
+  const capability = {
+    kind: 'claude' as const, name: 'Claude Code', available: true,
+    models: [
+      { id: '', name: 'CLI 默认' },
+      { id: 'deepseek/deepseek-flash[1m]', name: 'DeepSeek V4.1 Flash 1017 · DeepSeek', description: 'via magpie' },
+      { id: 'zcode/GLM-5.3[1m]', name: 'GLM-5.3 · ZCode', description: 'via magpie' },
+      { id: 'codex/gpt-6.1-sol', name: 'GPT-6.1-Sol · Codex', description: 'via magpie' },
+    ],
+    reasoning: [''], commands: [], supportsSubagents: false,
+  };
+  const html = render({ capability, model: 'zcode/GLM-5.3[1m]', reasoning: '', defaultOpen: true });
+  assert.equal((html.match(/class="cv-config-option-icon"/g) ?? []).length, 3, 'the synthetic default has no vendor');
+  assert.equal((html.match(/class="cv-model-icon"/g) ?? []).length, 3);
+  assert.match(html, /class="cv-model-icon cv-config-trigger-icon"/);
+  assert.match(html, /<rect[^>]*rx="4"/, 'Zhipu renders as its tile mark');
+});
+
 test('the effort scale is one segmented track with a sliding thumb', () => {
   const selected = render({ defaultOpen: true, reasoning: 'high' });
   assert.match(selected, /class="cv-config-level-track" style="--cv-levels:2"/);

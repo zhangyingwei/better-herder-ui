@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import type { AgentCapability, PendingAgentConfig } from '../../shared/types';
 import { useScrimDismiss } from '../scrim';
+import { modelProvider } from '../model-provider';
+import { ModelIcon } from './ModelIcon';
 
 export interface ConfigPatch { model?: string; reasoning?: string }
 export interface ConfigPickerProps {
@@ -148,6 +150,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     {!!displayModel && !currentIsListed && <p className="cv-config-note">当前使用 {displayModel}（不在本地列表）</p>}
     <div role="radiogroup" aria-labelledby={modelLabelId} className="cv-config-models">
       {visibleModels.map(item => <button type="button" role="radio" aria-checked={draftModel === item.id} className={`cv-config-option${draftModel === item.id ? ' is-selected' : ''}`} key={item.id} onClick={() => setDraftModel(item.id)}>
+        <span className="cv-config-option-icon"><ModelIcon provider={modelProvider(item.id, item.name)} /></span>
         <span className="cv-config-option-text">
           <span className="cv-config-option-label">{item.name}</span>
           {item.description && <span className="cv-config-option-description">{item.description}</span>}
@@ -173,6 +176,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
 
   return <div className="cv-config" ref={rootRef}>
     <button ref={triggerRef} type="button" className="cv-config-trigger" aria-label={triggerLabel} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => open ? close() : show()}>
+      {!!displayModel && <ModelIcon provider={modelProvider(displayModel, modelOptions.find(item => item.id === displayModel)?.name)} className="cv-model-icon cv-config-trigger-icon" />}
       <span className="cv-config-trigger-model">{modelName(displayModel)}</span>
       {showEffort && <span className="cv-config-trigger-sep" aria-hidden="true">·</span>}
       {showEffort && <span className="cv-config-trigger-reasoning">{displayReasoning || '默认'}</span>}

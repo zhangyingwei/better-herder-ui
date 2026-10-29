@@ -176,6 +176,8 @@
 .cv-config-trigger:hover:not(:disabled) { border-color: #d8d8d0; background: #f5f5f1; }
 .cv-config-trigger:disabled { opacity: .55; }
 .cv-config-trigger-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-model-icon { flex: none; display: block; width: 16px; height: 16px; }
+.cv-config-trigger-icon { width: 12px; height: 12px; }
 .cv-config-trigger-sep { flex: none; color: #b5b5ad; }
 .cv-config-trigger-reasoning { flex: none; color: #8a8a82; }
 .cv-config-trigger > svg { width: 12px; height: 12px; flex: none; color: #a0a098; }
@@ -194,6 +196,7 @@
 .cv-config-option:hover { background: #f5f5f1; }
 .cv-config-option.is-selected { background: #f0f4ec; color: #2f4a37; }
 .cv-config-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cv-config-option-icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
 .cv-config-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-config-option-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a3a39a; font-size: 10px; }
 .cv-config-option.is-selected .cv-config-option-description { color: #6f8574; }
@@ -453,6 +456,9 @@
   .cv-config-sheet .cv-config-option:active:not(:disabled) { transform: none; background: #f2f2ee; }
   .cv-config-sheet .cv-config-option.is-selected { background: transparent; color: #262624; }
   .cv-config-sheet .cv-config-option-description { font-size: 12px; }
+  .cv-config-sheet .cv-config-option-icon { width: 22px; height: 22px; }
+  .cv-config-sheet .cv-config-option-icon .cv-model-icon { width: 21px; height: 21px; }
+  .cv-config-sheet .cv-config-trigger-icon { width: 13px; height: 13px; }
   .cv-config-sheet .cv-config-option > svg { width: 20px; height: 20px; color: #3f7254; }
   .cv-config-sheet .cv-config-empty, .cv-config-sheet .cv-config-note { margin: 6px 2px; font-size: 12px; }
   .cv-config-sheet .cv-config-effort { flex: none; padding: 0 16px calc(env(safe-area-inset-bottom) + 8px); border-top: .5px solid rgba(60, 60, 67, .12); background: #fff; }
