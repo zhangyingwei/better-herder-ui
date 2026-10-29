@@ -138,6 +138,28 @@ test('a pending question renders its options for direct answering', () => {
   assert.doesNotMatch(html, /aria-label="快捷回答"/);
 });
 
+test('a multi-question prompt shows only the current question and offers navigation', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, pendingInput: { callId: 'ask', questions: [
+    { header: 'First', question: 'FIRST_QUESTION', options: [{ label: 'Alpha' }, { label: 'Beta' }] },
+    { header: 'Second', question: 'SECOND_QUESTION', options: [{ label: 'Gamma' }, { label: 'Delta' }] },
+  ] } };
+  const html = render({ agent });
+  // The terminal asks one question at a time; rendering the rest together made later clicks land on the wrong menu.
+  assert.match(html, /FIRST_QUESTION/);
+  assert.doesNotMatch(html, /SECOND_QUESTION/);
+  assert.match(html, /问题 1 \/ 2/);
+  assert.match(html, /上一题/);
+  assert.match(html, /下一题/);
+});
+
+test('a single question has no navigation controls', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, pendingInput: { questions: [{ question: 'Only one', options: [{ label: 'Yes' }] }], callId: 'ask' } };
+  const html = render({ agent });
+  assert.match(html, /Only one/);
+  assert.doesNotMatch(html, /上一题/);
+  assert.doesNotMatch(html, /问题 1 \/ 1/);
+});
+
 test('user slash commands render as a compact chip', () => {
   const html = render({ messages: [{ id: 'command', panelId: 'p', agentId: 'a', role: 'user', createdAt: '', blocks: [{ type: 'command', name: '/compact', args: 'keep tests' }] }] });
   assert.match(html, /class="cv-command-chip"/);

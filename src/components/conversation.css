@@ -270,6 +270,8 @@
 .cv-pending-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13px; }
 .cv-pending-heading strong { font-weight: 600; }
 .cv-pending-heading > span:last-child { color: var(--cv-muted); font-size: 12px; }
+.cv-pending-cancel { flex: none; margin-left: auto; align-self: center; height: 28px; padding: 0 12px; border: 1px solid #ded2ae; border-radius: 999px; background: #fffdf6; color: #6d6758; font-size: 12px; white-space: nowrap; }
+.cv-pending-cancel:hover:not(:disabled) { background: #f1e8cd; color: var(--cv-ink); }
 .cv-pending-dot { align-self: center; width: 7px; height: 7px; border-radius: 50%; background: #b6863f; }
 .cv-pending-output { margin: 10px 0 0; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 12px; background: #f3eeda; color: #4c483c; font: 12px/1.55 var(--cv-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-pending-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -283,7 +285,17 @@
 .cv-pending-q-head { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px; background: #f1e8cd; color: #8a6a2f; font-size: 11px; font-weight: 500; }
 .cv-pending-options { display: flex; flex-direction: column; gap: 6px; }
 .cv-pending-options button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 9px 12px; border: 1px solid #ded2ae; border-radius: 12px; background: #fffdf6; text-align: left; }
-.cv-pending-options button:hover:not(:disabled) { background: #f1e8cd; }
+.cv-pending-options button:hover:not(:disabled) { background: #f8f4e8; }
+.cv-pending-options button:disabled:not(.is-picked) { opacity: .55; }
+.cv-pending-options button.is-picked { border-color: #b6863f; background: #f7eed7; box-shadow: inset 3px 0 0 #b6863f; }
+.cv-pending-options button.is-picked strong { display: inline-flex; align-items: center; gap: 6px; }
+.cv-pending-count { display: inline-block; padding: 1px 7px; border-radius: 999px; background: #eee7d2; color: #7d6a42; font-size: 11px; white-space: nowrap; }
+.cv-pending-nav { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
+.cv-pending-arrow { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border: 1px solid #ded2ae; border-radius: 999px; background: #fffdf6; color: #6d6758; font-size: 12px; white-space: nowrap; }
+.cv-pending-arrow:hover:not(:disabled) { background: #f1e8cd; color: var(--cv-ink); }
+.cv-pending-arrow:disabled { opacity: .4; }
+.cv-pending-lock { margin: 8px 0 0; color: var(--cv-muted); font-size: 12px; }
+.cv-pending-wait { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--cv-muted); font-size: 12px; }
 .cv-pending-options strong { font-size: 13px; font-weight: 600; }
 .cv-pending-options span { color: #7d7768; font-size: 12px; line-height: 1.5; }
 .cv-pending-submit { display: inline-flex; align-items: center; justify-content: center; height: 34px; margin-top: 8px; padding: 0 14px; border: 1px solid #ded2ae; border-radius: 10px; background: #fffdf6; font-size: 12px; }
@@ -323,6 +335,7 @@
   .cv-text-button, .cv-latest, .cv-file-card, .cv-suggestion { min-height: 44px; }
   .cv-earlier { min-height: 36px; font-size: 12px; }
   .cv-textarea { font-size: 16px; }
+  .cv-pending-arrow { height: 40px; padding: 0 16px; }
 }
 
 /* Phones: "+" opens an iOS action sheet, and project files open as a page sheet. */

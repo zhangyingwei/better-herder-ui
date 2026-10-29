@@ -618,6 +618,181 @@ test('a working Agent with a native question accepts a navigated option', async 
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'enter'] });
 });
 
+test('a delivered answer is recorded so a refresh cannot re-show the question', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  const marked = t.mock.method(f.server.source, 'markInputAnswered');
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n');
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0 })).statusCode, 200);
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments), [[A1, 'ask', 0]]);
+
+  // Checking a box is not an answer: the prompt must stay visible after a toggle.
+  f.herdr.output.set(A1, 'Pick some\n❯ 1. [ ] A\n  2. [ ] B\n');
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { option: 0, toggle: true, answered: 0 })).statusCode, 200);
+  assert.equal(marked.mock.calls.length, 1);
+
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: -1 })).statusCode, 400);
+});
+
+test('an older highlighted menu in the transcript never moves the current cursor', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // The old menu still shows its cursor on row 2; only the bottom block belongs to this question.
+  f.herdr.output.set(A1, '  1. Old A\n❯ 2. Old B\nPick a path\n❯ 1. Fast\n  2. Safe\n');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] }, 'the first option is already selected');
+});
+
+test('multi-select toggles with space and submits through the Submit row', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'Fast' }, { label: 'Safe' }, { label: 'Cheap' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, 'Pick some\n❯ 1. Fast\n  2. Safe\n  3. Cheap\n  4. Submit\n');
+  const toggled = await f.call('POST', `/api/agents/${A1}/input`, { option: 2, toggle: true });
+  assert.equal(toggled.statusCode, 200, toggled.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'down', 'space'] }, 'a multi-select row toggles instead of submitting');
+
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'down', 'down', 'enter'] }, 'submit moves to the Submit row first');
+
+  const mixed = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, option: 0 });
+  assert.equal(mixed.statusCode, 400, mixed.body);
+});
+
+test('a bare Submit row without a number is still reachable from the cursor', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // Real Claude Code multi-select layout: Submit is an unnumbered row after "Type something".
+  f.herdr.output.set(A1, 'Pick some\n  1. [✔] A\n❯ 2. [✔] B\n  3. [ ] C\n  4. [ ] D\n  5. [ ] Type something\n     Submit\n  6. Chat about this\nEnter to select · ↑/↓ to navigate · Esc to cancel\n');
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'down', 'down', 'down', 'enter'] }, 'the cursor must walk from B down to Submit');
+});
+
+test('multi-select submit confirms the review screen so the Agent can continue', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // Real Claude Code flow: the Submit row only opens a second "Review your answers" screen.
+  f.herdr.output.set(A1, 'Pick some\n  1. [✔] A\n❯ 2. [✔] B\n  3. [ ] C\n  4. [ ] Type something\n     Submit\n  5. Chat about this\n');
+  const review = 'Review your answers\n ● Pick some\n   → A, B\n\nReady to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel\n';
+  const native = f.herdr.call.bind(f.herdr);
+  t.mock.method(f.herdr, 'call', async (method: string, params: Record<string, unknown>, timeoutMs?: number) => {
+    const result = await native(method, params, timeoutMs);
+    if (method === 'agent.send_keys' && Array.isArray(params.keys) && (params.keys as string[]).includes('enter')) f.herdr.output.set(A1, review);
+    return result;
+  });
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  const sends = f.herdr.callsFor('agent.send_keys').map(call => call.params);
+  assert.deepEqual(sends.at(-2), { target: A1, keys: ['down', 'down', 'down', 'enter'] }, 'the first Enter opens the review screen');
+  assert.deepEqual(sends.at(-1), { target: A1, keys: ['enter'] }, 'the review screen needs its own confirmation');
+});
+
+test('submitting from the review screen presses Enter once', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, 'Review your answers\n ● Pick some\n   → A, B\n\nReady to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel\n');
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['enter'] }], 'an already-open review screen must not be confirmed twice');
+});
+
+test('a final single-select answer confirms the review screen too', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n');
+  const review = 'Review your answers\n ● Pick a path\n   → Fast\n\nReady to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel\n';
+  const native = f.herdr.call.bind(f.herdr);
+  t.mock.method(f.herdr, 'call', async (method: string, params: Record<string, unknown>, timeoutMs?: number) => {
+    const result = await native(method, params, timeoutMs);
+    if (method === 'agent.send_keys' && Array.isArray(params.keys) && (params.keys as string[]).includes('enter')) f.herdr.output.set(A1, review);
+    return result;
+  });
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [
+    { target: A1, keys: ['enter'] },
+    { target: A1, keys: ['enter'] },
+  ], 'the last answer of a multi-question flow also needs the review confirmation');
+});
+
+test('a review heading in the transcript never draws a stray Enter', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // The phrase sits in the transcript above; the live menu at the bottom has no review screen.
+  const transcript = ['Review your answers', ' ● Pick some', '   → A, B', '', 'Ready to submit your answers?', ...Array(12).fill('… earlier output …')].join('\n');
+  f.herdr.output.set(A1, `${transcript}\nPick some\n❯ 1. [ ] A\n  2. [ ] B\n`);
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 1, 'only the Submit-row navigation is sent');
+});
+
+test('an unanswered question is cancelled with Esc only while its menu is on screen', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const cancelled = await f.call('POST', `/api/agents/${A1}/input`, { cancel: true });
+  assert.equal(cancelled.statusCode, 200, cancelled.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['esc'] });
+
+  // A question the Agent already left behind must not receive a stray Esc in its composer.
+  f.herdr.output.set(A1, 'Pick a path\n  Fast\n  Safe\n');
+  const stale = await f.call('POST', `/api/agents/${A1}/input`, { cancel: true });
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.match(stale.json<{ error: string }>().error, /Herdr/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends + 1);
+
+  const mixed = await f.call('POST', `/api/agents/${A1}/input`, { cancel: true, keys: ['enter'] });
+  assert.equal(mixed.statusCode, 400, mixed.body);
+});
+
 test('picked images and files land beside the project while forged images and names cannot escape', async t => {
   const f = await setup(t);
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

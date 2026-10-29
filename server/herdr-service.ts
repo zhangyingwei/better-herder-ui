@@ -84,6 +84,8 @@ export class HerdrService extends EventEmitter {
   private configs = new Map<string, PendingAgentConfig>();
   /** Requested values stay visible until the native log records the same model/effort. */
   private modelState = new Map<string, { model?: string; reasoning?: string; baselineModel: string; baselineReasoning: string; at: number }>();
+  /** Questions the workbench already answered, keyed by agent and call ID, until the transcript catches up. */
+  private answeredInputs = new Map<string, { at: number; answered: Set<number>; all: boolean }>();
   // Claude transcript pages loaded on demand; only the newest window comes from the initial read.
   private pages = new Map<string, { identity: string; input: TranscriptInput; older: Message[]; cursor: number; hasMore: boolean }>();
   private view: Snapshot;
@@ -96,6 +98,21 @@ export class HerdrService extends EventEmitter {
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
   get raw() { return this.native; }
+  /**
+   * The panel delivered an answer, but the native transcript only marks the question answered
+   * when its tool result lands. Until then a refresh or Agent switch used to re-show the same
+   * question even though its terminal menu was gone. `answer` is the question index; 'all'
+   * hides the whole prompt (cancel, or a single-step confirmation).
+   */
+  markInputAnswered(agentId: string, callId: string, answer: number | 'all') {
+    if (!callId) return;
+    const key = `${agentId}\u0000${callId}`;
+    const entry = this.answeredInputs.get(key) ?? { at: Date.now(), answered: new Set<number>(), all: false };
+    entry.at = Date.now();
+    if (answer === 'all') entry.all = true;
+    else if (Number.isInteger(answer) && answer >= 0) entry.answered.add(answer);
+    this.answeredInputs.set(key, entry);
+  }
   /** Load the page of messages before the current oldest one; Claude only. */
   async historyPage(agentId: string, before: number) {
     const entry = this.pages.get(agentId);
@@ -229,6 +246,8 @@ export class HerdrService extends EventEmitter {
       for (const key of this.modelState.keys()) if (!native.panes.some(p => p.pane_id === key)) this.modelState.delete(key);
       for (const key of this.footers.keys()) if (!native.panes.some(p => p.pane_id === key)) this.footers.delete(key);
       for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
+      // An answered marker only guards its own call ID; lose it with its pane or after a while.
+      for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
       const projects: Project[] = native.workspaces.map(w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const paths = [...new Set(panes.map(p => p.cwd || p.foreground_cwd).filter((v): v is string => !!v))];
@@ -371,7 +390,13 @@ export class HerdrService extends EventEmitter {
         // messages would revive a question the Agent has already moved past.
         const latest = messages.filter(m => m.agentId === agent.id).at(-1);
         const pending = latest?.blocks.findLast((b): b is Extract<import('../shared/types.js').MessageBlock, { type: 'interaction' }> => b.type === 'interaction' && !b.answered);
-        if (pending) agent.pendingInput = { questions: pending.questions, callId: pending.id };
+        for (const block of latest?.blocks ?? []) if (block.type === 'interaction' && block.answered) this.answeredInputs.delete(`${agent.id}\u0000${block.id}`);
+        if (pending) {
+          const marker = this.answeredInputs.get(`${agent.id}\u0000${pending.id}`);
+          const answered = marker ? [...marker.answered].filter(index => index < pending.questions.length).sort((a, b) => a - b) : [];
+          // Keep the question visible while other questions in the same prompt are unanswered.
+          if (!marker?.all && answered.length < pending.questions.length) agent.pendingInput = { questions: pending.questions, callId: pending.id, ...(answered.length ? { answered } : {}) };
+        }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed
         // composer request are the only sources.
         const capability = this.capabilities.find(item => item.kind === agent.kind);

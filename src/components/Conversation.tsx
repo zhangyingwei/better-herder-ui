@@ -27,7 +27,7 @@ export interface ConversationProps {
   onUploadFile: (file: File) => Promise<string>;
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
-  onAnswer: (input: { keys?: string[]; text?: string; option?: number }) => Promise<void>;
+  onAnswer: (input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }) => Promise<void>;
   pending: PendingMessage[];
   onPendingSend: (id: string) => Promise<void>;
   onPendingDiscard: (id: string) => Promise<void>;
@@ -261,6 +261,12 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [answerInput, setAnswerInput] = useState('');
   const [answering, setAnswering] = useState('');
   const [answerError, setAnswerError] = useState('');
+  // The terminal shows one question at a time, so the panel does too; a new call starts over.
+  const [answeredQuestions, setAnsweredQuestions] = useState<number[]>([]);
+  // Left/right arrows browse the other questions without answering them out of order.
+  const [questionView, setQuestionView] = useState<number | null>(null);
+  // Multi-select rows stay highlighted locally so the checkbox is visible after the request returns.
+  const [toggledOptions, setToggledOptions] = useState<string[]>([]);
   const [commandCatalog, setCommandCatalog] = useState<SlashCommand[]>(capability?.commands ?? []);
   const [commandStatus, setCommandStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const commandRequest = useRef(0);
@@ -413,12 +419,19 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     addFiles(files);
   }
 
-  async function answer(input: { keys?: string[]; text?: string; option?: number }, marker: string) {
-    if (answering) return;
+  async function answer(input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }, marker: string): Promise<boolean> {
+    if (answering) return false;
     setAnswering(marker); setAnswerError('');
-    try { await onAnswer(input); setAnswerInput(''); }
-    catch (error) { setAnswerError(userErrorText(error)); }
-    finally { setAnswering(''); }
+    const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
+    let timer = 0;
+    try {
+      // Without a deadline a stalled terminal read leaves every answer button disabled forever.
+      await Promise.race([onAnswer(input), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(timeoutError), 20000); })]);
+      setAnswerInput('');
+      return true;
+    }
+    catch (error) { setAnswerError(error === timeoutError ? timeoutError.message : userErrorText(error)); return false; }
+    finally { window.clearTimeout(timer); setAnswering(''); }
   }
 
   useLayoutEffect(() => {
@@ -676,6 +689,38 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   // A busy Agent queues the change; the picker applies model and effort together.
   const configError = agent.pendingConfig?.state === 'error' ? agent.pendingConfig.error || '模型设置失败。' : '';
   const trustInput = agent.pendingInput?.callId === 'pi-trust';
+  const pendingQuestions = agent.pendingInput?.questions ?? [];
+  const pendingCallId = agent.pendingInput?.callId ?? '';
+  // A multi-question AskUserQuestion renders one question per terminal screen; showing them all
+  // made every click after the first land on the wrong menu.
+  const activeQuestionIndex = pendingQuestions.findIndex((_, index) => !answeredQuestions.includes(index));
+  const activeQuestion = activeQuestionIndex >= 0 ? pendingQuestions[activeQuestionIndex] : undefined;
+  const questionCount = pendingQuestions.length;
+  // The arrows browse neighbouring questions, but only the terminal's current one can be answered.
+  const viewIndex = activeQuestionIndex < 0 ? -1 : Math.min(questionView ?? activeQuestionIndex, questionCount - 1);
+  const viewedQuestion = viewIndex >= 0 ? pendingQuestions[viewIndex] : undefined;
+  const viewingActive = viewIndex === activeQuestionIndex;
+  // Stay on the answered question instead of jumping ahead: a moving pointer would otherwise
+  // hover-highlight the same slot on the next question and look like a carried-over selection.
+  const markAnswered = (index: number) => { setAnsweredQuestions(list => list.includes(index) ? list : [...list, index]); setQuestionView(index); };
+  const showQuestion = (next: number) => {
+    if (next < 0 || next >= questionCount) return;
+    // Moving between questions must not carry the previous button's focus into the new one.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setQuestionView(next);
+  };
+  useEffect(() => { setAnsweredQuestions(agent.pendingInput?.answered ?? []); setQuestionView(null); setToggledOptions([]); }, [pendingCallId]);
+  // The panel's own answers are also recorded by the server, so a remount restores progress
+  // instead of re-showing the first question while the terminal has already moved on.
+  const serverAnswered = (agent.pendingInput?.answered ?? []).join(',');
+  useEffect(() => {
+    if (!serverAnswered) return;
+    setAnsweredQuestions(list => {
+      const next = new Set(list);
+      for (const index of serverAnswered.split(',').map(Number)) next.add(index);
+      return next.size === list.length ? list : [...next].sort((a, b) => a - b);
+    });
+  }, [pendingCallId, serverAnswered]);
   return <div className="cv-composer-area">
     {confirmCommand && <div className="cv-command-confirm" role="alert">
       <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
@@ -685,22 +730,35 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </div>
     </div>}
     {agent.pendingInput && <section className="cv-pending" aria-label="Agent 等待回答">
-      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agent.name} 正在等待你的回答`}</strong><span>{trustInput ? '确认后 Pi 才能开始工作，信任决定只会在你点击时提交。' : '选择选项或发送按键，回答会直接交给 Agent。'}</span></div>
-      {agent.pendingInput.questions?.map((question, questionIndex) => <div className="cv-pending-question" key={`${question.question}-${questionIndex}`}>
-        <p className="cv-pending-q">{question.header && <span className="cv-pending-q-head">{question.header}</span>}{question.question}</p>
-        <div className="cv-pending-options" role="group" aria-label={question.question}>
-          {question.options.map((option, optionIndex) => <button type="button" key={option.label} disabled={!connected || !!answering} onClick={() => void answer({ option: optionIndex }, `option-${questionIndex}-${optionIndex}`)}>
-            <strong>{optionIndex + 1}. {option.label}</strong>
-            {option.description && <span>{option.description}</span>}
-          </button>)}
+      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agent.name} 正在等待你的回答`}</strong><span>{trustInput ? '确认后 Pi 才能开始工作，信任决定只会在你点击时提交。' : '选择选项或发送按键，回答会直接交给 Agent。'}</span><button type="button" className="cv-pending-cancel" title={trustInput ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : '取消提问'}</button></div>
+      {viewedQuestion && <div className="cv-pending-question">
+        <p className="cv-pending-q">{viewedQuestion.header && <span className="cv-pending-q-head">{viewedQuestion.header}</span>}{viewedQuestion.question}</p>
+        {questionCount > 1 && <div className="cv-pending-nav">
+          <button type="button" className="cv-pending-arrow" disabled={viewIndex <= 0 || !!answering} onClick={() => showQuestion(viewIndex - 1)}>‹ 上一题</button>
+          <span className="cv-pending-count">问题 {viewIndex + 1} / {questionCount}</span>
+          <button type="button" className="cv-pending-arrow" disabled={viewIndex >= questionCount - 1 || !!answering} onClick={() => showQuestion(viewIndex + 1)}>下一题 ›</button>
+        </div>}
+        <div className="cv-pending-options" role="group" aria-label={viewedQuestion.question}>
+          {viewedQuestion.options.map((option, optionIndex) => {
+            const marker = `option-${viewIndex}-${optionIndex}`;
+            const picked = answering === marker;
+            const optionKey = `${viewIndex}-${optionIndex}`;
+            const checked = picked || toggledOptions.includes(optionKey);
+            return <button type="button" key={option.label} className={checked ? 'is-picked' : undefined} aria-pressed={checked || undefined} disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ option: optionIndex, ...(viewedQuestion.multiSelect ? { toggle: true } : { answered: viewIndex }) }, marker).then(ok => { if (!ok) return; if (!viewedQuestion.multiSelect) { markAnswered(viewIndex); return; } setToggledOptions(list => list.includes(optionKey) ? list.filter(key => key !== optionKey) : [...list, optionKey]); })}>
+              <strong>{optionIndex + 1}. {option.label}{picked && <span className="cv-spinner" />}</strong>
+              {option.description && <span>{option.description}</span>}
+            </button>;
+          })}
         </div>
-        {question.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering} onClick={() => void answer({ keys: ['right'] }, `submit-${questionIndex}`)}>{answering === `submit-${questionIndex}` ? <span className="cv-spinner" /> : '提交选择（→）'}</button>}
-      </div>)}
+        {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`).then(ok => { if (ok) markAnswered(viewIndex); })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
+        {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
+      </div>}
+      {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
       {agent.pendingInput.text && <pre className="cv-pending-output">{agent.pendingInput.text}</pre>}
       {!agent.pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
         {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
       </div>}
-      {!trustInput && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput }, 'text'); }}>
+      {!trustInput && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text').then(ok => { if (ok && activeQuestion) markAnswered(activeQuestionIndex); }); }}>
         <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
         <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
       </form>}

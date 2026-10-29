@@ -311,6 +311,51 @@ test('an abandoned question does not resurface after the Agent moves on', async 
   assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
 });
 
+test('an answer delivered by the panel hides the question before the transcript catches up', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const base: Message[] = [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: false }] },
+  ];
+  f.history.set(native.pane_id, base);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+
+  // The panel delivered the answer, but Claude has not written the tool result yet. Until
+  // now a refresh or an Agent switch re-showed the question, and its menu was already gone.
+  f.service.markInputAnswered(native.pane_id, 'ask', 0);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined, 'a delivered answer must not be re-projected');
+
+  f.history.set(native.pane_id, [base[0], { ...base[1], blocks: [{ type: 'interaction', id: 'ask', questions, answered: true }] }]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
+});
+
+test('a partly answered prompt keeps only its remaining questions', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');
+  const questions = [
+    { question: 'First', options: [{ label: 'A' }] },
+    { question: 'Second', options: [{ label: 'B' }] },
+  ];
+  f.history.set(native.pane_id, [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask-two', questions, answered: false }] },
+  ]);
+  f.api.native = nativeSnapshot([native]);
+  f.service.markInputAnswered(native.pane_id, 'ask-two', 0);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask-two', answered: [0] });
+
+  f.service.markInputAnswered(native.pane_id, 'ask-two', 1);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined, 'the prompt disappears once every question is delivered');
+});
+
 test('snapshot maps every workspace and tab using native pane/session/message IDs and current metadata', async t => {
   const f = await fixture(t);
   const first = pane(f.cwd);

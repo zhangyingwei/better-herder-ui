@@ -612,23 +612,98 @@ export async function createApp(options: AppOptions) {
   });
   // Blocked Agents only accept terminal input; agent.prompt is rejected with agent_blocked.
   const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-  /** Claude navigates its question menu with arrows; the cursor row is the only reliable anchor. */
-  async function questionMenu(paneId: string): Promise<{ current: number; count: number; custom?: number } | null> {
-    // recent_unwrapped is rejected while the Agent is not idle; the visible screen is the only source.
-    const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
-    const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
-    const rows = screen.split('\n').map(line => {
+  type MenuRow = { selected: boolean; index: number; label: string };
+  type Menu = { current: number; count: number; custom?: number; submit?: number };
+  /**
+   * The menu is the last contiguous 1-based block. Older numbered lines in the transcript
+   * (previous answers, quoted lists) must not move the cursor anchor.
+   */
+  function parseQuestionMenu(screen: string): Menu | null {
+    const rows: MenuRow[] = [];
+    // Submit usually has no number of its own; it follows "Type something" as a bare row.
+    let submitAt: number | undefined;
+    let submitSelected = false;
+    for (const line of screen.split('\n')) {
+      const action = /^\s*([❯›>])?\s*[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?\s*$/i.exec(line);
+      if (action) {
+        if (action[1]) submitSelected = true;
+        submitAt = rows.length;
+        continue;
+      }
       const match = /^\s*([❯›>])?\s*(\d+)\.\s+(.+)$/.exec(line);
-      return match ? { selected: !!match[1], index: Number(match[2]) - 1, label: match[3].trim() } : null;
-    }).filter((row): row is { selected: boolean; index: number; label: string } => !!row).slice(-20);
-    const special = rows.findIndex(row => /^(?:Type something\.?|Chat about this)$/i.test(row.label));
-    const options = special >= 0 ? rows.slice(0, special) : rows;
-    const selected = options.find(row => row.selected);
-    if (!selected) return null;
-    const custom = special >= 0 && /^Type something\.?$/i.test(rows[special].label) ? rows[special].index : undefined;
-    return { current: selected.index, count: options.length, ...(custom === undefined ? {} : { custom }) };
+      if (!match) continue;
+      rows.push({ selected: !!match[1], index: Number(match[2]) - 1, label: match[3].trim() });
+    }
+    let start = rows.length - 1;
+    while (start > 0 && rows[start - 1].index === rows[start].index - 1) start--;
+    const block = rows.slice(Math.max(0, start));
+    const base = block[0]?.index ?? 0;
+    const special = block.findIndex(row => /^(?:\[[ xX✔✓-]?\]\s*)?(?:Type something\.?|Chat about this)$/i.test(row.label));
+    const labelledSubmit = block.findIndex(row => /^[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?$/i.test(row.label));
+    // Rows after the first action row (custom answer / submit) are not choices.
+    const end = [special, labelledSubmit].filter(index => index >= 0).reduce((left, index) => Math.min(left, index), block.length);
+    const options = block.slice(0, end);
+    const bare = submitAt !== undefined ? submitAt - start : undefined;
+    const submit = bare !== undefined && bare <= block.length ? bare : labelledSubmit >= 0 ? block[labelledSubmit].index - base : undefined;
+    const selected = block.find(row => row.selected);
+    if (!selected && !submitSelected) return null;
+    const current = selected ? selected.index - base : submit!;
+    const custom = special >= 0 && /Type something/i.test(block[special].label) ? block[special].index - base : undefined;
+    return { current, count: options.length, ...(custom === undefined ? {} : { custom }), ...(submit === undefined ? {} : { submit }) };
+  }
+  /**
+   * The visible screen can be caught mid-redraw, which used to turn a valid click into a 409.
+   * Retrying briefly absorbs that without pretending a genuinely gone menu is still there.
+   */
+  async function questionMenu(paneId: string): Promise<Menu | null> {
+    let screen = '';
+    for (let attempt = 0; ; attempt++) {
+      const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
+      screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      const menu = parseQuestionMenu(screen);
+      if (menu) return menu;
+      if (attempt >= 2) {
+        // Keep a bounded trail so a click that could not be delivered can be diagnosed from the log.
+        console.warn(`[better-herdr] no question menu for ${paneId}:\n${screen.trimEnd().split('\n').slice(-30).join('\n')}`);
+        return null;
+      }
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
   const moves = (delta: number) => Array.from({ length: Math.abs(delta) }, () => delta > 0 ? 'down' : 'up');
+  const reviewScreen = /review your answers|ready to submit your answers/i;
+  /** The review heading only matters near the bottom; the transcript above may quote it too. */
+  const reviewing = (screen: string) => reviewScreen.test(screen.trimEnd().split('\n').slice(-14).join('\n'));
+  /**
+   * Multi-select submit is two steps in Claude Code: the Submit row opens a "Review your
+   * answers" screen, and only a second Enter actually submits. The panel has to walk that
+   * screen too, or the Agent stays blocked after the interface already shows it as answered.
+   * Only the bottom of the screen counts: the phrase also appears in the transcript above,
+   * where an old numbered list must never receive a stray Enter.
+   */
+  async function reviewMenu(paneId: string): Promise<Menu | null> {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
+      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      if (reviewing(screen)) {
+        const menu = parseQuestionMenu(screen);
+        if (menu?.submit !== undefined) return menu;
+      }
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+    return null;
+  }
+  /** Answers can end on the review screen; leaving it open keeps the Agent blocked forever. */
+  async function confirmReview(paneId: string): Promise<void> {
+    const review = await reviewMenu(paneId);
+    if (review) await transport.call('agent.send_keys', { target: paneId, keys: [...moves((review.submit ?? review.current) - review.current), 'enter'] });
+  }
+  /** Cancelling sends Esc only while a highlighted native menu is still on screen; blind keys would land in the Agent's composer. */
+  async function menuOnScreen(paneId: string): Promise<boolean> {
+    const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
+    const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+    return /^\s*[❯›]\s+\S/m.test(screen) || /^\s*[❯›>]\s*\d+\.\s+\S/m.test(screen);
+  }
   app.post<{ Params: { id: string } }>('/api/agents/:id/input', async request => {
     const input = object(request.body);
     const raw = input.keys === undefined ? [] : Array.isArray(input.keys) ? input.keys : fail('按键格式不正确');
@@ -638,9 +713,35 @@ export async function createApp(options: AppOptions) {
     if (answer.length > 5000) fail('回答内容过长');
     const option = input.option;
     if (option !== undefined && (!Number.isInteger(option) || (option as number) < 0)) fail('选项无效');
-    if (!keys.length && !answer.trim() && option === undefined) fail('没有可发送的回答');
+    const cancel = input.cancel === true;
+    const toggle = input.toggle === true;
+    const submit = input.submit === true;
+    // The question this answer belongs to; a multi-question prompt keeps the rest visible.
+    const answeredIndex = input.answered;
+    if (answeredIndex !== undefined && (!Number.isInteger(answeredIndex) || (answeredIndex as number) < 0)) fail('回答序号无效');
+    if (toggle && (option === undefined || submit || cancel)) fail('勾选需要指定选项');
+    if (submit && (option !== undefined || keys.length || answer.trim() || cancel)) fail('提交不能附带其他回答');
+    if (cancel && (keys.length || answer.trim() || option !== undefined)) fail('取消不能附带其他回答');
+    if (!keys.length && !answer.trim() && option === undefined && !cancel && !submit) fail('没有可发送的回答');
     await ready(); await source.refreshFresh(); const target = agent(request.params.id);
     if (!target.pendingInput) fail('Agent 当前不在等待回答', 409);
+    // A delivered answer is hidden from the snapshot until Claude writes its tool result, so a
+    // refresh or Agent switch cannot re-show a question whose terminal menu is already gone.
+    let delivered: number | 'all' | undefined;
+    if (cancel) {
+      // Esc closes a native menu ("No"/"取消"), but only send it while that menu is really on
+      // screen: otherwise the key lands in the Agent's composer and may interrupt real work.
+      if (target.pendingInput.callId === 'pi-trust' || await menuOnScreen(target.id)) {
+        await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] });
+        source.markInputAnswered(target.id, target.pendingInput.callId ?? '', 'all');
+        source.forgetTerminal(target.id);
+        await source.refreshFresh(); return { ok: true };
+      }
+      // The Agent already moved on; refresh so the stale question disappears from the interface.
+      await source.refreshFresh();
+      if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
+      fail('这个提问已不在终端菜单中，无法代为取消；请在 Herdr 中处理', 409);
+    }
     if (target.pendingInput.callId === 'pi-trust') {
       // Pi's trust menu has no numbered rows and its default selection is "Trust"; confirm only
       // that exact row so a moved cursor is never answered by accident.
@@ -662,7 +763,29 @@ export async function createApp(options: AppOptions) {
         fail('没有定位到等待回答的选项，请在终端中处理', 409);
       }
       if ((option as number) >= menu.count) fail('选项超出范围');
-      await transport.call('agent.send_keys', { target: target.id, keys: [...moves((option as number) - menu.current), 'enter'] });
+      // Multi-select rows toggle with space; a plain enter would submit the cursor row instead.
+      await transport.call('agent.send_keys', { target: target.id, keys: [...moves((option as number) - menu.current), toggle ? 'space' : 'enter'] });
+      // Selecting an option can be the last answer of a multi-question flow.
+      if (!toggle) { await confirmReview(target.id); if (answeredIndex !== undefined) delivered = answeredIndex as number; }
+    } else if (submit) {
+      // Multi-select commits through a Submit row when the terminal shows one; otherwise enter
+      // confirms the current cursor. Never guess with a horizontal key, which does nothing there.
+      const read = await transport.call<any>('agent.read', { target: target.id, source: 'visible', format: 'text', strip_ansi: true });
+      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      console.log(`[better-herdr] submit ${target.id}:\n${screen.trimEnd().split('\n').slice(-40).join('\n')}`);
+      const menu = parseQuestionMenu(screen) ?? await questionMenu(target.id);
+      if (!menu) {
+        await source.refreshFresh();
+        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
+        fail('没有定位到等待回答的菜单，请在终端中处理', 409);
+      }
+      const targetRow = menu.submit ?? menu.current;
+      const wasReview = reviewing(screen);
+      await transport.call('agent.send_keys', { target: target.id, keys: [...moves(targetRow - menu.current), 'enter'] });
+      // The Submit row only opens Claude's review screen; an unconfirmed review leaves the
+      // Agent blocked even though the panel already marked the question answered.
+      if (!wasReview) await confirmReview(target.id);
+      if (answeredIndex !== undefined) delivered = answeredIndex as number;
     } else if (answer.trim()) {
       // Typing into the menu itself does nothing: open the custom answer row, clear its draft, then type.
       const menu = await questionMenu(target.id);
@@ -671,8 +794,12 @@ export async function createApp(options: AppOptions) {
         await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
       }
       await transport.call('pane.send_text', { pane_id: target.id, text: answer }); await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      // A typed answer to the last question also lands on the review screen.
+      await confirmReview(target.id);
+      if (answeredIndex !== undefined) delivered = answeredIndex as number;
     }
     else await transport.call('agent.send_keys', { target: target.id, keys });
+    if (delivered !== undefined) source.markInputAnswered(target.id, target.pendingInput.callId ?? '', delivered);
     await source.refreshFresh(); return { ok: true };
   });
   // Pasted or picked files: store them beside the project and hand back the path the
