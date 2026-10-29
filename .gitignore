@@ -4,4 +4,6 @@ dist/
 *.sqlite*
 .env
 .ovis/
+.superpowers/
+.herdr-attachments/
 .DS_Store
