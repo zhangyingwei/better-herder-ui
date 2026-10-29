@@ -62,6 +62,7 @@ export function getCommandSuggestions(commands: AgentCapability['commands'], que
 const isActive = (status: Status) => status === 'running' || status === 'queued';
 const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0].id === 'herdr';
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
+const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'chevron'; className?: string }) {
   const paths = {
@@ -249,6 +250,14 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const searchRef = useRef(searchFiles);
   searchRef.current = searchFiles;
   const [sending, setSending] = useState(false);
+  // One beat of motion when a send leaves the composer; the class alone drives the CSS.
+  const [launching, setLaunching] = useState(false);
+  // The text as it was typed: the ghost copy below lifts away even after the draft is cleared.
+  const [sentText, setSentText] = useState('');
+  // A long draft is scrolled inside the textarea; the ghost keeps the same visible lines.
+  const [sentScroll, setSentScroll] = useState(0);
+  const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(launchTimer.current), []);
   const [submitted, setSubmitted] = useState(false);
   const [sendError, setSendError] = useState('');
   const [focused, setFocused] = useState(false);
@@ -630,6 +639,13 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     }
     sendingRef.current = true;
     setSending(true);
+    if (!reducedMotion()) {
+      clearTimeout(launchTimer.current);
+      setSentText(draft.text);
+      setSentScroll(textareaRef.current?.scrollTop ?? 0);
+      setLaunching(true);
+      launchTimer.current = setTimeout(() => setLaunching(false), 420);
+    }
     setSendError('');
     const local = { id: `local-${Date.now()}-${Math.random().toString(16).slice(2)}`, text: draft.text };
     setOptimistic(items => [...items, local]);
@@ -641,6 +657,9 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       // The server echo normally replaces this row; drop it even if that echo is lost.
       setTimeout(() => setOptimistic(items => items.filter(item => item.id !== local.id)), 5000);
     } catch (error) {
+      // A failed send keeps the draft, so bring its text back immediately.
+      clearTimeout(launchTimer.current);
+      setLaunching(false);
       setOptimistic(items => items.filter(item => item.id !== local.id));
       setSendError(`发送失败：${errorText(error)} 草稿已保留。`);
     } finally {
@@ -721,6 +740,33 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       return next.size === list.length ? list : [...next].sort((a, b) => a - b);
     });
   }, [pendingCallId, serverAnswered]);
+  // The queue arrives as one card and lingers for a beat after it empties, so it can slide out
+  // instead of vanishing between two frames. Rows are frozen while leaving; they are not live.
+  const queueLive = optimistic.length + pending.length > 0;
+  const [queueSettled, setQueueSettled] = useState(true);
+  const queueRows = useRef<ReactNode>(null);
+  useEffect(() => {
+    if (queueLive) { setQueueSettled(false); return; }
+    const timer = setTimeout(() => setQueueSettled(true), reducedMotion() ? 0 : 240);
+    return () => clearTimeout(timer);
+  }, [queueLive]);
+  const liveRows = <>
+    {optimistic.map(item => <li key={item.id} className="cv-queue-item is-sending">
+      <span className="cv-queue-text" title={item.text}>{item.text}</span>
+      <span className="cv-queue-state" role="status"><span className="cv-spinner" />发送中…</span>
+    </li>)}
+    {pending.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
+      <span className="cv-queue-text" title={item.text}>{item.text}</span>
+      <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.state === 'error' ? item.error || '发送失败' : '已发送'}</span>
+      {(item.state === 'queued' || item.state === 'error') && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
+      {item.state !== 'sending' && item.state !== 'sent' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
+    </li>)}
+  </>;
+  if (queueLive) queueRows.current = liveRows;
+  const showQueue = queueLive || !queueSettled;
+  // While the sent text is still in the composer, the ghost stands in for it, so the draft reads
+  // as gone without waiting for the send round-trip to clear it.
+  const ghosting = sentText !== '' && draft.text === sentText && (launching || sending);
   return <div className="cv-composer-area">
     {confirmCommand && <div className="cv-command-confirm" role="alert">
       <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
@@ -764,19 +810,8 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </form>}
       {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
     </section>}
-    {(optimistic.length > 0 || pending.length > 0) && <ol className="cv-queue" aria-label="排队消息">
-      {optimistic.map(item => <li key={item.id} className="cv-queue-item is-sending">
-        <span className="cv-queue-text" title={item.text}>{item.text}</span>
-        <span className="cv-queue-state" role="status"><span className="cv-spinner" />发送中…</span>
-      </li>)}
-      {pending.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
-        <span className="cv-queue-text" title={item.text}>{item.text}</span>
-        <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.state === 'error' ? item.error || '发送失败' : '已发送'}</span>
-        {(item.state === 'queued' || item.state === 'error') && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
-        {item.state !== 'sending' && item.state !== 'sent' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
-      </li>)}
-    </ol>}
-    <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
+    {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
+    <form ref={composerRef} className={`cv-composer${launching ? ' is-launching' : ''}${ghosting ? ' is-ghosted' : ''}`} aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
         <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
         <div id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
@@ -820,18 +855,21 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
         {item.status === 'error' && <span className="cv-attachment-state is-error" role="alert" title={item.error}>!</span>}
         <button type="button" aria-label={`移除 ${item.name}`} onClick={() => removeAttachment(item)}><Icon name="close" /></button>
       </div>)}</div>}
-      <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
-        onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
-        onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
-        onPointerDown={event => {
-          // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
-          // Focus without scrolling on touch layouts so the header never moves.
-          if (window.matchMedia('(max-width: 959px)').matches && document.activeElement !== event.currentTarget) {
-            event.preventDefault();
-            event.currentTarget.focus({ preventScroll: true });
-          }
-        }}
-        onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
+      <div className="cv-draft-shell">
+        <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
+          onChange={event => { if (launching) { clearTimeout(launchTimer.current); setLaunching(false); } setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
+          onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
+          onPointerDown={event => {
+            // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
+            // Focus without scrolling on touch layouts so the header never moves.
+            if (window.matchMedia('(max-width: 959px)').matches && document.activeElement !== event.currentTarget) {
+              event.preventDefault();
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
+          onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
+        {launching && sentText && <div className="cv-draft-ghost" aria-hidden="true"><div style={{ transform: `translateY(-${sentScroll}px)` }}>{sentText}</div></div>}
+      </div>
       <div className="cv-composer-tools">
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
         <input ref={fileInputRef} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
@@ -918,6 +956,15 @@ function ConversationContent(props: ConversationProps) {
   const displayRuns = useMemo(() => ownRuns.filter(run => !isSyntheticHerdrRun(run)), [ownRuns]);
   const activeRun = ownRuns.findLast(run => isActive(run.status));
   const busy = !!activeRun || isActive(agent.status);
+  // The running dock takes real height above the composer; grow and shrink it instead of snapping,
+  // or it jolts the whole message area the moment a run starts.
+  const [dockSettled, setDockSettled] = useState(true);
+  useEffect(() => {
+    if (busy) { setDockSettled(false); return; }
+    const timer = setTimeout(() => setDockSettled(true), reducedMotion() ? 0 : 260);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  const showDock = busy || !dockSettled;
   const streamingMessageId = busy ? ownMessages.findLast(message => message.role === 'assistant' && (!activeRun || message.runId === activeRun.id))?.id : undefined;
   const loadEarlier = useCallback(async () => {
     if (!props.onLoadEarlier || loadingEarlier.current || !agent.history?.hasMore) return;
@@ -963,7 +1010,7 @@ function ConversationContent(props: ConversationProps) {
   const mountMessage = useCallback((id: string, node: HTMLElement | null) => {
     if (!node || seenMessages.current!.has(id)) return;
     seenMessages.current!.add(id);
-    if (following.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) node.classList.add('cv-message-enter');
+    if (following.current && !reducedMotion()) node.classList.add('cv-message-enter');
   }, []);
   useLayoutEffect(() => {
     // Record offscreen arrivals too, so virtual row remounts never replay their entrance.
@@ -1108,7 +1155,7 @@ function ConversationContent(props: ConversationProps) {
       }
       setShowLatest(false);
     }}><Icon name="down" />回到最新</button></div>}
-    {busy && <div className="cv-running-dock" role="status" aria-live="polite">
+    {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
       <div className="cv-running-pill">
         <span className="cv-running-orb" aria-hidden="true" />
         <span className="cv-running-label">正在进行中</span>

@@ -498,6 +498,14 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.locator('textarea').dispatchEvent('compositionend');
     await page.locator('textarea').press('Enter');
     await page.waitForFunction('window.qa.sent === 1');
+    assert.equal(await page.locator('.cv-composer').evaluate(element => element.classList.contains('is-launching')), true, 'sending lifts the draft out of the composer');
+    assert.equal(await page.locator('.cv-draft-ghost').evaluate(element => getComputedStyle(element).animationName), 'cv-draft-lift', 'the draft text lifts away');
+    assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'the queue card rises into place');
+    await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'sent', createdAt: '' }] })`);
+    await page.waitForFunction(`document.querySelectorAll('.cv-queue-item').length === 1`);
+    await page.evaluate(`window.qa.update({ pending: [] })`);
+    await page.waitForFunction(`document.querySelector('.cv-queue')?.classList.contains('is-leaving')`);
+    await page.waitForFunction(`!document.querySelector('.cv-queue')`);
     await page.evaluate(`window.qa.update({ messages: Array.from({ length: 10000 }, (_, i) => ({ id: 'history-' + i, agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'history ' + i }] })) })`);
     await page.locator('.cv-scroll[data-virtualized=true]').waitFor();
     assert.ok(await page.locator('.cv-virtual-row').count() < 40);
@@ -508,6 +516,8 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.getByRole('button', { name: '回到最新' }).click();
     await page.getByText('last token', { exact: true }).waitFor();
     assert.equal(await page.evaluate('window.qa.entrances.offscreen || 0'), 0);
+    // The running dock grows into the viewport; let it settle so it is not measured as part of the entrance.
+    await page.locator('.cv-running-dock').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     await page.evaluate(`window.qa.append({ id: 'virtual-arrival', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'virtual arrival' }] })`);
     await page.waitForFunction(`window.qa.measurements['virtual-arrival']`);
     await page.waitForFunction(`!document.querySelector('article[data-message-id="virtual-arrival"]').classList.contains('cv-message-enter')`);
@@ -522,6 +532,10 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.evaluate(`window.qa.update({ messages: [{ id: 'reduced-arrival', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: 'reduced arrival' }] }], runs: [] })`);
     await page.getByText('reduced arrival', { exact: true }).waitFor();
     assert.equal(await page.locator('article[data-message-id="reduced-arrival"]').evaluate(element => element.classList.contains('cv-message-enter')), false);
+    await page.locator('textarea').fill('reduced send');
+    await page.locator('textarea').press('Enter');
+    await page.waitForFunction('window.qa.sent === 2');
+    assert.equal(await page.locator('.cv-composer').evaluate(element => element.classList.contains('is-launching')), false, 'reduced motion keeps the composer still');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
