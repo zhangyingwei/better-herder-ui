@@ -287,7 +287,7 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify(props())};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [] };
+      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
@@ -551,6 +551,35 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
   }
 });
 
+
+test('the capsule brings you back to the message you sent before the reply', { timeout: 30000 }, async () => {
+  const app = await openComposer(760, 500);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'u1', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第一件事' }] },
+      { id: 'a1', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('很长的回复 '.repeat(120))} }] },
+      { id: 'u2', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第二件事：检查发送动画' }] },
+      { id: 'a2', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('最后一段很长的回复 '.repeat(120))} }] },
+    ] })`);
+    const capsule = app.page.locator('.cv-capsule');
+    await capsule.waitFor();
+    assert.equal(await capsule.innerText(), '第二件事：检查发送动画', 'the capsule shows the message text on one line');
+    assert.deepEqual(await capsule.locator('.cv-capsule-text').evaluate(element => ({
+      whiteSpace: getComputedStyle(element).whiteSpace, overflow: getComputedStyle(element).overflowX, textOverflow: getComputedStyle(element).textOverflow,
+    })), { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, 'a long draft is clipped to one line');
+    await capsule.click();
+    await app.page.waitForFunction(`(() => {
+      const scroller = document.querySelector('.cv-scroll');
+      const message = document.querySelector('article[data-message-id="u2"]');
+      if (!scroller || !message) return false;
+      const box = scroller.getBoundingClientRect();
+      const rect = message.getBoundingClientRect();
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+    })()`);
+    await app.page.waitForFunction(`!document.querySelector('.cv-capsule')`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
 
 test('the config picker is hidden when only the synthetic CLI default exists', () => {
   const html = render({ capability: { kind: 'codex', name: 'Codex', available: true, models: [{ id: '', name: 'CLI 默认' }], reasoning: [''], commands: [], supportsSubagents: false } });

@@ -136,6 +136,12 @@
 .cv-earlier:disabled { cursor: default; }
 .cv-earlier svg { width: 13px; height: 13px; }
 .cv-earlier .cv-spinner { width: 12px; height: 12px; }
+/* The shortcut back to your last message, floating over the part of the reply you are reading. */
+.cv-capsule { position: absolute; top: 10px; right: 28px; z-index: 4; display: inline-flex; align-items: center; max-width: min(320px, 60%); padding: 6px 13px; border: 1px solid #e2e2db; border-radius: 999px; background: #fffffff5; box-shadow: 0 4px 16px #0000000f; color: #4d4d46; text-align: left; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: cv-capsule-in .2s cubic-bezier(.32, .72, 0, 1) both; }
+.cv-capsule.is-leaving { animation: cv-capsule-out .18s ease both; pointer-events: none; }
+.cv-capsule-text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; }
+@keyframes cv-capsule-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes cv-capsule-out { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .cv-latest { position: absolute; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e0e0da; border-radius: 20px; padding: 6px 11px; background: #fff; box-shadow: 0 2px 8px #00000009; color: #75756e; font-size: 11px; }
 .cv-latest svg { width: 13px; height: 13px; }
 .cv-latest:hover { background: #f8f8f5; }
@@ -360,6 +366,7 @@
 
 @media (max-width: 640px) {
   .cv-scroll { padding: 56px 16px 14px; }
+  .cv-capsule { right: 16px; top: 12px; max-width: 70%; }
   .cv-message-user { max-width: 92%; font-size: 14px; padding: 10px 14px; }
   .cv-composer-area { padding-inline: 10px; }
   .cv-running-dock { padding: 0 10px 5px; }

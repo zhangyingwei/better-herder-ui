@@ -12,6 +12,7 @@ import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { useScrimDismiss } from '../scrim';
+import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
 import { flightRect, startDraftFlight } from './draft-flight';
 import type { DraftFlight } from './draft-flight';
@@ -980,6 +981,11 @@ function ConversationContent(props: ConversationProps) {
   const inFlight = useRef(new Set<string>());
   const [showLatest, setShowLatest] = useState(false);
   const [earlier, setEarlier] = useState<'idle' | 'loading' | 'error'>('idle');
+  // The floating shortcut back to the message you sent just before the part you are reading.
+  const [capsule, setCapsule] = useState<{ index: number; leaving: boolean } | null>(null);
+  const capsuleShown = useRef<number | null>(null);
+  const capsuleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const capsuleFrame = useRef(0);
   const firstMessageId = useRef<string | undefined>(undefined);
   const listRef = useRef<Message[]>([]);
   const virtualizedRef = useRef(false);
@@ -1120,6 +1126,54 @@ function ConversationContent(props: ConversationProps) {
   virtualizedRef.current = virtualized;
   virtualizerRef.current = virtualizer;
 
+  /** The message of mine the capsule should point at, from the current scroll position. */
+  function computeCapsule(): number | null {
+    const scroller = scrollRef.current;
+    if (!scroller || !ownMessages.length) return null;
+    const box = scroller.getBoundingClientRect();
+    let firstVisible = ownMessages.length;
+    let userVisible = false;
+    if (virtualized) {
+      for (const item of virtualizer.getVirtualItems()) {
+        const message = rows[item.index]?.message;
+        if (!message) continue;
+        const index = ownMessages.indexOf(message);
+        if (index < 0) continue;
+        if (item.end > scroller.scrollTop && index < firstVisible) firstVisible = index;
+        if (item.end > scroller.scrollTop && item.start < scroller.scrollTop + scroller.clientHeight && message.role === 'user') userVisible = true;
+      }
+    } else {
+      const indexById = new Map(ownMessages.map((message, index) => [message.id, index]));
+      for (const article of scroller.querySelectorAll<HTMLElement>('article[data-message-id]')) {
+        const index = indexById.get(article.dataset.messageId ?? '');
+        if (index === undefined) continue;
+        const rect = article.getBoundingClientRect();
+        if (rect.bottom > box.top && index < firstVisible) firstVisible = index;
+        if (rect.bottom > box.top && rect.top < box.bottom && article.classList.contains('cv-message-user')) userVisible = true;
+      }
+    }
+    return capsuleIndex(ownMessages, firstVisible, userVisible);
+  }
+
+  function syncCapsule() {
+    const index = computeCapsule();
+    if (index === capsuleShown.current) return;
+    capsuleShown.current = index;
+    clearTimeout(capsuleTimer.current);
+    if (index === null) {
+      setCapsule(current => current ? { ...current, leaving: true } : null);
+      capsuleTimer.current = setTimeout(() => setCapsule(null), reducedMotion() ? 0 : 180);
+      return;
+    }
+    setCapsule({ index, leaving: false });
+  }
+
+  /** Scroll events fire faster than the layout reads are worth; recompute at most once a frame. */
+  function scheduleCapsule() {
+    if (capsuleFrame.current) return;
+    capsuleFrame.current = requestAnimationFrame(() => { capsuleFrame.current = 0; syncCapsule(); });
+  }
+
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -1142,6 +1196,7 @@ function ConversationContent(props: ConversationProps) {
       if (virtualized) virtualizer.scrollToEnd();
       else scroller.scrollTop = scroller.scrollHeight;
     }
+    scheduleCapsule();
   }, [ownMessages, displayRuns, virtualized, virtualizer]);
 
   useEffect(() => () => { pinCancel.current?.(); }, []);
@@ -1156,11 +1211,22 @@ function ConversationContent(props: ConversationProps) {
         else scroller.scrollTop = scroller.scrollHeight;
       }
       setShowLatest(!following.current && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 72);
+      scheduleCapsule();
     });
     if (contentRef.current) observer.observe(contentRef.current);
     if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
   }, [virtualized, virtualizer]);
+
+  // New messages and layout changes (a run card appearing) move the capsule's target too.
+  useEffect(() => {
+    const frame = requestAnimationFrame(syncCapsule);
+    return () => cancelAnimationFrame(frame);
+  }, [ownMessages, displayRuns]);
+  useEffect(() => () => {
+    clearTimeout(capsuleTimer.current);
+    if (capsuleFrame.current) cancelAnimationFrame(capsuleFrame.current);
+  }, []);
 
   async function runAction(runId: string, action: 'stop' | 'retry') {
     if (!connected || inFlight.current.has(runId) || (action === 'retry' && busy)) return;
@@ -1176,6 +1242,25 @@ function ConversationContent(props: ConversationProps) {
   }
 
   const renderRun = (run: Run) => <RunCard key={run.id} run={run} connected={connected} busy={busy} pending={pendingActions[run.id]} error={actionErrors[run.id]} onAction={runAction} />;
+  const capsuleSnippet = useMemo(() => {
+    const message = capsule ? ownMessages[capsule.index] : undefined;
+    const block = message?.blocks.find(item => item.type === 'text');
+    return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
+  }, [capsule, ownMessages]);
+  function jumpToCapsule(index: number) {
+    const scroller = scrollRef.current;
+    const message = ownMessages[index];
+    if (!scroller || !message) return;
+    following.current = false;
+    if (virtualized) {
+      const row = rows.findIndex(item => item.message?.id === message.id);
+      if (row >= 0) virtualizer.scrollToIndex(row, { align: 'start' });
+    } else {
+      const element = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
+      if (element) scroller.scrollTo({ top: scroller.scrollTop + element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }
+    scheduleCapsule();
+  }
   const suggestions = [
     { title: '熟悉项目', description: '了解结构与启动方式', text: '请先阅读项目结构，说明主要模块和启动方式。' },
     { title: '检查改动', description: '找出问题与验证办法', text: '请检查当前改动，指出可能的问题和验证办法。' },
@@ -1192,6 +1277,7 @@ function ConversationContent(props: ConversationProps) {
       const now = Date.now();
       if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(agent.id, { top: scroller.scrollTop, following: following.current }); }
       if (scroller.scrollTop < 240 && Date.now() - lastLoadAt.current > 800) void loadEarlier();
+      scheduleCapsule();
     }}>
       <div ref={contentRef} className={`cv-content${empty ? ' cv-content-empty' : ''}${virtualized ? ' cv-content-virtual' : ''}`} style={virtualized ? { height: virtualizer.getTotalSize() } : undefined}>
         {empty ? <div className="cv-empty">
@@ -1211,6 +1297,9 @@ function ConversationContent(props: ConversationProps) {
         </Fragment>)}
       </div>
     </div>
+    {capsule && <button type="button" className={`cv-capsule${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+      <span className="cv-capsule-text">{capsuleSnippet}</span>
+    </button>}
     {showLatest && <div className="cv-latest-wrap"><button type="button" className="cv-latest" onClick={() => {
       const scroller = scrollRef.current;
       following.current = true;
