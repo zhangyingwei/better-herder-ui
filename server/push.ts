@@ -435,6 +435,22 @@ export class PushService {
     await this.writeChain;
   }
 
+  /** Settings uses this to verify the delivery path without inventing an Agent transition. */
+  async sendTest(): Promise<number> {
+    this.assertAvailable();
+    const count = this.subscriptions.length;
+    if (count === 0) return 0;
+    await this.deliver({
+      title: 'Better Herdr',
+      body: '测试通知 · 推送链路正常',
+      tag: `test:${Date.now()}`,
+      agentId: '',
+      panelId: '',
+      url: '/',
+    });
+    return count;
+  }
+
   private collect(value: Snapshot): PushNotification[] {
     const agents = value.agents.filter(agent => agent.parentAgentId === null);
     const next = new Map<string, AgentSequences>();

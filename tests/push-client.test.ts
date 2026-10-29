@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, sameApplicationServerKey, urlBase64ToUint8Array } from '../src/push-client.js';
+import { badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, sameApplicationServerKey, sendTestNotification, urlBase64ToUint8Array } from '../src/push-client.js';
 
 test('urlBase64ToUint8Array accepts URL-safe base64 with or without padding', () => {
   assert.deepEqual([...urlBase64ToUint8Array('AQIDBA')], [1, 2, 3, 4]);
@@ -84,6 +84,18 @@ test('enabling after a VAPID rotation retires the old subscription before subscr
     'server-subscribe',
   ]);
   assert.equal(state.subscribed, true);
+});
+
+test('the settings test notification uses the authenticated POST route', async () => {
+  const calls: { path: string; options?: RequestInit }[] = [];
+  const fetchApi = (async (path: string, options?: RequestInit) => {
+    calls.push({ path, options });
+    return { ok: true, devices: 2 };
+  }) as Parameters<typeof sendTestNotification>[0];
+  assert.deepEqual(await sendTestNotification(fetchApi), { ok: true, devices: 2 });
+  assert.equal(calls[0].path, '/api/push/test');
+  assert.equal(calls[0].options?.method, 'POST');
+  assert.equal(calls[0].options?.body, '{}');
 });
 
 test('pushAvailability explains exactly which prerequisite is missing', () => {

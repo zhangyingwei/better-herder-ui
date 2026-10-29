@@ -13,6 +13,11 @@ export interface PushKeyResponse {
   reason?: string;
 }
 
+export interface PushTestResult {
+  ok: boolean;
+  devices: number;
+}
+
 type ApiFetch = <T>(path: string, options?: RequestInit) => Promise<T>;
 
 /** Capability detection is pure so the settings UI and tests agree on the wording. */
@@ -142,6 +147,10 @@ export async function pushSubscriptionMatchesKey(publicKey: string): Promise<boo
   const subscription = await reg?.pushManager.getSubscription();
   if (!subscription) return false;
   return sameApplicationServerKey(subscription.options.applicationServerKey, publicKey);
+}
+
+export async function sendTestNotification(fetchApi: ApiFetch): Promise<PushTestResult> {
+  return fetchApi('/api/push/test', { method: 'POST', body: '{}' });
 }
 
 export async function enablePush(fetchApi: ApiFetch): Promise<PushState> {

@@ -16,9 +16,11 @@ import { modalClassNames, useIsMobile } from './modal';
 import { useSidebarCloseDrag } from './use-sidebar-close-drag';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
+import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { shareText } from './share';
-import { ProjectForm } from './components/ProjectForm';
+import { ProjectPicker } from './components/ProjectPicker';
+import { rememberRecentProject } from './recent-projects';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { AttentionBanner } from './components/AttentionBanner';
@@ -27,6 +29,7 @@ import { Startup } from './components/Startup';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
 import { PreviewScopeSettings } from './components/PreviewScopeSettings';
 import { NotificationSettings } from './components/NotificationSettings';
+import { PwaSettings } from './components/PwaSettings';
 import { WakeLockSettings } from './components/WakeLockSettings';
 import { NoticeStack, useNotices } from './components/Notices';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
@@ -46,7 +49,7 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.plus}</svg>;
 }
-function Modal({ title, children, onClose, wide = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; alert?: boolean; focusInput?: boolean }) {
+function Modal({ title, children, onClose, wide = false, picker = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useScrimDismiss(onClose);
   const dragControls = useDragControls();
@@ -59,8 +62,8 @@ function Modal({ title, children, onClose, wide = false, alert = false, focusInp
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input,textarea,select,[tabindex="0"]') ?? [])];
     // On phones, focusing a field would raise the keyboard before the user asks for it.
-    // Focus the dialog itself to keep the focus trap anchored without resizing the viewport.
-    if (mobile) ref.current?.focus({ preventScroll: true });
+    // The picker has no first field; focus the dialog itself rather than the close button.
+    if (mobile || picker) ref.current?.focus({ preventScroll: true });
     else ((focusInput ? focusable().find(el => el.tagName === 'INPUT') : undefined) ?? focusable()[0])?.focus();
     function key(event: KeyboardEvent) {
       if (event.key === 'Escape') closeRef.current();
@@ -91,7 +94,7 @@ function Modal({ title, children, onClose, wide = false, alert = false, focusInp
   const exit = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .98, y: 6 };
   // The scrim keeps catching taps until AnimatePresence unmounts it, so the
   // release that closes it can never reach the content underneath.
-  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
+  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert, picker })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
 }
 const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
 
@@ -158,6 +161,10 @@ export default function App() {
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
   const draftTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const sendIds = useRef(new Map<string, string>());
+  /** Messages that failed because the network dropped; retried when it returns. */
+  const offlineSends = useRef(new Map<string, { draft: Draft; requestId: string }>());
+  const [offlineQueued, setOfflineQueued] = useState<string[]>([]);
+  const retryingOffline = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const rightRef = useRef<HTMLElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -441,27 +448,105 @@ export default function App() {
     window.addEventListener('better-herdr:open-agent', open);
     return () => window.removeEventListener('better-herdr:open-agent', open);
   }, []);
+  function setOfflineQueueState(target: string, queued: boolean) {
+    setOfflineQueued(previous => queued
+      ? (previous.includes(target) ? previous : [...previous, target])
+      : previous.filter(id => id !== target));
+  }
   function changeDraft(next: Draft) {
     if (!agent) return;
     const key = agent.id;
+    const queued = offlineSends.current.get(key);
+    // Editing means the user no longer wants the old text sent automatically.
+    if (queued && !sameDraft(next, queued.draft)) {
+      offlineSends.current.delete(key);
+      setOfflineQueueState(key, false);
+    }
     sendIds.current.delete(key);
     setDrafts(previous => ({ ...previous, [key]: next }));
     clearTimeout(draftTimers.current.get(key));
-    draftTimers.current.set(key, setTimeout(() => { draftTimers.current.delete(key); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [key]: next } }) }).then(() => resolveNotice('draft-sync')).catch(e => notify({ tone: 'error', key: 'draft-sync', message: `草稿未同步：${userErrorText(e)}` })); }, 250));
+    draftTimers.current.set(key, setTimeout(() => { draftTimers.current.delete(key); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [key]: next } }) }).then(() => resolveNotice('draft-sync')).catch(e => { if (shouldReportDraftSyncError(e, navigator.onLine)) notify({ tone: 'error', key: 'draft-sync', message: `草稿未同步：${userErrorText(e)}` }); else resolveNotice('draft-sync'); }); }, 250));
   }
-  async function send(confirm = false) {
-    if (!agent) return;
-    const target = agent.id; const draft = draftsRef.current[target] ?? emptyDraft;
-    const requestId = sendIds.current.get(target) ?? createRequestId(); sendIds.current.set(target, requestId);
-    await api(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}) }) });
-    sendIds.current.delete(target);
-    if (draftsRef.current[target]?.text === draft.text) {
+  async function submitDraft(target: string, draft: Draft, requestId: string, confirm: boolean): Promise<void> {
+    // A sent message leaves the composer the instant you send it: the round-trip must not hold the
+    // draft hostage while the text still reads as typed. A failure puts it straight back below.
+    const clearDraft = () => {
       clearTimeout(draftTimers.current.get(target));
       draftTimers.current.delete(target);
       setDrafts(previous => ({ ...previous, [target]: emptyDraft }));
       void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [target]: emptyDraft } }) }).catch(() => {});
+    };
+    if (sameDraft(draftsRef.current[target] ?? emptyDraft, draft)) clearDraft();
+    try {
+      await api(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}) }) });
+    } catch (error) {
+      // Restore only when nothing new was typed meanwhile, so a second draft is never clobbered.
+      const current = draftsRef.current[target];
+      if (!current || (!current.text && !current.contexts.length)) {
+        setDrafts(previous => ({ ...previous, [target]: draft }));
+        void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [target]: draft } }) }).catch(() => {});
+      }
+      throw error;
     }
   }
+  async function sendTo(target: string, confirm = false): Promise<void> {
+    const draft = draftsRef.current[target] ?? emptyDraft;
+    const requestId = sendIds.current.get(target) ?? createRequestId();
+    sendIds.current.set(target, requestId);
+    offlineSends.current.delete(target);
+    setOfflineQueueState(target, false);
+    try {
+      await submitDraft(target, draft, requestId, confirm);
+      sendIds.current.delete(target);
+      resolveNotice(`offline-send:${target}`);
+    } catch (error) {
+      if (isNetworkError(error) && (draft.text.trim() || draft.contexts.length)) {
+        // Keep the same requestId so a reconnect can retry idempotently.
+        offlineSends.current.set(target, { draft, requestId });
+        setOfflineQueueState(target, true);
+        notify({ tone: 'info', key: `offline-send:${target}`, message: '网络已断开，草稿已保留；恢复后会自动发送' });
+      }
+      throw error;
+    }
+  }
+  async function send(confirm = false): Promise<void> {
+    if (!agent) return;
+    await sendTo(agent.id, confirm);
+  }
+  const sendToRef = useRef(sendTo);
+  sendToRef.current = sendTo;
+  useEffect(() => {
+    if (!authenticated) return;
+    const retry = () => {
+      if (retryingOffline.current || typeof navigator === 'undefined' || !navigator.onLine) return;
+      const entries = [...offlineSends.current.entries()];
+      if (!entries.length) return;
+      retryingOffline.current = true;
+      void (async () => {
+        for (const [target, entry] of entries) {
+          const current = draftsRef.current[target] ?? emptyDraft;
+          if (!sameDraft(current, entry.draft)) {
+            offlineSends.current.delete(target);
+            setOfflineQueueState(target, false);
+            continue;
+          }
+          try {
+            await sendToRef.current(target);
+          } catch {
+            // Still offline: keep the entry and wait for the next online/reconnect event.
+            if (navigator.onLine) break;
+          }
+        }
+      })().finally(() => { retryingOffline.current = false; });
+    };
+    window.addEventListener('online', retry);
+    const timer = setInterval(retry, 3000);
+    if (connected) retry();
+    return () => {
+      window.removeEventListener('online', retry);
+      clearInterval(timer);
+    };
+  }, [authenticated, connected]);
   /** Store a pasted or picked attachment beside the project; the prompt mentions its path. */
   async function uploadFile(target: string, file: File) {
     const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -475,7 +560,11 @@ export default function App() {
   }
   async function createProject(path: string) {
     setBusy(true); setError('');
-    try { await api('/api/projects', { method: 'POST', body: JSON.stringify({ path }) }); setCreateOpen(false); setSidebarOpen(false); }
+    try {
+      const opened = await api<{ project: Project }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
+      rememberRecentProject(opened.project.name, opened.project.path);
+      setCreateOpen(false); setSidebarOpen(false);
+    }
     catch (e) { setError(userErrorText(e)); } finally { setBusy(false); }
   }
   async function addAgent(kind: Agent['kind'], config: { model?: string; reasoning?: string } = {}) {
@@ -638,20 +727,20 @@ export default function App() {
             const label = [STATUS_TEXT[a.status], unread ? '未读' : '', attention ? '等待你的回答' : ''].filter(Boolean).join('，');
             return <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${label}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${label}`} className="agent-tab-switch" onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span>{attention && <i className="attention-dot" aria-hidden="true" />}{unread && <i className="unread-dot" aria-hidden="true" />}<span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>;
           })}</div>}
-          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => notify({ tone: 'error', message: userErrorText(e) })); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => notify({ tone: 'error', message: userErrorText(e) })); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && toolsVisible && panel ? panelUi.toolWidth : 0} onDismiss={dismiss} />
     <AnimatePresence>
-    {createOpen && <Modal key="create" title="接入本地项目" onClose={() => { setCreateOpen(false); setError(''); }}><ProjectForm busy={busy} error={error} onSubmit={path => void createProject(path)} onCancel={() => setCreateOpen(false)} /></Modal>}
+    {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中打开新标签页，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></Modal>}
     {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<p role="status">正在打开文件…</p>}><FileViewer project={preview.project} path={preview.path} line={preview.line} onOpenFile={openFile} /></Suspense></Modal>}
     {closingProject && <Modal key="close-project" alert title="关闭项目" onClose={() => setClosingProject('')}><p>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</p>{running.some(r => state?.panels.some(p => p.id === r.panelId && p.projectId === closingProject)) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingProject('')}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true)}>{busy ? '关闭中…' : '关闭项目'}</button></div></Modal>}
     {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
     {closingAgent && <Modal key="close-agent" alert title="关闭 Agent 标签页" onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : '关闭标签页'}</button></div></Modal>}
-    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} focusInput={false} onClose={() => setSettingsOpen(false)}><div className="settings-page"><BrowserOriginsSettings onNotify={notify} /><PreviewScopeSettings onNotify={notify} /><NotificationSettings onNotify={notify} /><WakeLockSettings /><section className="settings-section"><div className="settings-section-head"><h3>连接状态</h3><button className={`settings-refresh${refreshing ? ' is-busy' : ''}`} disabled={refreshing} onClick={() => void refreshCapabilities()}><Glyph name="refresh" size={13} />重新检测</button></div><div className="diagnostics"><p><strong>连接</strong><span>{connected ? '已连接' : '正在重连'}</span></p>{state?.capabilities.map(c => <p key={c.kind}><strong>{c.name}</strong><span>{c.available ? '可用' : c.reason || '不可用'}</span></p>)}{running.length > 0 && <p><strong>正在运行</strong><span>{running.length} 个任务</span></p>}</div></section></div></Modal>}
+    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} focusInput={false} onClose={() => setSettingsOpen(false)}><div className="settings-page"><BrowserOriginsSettings onNotify={notify} /><PreviewScopeSettings onNotify={notify} /><NotificationSettings onNotify={notify} /><PwaSettings /><WakeLockSettings /><section className="settings-section"><div className="settings-section-head"><h3>连接状态</h3><button className={`settings-refresh${refreshing ? ' is-busy' : ''}`} disabled={refreshing} onClick={() => void refreshCapabilities()}><Glyph name="refresh" size={13} />重新检测</button></div><div className="diagnostics"><p><strong>连接</strong><span>{connected ? '已连接' : '正在重连'}</span></p>{state?.capabilities.map(c => <p key={c.kind}><strong>{c.name}</strong><span>{c.available ? '可用' : c.reason || '不可用'}</span></p>)}{running.length > 0 && <p><strong>正在运行</strong><span>{running.length} 个任务</span></p>}</div></section></div></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
 }

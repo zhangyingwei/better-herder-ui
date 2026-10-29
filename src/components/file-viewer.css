@@ -36,13 +36,13 @@
 .file-viewer-notice.is-error { color: #a1594e; }
 .file-viewer-notice .file-viewer-button { padding-left: 0; text-decoration: underline; text-underline-offset: 3px; }
 .file-viewer-spinner { display: inline-block; flex: none; width: 13px; height: 13px; margin-top: 4px; border: 1.5px solid #dfdfd5; border-top-color: #77776e; border-radius: 50%; animation: file-viewer-spin .8s linear infinite; }
-.file-viewer-code { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.file-viewer-code { flex: 1; min-width: 0; min-height: 0; overflow: hidden; overflow: clip; }
 .file-viewer-code .cm-editor { height: 100%; background: #fff; color: #41413b; font: 12px/1.9 var(--fv-mono); }
 .file-viewer-code .cm-editor.cm-focused { outline: none; }
-.file-viewer-code .cm-scroller { overflow: auto; font-family: inherit; overscroll-behavior: contain; }
+.file-viewer-code .cm-scroller { overflow: auto; font-family: inherit; overscroll-behavior: none; }
 .file-viewer-code .cm-content { padding: 10px 0 32px; caret-color: transparent; }
 .file-viewer-code .cm-line { padding: 0 16px 0 10px; }
-.file-viewer-code .cm-gutters { border: 0; background: #fafaf7; color: #a8a89e; font-size: 10px; }
+.file-viewer-code .cm-gutters { border: 0; background: #fafaf7; color: #a8a89e; font-size: 10px; will-change: transform; }
 .file-viewer-code .cm-lineNumbers .cm-gutterElement { min-width: 34px; padding-right: 8px; }
 .file-viewer-code .file-viewer-target-line { background: #f6edcc; box-shadow: inset 3px 0 #c5aa57; }
 .file-viewer-markdown { flex: 1; min-height: 0; overflow: auto; padding: 22px clamp(16px, 5%, 48px) 40px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.85; }

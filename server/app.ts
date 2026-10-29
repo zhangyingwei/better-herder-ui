@@ -14,7 +14,7 @@ import { discoverCommands } from './commands.js';
 import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
-import { listDirectories } from './directories.js';
+import { createDirectory, listDirectories } from './directories.js';
 import { parsePushSubscription, PushService } from './push.js';
 import type { AgentCapability, AgentKind, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
@@ -386,6 +386,10 @@ export async function createApp(options: AppOptions) {
     await push.add(subscription);
     return { ok: true };
   });
+  app.post('/api/push/test', async () => {
+    if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
+    return { ok: true, devices: await push.sendTest() };
+  });
   app.post('/api/push/unsubscribe', async request => {
     if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
     const body = object(request.body);
@@ -405,6 +409,10 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, roots));
+  app.post('/api/directories', async request => {
+    const body = object(request.body);
+    return createDirectory(text(body.path, 4096).trim(), text(body.name, 200), roots);
+  });
   app.get<{ Querystring: { path?: string } }>('/api/project-info', async request => {
     const path = await validateProjectPath(text(request.query.path, 4096).trim(), roots);
     const name = snapshot().projects.find(p => p.path === path)?.name || basename(path) || path;

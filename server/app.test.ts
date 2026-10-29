@@ -529,6 +529,27 @@ test('existing paths activate the original workspace; new paths create an unfocu
   assert.equal(f.herdr.callsFor('pane.split').length, 0);
 });
 
+test('creates folders only inside configured roots and surfaces safe errors', async t => {
+  const f = await setup(t);
+  const created = await f.call('POST', '/api/directories', { path: f.root, name: 'fresh-project' });
+  assert.equal(created.statusCode, 200, created.body);
+  assert.deepEqual(created.json(), { name: 'fresh-project', path: join(f.root, 'fresh-project') });
+  assert.equal((await stat(join(f.root, 'fresh-project'))).isDirectory(), true);
+  const listing = await f.call('GET', `/api/directories?path=${encodeURIComponent(f.root)}`);
+  assert.ok(listing.json<{ entries: { name: string }[] }>().entries.some(entry => entry.name === 'fresh-project'));
+
+  const anonymous = await f.server.app.inject({ method: 'POST', url: '/api/directories', payload: { path: f.root, name: 'anonymous' } });
+  assert.equal(anonymous.statusCode, 401);
+  assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: 'fresh-project' })).statusCode, 409);
+  assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: '.private' })).statusCode, 403);
+  assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: 'a/b' })).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: 'x'.repeat(100) })).statusCode, 400);
+  const outside = await f.call('POST', '/api/directories', { path: join(f.root, '..'), name: 'escape' });
+  assert.equal(outside.statusCode, 403);
+  assert.ok(!outside.json<{ error: string }>().error.includes(f.root), 'errors must not expose absolute paths');
+  assert.equal(await stat(join(f.root, 'escape')).catch(() => null), null);
+});
+
 test('new panels call tab.create; every Agent selection starts a new tab in the current panel', async t => {
   const f = await setup(t);
   assert.equal(f.herdr.callsFor('agent.start').length, 0);
@@ -1277,6 +1298,21 @@ test('push routes hand out only the public key and persist browser subscriptions
   assert.equal(unsubscribed.statusCode, 200, unsubscribed.body);
   assert.deepEqual(unsubscribed.json(), { ok: true });
   assert.deepEqual(JSON.parse(await readFile(subscriptionPath, 'utf8')), []);
+});
+
+test('the push test route reports how many devices were targeted', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bh-push-test-route-'));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  const sent: string[] = [];
+  const push = await PushService.create({ dataDir: dir, send: async (_subscription, payload) => { sent.push(payload); } });
+  const f = await setup(t, false, undefined, { push });
+  const record = { endpoint: 'https://push.example.com/browser-one', expirationTime: null, keys: { p256dh: validP256dh, auth: validAuth } };
+  assert.equal((await f.call('POST', '/api/push/subscribe', record)).statusCode, 200);
+  const result = await f.call('POST', '/api/push/test', {});
+  assert.equal(result.statusCode, 200, result.body);
+  assert.deepEqual(result.json(), { ok: true, devices: 1 });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /测试通知/);
 });
 
 test('push routes explain a disabled service in Chinese', async t => {

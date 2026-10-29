@@ -506,6 +506,32 @@ test('a resubscribe during delivery survives the 410 cleanup', async t => {
   );
 });
 
+test('sendTest notifies every stored device without changing the Agent baseline', async t => {
+  const dir = await temp(t);
+  const { sent, send } = recorder();
+  const service = await PushService.create({ dataDir: dir, send });
+  await service.add(subscription('one'));
+  await service.add(subscription('two'));
+
+  assert.equal(await service.sendTest(), 2);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].payload.body, '测试通知 · 推送链路正常');
+  assert.match(sent[0].payload.tag, /^test:/);
+  assert.equal(sent[0].payload.agentId, '');
+  assert.equal(sent[0].payload.url, '/');
+
+  // A test notification must not make the next real snapshot look like history.
+  service.observe(snapshot([agent({ id: 'agent-1', attentionSeq: 5 })]));
+  await service.flush();
+  assert.equal(sent.length, 2);
+});
+
+test('sendTest reports zero when no device has enabled notifications', async t => {
+  const dir = await temp(t);
+  const service = await PushService.create({ dataDir: dir, send: async () => undefined });
+  assert.equal(await service.sendTest(), 0);
+});
+
 test('observing does not wait for a slow push service', async t => {
   const dir = await temp(t);
   let release!: () => void;

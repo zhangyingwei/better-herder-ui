@@ -43,8 +43,14 @@
 /* A new message rises into place. One curve for content, one for chrome; never both at once. */
 .cv-message-enter { animation: conversation-enter .38s cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 100%; }
 .cv-message-user.cv-message-enter { transform-origin: 100% 100%; }
-/* Hidden while the flying copy is still on its way, so the same text is never shown twice. */
-.cv-message-awaiting { opacity: 0; }
+/* Your message is appended instantly on a desktop; a phone lets it spring up from the composer,
+   anchored at the bottom-right where the send button lives. No copy travels across the screen. */
+@keyframes cv-bubble-send {
+  0% { opacity: 0; transform: translateY(16px) scale(.9); }
+  62% { opacity: 1; transform: translateY(-1px) scale(1.006); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.cv-message-sent { transform-origin: 100% 100%; animation: cv-bubble-send .34s cubic-bezier(.22, 1, .36, 1) both; }
 @keyframes conversation-enter {
   0% { opacity: 0; transform: translateY(20px) scale(.95); }
   60% { opacity: 1; transform: translateY(-1.5px) scale(1.006); }
@@ -135,7 +141,6 @@
 .cv-suggestion:hover { background: #fafaf8; border-color: #d6d6d0; }
 .cv-suggestion strong { font-size: 12px; font-weight: 500; }
 .cv-suggestion span { font-size: 11px; color: #91918a; }
-.cv-latest-wrap { position: relative; flex: none; height: 0; z-index: 2; display: flex; justify-content: center; }
 .cv-earlier-wrap { position: absolute; top: 8px; left: 0; right: 0; z-index: 3; display: flex; justify-content: center; pointer-events: none; }
 .cv-earlier { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 1px solid #e0e0da; border-radius: 20px; background: #fffffff2; box-shadow: 0 2px 10px #00000010; color: #75756e; font-size: 11px; pointer-events: auto; backdrop-filter: blur(8px); }
 .cv-earlier:hover:not(:disabled) { background: #fff; color: #44443d; }
@@ -169,36 +174,22 @@
   .cv-rail { display: block; }
   .cv-capsule { display: none; }
 }
-.cv-latest { position: absolute; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e0e0da; border-radius: 20px; padding: 6px 11px; background: #fff; box-shadow: 0 2px 8px #00000009; color: #75756e; font-size: 11px; transition: background-color .16s ease, bottom .22s cubic-bezier(.32, .72, 0, 1); }
-/* The run pill owns the bottom edge; this one steps up above it instead of stacking on top. */
-.cv-latest-wrap.is-raised .cv-latest { bottom: 62px; }
-.cv-latest svg { width: 13px; height: 13px; }
+/* Bottom chrome: "back to latest" and the live run share one centered capsule row. */
+.cv-bottom-dock { position: absolute; left: 0; right: 0; bottom: 10px; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 0 24px; pointer-events: none; }
+.cv-bottom-dock > * { pointer-events: auto; }
+.cv-latest { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; width: 0; min-width: 0; min-height: 38px; padding: 0; border: 0 solid #e5e7de; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px #00000009; color: #55554c; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; overflow: hidden; opacity: 0; transform: scale(.86); margin-right: 0; transition: width .24s cubic-bezier(.32, .72, 0, 1), margin-right .24s cubic-bezier(.32, .72, 0, 1), opacity .14s ease, transform .24s cubic-bezier(.32, .72, 0, 1), border-width .24s ease, gap .2s cubic-bezier(.32, .72, 0, 1); }
+.cv-latest.is-shown { width: 96px; border-width: 1px; margin-right: 8px; opacity: 1; transform: none; }
+.cv-latest.is-compact { gap: 0; }
+.cv-latest.is-compact.is-shown { width: 38px; }
+.cv-latest-text { display: inline-block; max-width: 120px; overflow: hidden; opacity: 1; transition: max-width .2s cubic-bezier(.32, .72, 0, 1), opacity .12s ease; }
+.cv-latest.is-compact .cv-latest-text { max-width: 0; opacity: 0; }
+.cv-latest svg { width: 13px; height: 13px; flex: none; }
 .cv-latest:hover { background: #f8f8f5; }
 .cv-composer-area { flex: none; padding: 8px 24px max(9px, env(safe-area-inset-bottom, 0px)); background: #fff; z-index: 3; min-width: 0; }
 .cv-composer { position: relative; max-width: 780px; margin: 0 auto; border: 1px solid #e2e2dc; border-radius: 23px; padding: 14px 14px 9px; background: #fff; box-shadow: 0 2px 14px #00000006; }
 .cv-composer { transition: border-color .18s ease, box-shadow .18s ease; }
 .cv-composer:focus-within { border-color: #c9c9c1; }
 .cv-composer:focus-within { box-shadow: 0 2px 16px #0000000a; }
-/* The flying draft is a real bubble: same padding, type and paper tone as the message it becomes. */
-.cv-flight {
-  position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; overflow: hidden; box-sizing: border-box;
-  padding: 12px 17px; border-radius: 18px; background: #f3f3f0; color: var(--cv-ink, #262624);
-  font: 14px/1.85 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-  white-space: pre-wrap; overflow-wrap: anywhere; will-change: transform, opacity;
-}
-@media (max-width: 640px) { .cv-flight { padding: 10px 14px; } }
-/* Sending lifts a ghost copy of the draft up and out; it leads, everything else waits its turn. */
-.cv-draft-shell { position: relative; }
-.cv-draft-ghost { position: absolute; inset: 0; max-height: 170px; overflow: hidden; color: var(--cv-ink); font: 14px/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; animation: cv-draft-lift .26s cubic-bezier(.32, .72, 0, 1) both; }
-@keyframes cv-draft-lift { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-28px) scale(.96); } }
-.cv-composer.is-ghosted .cv-textarea { color: transparent; }
-/* The placeholder would otherwise pop through the lifting ghost before it lands. */
-.cv-composer.is-launching .cv-textarea::placeholder { color: transparent; }
-.cv-composer.is-launching .cv-send { animation: cv-send-press .34s cubic-bezier(.4, 0, .2, 1), cv-send-ring .44s ease-out; }
-@keyframes cv-send-press { 0% { transform: scale(1); } 28% { transform: scale(.86); } 100% { transform: scale(1); } }
-@keyframes cv-send-ring { from { box-shadow: 0 0 0 0 #3737343d; } to { box-shadow: 0 0 0 12px #37373400; } }
-.cv-composer.is-launching .cv-send svg { animation: cv-send-shoot .34s cubic-bezier(.4, 0, .2, 1); }
-@keyframes cv-send-shoot { 0% { opacity: 1; transform: translateY(0) scale(1); } 38% { opacity: 0; transform: translateY(-12px) scale(.8); } 54% { opacity: 0; transform: translateY(10px) scale(1); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
 .cv-textarea { display: block; width: 100%; min-height: 46px; max-height: 170px; padding: 0; resize: none; border: 0; outline: none; background: transparent; color: var(--cv-ink); font: 14px/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; scrollbar-width: thin; }
 .cv-textarea:focus-visible { outline: none; }
 .cv-textarea::placeholder { color: #a3a39b; opacity: 1; transition: color .18s ease; }
@@ -327,14 +318,12 @@
 .cv-picker-check svg { width: 11px; height: 11px; stroke-width: 2; }
 .cv-picker-chevron { display: none; }
 
-.cv-queue { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 780px; margin: 0 auto 10px; padding: 0; list-style: none; animation: cv-queue-in .22s cubic-bezier(.32, .72, 0, 1) .16s both; }
-/* The card waits invisibly for the draft, then appears only where that copy landed. */
-.cv-queue.is-awaiting { opacity: 0; animation: none; pointer-events: none; }
-.cv-queue.is-arrived { animation: cv-queue-in .16s ease-out both; }
-.cv-queue.is-leaving { animation: cv-queue-out .2s ease both; }
-/* A quiet fade; the vertical move in this corner belongs to the draft and the running dock. */
+.cv-queue { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 780px; margin: 0 auto 10px; padding: 0; list-style: none; animation: cv-queue-in .22s cubic-bezier(.32, .72, 0, 1) both; }
+/* Only messages still waiting on the Agent (or failed) live here; a straight-through send never flashes it.
+   The exit is a transition, not a keyframe, so a card that was still fading in never jumps to full. */
+.cv-queue.is-leaving { animation: none; opacity: 0; transform: translateY(-4px); transition: opacity .18s ease, transform .18s ease; }
+/* A quiet fade; the vertical move in this corner belongs to the running dock. */
 @keyframes cv-queue-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes cv-queue-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
 .cv-queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid #e6e6df; border-radius: 12px; background: #fafaf7; font-size: 12px; }
 .cv-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5c5c53; }
 .cv-queue-state { display: inline-flex; align-items: center; gap: 4px; flex: none; color: #9a9a90; font-size: 11px; white-space: nowrap; }
@@ -343,7 +332,7 @@
 .cv-queue-discard { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #9a9a90; }
 .cv-queue-discard:hover { background: #ecece5; color: #55554c; }
 /* The run status floats over the messages: no strip of its own, the reply scrolls behind it. */
-.cv-running-dock { position: absolute; left: 0; right: 0; bottom: 10px; z-index: 3; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; animation: cv-dock-in .22s cubic-bezier(.32, .72, 0, 1) .14s both; }
+.cv-running-dock { display: flex; flex: none; justify-content: center; pointer-events: none; animation: cv-dock-in .22s cubic-bezier(.32, .72, 0, 1) .14s both; }
 .cv-running-dock.is-leaving { animation: cv-dock-out .18s ease both; }
 @keyframes cv-dock-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes cv-dock-out { to { opacity: 0; transform: translateY(6px); } }
@@ -404,7 +393,7 @@
   .cv-capsule { right: 8px; top: 12px; max-width: 78%; }
   .cv-message-user { max-width: 92%; font-size: 14px; padding: 10px 14px; }
   .cv-composer-area { padding-inline: 10px; }
-  .cv-running-dock { bottom: 8px; padding: 0 10px; }
+  .cv-bottom-dock { bottom: 8px; padding: 0 10px; }
   .cv-running-stop { height: 32px; padding-inline: 13px 12px; }
   .cv-composer { padding: 12px 12px 8px; border-radius: 20px; }
   .cv-textarea { font-size: 16px; }
@@ -428,10 +417,11 @@
   .cv-attachment { width: 76px; height: 76px; }
   .cv-attachment > button { width: 30px; height: 30px; }
   .cv-add-menu button, .cv-picker-crumbs button, .cv-picker-add { min-height: 40px; }
-  .cv-text-button, .cv-latest, .cv-file-card, .cv-suggestion { min-height: 44px; }
+  .cv-text-button, .cv-file-card, .cv-suggestion { min-height: 44px; }
+  .cv-latest, .cv-running-pill { min-height: 44px; }
+  .cv-latest.is-compact.is-shown { width: 44px; }
   .cv-earlier { min-height: 36px; font-size: 12px; }
   .cv-textarea { font-size: 16px; }
-  .cv-draft-ghost { font-size: 16px; }
   .cv-pending-arrow { height: 40px; padding: 0 16px; }
 }
 

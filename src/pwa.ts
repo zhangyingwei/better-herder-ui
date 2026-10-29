@@ -209,8 +209,47 @@ export function applyUpdate(worker: ServiceWorker, options: ApplyUpdateOptions =
   worker.postMessage({ type: 'SKIP_WAITING' });
 }
 
-export interface StandaloneSnapshot {
-  displayModeMatches?: boolean;
+export type UpdateCheckResult = 'update' | 'current' | 'unsupported' | 'error';
+
+/**
+ * Settings calls this when the user explicitly asks. `registration.update()`
+ * only resolves when the check finishes; a new worker then becomes `installing`
+ * before it reaches `waiting`, so wait for that transition before reporting.
+ */
+export async function checkServiceWorkerUpdate(timeoutMs = 5000): Promise<UpdateCheckResult> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return 'unsupported';
+  let registration: ServiceWorkerRegistration | undefined;
+  try { registration = await navigator.serviceWorker.getRegistration(); }
+  catch { return 'error'; }
+  if (!registration) return 'unsupported';
+  if (registration.waiting) return 'update';
+  try { await registration.update(); }
+  catch { return 'error'; }
+  if (registration.waiting) return 'update';
+  const candidate = registration.installing;
+  if (!candidate) return 'current';
+  return new Promise<UpdateCheckResult>(resolve => {
+    const timer = setTimeout(() => {
+      candidate.removeEventListener('statechange', check);
+      resolve(registration!.waiting ? 'update' : 'current');
+    }, timeoutMs);
+    const check = () => {
+      if (candidate.state === 'redundant') {
+        clearTimeout(timer);
+        candidate.removeEventListener('statechange', check);
+        resolve('current');
+      } else if (candidate.state === 'installed' || candidate.state === 'activated') {
+        clearTimeout(timer);
+        candidate.removeEventListener('statechange', check);
+        resolve('update');
+      }
+    };
+    candidate.addEventListener('statechange', check);
+    check();
+  });
+}
+
+export interface StandaloneSnapshot {  displayModeMatches?: boolean;
   iosStandalone?: boolean;
 }
 

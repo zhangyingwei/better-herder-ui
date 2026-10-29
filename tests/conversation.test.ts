@@ -69,9 +69,11 @@ test('Pi trust is one confirmation choice, never a terminal card', () => {
   assert.doesNotMatch(html, /cv-terminal-heading/);
 });
 
-test('empty, offline, and unavailable composers cannot send', () => {
+test('empty and unavailable composers cannot send, offline keeps the draft and can queue', () => {
   assert.match(render(), /aria-label="发送消息"[^>]*disabled/);
-  assert.match(render({ draft: { text: 'hello', contexts: [] }, connected: false }), /aria-label="发送消息"[^>]*disabled/);
+  const offline = render({ draft: { text: 'hello', contexts: [] }, connected: false });
+  assert.doesNotMatch(offline, /aria-label="发送消息"[^>]*disabled/, 'offline text must be queueable');
+  assert.match(offline, /连接已断开，草稿会保留。/);
   assert.match(render({ draft: { text: 'hello', contexts: [] }, capability: { kind: 'codex', name: 'Codex', available: false, reason: '未配置', models: [], reasoning: [], commands: [], supportsSubagents: false } }), /aria-label="发送消息"[^>]*disabled/);
   assert.doesNotMatch(render({ draft: { text: 'hello', contexts: [] } }), /aria-label="发送消息"[^>]*disabled/);
 });
@@ -474,7 +476,7 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
   let browser;
   try {
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     const address = server.address();
@@ -498,22 +500,21 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.locator('textarea').dispatchEvent('compositionend');
     await page.locator('textarea').press('Enter');
     await page.waitForFunction('window.qa.sent === 1');
-    assert.equal(await page.locator('.cv-composer').evaluate(element => element.classList.contains('is-launching')), true, 'sending lifts the draft out of the composer');
-    await page.locator('.cv-flight').waitFor();
-    assert.equal(await page.locator('.cv-flight').evaluate(element => element.textContent?.trim()), 'hello', 'the draft flies as a bubble');
-    assert.equal(await page.locator('.cv-queue').evaluate(element => element.classList.contains('is-awaiting')), true, 'the queue waits for the copy to land');
-    await page.waitForFunction(`document.querySelector('.cv-queue')?.classList.contains('is-arrived')`);
-    assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'the queue card appears where the draft landed');
-    // Leg two: the queued copy leaves the queue for the bubble it became.
+    assert.equal(await page.locator('textarea').inputValue(), '', 'the draft leaves the composer the moment you send it');
+    assert.equal(await page.locator('.cv-flight').count(), 0, 'nothing travels across the screen');
     await page.evaluate(`window.qa.append({ id: 'relay', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'hello' }] })`);
-    await page.locator('.cv-flight').waitFor();
-    await page.waitForFunction(`!document.querySelector('.cv-flight')`);
-    assert.equal(await page.locator('article[data-message-id="relay"]').evaluate(element => getComputedStyle(element).opacity), '1', 'the bubble appears where the queued copy landed');
-    await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'sent', createdAt: '' }] })`);
+    const relay = page.locator('article[data-message-id="relay"]');
+    await relay.waitFor();
+    assert.equal(await relay.evaluate(element => getComputedStyle(element).opacity), '1', 'your message is visible the instant it exists');
+    assert.equal(await relay.evaluate(element => element.classList.contains('cv-message-enter')), false, 'a desktop appends your message without an entrance animation');
+    assert.equal(await relay.evaluate(element => element.classList.contains('cv-message-sent')), false, 'the phone spring stays off the desktop');
+    assert.equal(await page.locator('.cv-queue').count(), 0, 'a send that goes straight through never flashes a queue card');
+    await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'queued', createdAt: '' }] })`);
     await page.waitForFunction(`document.querySelectorAll('.cv-queue-item').length === 1`);
-    await page.evaluate(`window.qa.update({ pending: [] })`);
-    await page.waitForFunction(`document.querySelector('.cv-queue')?.classList.contains('is-leaving')`);
-    await page.waitForFunction(`!document.querySelector('.cv-queue')`);
+    assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'a message the Agent has not taken yet is the only thing the queue shows');
+    await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'sent', createdAt: '' }] })`);
+    await page.waitForFunction(`!document.querySelector('.cv-queue')`, undefined, { timeout: 2000 });
+    assert.equal(await page.locator('.cv-queue').count(), 0, 'a delivered message does not linger in the queue');
     await page.evaluate(`window.qa.update({ messages: Array.from({ length: 10000 }, (_, i) => ({ id: 'history-' + i, agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'history ' + i }] })) })`);
     await page.locator('.cv-scroll[data-virtualized=true]').waitFor();
     assert.ok(await page.locator('.cv-virtual-row').count() < 40);
@@ -526,7 +527,7 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     assert.equal(await page.evaluate('window.qa.entrances.offscreen || 0'), 0);
     // The running dock grows into the viewport; let it settle so it is not measured as part of the entrance.
     await page.locator('.cv-running-dock').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-    await page.evaluate(`window.qa.append({ id: 'virtual-arrival', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: 'virtual arrival' }] })`);
+    await page.evaluate(`window.qa.append({ id: 'virtual-arrival', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: 'virtual arrival' }] })`);
     await page.waitForFunction(`window.qa.measurements['virtual-arrival']`);
     await page.waitForFunction(`!document.querySelector('article[data-message-id="virtual-arrival"]').classList.contains('cv-message-enter')`);
     assert.deepEqual(await page.evaluate(`(() => {
@@ -543,7 +544,7 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await page.locator('textarea').fill('reduced send');
     await page.locator('textarea').press('Enter');
     await page.waitForFunction('window.qa.sent === 2');
-    assert.equal(await page.locator('.cv-composer').evaluate(element => element.classList.contains('is-launching')), false, 'reduced motion keeps the composer still');
+    assert.equal(await page.locator('textarea').inputValue(), '', 'reduced motion still clears the draft at once');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
@@ -748,6 +749,22 @@ test('wide screens trade the capsule for a rail of ticks back to your messages',
     await app.page.waitForFunction(`document.querySelectorAll('.cv-rail-tick').length === 26`);
     const tops = await rail.locator('.cv-rail-tick').evaluateAll(elements => elements.map(element => Number((element as HTMLElement).style.top)));
     assert.ok(tops.every((top, at) => at === 0 || top > tops[at - 1]), `even spacing keeps ticks apart and ordered, got ${tops.join(',')}`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('a phone springs your sent message into place', { timeout: 30000 }, async () => {
+  const app = await openComposer(390, 844);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'old', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: 'old reply' }] },
+      { id: 'sent', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '下午三点见' }] },
+    ] })`);
+    const bubble = app.page.locator('article[data-message-id="sent"]');
+    await bubble.waitFor();
+    assert.equal(await bubble.evaluate(element => element.classList.contains('cv-message-sent')), true, 'a phone lets your message spring into place');
+    assert.equal(await bubble.evaluate(element => getComputedStyle(element).animationName), 'cv-bubble-send');
+    assert.equal(await app.page.locator('.cv-flight').count(), 0, 'nothing flies across the phone screen');
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });

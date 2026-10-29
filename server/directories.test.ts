@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
-import { listDirectories } from './directories.js';
+import { createDirectory, listDirectories } from './directories.js';
 
 async function fixture(t: TestContext) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'better-herder-directories-')));
@@ -125,3 +125,54 @@ test('unreadable directories are omitted from roots and entries, and explicit re
   assert.deepEqual((await listDirectories(root, [root])).entries, []);
   await rejectsSafely(() => listDirectories(locked, [root]), 403, root);
 });
+
+test('creates one visible folder inside an allowed root', async t => {
+  const { root } = await fixture(t);
+  const created = await createDirectory(root, '新项目', [root]);
+  assert.deepEqual(created, { name: '新项目', path: join(root, '新项目') });
+  assert.equal((await stat(created.path)).isDirectory(), true);
+  assert.deepEqual((await listDirectories(root, [root])).entries.map(entry => entry.name), ['新项目']);
+});
+
+test('trims folder names and keeps the canonical path through a root alias', async t => {
+  const { base, root } = await fixture(t);
+  const alias = join(base, 'allowed-alias');
+  await symlink(root, alias, 'dir');
+  const created = await createDirectory(alias, '  新目录  ', [alias]);
+  assert.deepEqual(created, { name: '新目录', path: join(root, '新目录') });
+});
+
+test('rejects malformed folder names before touching the filesystem', async t => {
+  const { root } = await fixture(t);
+  for (const name of ['', '   ', '.', '..', 'a/b', 'a\\b', 'bad\0name', 'x'.repeat(81)]) {
+    await rejectsSafely(() => createDirectory(root, name, [root]), 400, root);
+  }
+});
+
+test('refuses hidden, dependency and build folder names', async t => {
+  const { root } = await fixture(t);
+  for (const name of ['.git', '.env', 'node_modules', 'vendor', 'dist', 'build', 'coverage', '__pycache__', 'venv']) {
+    await rejectsSafely(() => createDirectory(root, name, [root]), 403, root);
+  }
+});
+
+test('refuses duplicates, outside parents and unresolvable parents', async t => {
+  const { root, outside } = await fixture(t);
+  await mkdir(join(root, 'exists'));
+  await rejectsSafely(() => createDirectory(root, 'exists', [root]), 409, root);
+  for (const parent of [outside, join(root, '..'), join(outside, 'child')]) {
+    await rejectsSafely(() => createDirectory(parent, 'nope', [root]), 403, outside);
+  }
+  await rejectsSafely(() => createDirectory(join(root, 'missing'), 'nope', [root]), 404, root);
+  await writeFile(join(root, 'file.txt'), 'text');
+  await rejectsSafely(() => createDirectory(join(root, 'file.txt'), 'nope', [root]), 400, root);
+});
+
+test('never creates through a hidden parent or a symlink escape', async t => {
+  const { root, outside } = await fixture(t);
+  await mkdir(join(root, '.private'));
+  await symlink(outside, join(root, 'escape'), 'dir');
+  await rejectsSafely(() => createDirectory(join(root, '.private'), 'created', [root]), 403, root);
+  await rejectsSafely(() => createDirectory(join(root, 'escape'), 'created', [root]), 403, outside);
+});
+

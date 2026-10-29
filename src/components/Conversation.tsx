@@ -15,8 +15,6 @@ import { useScrimDismiss } from '../scrim';
 import { useHistoryDismiss } from '../use-history-dismiss';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
-import { flightRect, startDraftFlight } from './draft-flight';
-import type { DraftFlight } from './draft-flight';
 import './conversation.css';
 
 export interface ConversationProps {
@@ -26,6 +24,7 @@ export interface ConversationProps {
   capability?: AgentCapability;
   draft: { text: string; contexts: string[] };
   connected: boolean;
+  offlineQueued?: boolean;
   onDraft: (draft: { text: string; contexts: string[] }) => void;
   onSend: (confirm?: boolean) => Promise<void>;
   onUploadFile: (file: File) => Promise<string>;
@@ -224,12 +223,10 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
-  /** The message list hands the flying draft over to the bubble it became. */
-  flight?: RefObject<DraftFlight | null>;
 };
 
 type Attachment = { id: number; name: string; image: boolean; previewUrl?: string; path?: string; status: 'uploading' | 'ready' | 'error'; error?: string };
@@ -246,7 +243,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, flight }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -257,20 +254,6 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const searchRef = useRef(searchFiles);
   searchRef.current = searchFiles;
   const [sending, setSending] = useState(false);
-  // One beat of motion when a send leaves the composer; the class alone drives the CSS.
-  const [launching, setLaunching] = useState(false);
-  // The text as it was typed: the ghost copy below lifts away even after the draft is cleared.
-  const [sentText, setSentText] = useState('');
-  // A long draft is scrolled inside the textarea; the ghost keeps the same visible lines.
-  const [sentScroll, setSentScroll] = useState(0);
-  // A flying draft replaces the in-place ghost: the same text is already in the air.
-  const [flying, setFlying] = useState(false);
-  // The queue card only appears once the draft has landed on it.
-  const [queueArrived, setQueueArrived] = useState(false);
-  const queueFlight = useRef<DraftFlight | null>(null);
-  const queueTargeted = useRef(false);
-  const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(launchTimer.current), []);
   const [submitted, setSubmitted] = useState(false);
   const [sendError, setSendError] = useState('');
   const [focused, setFocused] = useState(false);
@@ -295,8 +278,6 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [confirmCommand, setConfirmCommand] = useState<{ name: string; text: string } | null>(null);
   const [menuRoom, setMenuRoom] = useState<number | null>(null);
   const [queueAction, setQueueAction] = useState<{ id: string; action: 'send' | 'discard' } | null>(null);
-  // Shown immediately on send so the message lands in the queue before the server echoes it.
-  const [optimistic, setOptimistic] = useState<{ id: string; text: string }[]>([]);
   // Uploaded files are stored where the Agent can read them; the message carries their @path.
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const attachmentSeq = useRef(0);
@@ -344,12 +325,6 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   }, [agent.id, listCommands]);
   useEffect(() => () => { mounted.current = false; for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); }, []);
   useEffect(() => {
-    setOptimistic(items => {
-      const next = items.filter(item => !pending.some(entry => entry.text === item.text));
-      return next.length === items.length ? items : next;
-    });
-  }, [pending]);
-  useEffect(() => {
     setConfirmCommand(current => current && draft.text.trim() !== current.text.trim() ? null : current);
   }, [draft.text]);
   const menuId = useId();
@@ -366,7 +341,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
   const optionCount = token?.kind === 'file' ? files.length : commands.length;
   const uploading = attachments.some(item => item.status === 'uploading');
-  const canSend = connected && caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
+  const canSend = caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
   const pickerOpen = addMenu === 'project';
   const pickerSegments = picker.path ? picker.path.split('/') : [];
   // Composer sheets are overlays too: the system back gesture must close the
@@ -658,48 +633,14 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     }
     sendingRef.current = true;
     setSending(true);
-    if (!reducedMotion()) {
-      clearTimeout(launchTimer.current);
-      setSentText(draft.text);
-      setSentScroll(textareaRef.current?.scrollTop ?? 0);
-      setLaunching(true);
-      setQueueArrived(false);
-      queueTargeted.current = false;
-      launchTimer.current = setTimeout(() => setLaunching(false), 420);
-      const textarea = textareaRef.current;
-      let handle: DraftFlight | null = null;
-      if (textarea) {
-        handle = startDraftFlight({
-          text: draft.text, origin: flightRect(textarea),
-          onDone: () => {
-            setFlying(false);
-            setQueueArrived(true);
-            if (queueFlight.current === handle) queueFlight.current = null;
-            if (flight?.current === handle) flight.current = null;
-          },
-        });
-      }
-      if (handle) {
-        setFlying(true);
-        queueFlight.current = handle;
-        if (flight) flight.current = handle;
-      }
-    }
     setSendError('');
-    const local = { id: `local-${Date.now()}-${Math.random().toString(16).slice(2)}`, text: draft.text };
-    setOptimistic(items => [...items, local]);
     try {
       await onSend(confirm || undefined);
       submittedRef.current = fingerprint;
       setSubmitted(true);
       clearAttachments();
-      // The server echo normally replaces this row; drop it even if that echo is lost.
-      setTimeout(() => setOptimistic(items => items.filter(item => item.id !== local.id)), 5000);
     } catch (error) {
-      // A failed send keeps the draft, so bring its text back immediately.
-      clearTimeout(launchTimer.current);
-      setLaunching(false);
-      setOptimistic(items => items.filter(item => item.id !== local.id));
+      // A failed send keeps the draft (App puts it back), so say so where the text came back.
       setSendError(`发送失败：${errorText(error)} 草稿已保留。`);
     } finally {
       sendingRef.current = false;
@@ -779,9 +720,12 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       return next.size === list.length ? list : [...next].sort((a, b) => a - b);
     });
   }, [pendingCallId, serverAnswered]);
-  // The queue arrives as one card and lingers for a beat after it empties, so it can slide out
-  // instead of vanishing between two frames. Rows are frozen while leaving; they are not live.
-  const queueLive = optimistic.length + pending.length > 0;
+  // Only messages that actually still need you belong in the queue: one the Agent has not taken
+  // yet, or one that failed. A send that goes straight through never flashes a queue card — it
+  // simply becomes your message in the transcript, the way it does in iMessage or Codex.
+  const waiting = pending.filter(item => item.state === 'queued' || item.state === 'error' || (item.state === 'sending' && queueAction?.id === item.id));
+  // The queue card lingers for a beat after it empties, so it can fade out instead of vanishing.
+  const queueLive = waiting.length > 0;
   const [queueSettled, setQueueSettled] = useState(true);
   const queueRows = useRef<ReactNode>(null);
   useEffect(() => {
@@ -790,31 +734,15 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     return () => clearTimeout(timer);
   }, [queueLive]);
   const liveRows = <>
-    {optimistic.map(item => <li key={item.id} className="cv-queue-item is-sending">
+    {waiting.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
       <span className="cv-queue-text" title={item.text}>{item.text}</span>
-      <span className="cv-queue-state" role="status"><span className="cv-spinner" />发送中…</span>
-    </li>)}
-    {pending.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
-      <span className="cv-queue-text" title={item.text}>{item.text}</span>
-      <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.state === 'error' ? item.error || '发送失败' : '已发送'}</span>
+      <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.error || '发送失败'}</span>
       {(item.state === 'queued' || item.state === 'error') && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
-      {item.state !== 'sending' && item.state !== 'sent' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
+      {item.state !== 'sending' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
     </li>)}
   </>;
   if (queueLive) queueRows.current = liveRows;
   const showQueue = queueLive || !queueSettled;
-  // Leg one: the draft lands on the queue card that has been waiting invisibly for it.
-  useLayoutEffect(() => {
-    if (queueTargeted.current || !flying || !queueLive) return;
-    const rows = document.querySelectorAll<HTMLElement>('.conversation .cv-queue-text');
-    const row = rows[rows.length - 1];
-    if (!row) return;
-    queueTargeted.current = true;
-    queueFlight.current?.retarget(flightRect(row));
-  });
-  // While the sent text is still in the composer, the ghost stands in for it, so the draft reads
-  // as gone without waiting for the send round-trip to clear it.
-  const ghosting = sentText !== '' && draft.text === sentText && (launching || sending || flying);
   return <div className="cv-composer-area">
     {confirmCommand && <div className="cv-command-confirm" role="alert">
       <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
@@ -858,8 +786,8 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </form>}
       {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
     </section>}
-    {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}${flying ? ' is-awaiting' : ''}${queueArrived && queueLive ? ' is-arrived' : ''}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
-    <form ref={composerRef} className={`cv-composer${launching ? ' is-launching' : ''}${ghosting ? ' is-ghosted' : ''}`} aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
+    {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
+    <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
         <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
         <div id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
@@ -903,9 +831,8 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
         {item.status === 'error' && <span className="cv-attachment-state is-error" role="alert" title={item.error}>!</span>}
         <button type="button" aria-label={`移除 ${item.name}`} onClick={() => removeAttachment(item)}><Icon name="close" /></button>
       </div>)}</div>}
-      <div className="cv-draft-shell">
-        <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
-          onChange={event => { if (launching) { clearTimeout(launchTimer.current); setLaunching(false); } setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
+      <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
+          onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
           onPointerDown={event => {
             // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
@@ -916,8 +843,6 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
             }
           }}
           onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
-        {launching && !flying && sentText && <div className="cv-draft-ghost" aria-hidden="true"><div style={{ transform: `translateY(-${sentScroll}px)` }}>{sentText}</div></div>}
-      </div>
       <div className="cv-composer-tools">
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
         {mobileLayout && <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />}
@@ -943,7 +868,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     </form>
     {(sendError || configError) && <p className="cv-composer-error" role="alert">{sendError || configError}</p>}
     <div className="cv-composer-hint" id={hintId}>
-      <span role="status" className={!connected ? 'is-offline' : undefined}>{!connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
+      <span role="status" className={!connected ? 'is-offline' : undefined}>{offlineQueued ? '网络恢复后会自动发送这条消息。' : !connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
     </div>
   </div>;
 }
@@ -998,8 +923,6 @@ function ConversationContent(props: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // A draft in the air; the first user message that mounts becomes its landing target.
-  const flightRef = useRef<DraftFlight | null>(null);
   const [initialScroll] = useState(() => readScroll(agent.id));
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
@@ -1091,30 +1014,12 @@ function ConversationContent(props: ConversationProps) {
   const mountMessage = useCallback((id: string, node: HTMLElement | null) => {
     if (!node || seenMessages.current!.has(id)) return;
     seenMessages.current!.add(id);
-    // The message just sent is what the draft became: let it land on the bubble and skip the
-    // entrance, so the bubble arrives once instead of being animated twice.
-    if (following.current && node.classList.contains('cv-message-user') && listRef.current[listRef.current.length - 1]?.id === id) {
-      const reveal = () => node.classList.remove('cv-message-awaiting');
-      const airborne = flightRef.current;
-      if (airborne) {
-        // The draft has not reached the queue yet: fly it straight to the message instead.
-        node.classList.add('cv-message-awaiting');
-        requestAnimationFrame(() => { if (node.isConnected) airborne.retarget(flightRect(node), reveal); });
-        return;
-      }
-      // Leg two: the queued copy leaves the queue for the bubble it became.
-      const text = (node.querySelector('.cv-user-text')?.textContent ?? node.textContent ?? '').trim();
-      const row = [...document.querySelectorAll<HTMLElement>('.conversation .cv-queue-item')]
-        .find(item => item.querySelector('.cv-queue-text')?.textContent?.trim() === text);
-      const from = row?.querySelector<HTMLElement>('.cv-queue-text');
-      const handle = from ? startDraftFlight({ text, origin: flightRect(from), onDone: () => {} }) : null;
-      if (handle && row) {
-        node.classList.add('cv-message-awaiting');
-        // The queue has handed its copy over; only the flying one stays visible.
-        row.style.visibility = 'hidden';
-        requestAnimationFrame(() => { if (node.isConnected) handle.retarget(flightRect(node), reveal); });
-        return;
-      }
+    // Your own message lands where it belongs. Desktops append it instantly, the way Codex and
+    // Claude Code do; on a phone it springs up from the composer, the way Messages does.
+    const last = listRef.current[listRef.current.length - 1]?.id === id;
+    if (following.current && node.classList.contains('cv-message-user') && last) {
+      if (!reducedMotion() && window.matchMedia('(max-width: 959px)').matches) node.classList.add('cv-message-sent');
+      return;
     }
     if (following.current && !reducedMotion()) node.classList.add('cv-message-enter');
   }, []);
@@ -1488,16 +1393,21 @@ function ConversationContent(props: ConversationProps) {
         </Fragment>)}
       </div>
     </div>
-    {/* The run status floats over the message area instead of taking a strip of its own. */}
-    {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
-      <div className="cv-running-pill">
-        <span className="cv-running-orb" aria-hidden="true" />
-        <span className="cv-running-label">正在进行中</span>
-        {activeRun && <button type="button" className="cv-running-stop" aria-label="停止生成" title="停止生成" disabled={!connected || pendingActions[activeRun.id] === 'stop'} onClick={() => void runAction(activeRun.id, 'stop')}>
-          {pendingActions[activeRun.id] === 'stop' ? <span className="cv-spinner" /> : <Icon name="stop" />}停止
-        </button>}
-      </div>
-    </div>}
+    {/* Bottom chrome: "back to latest" and the live run share one centered capsule row. */}
+    <div className="cv-bottom-dock">
+      <button type="button" className={`cv-latest${showLatest ? ' is-shown' : ''}${showDock ? ' is-compact' : ''}`} onClick={jumpToLatest} aria-label="回到最新" aria-hidden={showLatest ? undefined : true} tabIndex={showLatest ? 0 : -1}>
+        <Icon name="down" /><span className="cv-latest-text">回到最新</span>
+      </button>
+      {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
+        <div className="cv-running-pill">
+          <span className="cv-running-orb" aria-hidden="true" />
+          <span className="cv-running-label">正在进行中</span>
+          {activeRun && <button type="button" className="cv-running-stop" aria-label="停止生成" title="停止生成" disabled={!connected || pendingActions[activeRun.id] === 'stop'} onClick={() => void runAction(activeRun.id, 'stop')}>
+            {pendingActions[activeRun.id] === 'stop' ? <span className="cv-spinner" /> : <Icon name="stop" />}停止
+          </button>}
+        </div>
+      </div>}
+    </div>
     {/* Floating chrome (capsule, rail) anchors to the reading column via this centered ghost layer. */}
     <div className="cv-float-col">
       {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
@@ -1510,8 +1420,7 @@ function ConversationContent(props: ConversationProps) {
       </nav>}
     </div>
     </div>
-    {showLatest && <div className={`cv-latest-wrap${showDock ? ' is-raised' : ''}`}><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
-    <Composer {...props} inputRef={inputRef} activeRun={activeRun} flight={flightRef} />
+    <Composer {...props} inputRef={inputRef} activeRun={activeRun} />
   </section>;
 }
 

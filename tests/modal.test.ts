@@ -17,19 +17,25 @@ if (existsSync(filename)) {
   );
 }
 
-function classNames(patch: { mobile?: boolean; wide?: boolean; alert?: boolean } = {}) {
+function classNames(patch: { mobile?: boolean; wide?: boolean; alert?: boolean; picker?: boolean } = {}) {
   assert.equal(typeof compiled.exports.modalClassNames, 'function', 'modalClassNames must be exported');
   return compiled.exports.modalClassNames({ mobile: false, wide: false, alert: false, ...patch });
 }
 
-test('desktop keeps the single card presentation', () => {
+test('desktop keeps the single card presentation unless the dialog is wide', () => {
   assert.equal(classNames(), 'modal');
-  assert.equal(classNames({ wide: true }), 'modal');
+  assert.equal(classNames({ wide: true }), 'modal modal-wide');
   assert.equal(classNames({ alert: true }), 'modal');
 });
 
-test('phones turn ordinary dialogs into bottom sheets', () => {
+test('desktop pickers get their own Finder-sized card instead of the full-screen wide modal', () => {
+  assert.equal(classNames({ picker: true }), 'modal modal-picker');
+  assert.equal(classNames({ picker: true, wide: true }), 'modal modal-picker');
+});
+
+test('phones turn ordinary dialogs into bottom sheets, including the project picker', () => {
   assert.equal(classNames({ mobile: true }), 'modal modal-sheet');
+  assert.equal(classNames({ mobile: true, picker: true }), 'modal modal-sheet');
 });
 
 test('phones keep wide dialogs full screen instead of nesting them in a sheet', () => {

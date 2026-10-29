@@ -4,7 +4,7 @@ import { userErrorText } from '../error-copy';
 import type { NoticeInput } from '../notifications';
 import {
   disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, readPushState,
-  syncPushSubscription, type PushKeyResponse, type PushState,
+  sendTestNotification, syncPushSubscription, type PushKeyResponse, type PushState,
 } from '../push-client';
 import './settings.css';
 
@@ -23,6 +23,7 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
   const [keyCheckFailed, setKeyCheckFailed] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -108,6 +109,19 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
     } finally { setBusy(false); }
   }
 
+  async function testNotification() {
+    setTesting(true); setError('');
+    try {
+      const result = await sendTestNotification(api);
+      onNotify?.({
+        tone: result.devices > 0 ? 'success' : 'info',
+        message: result.devices > 0 ? `已向 ${result.devices} 台设备发送测试通知` : '没有已开启通知的设备',
+      });
+    } catch (caught) {
+      setError(userErrorText(caught));
+    } finally { setTesting(false); }
+  }
+
   return <section className="settings-section" aria-labelledby="notifications-heading">
     <h3 id="notifications-heading">通知</h3>
     <p className="settings-hint">Agent 等待你回答或任务完成时，即使工作台在后台也能收到提醒。通知只包含 Agent 名称，不包含消息正文。</p>
@@ -165,6 +179,14 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
                                 ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void disable()}>{busy ? '正在关闭…' : '关闭通知'}</button>
                                 : <button type="button" className="primary-button" disabled={busy} onClick={() => void enable()}>{busy ? '正在开启…' : '开启通知'}</button>}
                             </div>}
+    {state?.subscribed && server?.available && !needsInstall && !keyChecking && !keyCheckFailed && keyMatches !== false && !syncFailed && (
+      <div className="settings-push-test">
+        <button type="button" className="secondary-button" disabled={busy || testing} onClick={() => void testNotification()}>
+          {testing ? '正在发送…' : '发送测试通知'}
+        </button>
+        <span>会发到所有已开启通知的设备</span>
+      </div>
+    )}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </section>;
 }

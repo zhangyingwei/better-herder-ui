@@ -43,6 +43,9 @@
 .settings-push-status i { width: 7px; height: 7px; border-radius: 50%; background: #b0b0a6; flex: none; }
 .settings-push-status.is-on i { background: #6f997b; box-shadow: 0 0 0 3px #6f997b1a; }
 .settings-push-row .primary-button, .settings-push-row .secondary-button { flex: none; min-height: 34px; padding: 0 13px; }
+.settings-push-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.settings-push-test .secondary-button { min-height: 34px; padding: 0 13px; }
+.settings-push-test span { color: #8c8c83; font-size: 11px; }
 .settings-push-note { display: flex; flex-direction: column; gap: 5px; padding: 11px 13px; border: 1px solid #dce6de; border-radius: 9px; background: #f7faf5; color: #5e705f; font-size: 11px; line-height: 1.65; }
 .settings-push-note strong { color: #3f5d47; font-size: 12px; font-weight: 550; }
 .settings-push-note span { color: #7d8b7d; }
@@ -90,6 +93,9 @@
   .settings-push-row { min-height: 54px; padding: 6px 8px 6px 15px; border-radius: 11px; }
   .settings-push-status { font-size: 14px; }
   .settings-push-row .primary-button, .settings-push-row .secondary-button { min-height: 44px; padding: 0 15px; font-size: 14px; }
+  .settings-push-test { gap: 8px; margin-top: 10px; }
+  .settings-push-test .secondary-button { min-height: 44px; padding: 0 15px; font-size: 14px; }
+  .settings-push-test span { font-size: 13px; }
   .settings-push-note { padding: 13px 15px; border-radius: 11px; font-size: 13px; }
   .settings-push-note strong { font-size: 14px; }
   .settings-push-note .secondary-button { min-height: 44px; font-size: 14px; }
