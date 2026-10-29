@@ -75,7 +75,8 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
   const searchRef = useRef<HTMLInputElement>(null);
   const modelLabelId = useId();
   const levelLabelId = useId();
-  const disabled = !connected || capability.available === false || pending?.state === 'sending';
+  const unavailable = !connected || capability.available === false;
+  const disabled = unavailable || pending?.state === 'sending';
 
   // The discovered list starts with a synthetic default entry; it is not a model the CLI can switch to.
   const modelOptions = capability.models.filter(item => item.id);
@@ -111,18 +112,28 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     triggerRef.current?.focus();
   }
   const dismissSheet = useScrimDismiss(close);
-  function apply() {
-    const patch = configPatch({ model: displayModel, reasoning: displayReasoning }, { model: draftModel, reasoning: draftReasoning });
+  /** A pick is the request; picking also ends the panel so nothing waits on a second tap. */
+  function commit(nextModel: string, nextReasoning: string) {
+    const patch = configPatch({ model: displayModel, reasoning: displayReasoning }, { model: nextModel, reasoning: nextReasoning });
     if (Object.keys(patch).length) onApply(patch);
     close();
   }
+  function chooseModel(id: string) {
+    if (disabled) return;
+    setDraftModel(id);
+    commit(id, draftReasoning);
+  }
+  function chooseLevel(level: string) {
+    if (disabled) return;
+    setDraftReasoning(level);
+    commit(draftModel, level);
+  }
   function retry() {
-    if (pending?.state !== 'error') return apply();
+    if (disabled || pending?.state !== 'error') return;
     const patch: ConfigPatch = {};
     if (pending.model !== undefined) patch.model = pending.model;
     if (pending.reasoning !== undefined) patch.reasoning = pending.reasoning;
     if (Object.keys(patch).length) onApply(patch);
-    close();
   }
 
   useEffect(() => {
@@ -144,15 +155,16 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     document.addEventListener('pointerdown', onPointer);
     return () => document.removeEventListener('pointerdown', onPointer);
   }, [open, mobile]);
-  useEffect(() => { if (disabled && open) setOpen(false); }, [disabled, open]);
+  // A switch in flight must not slam the panel shut; only losing the Agent does.
+  useEffect(() => { if (unavailable && open) setOpen(false); }, [unavailable, open]);
 
-  const search = <label className="cv-config-search"><span className="cv-sr-only">搜索模型</span><input ref={searchRef} type="search" value={query} placeholder="搜索模型" autoComplete="off" onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); apply(); } }} /></label>;
+  const search = <label className="cv-config-search"><span className="cv-sr-only">搜索模型</span><input ref={searchRef} type="search" value={query} placeholder="搜索模型" autoComplete="off" onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); const first = visibleModels[0]; if (first) chooseModel(first.id); } }} /></label>;
   const models = <section className="cv-config-section">
     <h3 id={modelLabelId}>模型</h3>
     {!displayModel && <p className="cv-config-note">当前使用默认模型</p>}
     {!!displayModel && !currentIsListed && <p className="cv-config-note">当前使用 {displayModel}（不在本地列表）</p>}
     <div role="radiogroup" aria-labelledby={modelLabelId} className="cv-config-models">
-      {visibleModels.map(item => <button type="button" role="radio" aria-checked={draftModel === item.id} className={`cv-config-option${draftModel === item.id ? ' is-selected' : ''}`} key={item.id} onClick={() => setDraftModel(item.id)}>
+      {visibleModels.map(item => <button type="button" role="radio" aria-checked={draftModel === item.id} className={`cv-config-option${draftModel === item.id ? ' is-selected' : ''}`} key={item.id} disabled={disabled} onClick={() => chooseModel(item.id)}>
         <span className="cv-config-option-icon"><ModelIcon provider={modelProvider(item.id, item.name)} /></span>
         <span className="cv-config-option-text">
           <span className="cv-config-option-label">{item.name}</span>
@@ -171,7 +183,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
       <div className="cv-config-level-track" style={{ '--cv-levels': levels.length } as CSSProperties}>
         {/* One shared thumb slides between segments; the buttons themselves stay flat. */}
         <span className={`cv-config-level-thumb${levelIndex < 0 ? ' is-hidden' : ''}`} aria-hidden="true" style={{ '--cv-level-index': Math.max(levelIndex, 0) } as CSSProperties} />
-        {levels.map(level => <button type="button" role="radio" aria-checked={draftReasoning === level} className={`cv-config-level${draftReasoning === level ? ' is-selected' : ''}`} key={level} onClick={() => setDraftReasoning(level)}>{level}</button>)}
+        {levels.map(level => <button type="button" role="radio" aria-checked={draftReasoning === level} className={`cv-config-level${draftReasoning === level ? ' is-selected' : ''}`} key={level} disabled={disabled} onClick={() => chooseLevel(level)}>{level}</button>)}
       </div>
     </div>
     <p className="cv-config-level-hint" aria-live="polite">{levelIndex >= 0 ? levelHint(draftReasoning) : '未选择时由 CLI 决定'}</p>
@@ -189,19 +201,19 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
       <header className="cv-config-head"><strong>模型与思考强度</strong><button type="button" className="cv-config-close" aria-label="关闭" onClick={close}><Close /></button></header>
       <div className="cv-config-body">{search}{models}</div>
       {effort && <div className="cv-config-effort">{effort}</div>}
-      <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status || '修改后点「应用」生效'}</span>{retryMode ? <button type="button" className="cv-config-apply" onClick={retry}>重试</button> : <button type="button" className="cv-config-apply" onClick={apply}>应用</button>}</footer>
+      {status && <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status}</span>{retryMode && <button type="button" className="cv-config-apply" onClick={retry}>重试</button>}</footer>}
     </div>}
     {open && mobile && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
       <div className="cv-config-sheet" role="dialog" aria-modal="true" aria-label="模型与思考强度">
         <div className="cv-config-grabber" aria-hidden="true" />
         <header className="cv-sheet-nav">
-          <button type="button" className="cv-sheet-cancel" onClick={close}>取消</button>
+          <span aria-hidden="true" />
           <h2>模型与思考强度</h2>
-          <button type="button" className="cv-sheet-done" onClick={retryMode ? retry : apply}>{retryMode ? '重试' : '完成'}</button>
+          <button type="button" className="cv-sheet-done" onClick={close}>完成</button>
         </header>
         <div className="cv-config-body">{search}{models}</div>
         {effort && <div className="cv-config-effort">{effort}</div>}
-        {status && <p className="cv-config-sheet-status" role="status">{status}</p>}
+        {status && <div className="cv-config-sheet-status" role="status"><span>{status}</span>{retryMode && <button type="button" className="cv-config-sheet-retry" onClick={retry}>重试</button>}</div>}
       </div>
     </div>}
   </div>;

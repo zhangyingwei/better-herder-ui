@@ -111,7 +111,9 @@ test('the desktop panel lists models and reasoning levels in one place', () => {
   assert.equal((levels.match(/role="radio"/g) ?? []).length, 2, 'the empty level is not offered');
   assert.doesNotMatch(levels, />默认</);
   for (const level of ['low', 'high']) assert.ok(levels.includes(`>${level}</button>`), level);
-  assert.match(html, /<button type="button" class="cv-config-apply">应用<\/button>/);
+  // A pick applies itself; there is no second confirmation step to forget.
+  assert.doesNotMatch(html, /class="cv-config-apply"/);
+  assert.doesNotMatch(html, /修改后点/);
 });
 
 test('the desktop panel shows queued status instead of applying immediately', () => {
@@ -158,17 +160,24 @@ test('the effort scale is one segmented track with a sliding thumb', () => {
   assert.equal(compiled.exports.levelHint('unknown-level'), '');
 });
 
-test('mobile renders an iOS sheet with one done action', () => {
+test('mobile renders an iOS sheet whose done action only closes it', () => {
   const html = render({ mobile: true, defaultOpen: true });
   assert.match(html, /class="cv-sheet-layer"/);
   assert.match(html, /class="cv-config-sheet" role="dialog" aria-modal="true"/);
   assert.match(html, /cv-config-grabber/);
   assert.match(html, /<h2>模型与思考强度<\/h2>/);
-  assert.match(html, /class="cv-sheet-cancel">取消</);
   assert.match(html, /class="cv-sheet-done">完成</);
+  assert.doesNotMatch(html, /cv-sheet-cancel/);
   assert.match(html, /Model A/);
   assert.match(html, /Model B/);
   assert.doesNotMatch(html, /cv-config-pop/);
+});
+
+test('a failed switch on the phone still offers retry in the status strip', () => {
+  const html = render({ mobile: true, defaultOpen: true, pending: { model: 'model-b', state: 'error', error: '这个模型不可用。' } });
+  assert.match(html, /cv-config-sheet-status/);
+  assert.match(html, /这个模型不可用。/);
+  assert.match(html, /class="cv-config-sheet-retry">重试</);
 });
 
 test('disconnected and unavailable switches are disabled', () => {
