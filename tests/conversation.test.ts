@@ -357,7 +357,7 @@ test('phones use an iOS action sheet and a full page picker instead of popovers'
     const sheet = app.page.locator('.cv-action-sheet');
     await sheet.waitFor();
     assert.equal(await app.page.locator('.cv-add-menu').count(), 0, 'the desktop popover stays off phones');
-    assert.deepEqual(await sheet.getByRole('menuitem').allInnerTexts(), ['项目文件', '上传图片', '上传文件']);
+    assert.deepEqual(await sheet.getByRole('menuitem').allInnerTexts(), ['项目文件', '拍照', '上传图片', '上传文件']);
     assert.match(await sheet.locator('.cv-action-sheet-title').innerText(), /添加附件/);
     assert.ok(await sheet.getByRole('button', { name: '取消' }).isVisible());
 
@@ -694,6 +694,60 @@ test('jumping between messages glides instead of teleporting', { timeout: 30000 
       const scroller = document.querySelector('.cv-scroll');
       return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
     })()`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('the capsule hugs the reading column on wide desktops instead of the window edge', { timeout: 30000 }, async () => {
+  const app = await openComposer(1200, 800);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'u1', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第一条' }] },
+      { id: 'a1', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('很长的回复 '.repeat(600))} }] },
+    ] })`);
+    await app.page.locator('.cv-capsule').waitFor();
+    const overhang = await app.page.evaluate(`(() => {
+      const capsule = document.querySelector('.cv-capsule').getBoundingClientRect();
+      const column = document.querySelector('.cv-content').getBoundingClientRect();
+      return capsule.right - column.right;
+    })()`) as number;
+    assert.ok(overhang <= 1, `the capsule stays inside the reading column, overhang ${overhang}px`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('wide screens trade the capsule for a rail of ticks back to your messages', { timeout: 30000 }, async () => {
+  const app = await openComposer(1600, 900);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'u1', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第一条消息' }] },
+      { id: 'a1', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('很长的回复 '.repeat(160))} }] },
+      { id: 'u2', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第二条消息' }] },
+      { id: 'a2', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('最后一段很长的回复 '.repeat(300))} }] },
+    ] })`);
+    const rail = app.page.locator('.cv-rail');
+    await rail.waitFor();
+    assert.equal(await rail.locator('.cv-rail-tick').count(), 2, 'one tick per message of mine');
+    assert.ok(await app.page.locator('.cv-capsule').isHidden(), 'the capsule steps aside for the rail');
+    const current = await rail.locator('.cv-rail-tick').evaluateAll(elements => elements.map(element => element.classList.contains('is-current')));
+    assert.deepEqual(current, [false, true], 'the newest tick above the reading midline is the current one');
+    await rail.locator('.cv-rail-tick').first().hover();
+    await app.page.waitForFunction(`getComputedStyle(document.querySelector('.cv-rail-tick .cv-rail-peek')).visibility === 'visible'`);
+    assert.match(await rail.locator('.cv-rail-peek').first().innerText(), /第一条消息/, 'hovering a tick floats the message back in');
+    await rail.locator('.cv-rail-tick').first().click();
+    await app.page.waitForFunction(`(() => {
+      const scroller = document.querySelector('.cv-scroll');
+      const message = document.querySelector('article[data-message-id="u1"]');
+      if (!scroller || !message) return false;
+      const box = scroller.getBoundingClientRect();
+      const rect = message.getBoundingClientRect();
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+    })()`);
+    // Crowded transcripts fall back to even spacing instead of overlapping ticks.
+    await app.page.evaluate(`window.qa.update({ messages: Array.from({ length: 26 }, (_, i) => ({ id: 'm' + i, agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第' + i + '条' }] })) })`);
+    await app.page.waitForFunction(`document.querySelectorAll('.cv-rail-tick').length === 26`);
+    const tops = await rail.locator('.cv-rail-tick').evaluateAll(elements => elements.map(element => Number((element as HTMLElement).style.top)));
+    assert.ok(tops.every((top, at) => at === 0 || top > tops[at - 1]), `even spacing keeps ticks apart and ordered, got ${tops.join(',')}`);
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });

@@ -12,6 +12,7 @@ import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { useScrimDismiss } from '../scrim';
+import { useHistoryDismiss } from '../use-history-dismiss';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
 import { flightRect, startDraftFlight } from './draft-flight';
@@ -67,7 +68,7 @@ const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0]
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'chevron'; className?: string }) {
+function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
   const paths = {
     file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
@@ -83,6 +84,7 @@ function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down
     check: 'm5 12 4 4L19 6',
     image: 'M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5',
     upload: 'M12 16V4m-5 5 5-5 5 5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2',
+    camera: 'M4 8h3l2-2h6l2 2h3v11H4zM9 13a3 3 0 1 0 6 0 3 3 0 0 0-6 0',
     chevron: 'm9 6 6 6-6 6',
   };
   return <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
@@ -301,6 +303,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   /** Mentions this composer inserted, by attachment id, so later uploads cannot reverse pick order. */
   const placedMentions = useRef<{ id: number; mention: string }[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // The "+" menu offers project files and local uploads; the project picker browses directories.
   const [addMenu, setAddMenu] = useState<'menu' | 'project' | null>(null);
@@ -366,6 +369,10 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const canSend = connected && caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
   const pickerOpen = addMenu === 'project';
   const pickerSegments = picker.path ? picker.path.split('/') : [];
+  // Composer sheets are overlays too: the system back gesture must close the
+  // picker or the slash-menu instead of leaving the workbench.
+  useHistoryDismiss(addMenu !== null, () => setAddMenu(null));
+  useHistoryDismiss(menuOpen, () => setDismissedToken(tokenKey));
 
   function writeDraft(next: { text: string; contexts: string[] }) {
     draftRef.current = next;
@@ -577,6 +584,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
 
   const addOptions = [
     { key: 'project', icon: 'folder' as const, title: '项目文件', hint: '浏览项目目录，选择参考文件', run: () => { setPicker({ path: '', entries: null, selected: [], status: 'loading', error: '' }); setAddMenu('project'); } },
+    ...(mobileLayout ? [{ key: 'camera', icon: 'camera' as const, title: '拍照', hint: '用相机拍摄后上传', run: () => { setAddMenu(null); cameraInputRef.current?.click(); } }] : []),
     { key: 'image', icon: 'image' as const, title: '上传图片', hint: '从相册或设备选择图片', run: () => { setAddMenu(null); imageInputRef.current?.click(); } },
     { key: 'file', icon: 'upload' as const, title: '上传文件', hint: '任意文件，保存到项目后再发送', run: () => { setAddMenu(null); fileInputRef.current?.click(); } },
   ];
@@ -912,6 +920,7 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       </div>
       <div className="cv-composer-tools">
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
+        {mobileLayout && <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />}
         <input ref={fileInputRef} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
         <div className="cv-add" ref={addMenuRef}>
           <button type="button" className="cv-icon-button" aria-label="添加附件" title="添加项目文件或上传附件" aria-haspopup="menu" aria-expanded={!!addMenu} onClick={() => { if (!addMenu && mobileLayout) textareaRef.current?.blur(); setAddMenu(value => value ? null : 'menu'); }}><Icon name="plus" /></button>
@@ -976,6 +985,14 @@ if (typeof window !== 'undefined') window.addEventListener('pagehide', flushScro
  */
 const CAPSULE_HANDOFF = 32;
 
+/** The one-line quote of a message of mine that the capsule and the rail ticks both show. */
+const ownSnippet = (message?: Message) => {
+  const block = message?.blocks.find(item => item.type === 'text');
+  return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
+};
+
+type RailTick = { index: number; id: string; top: number; snippet: string };
+
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -992,6 +1009,10 @@ function ConversationContent(props: ConversationProps) {
   const [capsule, setCapsule] = useState<{ index: number; leaving: boolean } | null>(null);
   const capsuleShown = useRef<number | null>(null);
   const capsuleEl = useRef<HTMLButtonElement>(null);
+  // On wide screens the capsule gives way to a rail of ticks, one per message of mine.
+  const [rail, setRail] = useState<{ height: number; ticks: RailTick[] }>({ height: 220, ticks: [] });
+  const [railCurrent, setRailCurrent] = useState<number | null>(null);
+  const railSig = useRef('');
   // A jump should read as scrolling, not as a cut — and while it is in flight it is our scroll,
   // not the reader's, so it must not flip "following the latest" or start loading older pages.
   const jumping = useRef(false);
@@ -1145,14 +1166,17 @@ function ConversationContent(props: ConversationProps) {
    * The capsule is a stand-in for that message: pinned to the top edge for as long as the message
    * is out of sight above, handed over the moment the message's last line comes into view.
    * `bottom` is `-Infinity` when the message is older than everything on screen, which simply
-   * means "still far above".
+   * means "still far above". `center` is the newest of my messages at or above the viewport's
+   * midline — the rail's reading position, which stays meaningful even while the capsule hides.
    */
-  function locateCapsule(): { index: number; bottom: number } | null {
+  function locateCapsule(): { index: number | null; bottom: number; center: number | null } {
     const scroller = scrollRef.current;
-    if (!scroller || !ownMessages.length) return null;
+    if (!scroller || !ownMessages.length) return { index: null, bottom: Number.NEGATIVE_INFINITY, center: null };
     const box = scroller.getBoundingClientRect();
+    const midline = box.top + box.height / 2;
     let index = -1;
     let bottom = 0;
+    let center: number | null = null;
     if (virtualized) {
       for (const item of virtualizer.getVirtualItems()) {
         const message = rows[item.index]?.message;
@@ -1161,21 +1185,22 @@ function ConversationContent(props: ConversationProps) {
         if (at < 0) continue;
         const itemTop = box.top + item.start - scroller.scrollTop;
         if (itemTop < box.bottom && at > index) { index = at; bottom = itemTop + (item.end - item.start); }
+        if (itemTop + (item.end - item.start) <= midline && (center === null || at > center)) center = at;
       }
-      if (index >= 0) {
-        // Any part of it on screen answers the question: the capsule steps aside.
-        return bottom <= box.top ? { index, bottom } : null;
+      if (index < 0) {
+        // Nothing of mine is rendered near the top edge: the one above is further up than the window.
+        let firstVisible = ownMessages.length;
+        for (const item of virtualizer.getVirtualItems()) {
+          const message = rows[item.index]?.message;
+          if (!message || item.end <= scroller.scrollTop) continue;
+          const at = ownMessages.indexOf(message);
+          if (at >= 0 && at < firstVisible) firstVisible = at;
+        }
+        const earlier = capsuleIndex(ownMessages, firstVisible, false);
+        return { index: earlier, bottom: Number.NEGATIVE_INFINITY, center: earlier };
       }
-      // Nothing of mine is rendered near the top edge: the one above is further up than the window.
-      let firstVisible = ownMessages.length;
-      for (const item of virtualizer.getVirtualItems()) {
-        const message = rows[item.index]?.message;
-        if (!message || item.end <= scroller.scrollTop) continue;
-        const at = ownMessages.indexOf(message);
-        if (at >= 0 && at < firstVisible) firstVisible = at;
-      }
-      const earlier = capsuleIndex(ownMessages, firstVisible, false);
-      return earlier === null ? null : { index: earlier, bottom: Number.NEGATIVE_INFINITY };
+      // Any part of it on screen answers the question: the capsule steps aside.
+      return bottom <= box.top ? { index, bottom, center: center ?? index } : { index: null, bottom, center: center ?? index };
     }
     const indexById = new Map(ownMessages.map((message, at) => [message.id, at]));
     for (const article of scroller.querySelectorAll<HTMLElement>('article[data-message-id]')) {
@@ -1183,9 +1208,52 @@ function ConversationContent(props: ConversationProps) {
       if (at === undefined || ownMessages[at].role !== 'user') continue;
       const rect = article.getBoundingClientRect();
       if (rect.top < box.bottom && at > index) { index = at; bottom = rect.bottom; }
+      if (rect.bottom <= midline && (center === null || at > center)) center = at;
     }
-    if (index < 0) return null;
-    return bottom <= box.top ? { index, bottom } : null;
+    if (index < 0) return { index: null, bottom: Number.NEGATIVE_INFINITY, center };
+    return bottom <= box.top ? { index, bottom, center: center ?? index } : { index: null, bottom, center: center ?? index };
+  }
+
+  /** Where one of my messages sits in the scroll content, in content pixels from the top. */
+  function messageOffset(id: string): number {
+    const scroller = scrollRef.current;
+    if (!scroller) return 0;
+    if (virtualized) {
+      const row = rows.findIndex(item => item.message?.id === id);
+      return row < 0 ? 0 : virtualizer.getOffsetForIndex(row, 'start')?.[0] ?? 0;
+    }
+    const article = scroller.querySelector<HTMLElement>(`article[data-message-id="${CSS.escape(id)}"]`);
+    if (!article) return 0;
+    return article.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  }
+
+  /** Map my messages onto the rail once per transcript change; scrolling only moves the highlight. */
+  function syncRail() {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const mine: { index: number; id: string }[] = [];
+    ownMessages.forEach((message, index) => { if (message.role === 'user') mine.push({ index, id: message.id }); });
+    if (!mine.length) {
+      railSig.current = '';
+      setRail(current => (current.ticks.length ? { ...current, ticks: [] } : current));
+      return;
+    }
+    const total = scroller.scrollHeight;
+    const signature = `${mine.length}:${mine[0].id}:${mine[mine.length - 1].id}:${Math.round(total / 120)}:${Math.round(window.innerHeight)}`;
+    if (signature === railSig.current) return;
+    railSig.current = signature;
+    const height = Math.round(Math.min(320, Math.max(160, window.innerHeight * .34)));
+    // Proportional to where each message sits in the transcript; once ticks would collide, even spacing wins.
+    let tops: number[];
+    if (mine.length * 14 > height - 8) {
+      const span = height - 8;
+      tops = mine.map((_, at) => 4 + (mine.length === 1 ? span / 2 : (at * span) / (mine.length - 1)));
+    } else {
+      const scaled = mine.map(({ id }) => Math.min(1, messageOffset(id) / Math.max(1, total)) * (height - 8) + 4);
+      tops = [];
+      scaled.forEach((top, at) => { tops[at] = Math.max(top, at ? tops[at - 1] + 14 : top); });
+    }
+    setRail({ height, ticks: mine.map((entry, at) => ({ index: entry.index, id: entry.id, top: Math.round(tops[at]), snippet: ownSnippet(ownMessages[entry.index]) })) });
   }
 
   /**
@@ -1193,11 +1261,11 @@ function ConversationContent(props: ConversationProps) {
    * instant: as your message's last line approaches the top edge the capsule lifts, shrinks and
    * dissolves, and scrolling back down brings it straight back. Never a fire-and-forget animation.
    */
-  function positionCapsule(found: { index: number; bottom: number } | null) {
+  function positionCapsule(found: { index: number | null; bottom: number }) {
     const element = capsuleEl.current;
     const scroller = scrollRef.current;
     if (!element) return;
-    if (!found || !scroller) {
+    if (found.index === null || !scroller) {
       element.style.opacity = '0';
       return;
     }
@@ -1211,8 +1279,9 @@ function ConversationContent(props: ConversationProps) {
   }
 
   function syncCapsule() {
+    syncRail();
     const found = locateCapsule();
-    const index = found?.index ?? null;
+    const index = found.index;
     if (index !== capsuleShown.current) {
       capsuleShown.current = index;
       clearTimeout(capsuleTimer.current);
@@ -1223,6 +1292,7 @@ function ConversationContent(props: ConversationProps) {
         setCapsule({ index, leaving: false });
       }
     }
+    setRailCurrent(found.center);
     positionCapsule(found);
   }
 
@@ -1332,11 +1402,7 @@ function ConversationContent(props: ConversationProps) {
   }
 
   const renderRun = (run: Run) => <RunCard key={run.id} run={run} connected={connected} busy={busy} pending={pendingActions[run.id]} error={actionErrors[run.id]} onAction={runAction} />;
-  const capsuleSnippet = useMemo(() => {
-    const message = capsule ? ownMessages[capsule.index] : undefined;
-    const block = message?.blocks.find(item => item.type === 'text');
-    return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
-  }, [capsule, ownMessages]);
+  const capsuleSnippet = useMemo(() => ownSnippet(capsule ? ownMessages[capsule.index] : undefined), [capsule, ownMessages]);
   /**
    * Every jump between messages glides. Reduced motion keeps the instant cut, and a gesture during
    * the glide hands the scroll straight back to the reader.
@@ -1432,10 +1498,18 @@ function ConversationContent(props: ConversationProps) {
         </button>}
       </div>
     </div>}
+    {/* Floating chrome (capsule, rail) anchors to the reading column via this centered ghost layer. */}
+    <div className="cv-float-col">
+      {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+        <span className="cv-capsule-text">{capsuleSnippet}</span>
+      </button>}
+      {rail.ticks.length > 0 && <nav className="cv-rail" style={{ height: rail.height }} aria-label="快速回到我发的消息">
+        {rail.ticks.map(tick => <button key={tick.id} type="button" className={`cv-rail-tick${railCurrent === tick.index ? ' is-current' : ''}`} style={{ top: tick.top }} aria-label={`跳转到：${tick.snippet}`} aria-current={railCurrent === tick.index || undefined} onClick={() => jumpToCapsule(tick.index)}>
+          <span className="cv-rail-peek" aria-hidden="true">{tick.snippet}</span>
+        </button>)}
+      </nav>}
     </div>
-    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
-      <span className="cv-capsule-text">{capsuleSnippet}</span>
-    </button>}
+    </div>
     {showLatest && <div className={`cv-latest-wrap${showDock ? ' is-raised' : ''}`}><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
     <Composer {...props} inputRef={inputRef} activeRun={activeRun} flight={flightRef} />
   </section>;

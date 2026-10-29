@@ -2,15 +2,37 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
+import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { createApp, type AppOptions } from './app.js';
+import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
 import type { AgentCapability, SlashCommand, Snapshot } from '../shared/types.js';
+
+// Push fixtures use a placeholder provider host; keep it explicitly allowed.
+process.env.BETTER_HERDR_PUSH_HOSTS = 'push.example.com';
+const validP256dh = pushKeys().p256dh;
+const validAuth = pushKeys().auth;
+const validP256dh2 = pushKeys().p256dh;
+const validAuth2 = pushKeys().auth;
+
+function pushKeys(): { p256dh: string; auth: string } {
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  return {
+    p256dh: Buffer.concat([
+      Buffer.from([4]),
+      Buffer.from(jwk.x, 'base64url'),
+      Buffer.from(jwk.y, 'base64url'),
+    ]).toString('base64url'),
+    auth: Buffer.alloc(16).toString('base64url'),
+  };
+}
 
 const W1 = 'herdr-workspace-one', W2 = 'herdr-workspace-two';
 const T1 = 'herdr-tab-one', T2 = 'herdr-tab-two', A1 = 'herdr-pane-agent';
@@ -150,6 +172,11 @@ async function rejectedSocket(peer: WebSocket) {
   assert.match(error.message, /401/);
 }
 
+/** Push owns its own two files in the data directory; these tests assert app persistence only. */
+async function dataDirFiles(dir: string): Promise<string[]> {
+  return (await readdir(dir)).filter(name => !name.startsWith('push-')).sort();
+}
+
 function noNativeMutation(herdr: FakeHerdr) {
   assert.deepEqual(herdr.calls.filter(call => !['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)), []);
 }
@@ -232,6 +259,8 @@ test('large JSON and static assets compress when the client accepts it', async t
   const script = 'export const value = 42;\n'.repeat(400);
   await writeFile(join(staticDir, 'index.html'), '<!doctype html><div id="root"></div>');
   await writeFile(join(staticDir, 'assets', 'app.js'), script);
+  await writeFile(join(staticDir, 'sw.js'), 'self.addEventListener("install", () => {});\n');
+  await writeFile(join(staticDir, 'manifest.webmanifest'), '{"name":"Better Herdr"}');
   const f = await setup(t, false, undefined, { staticDir });
 
   const plain = await f.call('GET', '/api/state');
@@ -257,6 +286,23 @@ test('large JSON and static assets compress when the client accepts it', async t
   const rawAsset = await f.server.app.inject({ url: '/assets/app.js' });
   assert.equal(rawAsset.headers['content-encoding'], undefined, 'a client without Accept-Encoding gets the original bytes');
   assert.equal(rawAsset.rawPayload.toString('utf8'), script);
+
+  // The service worker and manifest must revalidate; otherwise a stale worker or
+  // manifest outlives the build that produced it.
+  const worker = await f.server.app.inject({ url: '/sw.js' });
+  assert.equal(worker.statusCode, 200);
+  assert.equal(worker.headers['cache-control'], 'no-cache');
+  assert.equal(worker.headers['service-worker-allowed'], '/');
+  assert.match(String(worker.headers['content-type']), /javascript/);
+  const manifest = await f.server.app.inject({ url: '/manifest.webmanifest' });
+  assert.equal(manifest.statusCode, 200);
+  assert.equal(manifest.headers['cache-control'], 'no-cache');
+  assert.match(String(manifest.headers['content-type']), /manifest\+json/);
+  const missingWorker = await f.server.app.inject({ url: '/sw.js?missing=1' });
+  assert.equal(missingWorker.statusCode, 200, 'the query string must not change which file is served');
+  await rm(join(staticDir, 'sw.js'));
+  const gone = await f.server.app.inject({ url: '/sw.js' });
+  assert.equal(gone.statusCode, 404, 'a missing worker must not fall back to index.html');
 });
 
 test('event sockets replay only what a client missed instead of resending the snapshot', { timeout: 5000 }, async t => {
@@ -366,7 +412,7 @@ test('state uses original Herdr IDs, ignores old SQLite and refreshes only injec
   await f.restart();
   assert.deepEqual(f.server.snapshot().projects.map(project => project.id), [W1, W2]);
   assert.deepEqual(await readFile(join(f.dataDir, 'state.sqlite')), legacy);
-  assert.deepEqual((await readdir(f.dataDir)).sort(), ['state.sqlite', 'ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['state.sqlite', 'ui-preferences.json']);
 });
 
 test('Pi trust can be confirmed from the workbench only while Trust is the selected row', async t => {
@@ -904,7 +950,7 @@ test('native prompts are idempotent by request ID, validate context files and ne
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
   assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
-  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
 });
 
 test('uncertain prompt submission is never automatically resent, including duplicate requests and retry endpoints', async t => {
@@ -1081,11 +1127,11 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
   assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
-  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
   await f.restart();
   assert.deepEqual(f.server.snapshot().ui.drafts, {}); assert.deepEqual(f.server.snapshot().messages, []);
   assert.equal(f.server.snapshot().ui.panels[T1].toolWidth, 510);
-  assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
 });
 
 test('ui patch keeps seen watermarks only up to the current sequence', async t => {
@@ -1186,4 +1232,72 @@ test('a queued model change is applied before the next queued message, not after
   for (let i = 0; i < 30 && f.herdr.callsFor('agent.prompt').length < 2; i++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'hello after switch']);
   assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.model, 'sonnet');
+});
+
+test('push routes hand out only the public key and persist browser subscriptions', async t => {
+  const f = await setup(t);
+  const key = await f.call('GET', '/api/push/key');
+  assert.equal(key.statusCode, 200, key.body);
+  const body = key.json<{ available: boolean; publicKey: string; reason?: string; privateKey?: string }>();
+  assert.equal(body.available, true, body.reason);
+  assert.match(body.publicKey, /^[A-Za-z0-9_-]{80,}$/);
+  assert.equal(body.reason, undefined);
+  assert.equal(body.privateKey, undefined, 'the private key must never reach the browser');
+  const savedKey = JSON.parse(await readFile(join(f.dataDir, 'push-vapid.json'), 'utf8'));
+  assert.equal(body.publicKey, savedKey.publicKey);
+  assert.ok(savedKey.privateKey.length > 0, 'the private key must be persisted for sending');
+
+  // Global auth still guards the new routes.
+  assert.equal((await f.server.app.inject({ url: '/api/push/key' })).statusCode, 401);
+  const record = { endpoint: 'https://push.example.com/browser-one', expirationTime: null, keys: { p256dh: validP256dh, auth: validAuth } };
+  assert.equal((await f.server.app.inject({ method: 'POST', url: '/api/push/subscribe', payload: record })).statusCode, 401);
+
+  const subscribed = await f.call('POST', '/api/push/subscribe', record);
+  assert.equal(subscribed.statusCode, 200, subscribed.body);
+  assert.deepEqual(subscribed.json(), { ok: true });
+  const subscriptionPath = join(f.dataDir, 'push-subscriptions.json');
+  assert.equal((await stat(subscriptionPath)).mode & 0o777, 0o600);
+  let stored = JSON.parse(await readFile(subscriptionPath, 'utf8'));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].endpoint, record.endpoint);
+  assert.equal(stored[0].keys.p256dh, validP256dh);
+  assert.ok(stored[0].updatedAt > 0, 'recency survives a restart');
+
+  // Re-subscribing the same endpoint repairs its keys instead of duplicating it.
+  const repaired = await f.call('POST', '/api/push/subscribe', { ...record, keys: { p256dh: validP256dh2, auth: validAuth2 } });
+  assert.equal(repaired.statusCode, 200, repaired.body);
+  stored = JSON.parse(await readFile(subscriptionPath, 'utf8'));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].keys.p256dh, validP256dh2);
+
+  assert.equal((await f.call('POST', '/api/push/subscribe', { ...record, endpoint: 'http://insecure.example.com' })).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/push/subscribe', { endpoint: record.endpoint })).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/push/unsubscribe', { endpoint: 'http://insecure.example.com' })).statusCode, 400);
+  const unsubscribed = await f.call('POST', '/api/push/unsubscribe', { endpoint: record.endpoint });
+  assert.equal(unsubscribed.statusCode, 200, unsubscribed.body);
+  assert.deepEqual(unsubscribed.json(), { ok: true });
+  assert.deepEqual(JSON.parse(await readFile(subscriptionPath, 'utf8')), []);
+});
+
+test('push routes explain a disabled service in Chinese', async t => {
+  const disabledDir = await mkdtemp(join(tmpdir(), 'bh-push-disabled-'));
+  t.after(async () => { await rm(disabledDir, { recursive: true, force: true }); });
+  await writeFile(join(disabledDir, 'push-vapid.json'), '{ broken key file', { mode: 0o600 });
+  const push = await PushService.create({ dataDir: disabledDir, log: () => {} });
+  const f = await setup(t, false, undefined, { push });
+
+  const key = await f.call('GET', '/api/push/key');
+  assert.equal(key.statusCode, 200, key.body);
+  const body = key.json<{ available: boolean; publicKey: string; reason?: string }>();
+  assert.equal(body.available, false);
+  assert.equal(body.publicKey, '');
+  assert.match(body.reason ?? '', /推送密钥文件格式无效/);
+
+  const record = { endpoint: 'https://push.example.com/browser-one', expirationTime: null, keys: { p256dh: validP256dh, auth: validAuth } };
+  const subscribed = await f.call('POST', '/api/push/subscribe', record);
+  assert.equal(subscribed.statusCode, 503, subscribed.body);
+  assert.match(subscribed.json().error, /推送暂不可用/);
+  const unsubscribed = await f.call('POST', '/api/push/unsubscribe', { endpoint: record.endpoint });
+  assert.equal(unsubscribed.statusCode, 503, unsubscribed.body);
+  assert.match(unsubscribed.json().error, /推送暂不可用/);
 });

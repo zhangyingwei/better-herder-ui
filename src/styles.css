@@ -233,7 +233,7 @@ button:active:not(:disabled){transform:scale(.98)}
   /* Edge-swipe drawers are driven by Motion; keep CSS from animating the same transform twice. */
   .sidebar{transition:none;background:#f6f6f3;-webkit-backdrop-filter:none;backdrop-filter:none;touch-action:pan-y}
   .sidebar-drag-zone{touch-action:pan-y;-webkit-user-select:none;user-select:none}
-  .sidebar-grabber{width:36px;height:4px;border-radius:2px;background:rgba(60,60,50,.22);margin:0 auto 8px}
+  .sidebar-grabber{width:36px;height:4px;border-radius:2px;background:rgba(60,60,50,.22);margin:0 auto 8px;touch-action:none}
   .sidebar .panel-row{touch-action:pan-y;-webkit-touch-callout:none}
   .sidebar,.right-tools{will-change:transform}
   .tools-drag-shell{flex:1;min-height:0;background:#f6f6f3}
@@ -264,3 +264,7 @@ button:active:not(:disabled){transform:scale(.98)}
 .attention-banner-single .attention-item-meta{max-width:35%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:959px){.attention-banner-head{min-height:44px;padding:0 14px}.attention-list{padding:0 10px 8px 14px}.attention-item{min-height:44px}.attention-item-meta{max-width:50%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.attention-item-summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.attention-item-single{padding:0 14px}.attention-dot{width:8px;height:8px}}
+.boot-reconnect .primary-button{width:100%;margin-top:20px}
+.boot-reconnect .secondary-button{width:100%;margin-top:8px}
+.modal-sheet-grabber{display:none}
+@media(max-width:959px){.modal-sheet-grabber{display:block;position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#d8d8d0;touch-action:none}}

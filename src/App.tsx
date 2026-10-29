@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useDragControls, useMotionValue, useReducedMotion, useTransform, type PanInfo } from 'motion/react';
 import type { Agent, AgentCapability, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import { api, getAccessToken, listAgentCommands, setAccessToken, setCsrf } from './api';
@@ -10,10 +10,14 @@ import { applyEvent } from './state';
 import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { childrenOf } from './subagents';
-import { shouldCloseDrawer, shouldOpenDrawer } from './edge-gestures';
+import { shouldCloseDrawer } from './edge-gestures';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
-import { useEdgeDrawers, useSidebarCloseDrag } from './use-edge-drawers';
+import { useSidebarCloseDrag } from './use-sidebar-close-drag';
+import { useHistoryDismiss } from './use-history-dismiss';
+import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
+import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
+import { shareText } from './share';
 import { ProjectForm } from './components/ProjectForm';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
@@ -22,6 +26,8 @@ import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
 import { PreviewScopeSettings } from './components/PreviewScopeSettings';
+import { NotificationSettings } from './components/NotificationSettings';
+import { WakeLockSettings } from './components/WakeLockSettings';
 import { NoticeStack, useNotices } from './components/Notices';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
 import { Conversation } from './components/Conversation';
@@ -43,6 +49,9 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
 function Modal({ title, children, onClose, wide = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useScrimDismiss(onClose);
+  const dragControls = useDragControls();
+  // A dialog only mounts while it is open, so it always owns a history entry.
+  useHistoryDismiss(true, onClose);
   // Presentation follows the viewport, so no call site can forget the phone layout.
   const mobile = useIsMobile();
   const closeRef = useRef(onClose); closeRef.current = onClose;
@@ -66,11 +75,23 @@ function Modal({ title, children, onClose, wide = false, alert = false, focusInp
   }, []);
   // On phones a dialog rises from the bottom edge instead of scaling in. Alerts stay centered.
   const sheet = mobile && !alert;
+  const draggableSheet = sheet && !wide;
+  const sheetDrag = draggableSheet ? {
+    drag: 'y' as const,
+    dragControls,
+    dragListener: false,
+    dragSnapToOrigin: true,
+    dragConstraints: { top: 0, bottom: 0 },
+    dragElastic: { top: 0, bottom: 0.35 },
+    onDragEnd: (_: unknown, info: PanInfo) => {
+      if (info.offset.y > 90 || info.velocity.y > 600) onClose();
+    },
+  } : {};
   const enter = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .97, y: 10 };
   const exit = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .98, y: 6 };
   // The scrim keeps catching taps until AnimatePresence unmounts it, so the
   // release that closes it can never reach the content underneath.
-  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}><header><h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
+  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button></header>{children}</motion.div></motion.div>;
 }
 const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
 
@@ -82,6 +103,7 @@ export default function App() {
   const [offlineVisible, setOfflineVisible] = useState(false);
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
+  const [bootError, setBootError] = useState('');
   const { notices, notify, dismiss, resolve: resolveNotice } = useNotices();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [swipedPanel, setSwipedPanel] = useState('');
@@ -131,6 +153,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [mobile, setMobile] = useState(window.innerWidth < 960);
+  const bootRetry = useRef(false);
   const stateRef = useRef(state); stateRef.current = state;
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
   const draftTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -140,9 +163,7 @@ export default function App() {
   const sidebarRef = useRef<HTMLElement>(null);
   const sidebarHeaderRef = useRef<HTMLDivElement>(null);
   const sidebarWidth = useRef(Math.min(window.innerWidth - 48, 360));
-  const toolsWidth = useRef(window.innerWidth);
   const [sidebarDragging, setSidebarDragging] = useState(false);
-  const [toolsDragging, setToolsDragging] = useState(false);
   const closingTools = useRef(false);
   const reducedMotion = useReducedMotion();
   const drawerTransition = reducedMotion ? { duration: 0 } : IOS_DRAWER_SPRING;
@@ -174,7 +195,17 @@ export default function App() {
   }, []);
   const load = useCallback(async () => {
     const session = await api<{ csrf: string }>('/api/session', { credentials: 'same-origin' }); setCsrf(session.csrf);
-    const snapshot = await api<Snapshot>('/api/state'); setState(snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError('');
+    const snapshot = await api<Snapshot>('/api/state'); setState(snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
+  }, []);
+  const handleBootFailure = useCallback((error: unknown) => {
+    const message = userErrorText(error);
+    if (message === '请使用本地访问令牌登录') {
+      setAccessToken('');
+      setBootError('');
+      setError('保存的令牌已失效，请重新输入。');
+      return;
+    }
+    setBootError(message);
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -188,12 +219,28 @@ export default function App() {
         if (!cancelled && message === '请使用本地访问令牌登录') {
           // A stored token that no longer works is cleared so the next visit asks again.
           if (getAccessToken()) { setAccessToken(''); setError('保存的令牌已失效，请重新输入。'); }
-        } else if (!cancelled) setError(message);
+        } else if (!cancelled) {
+          // A stored token plus a transport failure is an offline/reconnect state,
+          // not a reason to show the login form and ask for the token again.
+          if (getAccessToken()) setBootError(message);
+          else setError(message);
+        }
       }
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
   }, [load]);
+  // The application shell is cached, so an offline reload can keep retrying
+  // without a manual refresh once the network comes back.
+  useEffect(() => {
+    if (authenticated || !bootError || !getAccessToken()) return;
+    const timer = setInterval(() => {
+      if (bootRetry.current) return;
+      bootRetry.current = true;
+      void load().catch(handleBootFailure).finally(() => { bootRetry.current = false; });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [authenticated, bootError, load, handleBootFailure]);
   useEffect(() => {
     if (!authenticated) return;
     let disposed = false; let everConnected = false; let socket: WebSocket | undefined; let timer: ReturnType<typeof setTimeout>;
@@ -234,7 +281,7 @@ export default function App() {
     return () => controls.stop();
   }, [mobile, sidebarOpen, sidebarDragging, reducedMotion]);
   useEffect(() => {
-    if (!mobile || !panelUi.toolOpen || toolsDragging) return;
+    if (!mobile || !panelUi.toolOpen) return;
     const width = window.innerWidth;
     toolsX.set(width);
     const controls = animate(toolsX, 0, drawerTransition);
@@ -248,6 +295,26 @@ export default function App() {
   const completionSeen = state?.ui.completionSeen ?? {};
   const attentionSeen = state?.ui.attentionSeen ?? {};
   const waiting = attentionAgents(state?.agents ?? [], attentionSeen);
+  const unreadCount = (state?.agents ?? []).filter(item => !item.parentAgentId && isUnread(item, completionSeen)).length;
+  // The badge is a per-device convenience; unsupported browsers reject silently.
+  useEffect(() => {
+    void setAppBadge(authenticated ? badgeCount(waiting.length, unreadCount) : 0);
+  }, [authenticated, waiting.length, unreadCount]);
+  // Re-upload a still-valid browser subscription after a server data reset.
+  useEffect(() => {
+    if (!authenticated) return;
+    void syncPushSubscription(api);
+  }, [authenticated]);
+  // A rotated push subscription must be recreated; the service worker asks the
+  // page because only the page can call PushManager.subscribe.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const resubscribe = (event: MessageEvent) => {
+      if (event.data?.type === 'better-herdr:push-resubscribe') void enablePush(api).catch(() => undefined);
+    };
+    navigator.serviceWorker.addEventListener('message', resubscribe);
+    return () => navigator.serviceWorker.removeEventListener('message', resubscribe);
+  }, []);
   // A hidden tab is not "looked at": the watermark only advances while the page is visible.
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible');
   useEffect(() => {
@@ -297,31 +364,83 @@ export default function App() {
   }
   function patchPanelUi(patch: Partial<PanelUi>) { if (panel) void updateUi({ panels: { [panel.id]: { ...panelUi, ...patch } } }); }
   function closeTools() {
-    if (!panelUi.toolOpen && !toolsDragging) return;
+    if (!panelUi.toolOpen) return;
     if (!mobile) { patchPanelUi({ toolOpen: false }); return; }
     if (closingTools.current) return;
     closingTools.current = true;
     void animate(toolsX, window.innerWidth, drawerTransition).finished.then(() => {
       patchPanelUi({ toolOpen: false });
-      setToolsDragging(false);
       closingTools.current = false;
     }).catch(() => { closingTools.current = false; });
   }
   async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
   // One patch moves the workspace, selects the Agent and clears its wait mark together.
-  function jumpToAgent(target: Agent) {
+  function jumpToAgent(target: Agent): boolean {
     const current = stateRef.current;
-    if (!current) return;
+    if (!current) return false;
     const targetPanel = current.panels.find(item => item.id === target.panelId);
-    if (!targetPanel) return;
-    setSidebarOpen(false); setSwipedPanel('');
+    if (!targetPanel) return false;
+    // A notification is an explicit request to look at this conversation, so
+    // remove anything that would otherwise cover it.
+    setSidebarOpen(false);
+    setSwipedPanel('');
+    setCreateOpen(false);
+    setAgentPickerOpen(false);
+    setPreview(undefined);
+    setMenuProject('');
+    setClosingProject('');
+    setClosingPanel(undefined);
+    setClosingAgent(undefined);
+    setSettingsOpen(false);
     void updateUi({
       activePanelId: targetPanel.id,
       lastPanels: { [targetPanel.projectId]: targetPanel.id },
-      panels: { [targetPanel.id]: { ...DEFAULT_PANEL_UI, ...current.ui.panels[targetPanel.id], activeAgentId: target.id } },
+      panels: {
+        [targetPanel.id]: { ...DEFAULT_PANEL_UI, ...current.ui.panels[targetPanel.id], activeAgentId: target.id, toolOpen: false },
+      },
       ...(target.attentionSeq !== undefined ? { attentionSeen: { [target.id]: target.attentionSeq } } : {}),
     });
+    return true;
   }
+  // A push notification may arrive before the first snapshot (login) or after it.
+  // Keep the id until the workspace can resolve it, then consume the query so a
+  // refresh does not reopen an old Agent.
+  const jumpToAgentRef = useRef(jumpToAgent);
+  jumpToAgentRef.current = jumpToAgent;
+  const pendingAgentLink = useRef<string | null>(typeof window === 'undefined' ? null : parseAgentDeepLink(location.search));
+  const clearAgentQuery = () => {
+    if (typeof window !== 'undefined' && location.search) {
+      history.replaceState(history.state, '', location.pathname + location.hash);
+    }
+  };
+  useEffect(() => {
+    if (!state) return;
+    const agentId = pendingAgentLink.current;
+    if (!agentId) return;
+    const target = agentDeepLinkTarget(state, agentId);
+    // The target can be missing from the first snapshot while Herdr is still
+    // loading; keep waiting instead of losing the notification's destination.
+    if (!target) return;
+    if (!jumpToAgentRef.current(target.agent)) return;
+    pendingAgentLink.current = null;
+    clearAgentQuery();
+  }, [state]);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const agentId = (event as CustomEvent<{ agentId?: string }>).detail?.agentId;
+      if (!agentId) return;
+      const current = stateRef.current;
+      const target = current ? agentDeepLinkTarget(current, agentId) : null;
+      if (!target || !jumpToAgentRef.current(target.agent)) {
+        pendingAgentLink.current = agentId;
+        return;
+      }
+      pendingAgentLink.current = null;
+      clearAgentQuery();
+    };
+    window.addEventListener('better-herdr:open-agent', open);
+    return () => window.removeEventListener('better-herdr:open-agent', open);
+  }, []);
   function changeDraft(next: Draft) {
     if (!agent) return;
     const key = agent.id;
@@ -368,6 +487,19 @@ export default function App() {
     catch (e) { notify({ tone: 'error', key: 'agent-launch', message: userErrorText(e) }); } finally { setBusy(false); }
   }
   async function newPanel(projectId: string) { setMenuProject(''); try { await api(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' }); setSidebarOpen(false); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } }
+  async function shareProject(target: Project) {
+    setMenuProject('');
+    try {
+      const outcome = await shareText({ title: target.name, text: target.path });
+      if (outcome !== 'unavailable') return;
+    } catch { /* A non-cancelled share failure falls back to the clipboard. */ }
+    try {
+      await navigator.clipboard.writeText(target.path);
+      notify({ tone: 'success', message: '项目路径已复制' });
+    } catch {
+      notify({ tone: 'error', message: '无法分享项目路径' });
+    }
+  }
   async function closeProject(force: boolean) {
     setBusy(true);
     try { await api(`/api/projects/${closingProject}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingProject(''); notify({ tone: 'success', message: '项目已关闭，文件已保留。' }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } finally { setBusy(false); }
@@ -451,56 +583,8 @@ export default function App() {
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
   }, [mobile, panelUi.toolOpen, sidebarOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
-  const toolsVisible = panelUi.toolOpen || toolsDragging;
+  const toolsVisible = panelUi.toolOpen;
   const overlayOpen = Boolean(createOpen || closingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
-  const canOpenSidebar = mobile && !sidebarOpen && !panelUi.toolOpen && !overlayOpen;
-  const canOpenTools = mobile && !sidebarOpen && !panelUi.toolOpen && !overlayOpen && Boolean(panel && project);
-  useEdgeDrawers({
-    enabled: canOpenSidebar || canOpenTools,
-    canOpenSidebar,
-    canOpenTools,
-    onSidebarStart: () => {
-      const width = sidebarRef.current?.offsetWidth ?? sidebarWidth.current;
-      sidebarWidth.current = width;
-      sidebarX.set(-width);
-      setSidebarDragging(true);
-    },
-    onSidebarMove: offset => {
-      const width = sidebarWidth.current;
-      sidebarX.set(Math.min(0, Math.max(-width, -width + offset)));
-    },
-    onSidebarEnd: (offset, velocity) => {
-      const width = sidebarWidth.current;
-      setSidebarOpen(shouldOpenDrawer(offset, width, velocity));
-      setSidebarDragging(false);
-    },
-    onSidebarCancel: () => {
-      setSidebarOpen(false);
-      setSidebarDragging(false);
-    },
-    onToolsStart: () => {
-      toolsWidth.current = window.innerWidth;
-      toolsX.set(toolsWidth.current);
-      setToolsDragging(true);
-      // Warm the lazy Tools chunk while the finger is still moving.
-      void import('./components/Tools').catch(() => {});
-    },
-    onToolsMove: offset => {
-      toolsX.set(Math.max(0, toolsWidth.current - offset));
-    },
-    onToolsEnd: (offset, velocity) => {
-      const width = toolsWidth.current;
-      if (shouldOpenDrawer(offset, width, velocity)) {
-        patchPanelUi({ toolOpen: true });
-        void animate(toolsX, 0, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
-      } else {
-        void animate(toolsX, width, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
-      }
-    },
-    onToolsCancel: () => {
-      void animate(toolsX, toolsWidth.current, drawerTransition).finished.then(() => setToolsDragging(false)).catch(() => {});
-    },
-  });
   useSidebarCloseDrag({
     target: sidebarHeaderRef,
     enabled: mobile && sidebarOpen && !panelUi.toolOpen && !overlayOpen,
@@ -509,7 +593,13 @@ export default function App() {
     onEnd: (offset, velocity) => { const width = sidebarWidth.current; setSidebarDragging(false); setSidebarOpen(!shouldCloseDrawer(offset, width, velocity)); },
     onCancel: () => { setSidebarDragging(false); setSidebarOpen(true); },
   });
+  // System back closes the topmost overlay instead of leaving the app. These
+  // run before the early returns so the hook order stays stable while loading.
+  useHistoryDismiss(Boolean(menuProject), () => setMenuProject(''));
+  useHistoryDismiss(mobile && sidebarOpen, () => setSidebarOpen(false));
+  useHistoryDismiss(Boolean(panelUi.toolOpen), closeTools);
   if (loading) return <Startup />;
+  if (!authenticated && bootError) return <div className="startup"><div className="login-card boot-reconnect"><Wordmark /><h1>正在重新连接</h1><p>{bootError}</p><button className="primary-button" disabled={busy} onClick={() => { setBusy(true); setBootError(''); void load().catch(handleBootFailure).finally(() => setBusy(false)); }}>{busy ? '重试中…' : '立即重试'}</button><button className="secondary-button" onClick={() => { setAccessToken(''); setBootError(''); setError(''); }}>使用其他令牌</button></div></div>;
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
   return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className="workbench">
     {mobile && !panelUi.toolOpen && <motion.button className="drawer-scrim" style={{ opacity: sidebarScrimOpacity, pointerEvents: sidebarScrimPointer }} aria-label="关闭项目导航" aria-hidden={sidebarOpen ? undefined : true} tabIndex={sidebarOpen ? 0 : -1} onClick={() => setSidebarOpen(false)} />}
@@ -528,7 +618,7 @@ export default function App() {
           const projectRunning = running.some(r => panels.some(t => t.id === r.panelId));
           const projectUnread = countProjectUnread(state.agents, state.panels, p.id, completionSeen);
           return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={() => setMenuProject(menuProject === p.id ? '' : p.id)}><Glyph name="more" size={15} /></button></div>
-          {menuProject === p.id && <><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`}><span className="action-sheet-title">{p.name}</span><div className="action-sheet-group"><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>}
+          {menuProject === p.id && <><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`}><span className="action-sheet-title">{p.name}</span><div className="action-sheet-group"><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>}
           <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
         })}
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
@@ -561,7 +651,7 @@ export default function App() {
     {closingProject && <Modal key="close-project" alert title="关闭项目" onClose={() => setClosingProject('')}><p>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</p>{running.some(r => state?.panels.some(p => p.id === r.panelId && p.projectId === closingProject)) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingProject('')}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true)}>{busy ? '关闭中…' : '关闭项目'}</button></div></Modal>}
     {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
     {closingAgent && <Modal key="close-agent" alert title="关闭 Agent 标签页" onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : '关闭标签页'}</button></div></Modal>}
-    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} focusInput={false} onClose={() => setSettingsOpen(false)}><div className="settings-page"><BrowserOriginsSettings onNotify={notify} /><PreviewScopeSettings onNotify={notify} /><section className="settings-section"><div className="settings-section-head"><h3>连接状态</h3><button className={`settings-refresh${refreshing ? ' is-busy' : ''}`} disabled={refreshing} onClick={() => void refreshCapabilities()}><Glyph name="refresh" size={13} />重新检测</button></div><div className="diagnostics"><p><strong>连接</strong><span>{connected ? '已连接' : '正在重连'}</span></p>{state?.capabilities.map(c => <p key={c.kind}><strong>{c.name}</strong><span>{c.available ? '可用' : c.reason || '不可用'}</span></p>)}{running.length > 0 && <p><strong>正在运行</strong><span>{running.length} 个任务</span></p>}</div></section></div></Modal>}
+    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} focusInput={false} onClose={() => setSettingsOpen(false)}><div className="settings-page"><BrowserOriginsSettings onNotify={notify} /><PreviewScopeSettings onNotify={notify} /><NotificationSettings onNotify={notify} /><WakeLockSettings /><section className="settings-section"><div className="settings-section-head"><h3>连接状态</h3><button className={`settings-refresh${refreshing ? ' is-busy' : ''}`} disabled={refreshing} onClick={() => void refreshCapabilities()}><Glyph name="refresh" size={13} />重新检测</button></div><div className="diagnostics"><p><strong>连接</strong><span>{connected ? '已连接' : '正在重连'}</span></p>{state?.capabilities.map(c => <p key={c.kind}><strong>{c.name}</strong><span>{c.available ? '可用' : c.reason || '不可用'}</span></p>)}{running.length > 0 && <p><strong>正在运行</strong><span>{running.length} 个任务</span></p>}</div></section></div></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
 }

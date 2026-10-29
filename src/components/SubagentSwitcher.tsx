@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInfo } from 'motion/react';
 import type { Agent, Message, Project, Run } from '../../shared/types';
 import { STATUS_TEXT } from '../status-copy';
 import { subagentMark, subagentStack } from '../subagents';
 import { useScrimDismiss } from '../scrim';
+import { useHistoryDismiss } from '../use-history-dismiss';
 import { SubagentDetail } from './SubagentView';
 import './subagents.css';
 
@@ -37,6 +38,13 @@ export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFil
   const [selectedId, setSelectedId] = useState<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { visible, overflow } = subagentStack(subagents);
+  function closeSheet() {
+    setOpen(false);
+    setSelectedId(undefined);
+    triggerRef.current?.focus();
+  }
+  // The sheet is a top-level overlay; system back must close it, not the app.
+  useHistoryDismiss(open, closeSheet);
   if (!visible.length) return null;
   const running = subagents.filter(agent => agent.status === 'running').length;
   const selected = subagents.find(agent => agent.id === selectedId);
@@ -49,7 +57,7 @@ export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFil
       {overflow > 0 && <span className="subagent-avatar is-overflow" aria-hidden="true">+{overflow}</span>}
     </button>
     <AnimatePresence>
-      {open && <SubagentSheet agents={subagents} selected={selected} onSelect={setSelectedId} onClose={() => { setOpen(false); setSelectedId(undefined); triggerRef.current?.focus(); }} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />}
+      {open && <SubagentSheet agents={subagents} selected={selected} onSelect={setSelectedId} onClose={closeSheet} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />}
     </AnimatePresence>
   </>;
 }
@@ -67,7 +75,19 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
   const ref = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
+  const dragControls = useDragControls();
   const dismiss = useScrimDismiss(onClose);
+  const dragProps = reduced ? {} : {
+    drag: 'y' as const,
+    dragControls,
+    dragListener: false,
+    dragSnapToOrigin: true,
+    dragConstraints: { top: 0, bottom: 0 },
+    dragElastic: { top: 0, bottom: 0.35 },
+    onDragEnd: (_: unknown, info: PanInfo) => {
+      if (info.offset.y > 90 || info.velocity.y > 600) onClose();
+    },
+  };
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]') ?? [])];
@@ -94,8 +114,8 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
   return <motion.div className="subagent-sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}>
     <motion.div ref={ref} className={`subagent-sheet${selected ? ' is-detail' : ''}`} role="dialog" aria-modal="true" aria-label="子代理" tabIndex={-1}
       initial={reduced ? { opacity: 0 } : { y: '100%' }} animate={reduced ? { opacity: 1 } : { y: 0 }} exit={reduced ? { opacity: 0 } : { y: '100%' }}
-      transition={reduced ? { duration: .12 } : { type: 'spring', stiffness: 330, damping: 36 }}>
-      <div className="subagent-sheet-grab" aria-hidden="true" />
+      transition={reduced ? { duration: .12 } : { type: 'spring', stiffness: 330, damping: 36 }} {...dragProps}>
+      <div className="subagent-sheet-grab" aria-hidden="true" onPointerDown={event => { if (!reduced) dragControls.start(event); }} />
       <header>
         {selected && <button ref={backRef} type="button" className="icon-button subagent-sheet-back" aria-label="返回子代理列表" onClick={() => onSelect(undefined)}><BackIcon /></button>}
         <h2>{selected ? '子代理进度' : '子代理'}</h2>

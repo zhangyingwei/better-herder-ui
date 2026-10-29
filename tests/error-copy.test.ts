@@ -12,6 +12,10 @@ test('technical transport errors become actionable user copy', () => {
     '连接已断开，请稍后重试。',
   );
   assert.equal(
+    userErrorText(new TypeError('Failed to fetch')),
+    '连接已断开，请检查网络后重试。',
+  );
+  assert.equal(
     userErrorText(new Error('浏览器预览失败：HTTP 502')),
     '页面无法打开，请检查地址后重试。',
   );

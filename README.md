@@ -13,7 +13,7 @@ npm run build
 npm start
 ```
 
-默认访问 `http://127.0.0.1:4310/`，使用 `.better-herdr/access-token` 中的令牌登录。令牌仅保存在当前来源的浏览器会话存储中，不使用跨端口认证 Cookie。
+默认访问 `http://127.0.0.1:4310/`。如果 `.better-herdr/tls/server.crt` 和 `server.key` 同时存在，服务会自动改用 HTTPS；当前环境已配置证书，请使用 `https://<本机 IP>:4310/` 访问。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 
 ## 使用
 
@@ -21,9 +21,20 @@ npm start
 2. 新建项目可输入目录、浏览真实文件夹，或选择已有 Workspace。已有目录已关联 Workspace 时，直接切换到原工作区；新目录会通过 Herdr 创建 Workspace。
 3. 「新建会话」在 Herdr 中创建 Tab。「添加 Agent」在当前 Tab 的可用 Pane 中启动 Agent；需要时由 Herdr 新建 Pane。操作不切换 Herdr 原生界面的焦点。
 4. 发送消息通过 `agent.prompt` 提交，停止通过 Herdr 的 Agent 按键接口执行。输入框的模型/思考强度选择会转换成原生 Agent 的 `/model`、`/effort`、`/thinking` 命令；Agent 忙碌时先排队，空闲后自动执行，选项只来自本机 CLI 的本地声明。Claude 的原生命令会同时写入其默认配置，Codex 只影响当前会话。输入 `/` 会按当前项目和 Agent 读取本地命令：Claude 的内置安全命令、`.claude/commands`、skills 和已启用插件；Pi 的 prompt templates 和 skills。只在对话内可完成的命令会进入补全；需要终端或对话框才能继续的命令保留给 Herdr。命令不能附带文件上下文，`/clear` 等危险命令发送前会确认。Codex 的命令目录尚未接入。审批与信任仍由原生 Agent 管理。提交超时后先检查 Herdr，工作台不会自动重发。输入框左侧的「+」可以浏览当前项目目录，把文件加入参考上下文；也可以从设备上传图片或任意文件。上传内容保存在项目的 `.herdr-attachments/` 下，消息中以 `@路径` 引用，单个附件上限 20 MB。
-5. 对话中的文件路径可点击，用弹窗预览。右栏支持文件、可交互的远程浏览器（点击、输入、滚动）和 Claude 子代理记录（读取同一会话目录下的真实 `subagents/agent-*.jsonl`）；手机端的子代理入口是顶栏头像簇，只显示当前选中 Agent/标签页的子代理。
+5. 对话中的文件路径可点击，用弹窗预览。右栏支持文件、可交互的远程浏览器（点击、输入、滚动）和 Claude 子代理记录（读取同一会话目录下的真实 `subagents/agent-*.jsonl`）；手机端的子代理入口是顶栏头像簇，只显示当前选中 Agent/标签页的子代理。手机输入区「+」还提供「拍照」，直接调用后置相机上传。
+6. 手机屏幕左右边缘保留给系统返回手势。侧栏用左上角菜单按钮打开，工具面板用右上角按钮打开；系统返回会逐层关闭弹窗、侧栏、工具面板和输入区 sheet，而不是直接退出工作台。列表行左滑可关闭会话，底部 sheet 可从把手向下拖动关闭。设置页可以开启「保持屏幕常亮」，只在工作台可见时生效。
 
 **关闭项目会关闭 Herdr 对应的 Workspace 和终端进程。** 工作台服务退出只关闭自身连接，不停止 Herdr 或其中的 Agent。
+
+## 手机与通知
+
+工作台通过 HTTPS 访问时是一个可安装的 PWA：
+
+- iPhone/iPad 用 Safari 打开，点「分享 → 添加到主屏幕」，再从主屏幕启动。iOS 16.4+ 只有安装后的工作台才能开启 Web Push。
+- Android Chromium 会显示安装提示；桌面浏览器不弹出工作台提示，可从浏览器菜单安装。
+- 安装后从设置页「通知」开启提醒。通知只包含 Agent 名称（例如「等待你的处理」或「已完成」），不包含消息正文；点击通知会打开对应项目、会话和 Agent，并关闭挡在会话前的浮层。
+- 通知权限由设备逐台管理。关闭通知不会删除对话；服务端的订阅记录保存在 `.better-herdr/push-subscriptions.json`（0600），VAPID 密钥保存在 `.better-herdr/push-vapid.json`（0600）。删除 VAPID 密钥会让所有现有订阅失效，需要重新开启通知。
+- Service Worker 只缓存应用壳和静态资源，不缓存 `/api`、实时事件或带 `Authorization` 的响应。新版本只在用户点「重新加载」后生效，避免打断正在运行的对话。`npm run dev:web` 的 Vite 开发模式不会注册 Service Worker；请用 `npm run build && npm start` 验收安装态。
 
 ## 数据来源
 
@@ -56,12 +67,16 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 | --- | --- | --- |
 | `PORT` | `4310` | 服务监听端口 |
 | `BETTER_HERDR_SOCKET` | `~/.config/herdr/herdr.sock` | Herdr Unix API socket；命名会话可指定其实际 socket |
-| `BETTER_HERDR_DATA` | `.better-herdr` | 访问令牌与界面偏好目录 |
+| `BETTER_HERDR_DATA` | `.better-herdr` | 访问令牌、界面偏好、推送密钥与订阅目录 |
 | `BETTER_HERDR_ROOTS` | `~/Developer,~/projects,启动目录` | 文件浏览与项目接入允许根目录，逗号分隔 |
 | `BETTER_HERDR_ORIGINS` | Vite 本机开发来源 | 工作台额外允许的来源 |
 | `BETTER_HERDR_BROWSER_ORIGINS` | 空 | 浏览器预览白名单的首次启动初始值；之后以设置页保存的列表为准 |
+| `BETTER_HERDR_TLS_CERT` | `.better-herdr/tls/server.crt` | HTTPS 服务器证书路径；与私钥同时存在时启用 HTTPS |
+| `BETTER_HERDR_TLS_KEY` | `.better-herdr/tls/server.key` | HTTPS 服务器私钥路径 |
+| `BETTER_HERDR_VAPID_SUBJECT` | `mailto:better-herdr@example.com` | Web Push VAPID 联系地址；必须是 `mailto:` 或 `https:` URL。Apple 会拒绝 `@localhost` 地址，生产环境应配置真实可联系地址 |
+| `BETTER_HERDR_PUSH_HOSTS` | 空 | 追加允许的 Web Push 提供商域名（逗号分隔）；默认只允许 FCM、Mozilla、Apple、Windows 和 Samsung 的推送主机 |
 
-默认监听 `0.0.0.0:4310`。本机可访问 `http://127.0.0.1:4310/`，其他设备通过 `http://<本机 IP>:4310/` 访问。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以 `.better-herdr/settings.json` 为准。
+默认监听 `0.0.0.0:4310`。未配置证书时，本机可访问 `http://127.0.0.1:4310/`，其他设备通过 `http://<本机 IP>:4310/` 访问；配置证书后使用 `https://<本机 IP>:4310/`，旧的 HTTP 地址不再提供服务。只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以 `.better-herdr/settings.json` 为准。
 
 ## 验证
 

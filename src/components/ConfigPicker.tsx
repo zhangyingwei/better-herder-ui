@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import type { AgentCapability, PendingAgentConfig } from '../../shared/types';
 import { useScrimDismiss } from '../scrim';
+import { useHistoryDismiss } from '../use-history-dismiss';
 import { modelProvider } from '../model-provider';
 import { ModelIcon } from './ModelIcon';
 
@@ -67,6 +68,8 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
   const [draftModel, setDraftModel] = useState(displayModel);
   const [draftReasoning, setDraftReasoning] = useState(displayReasoning);
   const [query, setQuery] = useState('');
+  // The phone presents this picker as a full-height sheet; back must close it.
+  useHistoryDismiss(open, () => setOpen(false));
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);

@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { PwaPrompts } from './components/PwaPrompts';
 import { Wordmark } from './components/Wordmark';
 import './styles.css';
 class AppBoundary extends React.Component<{ children: React.ReactNode }, { error: boolean }> {
@@ -11,4 +12,4 @@ class AppBoundary extends React.Component<{ children: React.ReactNode }, { error
     return this.props.children;
   }
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode><AppBoundary><App /></AppBoundary></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><AppBoundary><App /><PwaPrompts /></AppBoundary></React.StrictMode>);

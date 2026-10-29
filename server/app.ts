@@ -15,6 +15,7 @@ import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { listDirectories } from './directories.js';
+import { parsePushSubscription, PushService } from './push.js';
 import type { AgentCapability, AgentKind, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
@@ -49,14 +50,17 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3] }
+export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService }
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
   const token = options.token || randomBytes(32).toString('hex');
   const csrf = createHash('sha256').update(`${token}:csrf`).digest('hex');
-  const app = Fastify({ bodyLimit: 256 * 1024, logger: false });
+  const app = Fastify({ bodyLimit: 256 * 1024, logger: false, ...(options.tls ? { https: options.tls } : {}) });
   const preferences = new Preferences(join(options.dataDir, 'ui-preferences.json')); await preferences.load();
   const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
+  // Tests inject a service; production creates one from the data directory. create()
+  // never throws, so a broken key file degrades push instead of the whole workbench.
+  const push = options.push ?? await PushService.create({ dataDir: options.dataDir });
   const transport = options.herdr ?? new HerdrClient({ socketPath: options.herdrSocket });
   const discovered = options.capabilities ?? (await discoverRuntime()).capabilities;
   // Herdr owns the Agent process, but the local CLIs still declare their models and effort levels.
@@ -369,6 +373,26 @@ export async function createApp(options: AppOptions) {
     if (Object.keys(patch).length) await settings.update(patch);
     if (origins) browsers.applyOrigins(origins);
     return { browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' };
+  });
+  // The public VAPID key is safe to hand out; the private key and subscription
+  // endpoints stay server-side.
+  app.get('/api/push/key', async () => push.available
+    ? { available: true, publicKey: push.publicKey }
+    : { available: false, publicKey: '', reason: push.reason });
+  app.post('/api/push/subscribe', async request => {
+    if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
+    const subscription = parsePushSubscription(object(request.body));
+    if (!subscription) fail('推送订阅无效', 400);
+    await push.add(subscription);
+    return { ok: true };
+  });
+  app.post('/api/push/unsubscribe', async request => {
+    if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
+    const body = object(request.body);
+    const endpoint = text(body.endpoint, 4096).trim();
+    if (!/^https:\/\//i.test(endpoint)) fail('推送订阅地址无效', 400);
+    await push.remove(endpoint);
+    return { ok: true };
   });
   app.post('/api/runtime/refresh', async () => {
     if (canRediscover) {
@@ -874,14 +898,24 @@ export async function createApp(options: AppOptions) {
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: '接口不存在' });
       if (!['GET', 'HEAD'].includes(request.method)) return reply.code(405).send({ error: '请求方法不支持' });
-      const path = resolve(root, `.${decodeURIComponent(request.url.split('?')[0])}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
+      const pathname = decodeURIComponent(request.url.split('?')[0]);
+      const path = resolve(root, `.${pathname}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
       let file = path, facts: Awaited<ReturnType<typeof stat>> | undefined;
       try { facts = await stat(file); if (!facts.isFile()) { file = join(root, 'index.html'); facts = undefined; } }
-      catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
+      catch {
+        // A missing service worker must stay missing. Falling back to the HTML shell
+        // would make the browser register markup as JavaScript.
+        if (pathname === '/sw.js') return reply.code(404).type('text/plain').send('Service worker not found');
+        if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' });
+        file = join(root, 'index.html');
+      }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
       const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
-      // Hashed assets may cache forever; the HTML must revalidate so a new build is picked up.
-      reply.header('Cache-Control', extname(file) === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable');
+      // Hashed assets may cache forever. The HTML, manifest and service worker must
+      // revalidate: caching either of the last two would pin an old app shell.
+      const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest';
+      reply.header('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=31536000, immutable');
+      if (pathname === '/sw.js') reply.header('Service-Worker-Allowed', '/');
       try {
         const body = await readFile(file), type = mime[extname(file)] || 'application/octet-stream';
         reply.type(type);
@@ -965,6 +999,8 @@ export async function createApp(options: AppOptions) {
       if (JSON.stringify(value.ui) !== JSON.stringify(previousSnapshot.ui)) broadcast({ type: 'ui', ui: value.ui });
     }
     previousSnapshot = value;
+    // Fire-and-forget: notifications must never delay or break the live broadcast.
+    try { push.observe(value); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
   };
   source.on('change', publish);
   const keepalive = setInterval(() => { for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.ping(); }, 20000); keepalive.unref();
