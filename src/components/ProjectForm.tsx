@@ -31,24 +31,24 @@ export function ProjectForm({ busy, error, onSubmit, onCancel }: { busy: boolean
     finally { setDirectoryBusy(false); }
   }
   if (browsing) return <div className="directory-picker view-enter">
-    <p className="form-description">选择这台电脑上的实际文件夹。</p>
+    <p className="form-description">选择电脑上的文件夹。</p>
     <form className="path-entry" onSubmit={e => { e.preventDefault(); void browse(directoryPath); }}><input aria-label="浏览目录路径" value={directoryPath} onChange={e => setDirectoryPath(e.target.value)} placeholder="输入绝对路径" /><button className="secondary-button" disabled={directoryBusy}>前往</button></form>
     {!!listing?.roots.length && <div className="directory-roots">{listing.roots.map(root => <button type="button" key={root.path} disabled={directoryBusy} title={root.path} onClick={() => void browse(root.path)}>{root.name}</button>)}</div>}
     {directoryError && <p className="inline-error" role="alert">{directoryError}</p>}
     <div className={`directory-list ${directoryBusy ? 'is-loading' : ''}`} aria-label="电脑文件夹" aria-busy={directoryBusy}>
       {listing?.parent && <button disabled={directoryBusy} onClick={() => void browse(listing.parent!)}><span>↑</span><span>上一级</span></button>}
       {listing?.entries.map(entry => <button key={entry.path} disabled={directoryBusy} onClick={() => void browse(entry.path)}><span>▱</span><span>{entry.name}</span><span>›</span></button>)}
-      {!listing?.entries.length && !directoryBusy && <p>此目录下没有可选择的子文件夹，可以直接使用当前目录。</p>}
+      {!listing?.entries.length && !directoryBusy && <p>没有子文件夹，可直接选择当前目录。</p>}
       {directoryBusy && !listing && <p role="status">正在读取文件夹…</p>}
     </div>
     {listing && <p className="selected-directory" title={listing.path}>{listing.path}</p>}
     <div className="modal-actions"><button className="secondary-button" onClick={() => setBrowsing(false)}>返回</button><button className="primary-button" disabled={!listing || directoryBusy} onClick={() => { setPath(listing!.path); setBrowsing(false); }}>选择此文件夹</button></div>
   </div>;
   return <form className="project-form view-enter" onSubmit={e => { e.preventDefault(); if (info && !checking) onSubmit(info.path); }}>
-    <p className="form-description">接入本地目录，项目名称会自动识别。</p>
+    <p className="form-description">选择本地目录，项目名称会自动识别。</p>
     {!!workspaces.length && <><label>已打开的项目</label><div className="workspace-choices">{workspaces.map(w => <button type="button" className={path === w.path ? 'selected' : ''} key={w.id} title={w.path} onClick={() => setPath(w.path)}><strong>{w.name}</strong><span>{w.path}</span></button>)}</div></>}
     <label htmlFor="project-path">本地路径</label><div className="path-entry"><input id="project-path" value={path} onChange={e => setPath(e.target.value)} placeholder="~/Developer/my-project" required autoComplete="off" /><button type="button" className="secondary-button" onClick={() => void browse(path.trim())}>选择文件夹</button></div>
-    <p className="field-hint">支持直接输入路径，也可以浏览电脑文件夹。</p>
+    <p className="field-hint">也可以直接输入路径，或浏览文件夹。</p>
     <label htmlFor="project-name">项目名称 <span>自动识别</span></label><input id="project-name" value={info?.name ?? ''} placeholder={checking ? '正在识别…' : '选择目录后自动识别'} readOnly />
     {(error || pathError) && <p className="inline-error" role="alert">{error || pathError}</p>}
     <div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel}>取消</button><button className="primary-button" disabled={busy || checking || !info}>{busy ? '接入中…' : checking ? '正在识别…' : '接入项目'}</button></div>
