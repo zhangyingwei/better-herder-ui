@@ -969,6 +969,13 @@ function saveScroll(agentId: string, position: ScrollPosition) {
 }
 if (typeof window !== 'undefined') window.addEventListener('pagehide', flushScrollWrites);
 
+/**
+ * How close the bottom edge of your message has to be above the viewport before its capsule hands
+ * over: over this last stretch the capsule lifts and dissolves, so it is already gone by the time
+ * the message itself slides into view. The two never sit on top of each other.
+ */
+const CAPSULE_HANDOFF = 32;
+
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -984,6 +991,12 @@ function ConversationContent(props: ConversationProps) {
   // The floating shortcut back to the message you sent just before the part you are reading.
   const [capsule, setCapsule] = useState<{ index: number; leaving: boolean } | null>(null);
   const capsuleShown = useRef<number | null>(null);
+  const capsuleEl = useRef<HTMLButtonElement>(null);
+  // A jump should read as scrolling, not as a cut — and while it is in flight it is our scroll,
+  // not the reader's, so it must not flip "following the latest" or start loading older pages.
+  const jumping = useRef(false);
+  const jumpLand = useRef(0);
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const capsuleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const capsuleFrame = useRef(0);
   const firstMessageId = useRef<string | undefined>(undefined);
@@ -1126,46 +1139,91 @@ function ConversationContent(props: ConversationProps) {
   virtualizedRef.current = virtualized;
   virtualizerRef.current = virtualizer;
 
-  /** The message of mine the capsule should point at, from the current scroll position. */
-  function computeCapsule(): number | null {
+  /**
+   * The message of mine the capsule points at, plus where its bottom edge sits right now.
+   *
+   * The capsule is a stand-in for that message: pinned to the top edge for as long as the message
+   * is out of sight above, handed over the moment the message's last line comes into view.
+   * `bottom` is `-Infinity` when the message is older than everything on screen, which simply
+   * means "still far above".
+   */
+  function locateCapsule(): { index: number; bottom: number } | null {
     const scroller = scrollRef.current;
     if (!scroller || !ownMessages.length) return null;
     const box = scroller.getBoundingClientRect();
-    let firstVisible = ownMessages.length;
-    let userVisible = false;
+    let index = -1;
+    let bottom = 0;
     if (virtualized) {
       for (const item of virtualizer.getVirtualItems()) {
         const message = rows[item.index]?.message;
-        if (!message) continue;
-        const index = ownMessages.indexOf(message);
-        if (index < 0) continue;
-        if (item.end > scroller.scrollTop && index < firstVisible) firstVisible = index;
-        if (item.end > scroller.scrollTop && item.start < scroller.scrollTop + scroller.clientHeight && message.role === 'user') userVisible = true;
+        if (!message || message.role !== 'user') continue;
+        const at = ownMessages.indexOf(message);
+        if (at < 0) continue;
+        const itemTop = box.top + item.start - scroller.scrollTop;
+        if (itemTop < box.bottom && at > index) { index = at; bottom = itemTop + (item.end - item.start); }
       }
-    } else {
-      const indexById = new Map(ownMessages.map((message, index) => [message.id, index]));
-      for (const article of scroller.querySelectorAll<HTMLElement>('article[data-message-id]')) {
-        const index = indexById.get(article.dataset.messageId ?? '');
-        if (index === undefined) continue;
-        const rect = article.getBoundingClientRect();
-        if (rect.bottom > box.top && index < firstVisible) firstVisible = index;
-        if (rect.bottom > box.top && rect.top < box.bottom && article.classList.contains('cv-message-user')) userVisible = true;
+      if (index >= 0) {
+        // Any part of it on screen answers the question: the capsule steps aside.
+        return bottom <= box.top ? { index, bottom } : null;
       }
+      // Nothing of mine is rendered near the top edge: the one above is further up than the window.
+      let firstVisible = ownMessages.length;
+      for (const item of virtualizer.getVirtualItems()) {
+        const message = rows[item.index]?.message;
+        if (!message || item.end <= scroller.scrollTop) continue;
+        const at = ownMessages.indexOf(message);
+        if (at >= 0 && at < firstVisible) firstVisible = at;
+      }
+      const earlier = capsuleIndex(ownMessages, firstVisible, false);
+      return earlier === null ? null : { index: earlier, bottom: Number.NEGATIVE_INFINITY };
     }
-    return capsuleIndex(ownMessages, firstVisible, userVisible);
+    const indexById = new Map(ownMessages.map((message, at) => [message.id, at]));
+    for (const article of scroller.querySelectorAll<HTMLElement>('article[data-message-id]')) {
+      const at = indexById.get(article.dataset.messageId ?? '');
+      if (at === undefined || ownMessages[at].role !== 'user') continue;
+      const rect = article.getBoundingClientRect();
+      if (rect.top < box.bottom && at > index) { index = at; bottom = rect.bottom; }
+    }
+    if (index < 0) return null;
+    return bottom <= box.top ? { index, bottom } : null;
+  }
+
+  /**
+   * Drive the capsule's hand-off straight from the scroll offset, so it can be reversed at any
+   * instant: as your message's last line approaches the top edge the capsule lifts, shrinks and
+   * dissolves, and scrolling back down brings it straight back. Never a fire-and-forget animation.
+   */
+  function positionCapsule(found: { index: number; bottom: number } | null) {
+    const element = capsuleEl.current;
+    const scroller = scrollRef.current;
+    if (!element) return;
+    if (!found || !scroller) {
+      element.style.opacity = '0';
+      return;
+    }
+    const box = scroller.getBoundingClientRect();
+    const progress = Math.min(1, Math.max(0, 1 - (box.top - found.bottom) / CAPSULE_HANDOFF));
+    element.style.transform = progress > 0 ? `translateY(${(-6 * progress).toFixed(2)}px) scale(${(1 - .03 * progress).toFixed(3)})` : '';
+    element.style.opacity = String(1 - progress);
+    element.style.visibility = progress >= 1 ? 'hidden' : '';
+    element.style.pointerEvents = progress > .2 ? 'none' : '';
+    element.classList.toggle('is-handing-over', progress > 0);
   }
 
   function syncCapsule() {
-    const index = computeCapsule();
-    if (index === capsuleShown.current) return;
-    capsuleShown.current = index;
-    clearTimeout(capsuleTimer.current);
-    if (index === null) {
-      setCapsule(current => current ? { ...current, leaving: true } : null);
-      capsuleTimer.current = setTimeout(() => setCapsule(null), reducedMotion() ? 0 : 180);
-      return;
+    const found = locateCapsule();
+    const index = found?.index ?? null;
+    if (index !== capsuleShown.current) {
+      capsuleShown.current = index;
+      clearTimeout(capsuleTimer.current);
+      if (index === null) {
+        setCapsule(current => current ? { ...current, leaving: true } : null);
+        capsuleTimer.current = setTimeout(() => setCapsule(null), reducedMotion() ? 0 : 180);
+      } else {
+        setCapsule({ index, leaving: false });
+      }
     }
-    setCapsule({ index, leaving: false });
+    positionCapsule(found);
   }
 
   /** Scroll events fire faster than the layout reads are worth; recompute at most once a frame. */
@@ -1192,7 +1250,8 @@ function ConversationContent(props: ConversationProps) {
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
-    if (scroller && following.current) {
+    // A glide of ours is already on its way; snapping to the end would cut it short.
+    if (scroller && following.current && !jumping.current) {
       if (virtualized) virtualizer.scrollToEnd();
       else scroller.scrollTop = scroller.scrollHeight;
     }
@@ -1201,12 +1260,27 @@ function ConversationContent(props: ConversationProps) {
 
   useEffect(() => () => { pinCancel.current?.(); }, []);
 
+  // Taking the wheel (or a key) mid-glide hands control straight back to the reader.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const release = () => { jumping.current = false; clearTimeout(jumpTimer.current); };
+    scroller.addEventListener('wheel', release, { passive: true });
+    scroller.addEventListener('touchstart', release, { passive: true });
+    scroller.addEventListener('keydown', release);
+    return () => {
+      scroller.removeEventListener('wheel', release);
+      scroller.removeEventListener('touchstart', release);
+      scroller.removeEventListener('keydown', release);
+    };
+  }, []);
+
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       const scroller = scrollRef.current;
       if (!scroller) return;
-      if (following.current) {
+      if (following.current && !jumping.current) {
         if (virtualized) virtualizer.scrollToEnd();
         else scroller.scrollTop = scroller.scrollHeight;
       }
@@ -1223,8 +1297,15 @@ function ConversationContent(props: ConversationProps) {
     const frame = requestAnimationFrame(syncCapsule);
     return () => cancelAnimationFrame(frame);
   }, [ownMessages, displayRuns]);
+  // The chip mounts one render after its target is found; place it before it is ever seen.
+  useEffect(() => {
+    if (!capsule || capsule.leaving) return;
+    const frame = requestAnimationFrame(() => positionCapsule(locateCapsule()));
+    return () => cancelAnimationFrame(frame);
+  }, [capsule?.index, capsule?.leaving]);
   useEffect(() => () => {
     clearTimeout(capsuleTimer.current);
+    clearTimeout(jumpTimer.current);
     if (capsuleFrame.current) cancelAnimationFrame(capsuleFrame.current);
   }, []);
 
@@ -1247,6 +1328,18 @@ function ConversationContent(props: ConversationProps) {
     const block = message?.blocks.find(item => item.type === 'text');
     return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
   }, [capsule, ownMessages]);
+  /**
+   * Every jump between messages glides. Reduced motion keeps the instant cut, and a gesture during
+   * the glide hands the scroll straight back to the reader.
+   */
+  function glideTo(top: number, scroll: (behavior: ScrollBehavior) => void) {
+    const behavior: ScrollBehavior = reducedMotion() ? 'auto' : 'smooth';
+    clearTimeout(jumpTimer.current);
+    jumping.current = behavior === 'smooth';
+    jumpLand.current = top;
+    if (jumping.current) jumpTimer.current = setTimeout(() => { jumping.current = false; }, 1200);
+    scroll(behavior);
+  }
   function jumpToCapsule(index: number) {
     const scroller = scrollRef.current;
     const message = ownMessages[index];
@@ -1254,12 +1347,25 @@ function ConversationContent(props: ConversationProps) {
     following.current = false;
     if (virtualized) {
       const row = rows.findIndex(item => item.message?.id === message.id);
-      if (row >= 0) virtualizer.scrollToIndex(row, { align: 'start' });
+      if (row >= 0) glideTo(virtualizer.getOffsetForIndex(row, 'start')?.[0] ?? scroller.scrollTop, behavior => virtualizer.scrollToIndex(row, { align: 'start', behavior }));
     } else {
       const element = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
-      if (element) scroller.scrollTo({ top: scroller.scrollTop + element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16, behavior: reducedMotion() ? 'auto' : 'smooth' });
+      if (element) {
+        const top = scroller.scrollTop + element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+        glideTo(top, behavior => scroller.scrollTo({ top, behavior }));
+      }
     }
     scheduleCapsule();
+  }
+  function jumpToLatest() {
+    const scroller = scrollRef.current;
+    following.current = true;
+    setShowLatest(false);
+    if (!scroller) return;
+    glideTo(scroller.scrollHeight, behavior => {
+      if (virtualized) virtualizer.scrollToEnd({ behavior });
+      else scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+    });
   }
   const suggestions = [
     { title: '熟悉项目', description: '了解结构与启动方式', text: '请先阅读项目结构，说明主要模块和启动方式。' },
@@ -1271,12 +1377,21 @@ function ConversationContent(props: ConversationProps) {
     {agent.history?.hasMore && <div className="cv-earlier-wrap"><button type="button" className="cv-earlier" disabled={earlier === 'loading'} onClick={() => void loadEarlier()}>{earlier === 'loading' ? <><span className="cv-spinner" />正在加载更早的消息…</> : earlier === 'error' ? '加载失败，点击重试' : <><Icon name="up" />加载更早的消息</>}</button></div>}
     <div className="cv-scroll" ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
       const scroller = event.currentTarget;
-      following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 72;
-      setShowLatest(!following.current);
-      // Storage writes are synchronous; a scroll gesture does not need every frame persisted.
-      const now = Date.now();
-      if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(agent.id, { top: scroller.scrollTop, following: following.current }); }
-      if (scroller.scrollTop < 240 && Date.now() - lastLoadAt.current > 800) void loadEarlier();
+      if (jumping.current) {
+        // Our own glide: keep the intent that started it, and consider it done once it lands.
+        if (Math.abs(scroller.scrollTop - jumpLand.current) <= 2) {
+          jumping.current = false;
+          clearTimeout(jumpTimer.current);
+          saveScroll(agent.id, { top: scroller.scrollTop, following: following.current });
+        }
+      } else {
+        following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 72;
+        setShowLatest(!following.current);
+        if (scroller.scrollTop < 240 && Date.now() - lastLoadAt.current > 800) void loadEarlier();
+        // Storage writes are synchronous; a scroll gesture does not need every frame persisted.
+        const now = Date.now();
+        if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(agent.id, { top: scroller.scrollTop, following: following.current }); }
+      }
       scheduleCapsule();
     }}>
       <div ref={contentRef} className={`cv-content${empty ? ' cv-content-empty' : ''}${virtualized ? ' cv-content-virtual' : ''}`} style={virtualized ? { height: virtualizer.getTotalSize() } : undefined}>
@@ -1297,19 +1412,10 @@ function ConversationContent(props: ConversationProps) {
         </Fragment>)}
       </div>
     </div>
-    {capsule && <button type="button" className={`cv-capsule${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${agent.history?.hasMore ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
       <span className="cv-capsule-text">{capsuleSnippet}</span>
     </button>}
-    {showLatest && <div className="cv-latest-wrap"><button type="button" className="cv-latest" onClick={() => {
-      const scroller = scrollRef.current;
-      following.current = true;
-      if (scroller) {
-        if (virtualized) virtualizer.scrollToEnd();
-        else scroller.scrollTop = scroller.scrollHeight;
-        saveScroll(agent.id, { top: scroller.scrollTop, following: true });
-      }
-      setShowLatest(false);
-    }}><Icon name="down" />回到最新</button></div>}
+    {showLatest && <div className="cv-latest-wrap"><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
     {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
       <div className="cv-running-pill">
         <span className="cv-running-orb" aria-hidden="true" />

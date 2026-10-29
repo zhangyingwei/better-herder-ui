@@ -567,6 +567,24 @@ test('the capsule brings you back to the message you sent before the reply', { t
     assert.deepEqual(await capsule.locator('.cv-capsule-text').evaluate(element => ({
       whiteSpace: getComputedStyle(element).whiteSpace, overflow: getComputedStyle(element).overflowX, textOverflow: getComputedStyle(element).textOverflow,
     })), { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, 'a long draft is clipped to one line');
+    // The capsule is frosted, so compare the warm grey itself rather than its alpha.
+    const tones = await app.page.evaluate(() => {
+      const pill = document.querySelector('.cv-capsule');
+      const bubble = document.querySelector('article[data-message-id="u2"]');
+      if (!pill || !bubble) return null;
+      return [getComputedStyle(pill).backgroundColor, getComputedStyle(bubble).backgroundColor];
+    });
+    const tone = (color: string) => (color.match(/rgba?\(([^)]+)\)/)?.[1] ?? color).split(',').slice(0, 3).map(Number).join(',');
+    assert.deepEqual(tones && { capsule: tone(tones[0]), bubble: tone(tones[1]) }, { capsule: '243,243,240', bubble: '243,243,240' }, 'the capsule shares the tone of your own message');
+    // With older history still to load, the "load earlier" pill owns the top edge.
+    await app.page.evaluate(`window.qa.update({ agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: '', reasoning: '', history: { cursor: 0, hasMore: true } } })`);
+    await app.page.locator('.cv-earlier').waitFor();
+    assert.equal(await app.page.evaluate(() => {
+      const earlier = document.querySelector('.cv-earlier')?.getBoundingClientRect();
+      const pill = document.querySelector('.cv-capsule')?.getBoundingClientRect();
+      if (!earlier || !pill) return null;
+      return pill.bottom <= earlier.top || pill.top >= earlier.bottom || pill.left >= earlier.right || pill.right <= earlier.left;
+    }), true, 'the capsule stays clear of the earlier-messages button');
     await capsule.click();
     await app.page.waitForFunction(`(() => {
       const scroller = document.querySelector('.cv-scroll');
@@ -577,6 +595,110 @@ test('the capsule brings you back to the message you sent before the reply', { t
       return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
     })()`);
     await app.page.waitForFunction(`!document.querySelector('.cv-capsule')`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('the capsule rides the scroll and dissolves before your message comes into view', { timeout: 30000 }, async () => {
+  const app = await openComposer(760, 500);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'u1', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第一件事' }] },
+      { id: 'a1', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('很长的回复 '.repeat(120))} }] },
+      { id: 'u2', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第二件事：检查发送动画' }] },
+      { id: 'a2', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('最后一段很长的回复 '.repeat(120))} }] },
+    ] })`);
+    await app.page.locator('.cv-capsule').waitFor();
+    // Let the capsule finish fading in before scrubbing the hand-off, or a mid-fade opacity could
+    // be mistaken for the dissolve.
+    await app.page.waitForFunction(`(() => {
+      const pill = document.querySelector('.cv-capsule');
+      return !!pill && getComputedStyle(pill).opacity === '1';
+    })()`);
+    // Park the last line of u2 just above the top edge: this is mid hand-off, not yet visible.
+    const place = (gap: number) => app.page.evaluate(gap => {
+      const scroller = document.querySelector('.cv-scroll')!;
+      const message = document.querySelector('article[data-message-id="u2"]')!;
+      scroller.scrollTop += message.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top - gap;
+    }, gap);
+    const read = () => app.page.evaluate(() => {
+      const scroller = document.querySelector('.cv-scroll');
+      const message = document.querySelector('article[data-message-id="u2"]');
+      const pill = document.querySelector<HTMLElement>('.cv-capsule');
+      if (!scroller || !message) return null;
+      return {
+        gap: message.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top,
+        opacity: pill ? Number(getComputedStyle(pill).opacity) : null,
+        lifted: pill ? getComputedStyle(pill).transform !== 'none' : null,
+      };
+    });
+    await place(-12);
+    await app.page.waitForFunction(`(() => {
+      const pill = document.querySelector('.cv-capsule');
+      return !!pill && getComputedStyle(pill).transform !== 'none' && Number(getComputedStyle(pill).opacity) < .9;
+    })()`);
+    const halfway = await read();
+    assert.ok(halfway, 'the conversation is on screen');
+    assert.ok(halfway.gap < 0, 'the message is still above the viewport while the capsule fades');
+    assert.ok(halfway.opacity !== null && halfway.opacity > .1 && halfway.opacity < .9, `the capsule is half dissolved, got ${halfway.opacity}`);
+    assert.equal(halfway.lifted, true, 'the capsule lifts as it dissolves');
+    // Scrolling back down before the message shows restores it: the fade is the scroll, not a timer.
+    await place(-80);
+    await app.page.waitForFunction(`(() => {
+      const pill = document.querySelector('.cv-capsule');
+      return !!pill && getComputedStyle(pill).opacity === '1';
+    })()`);
+    // Any part of your message on screen means the capsule has done its job and gets out of the way.
+    await place(24);
+    await app.page.waitForFunction(`!document.querySelector('.cv-capsule')`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('jumping between messages glides instead of teleporting', { timeout: 30000 }, async () => {
+  const app = await openComposer(760, 500);
+  try {
+    await app.page.evaluate(`window.qa.update({ messages: [
+      { id: 'u1', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第一件事' }] },
+      { id: 'a1', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('很长的回复 '.repeat(200))} }] },
+      { id: 'u2', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '第二件事：检查发送动画' }] },
+      { id: 'a2', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: ${JSON.stringify('最后一段很长的回复 '.repeat(200))} }] },
+    ] })`);
+    await app.page.locator('.cv-capsule').waitFor();
+    // The list settles its first scroll in a couple of steps; click once the chip is live.
+    await app.page.waitForFunction(`(() => {
+      const pill = document.querySelector('.cv-capsule');
+      return !!pill && !pill.disabled && getComputedStyle(pill).opacity === '1';
+    })()`);
+    // Sample the scroll offset every frame while the jump is in flight.
+    const trail = (selector: string) => app.page.evaluate<number[]>(`(async () => {
+      const scroller = document.querySelector('.cv-scroll');
+      const target = document.querySelector(${JSON.stringify(selector)});
+      const seen = new Set();
+      const start = performance.now();
+      target.click();
+      await new Promise(resolve => {
+        const tick = () => {
+          seen.add(Math.round(scroller.scrollTop));
+          if (performance.now() - start > 800) resolve(); else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      return [...seen];
+    })()`);
+    const back = await trail('.cv-capsule');
+    assert.ok(back.length > 4, `the capsule jump passes through intermediate positions, got ${back.length}`);
+    assert.ok(Math.abs(back[back.length - 1] - back[0]) > 40, 'the capsule jump actually moves');
+    await app.page.waitForFunction(`!document.querySelector('.cv-capsule')`);
+    // The same glide drives "back to latest".
+    await app.page.evaluate(`document.querySelector('.cv-scroll').scrollTop = 0`);
+    await app.page.locator('.cv-latest').waitFor();
+    const latest = await trail('.cv-latest');
+    assert.ok(latest.length > 4, `the back-to-latest jump passes through intermediate positions, got ${latest.length}`);
+    await app.page.waitForFunction(`(() => {
+      const scroller = document.querySelector('.cv-scroll');
+      return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
+    })()`);
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
