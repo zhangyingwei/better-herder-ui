@@ -1,0 +1,38 @@
+/* Phone header: the active Agent's subagents lead the stack; the full list lives in a bottom sheet.
+   Desktop reaches the same threads from the tools rail, so none of this renders there. */
+.subagent-stack{display:flex;align-items:center;flex:none;height:44px;padding:0 2px;border-radius:999px;transition:background .12s ease,transform .12s ease}
+.subagent-stack:hover{background:#f4f4ef}
+.subagent-stack:active{transform:scale(.97)}
+.subagent-avatar{position:relative;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#efefe8;color:#6d6d63;border:2px solid #fff;font-size:10px;font-weight:650;line-height:1;flex:none}
+.subagent-avatar+.subagent-avatar{margin-left:-7px}
+.subagent-avatar.is-overflow{background:#f6f6f1;color:#8c8c83;box-shadow:inset 0 0 0 1px #e1e1d8;font-size:9.5px;font-weight:550}
+.subagent-avatar-state{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;border:1.5px solid #fff;background:#c5c5ba}
+.subagent-avatar-state.is-queued{background:#c9a44e}
+.subagent-avatar-state.is-error{background:#b16b60}
+.subagent-avatar-state.is-running{background:#3f7254;animation:subagent-pulse 1.8s ease-in-out infinite}
+.subagent-avatar-state.is-done{background:#7f9a86}
+.subagent-avatar-state.is-cancelled{background:#b3b2a8}
+@keyframes subagent-pulse{50%{opacity:.3}}
+
+.subagent-sheet-scrim{position:fixed;inset:0;z-index:90;display:flex;align-items:flex-end;background:#29291b55}
+.subagent-sheet{width:100%;max-height:72dvh;display:flex;flex-direction:column;background:#fdfdf8;border-radius:18px 18px 0 0;padding:8px 10px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -12px 40px #2020181f}
+.subagent-sheet.is-detail{max-height:88dvh;height:88dvh}
+.subagent-sheet:focus,.subagent-sheet:focus-visible{outline:none}
+.subagent-sheet-grab{width:34px;height:4px;border-radius:2px;background:#dddcd2;margin:0 auto 6px;flex:none}
+.subagent-sheet>header{display:flex;align-items:center;gap:4px;padding:0 4px 4px 8px}
+.subagent-sheet>header .icon-button{width:40px;height:40px;flex:none}
+.subagent-sheet>header h2{flex:1;min-width:0;margin:0;overflow:hidden;font-size:15px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.subagent-sheet-body{display:flex;flex:1;min-height:0;overflow:hidden}
+.subagent-sheet-list{flex:1;min-height:0;margin:0;padding:0;overflow-y:auto;list-style:none}
+.subagent-sheet-row{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border-radius:9px;text-align:left;font-size:13px;color:#3c3c35}
+.subagent-sheet-row:active{background:#efefe7}
+.subagent-sheet-row .subagent-avatar{border-color:transparent}
+.subagent-sheet-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subagent-sheet-state{flex:none;font-size:10.5px;color:#a3a398}
+.subagent-sheet-state.is-running{color:#3f7254}
+.subagent-sheet-state.is-queued{color:#8a6a2f}
+.subagent-sheet-state.is-error{color:#a64f44}
+.subagent-sheet-state.is-done{color:#8c8c83}
+.subagent-sheet-state.is-cancelled{color:#a09a8a}
+.subagent-sheet-chevron{flex:none;color:#c2c1b7}
+.subagent-sheet-tools{flex:1;min-height:0;height:auto;background:#fdfdf8}

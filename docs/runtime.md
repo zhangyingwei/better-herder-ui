@@ -10,7 +10,7 @@ Herdr 协议 22 提供 `session.snapshot`、`agent.read`、`agent.prompt`、`age
 
 原生记录缺失或无法识别时，读取 `agent.read` 的真实终端内容，界面显示「Herdr 实时终端输出」。终端文字不会被拆成虚构的用户/助手消息。新建 Claude/Codex/Pi 尚未生成原生记录、或 Herdr 还没发布 `agent_session`，且不在等待终端交互时，保持空对话，不把启动画面显示为消息；一旦从工作台发送过消息或完成过一轮，Herdr 未提供 `agent_session` 的 Agent 回退真实终端（Codex 目前会走到这里），Pi 的 Herdr 名称未注册（`agent_not_ready`）时改为向 TUI 输入同一段文字。Pi 的首轮目录信任显示为输入区确认卡片，点击「信任此目录」等同在终端菜单选择 Trust，其他选项仍需在 Herdr 中处理，首轮之后的审批等交互仍展示真实终端。
 
-Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.jsonl`，旁边是同名 `.meta.json`（描述、关联的 tool_use、是否完成）。工作台只读取同一会话目录下的这些文件，只在解析出真实消息后把它作为子代理显示在右栏「子代理」；只有元数据或读取失败时不展示伪内容。子代理文件会随运行追加，缓存戳同时包含子文件的 mtime/size，因此后台子代理的进度无需等父日志变化即可刷新。Codex/Pi 没有统一的子代理记录格式，不推断或复制。
+Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.jsonl`，旁边是同名 `.meta.json`（描述、关联的 tool_use、是否完成）。工作台只读取同一会话目录下的这些文件，只在解析出真实消息后把它作为子代理显示在桌面端右栏「子代理」或手机端顶栏头像簇（跟随当前选中的 Agent/标签页）；只有元数据或读取失败时不展示伪内容。子代理文件会随运行追加，缓存戳同时包含子文件的 mtime/size，因此后台子代理的进度无需等父日志变化即可刷新。Codex/Pi 没有统一的子代理记录格式，不推断或复制。
 
 ## 写操作
 

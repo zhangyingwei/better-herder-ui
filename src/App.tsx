@@ -8,13 +8,16 @@ import { KIND_LABELS } from './agent-kind';
 import { createRequestId } from './id';
 import { applyEvent } from './state';
 import { STATUS_TEXT } from './status-copy';
+import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
+import { childrenOf } from './subagents';
 import { shouldCloseDrawer, shouldOpenDrawer } from './edge-gestures';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
 import { useEdgeDrawers, useSidebarCloseDrag } from './use-edge-drawers';
 import { ProjectForm } from './components/ProjectForm';
 import { AgentMark } from './components/AgentMark';
-import { PanelSwitcher } from './components/PanelSwitcher';
+import { SubagentSwitcher } from './components/SubagentSwitcher';
+import { AttentionBanner } from './components/AttentionBanner';
 import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
 import { BrowserOriginsSettings } from './components/BrowserOriginsSettings';
@@ -222,7 +225,6 @@ export default function App() {
   });
   const panel = state?.panels.find(p => p.id === state.ui.activePanelId) ?? state?.panels[0];
   const project = state?.projects.find(p => p.id === panel?.projectId);
-  const switchPanels = state?.panels.filter(item => item.projectId === panel?.projectId) ?? [];
   const panelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
   useEffect(() => {
     if (!mobile || sidebarDragging) return;
@@ -241,6 +243,28 @@ export default function App() {
   useEffect(() => { if (!sidebarOpen) setSwipedPanel(''); }, [sidebarOpen]);
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
   const agent = peers.find(a => a.id === panelUi.activeAgentId) ?? peers[0];
+  // The header stack follows the active Agent, so it also follows the selected tab.
+  const subagents = childrenOf(state?.agents ?? [], agent?.id);
+  const completionSeen = state?.ui.completionSeen ?? {};
+  const attentionSeen = state?.ui.attentionSeen ?? {};
+  const waiting = attentionAgents(state?.agents ?? [], attentionSeen);
+  // A hidden tab is not "looked at": the watermark only advances while the page is visible.
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const sync = () => setPageVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+  // stateRef holds the newest watermarks so this effect does not need the whole snapshot in its deps.
+  useEffect(() => {
+    if (!agent || !pageVisible) return;
+    const current = stateRef.current;
+    if (!current) return;
+    const patch: Partial<UiState> = {};
+    if (agent.completedSeq !== undefined && (current.ui.completionSeen[agent.id] ?? -1) < agent.completedSeq) patch.completionSeen = { [agent.id]: agent.completedSeq };
+    if (agent.attentionSeq !== undefined && (current.ui.attentionSeen[agent.id] ?? -1) < agent.attentionSeq) patch.attentionSeen = { [agent.id]: agent.attentionSeq };
+    if (patch.completionSeen || patch.attentionSeen) void updateUi(patch);
+  }, [agent?.id, agent?.completedSeq, agent?.attentionSeq, pageVisible]);
   // Keys re-render App for every draft change. Keep these slices stable so the message list can skip re-parsing.
   const agentId = agent?.id;
   const activeMessages = useMemo(() => state?.messages.filter(message => message.agentId === agentId) ?? [], [state?.messages, agentId]);
@@ -268,7 +292,7 @@ export default function App() {
     }
   }, [panel?.id, createOpen]);
   async function updateUi(patch: Partial<UiState>) {
-    setState(s => s ? { ...s, ui: { ...s.ui, ...patch, panels: { ...s.ui.panels, ...patch.panels }, drafts: { ...s.ui.drafts, ...patch.drafts }, lastPanels: { ...s.ui.lastPanels, ...patch.lastPanels } } } : s);
+    setState(s => s ? { ...s, ui: { ...s.ui, ...patch, panels: { ...s.ui.panels, ...patch.panels }, drafts: { ...s.ui.drafts, ...patch.drafts }, lastPanels: { ...s.ui.lastPanels, ...patch.lastPanels }, completionSeen: { ...s.ui.completionSeen, ...patch.completionSeen }, attentionSeen: { ...s.ui.attentionSeen, ...patch.attentionSeen } } } : s);
     try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); }
   }
   function patchPanelUi(patch: Partial<PanelUi>) { if (panel) void updateUi({ panels: { [panel.id]: { ...panelUi, ...patch } } }); }
@@ -284,6 +308,20 @@ export default function App() {
     }).catch(() => { closingTools.current = false; });
   }
   async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
+  // One patch moves the workspace, selects the Agent and clears its wait mark together.
+  function jumpToAgent(target: Agent) {
+    const current = stateRef.current;
+    if (!current) return;
+    const targetPanel = current.panels.find(item => item.id === target.panelId);
+    if (!targetPanel) return;
+    setSidebarOpen(false); setSwipedPanel('');
+    void updateUi({
+      activePanelId: targetPanel.id,
+      lastPanels: { [targetPanel.projectId]: targetPanel.id },
+      panels: { [targetPanel.id]: { ...DEFAULT_PANEL_UI, ...current.ui.panels[targetPanel.id], activeAgentId: target.id } },
+      ...(target.attentionSeq !== undefined ? { attentionSeen: { [target.id]: target.attentionSeq } } : {}),
+    });
+  }
   function changeDraft(next: Draft) {
     if (!agent) return;
     const key = agent.id;
@@ -488,21 +526,28 @@ export default function App() {
           const panels = state.panels.filter(t => t.projectId === p.id);
           const collapsed = state.ui.collapsed.includes(p.id);
           const projectRunning = running.some(r => panels.some(t => t.id === r.panelId));
-          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={() => setMenuProject(menuProject === p.id ? '' : p.id)}><Glyph name="more" size={15} /></button></div>
+          const projectUnread = countProjectUnread(state.agents, state.panels, p.id, completionSeen);
+          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={() => setMenuProject(menuProject === p.id ? '' : p.id)}><Glyph name="more" size={15} /></button></div>
           {menuProject === p.id && <><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`}><span className="action-sheet-title">{p.name}</span><div className="action-sheet-group"><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>}
-          <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
+          <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
         })}
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
       </nav>
       <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
     </motion.aside>
     <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{mobile && panel && <PanelSwitcher panels={switchPanels} activeId={panel.id} agents={state?.agents ?? []} onSelect={item => { void selectPanel(item); }} onNewPanel={() => { void newPanel(panel.projectId); }} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
         <section className="conversation-column" aria-label="Agent 对话" inert={mobile && (sidebarOpen || panelUi.toolOpen)}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
-          {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${STATUS_TEXT[a.status]}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${STATUS_TEXT[a.status]}`} className="agent-tab-switch" onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span><span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>)}</div>}
+          {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => {
+            const unread = isUnread(a, completionSeen);
+            const attention = needsAttention(a, attentionSeen);
+            const label = [STATUS_TEXT[a.status], unread ? '未读' : '', attention ? '等待你的回答' : ''].filter(Boolean).join('，');
+            return <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${label}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${label}`} className="agent-tab-switch" onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span>{attention && <i className="attention-dot" aria-hidden="true" />}{unread && <i className="unread-dot" aria-hidden="true" />}<span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>;
+          })}</div>}
           {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => notify({ tone: 'error', message: userErrorText(e) })); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
@@ -521,8 +566,8 @@ export default function App() {
   </div></MotionConfig>;
 }
 
-function SessionRow({ panel, selected, running, canClose, mobile, open, onOpenChange, onSelect, onClose }: {
-  panel: Panel; selected: boolean; running: boolean; canClose: boolean; mobile: boolean; open: boolean;
+function SessionRow({ panel, selected, running, unread, attention, canClose, mobile, open, onOpenChange, onSelect, onClose }: {
+  panel: Panel; selected: boolean; running: boolean; unread: number; attention: boolean; canClose: boolean; mobile: boolean; open: boolean;
   onOpenChange: (open: boolean) => void; onSelect: () => void; onClose: () => void;
 }) {
   const controls = useAnimationControls();
@@ -538,6 +583,9 @@ function SessionRow({ panel, selected, running, canClose, mobile, open, onOpenCh
       <button className={`panel-row ${selected ? 'selected' : ''}`} aria-current={selected ? 'page' : undefined} onClick={() => { if (Date.now() - draggedAt.current < 220) return; if (mobile && open) { onOpenChange(false); return; } onSelect(); }}>
         <span className={`panel-state ${running ? 'spinning' : ''}`}>{!running && <Glyph name="check" size={9} />}</span>
         <span className="panel-name">{panel.title}</span>
+        {attention && <i className="attention-dot" role="img" aria-label="等待你的回答" />}
+        {unread === 1 && <i className="unread-dot" role="img" aria-label="有已完成未读" />}
+        {unread > 1 && <span className="unread-count" role="img" aria-label={`${unread} 个已完成未读`}>{unread}</span>}
         <span className={running ? 'running-label' : 'panel-time'}>{running ? '进行中' : time}</span>
       </button>
       {canClose && <button type="button" className="panel-close" aria-label={`关闭 ${panel.title}`} title="关闭会话" onClick={onClose}><Glyph name="close" size={12} /></button>}

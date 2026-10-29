@@ -91,6 +91,10 @@ export class HerdrService extends EventEmitter {
   private view: Snapshot;
   private fingerprint = '';
   private seq = Date.now();
+  /** Last status and allocated events per pane, so polls do not mint duplicate sequences. */
+  private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
+  /** The first successful read treats already-finished Agents as seen. */
+  private completionBaseline = false;
   constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript) {
     super();
     this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], pending: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
@@ -452,6 +456,31 @@ export class HerdrService extends EventEmitter {
       }
       messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
       runs.sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+      // A status entering done/error or queued mints one event sequence; sustained polls keep it,
+      // and leaving the status clears it so the next turn becomes a new event.
+      const activeIds = new Set(actualPanes.map(pane => pane.pane_id));
+      const changeSeqs = new Map(actualPanes.map(pane => [pane.pane_id, pane.state_change_seq]));
+      for (const agent of agents) {
+        if (agent.parentAgentId) continue;
+        const previous = this.transitions.get(agent.id);
+        const marker = changeSeqs.get(agent.id);
+        const completed = agent.status === 'done' || agent.status === 'error';
+        const waiting = agent.status === 'queued';
+        agent.completedSeq = completed
+          ? (previous?.status === agent.status && previous.completedSeq !== undefined ? previous.completedSeq : marker ?? ++this.seq)
+          : undefined;
+        agent.attentionSeq = waiting
+          ? (previous?.status === agent.status && previous.attentionSeq !== undefined ? previous.attentionSeq : marker ?? ++this.seq)
+          : undefined;
+        this.transitions.set(agent.id, { status: agent.status, completedSeq: agent.completedSeq, attentionSeq: agent.attentionSeq });
+      }
+      for (const id of this.transitions.keys()) if (!activeIds.has(id)) this.transitions.delete(id);
+      if (!this.completionBaseline) {
+        this.completionBaseline = true;
+        const completionSeen = { ...this.preferences.ui.completionSeen };
+        for (const agent of agents) if (agent.completedSeq !== undefined) completionSeen[agent.id] = agent.completedSeq;
+        await this.preferences.update({ completionSeen });
+      }
       const ids = new Set(panels.map(p => p.id));
       const ui = this.preferences.ui;
       if (!ui.activePanelId || !ids.has(ui.activePanelId)) {

@@ -906,3 +906,76 @@ test('native model and effort reach the Agent, and a requested change stays visi
   f.service.setPendingConfig(native.pane_id, null);
   assert.equal(f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!.pendingConfig, undefined);
 });
+
+test('a completed Agent keeps one completion sequence across polls', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'working' }]);
+  await f.service.refresh();
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done', revision: 2 }]);
+  await f.service.refresh();
+  const first = f.service.snapshot().agents[0].completedSeq;
+  assert.equal(typeof first, 'number');
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].completedSeq, first);
+});
+
+test('a second turn gets a newer completion sequence', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'working' }]);
+  await f.service.refresh();
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done', revision: 2 }]);
+  await f.service.refresh();
+  const first = f.service.snapshot().agents[0].completedSeq!;
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'working', revision: 3 }]);
+  await f.service.refresh();
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done', revision: 4 }]);
+  await f.service.refresh();
+  assert.ok(f.service.snapshot().agents[0].completedSeq! > first, 'a second completed turn outranks the first');
+});
+
+test('a blocked Agent gets an attention sequence that changes after a new wait', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'blocked', interactive_ready: false }]);
+  await f.service.refresh();
+  const first = f.service.snapshot().agents[0].attentionSeq!;
+  assert.equal(typeof first, 'number');
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].attentionSeq, first);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'working', revision: 2 }]);
+  await f.service.refresh();
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'blocked', interactive_ready: false, revision: 3 }]);
+  await f.service.refresh();
+  assert.ok(f.service.snapshot().agents[0].attentionSeq! > first, 'leaving and re-entering a wait is a new event');
+});
+
+test('the first successful read baselines completed Agents but not waiting ones', async t => {
+  const f = await fixture(t);
+  const finished = { ...pane(f.cwd), agent_status: 'done', revision: 1 };
+  const waiting = { ...pane(f.cwd, 'native-workspace:tab-8:pane-20'), tab_id: 'native-workspace:tab-8', agent_status: 'blocked', interactive_ready: false };
+  f.api.native = nativeSnapshot([finished, waiting]);
+  await f.service.refresh();
+  const done = f.service.snapshot().agents.find(agent => agent.id === finished.pane_id)!;
+  const blocked = f.service.snapshot().agents.find(agent => agent.id === waiting.pane_id)!;
+  assert.equal(typeof done.completedSeq, 'number', 'a finished Agent carries a completion sequence');
+  assert.equal(typeof blocked.attentionSeq, 'number', 'a waiting Agent carries an attention sequence');
+  assert.equal(f.preferences.ui.completionSeen[done.id], done.completedSeq);
+  assert.equal(f.preferences.ui.completionSeen[blocked.id], undefined);
+  assert.deepEqual(f.preferences.ui.attentionSeen, {}, 'a pending wait keeps its reminder after a service restart');
+});
+
+test('a reused pane id does not inherit the previous transition', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done' }]);
+  await f.service.refresh();
+  const first = f.service.snapshot().agents[0].completedSeq!;
+  f.api.native = nativeSnapshot();
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents, []);
+  f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done', revision: 2 }]);
+  await f.service.refresh();
+  assert.ok(f.service.snapshot().agents[0].completedSeq! > first, 'a closed pane and its replacement are different events');
+});

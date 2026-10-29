@@ -137,3 +137,18 @@ test('task and system messages keep their role header', () => {
   assert.match(html, /tools-message-heading"><span>任务<\/span>/);
   assert.match(html, /tools-message-heading"><span>系统<\/span>/);
 });
+
+test('desktop keeps the subagents tab in the tools rail', () => {
+  const html = render();
+  assert.match(html, />子代理/, 'desktop still needs the rail tab for subagent progress');
+  assert.match(html, /aria-selected="true"[^>]*>子代理/);
+});
+
+test('phones reach subagents from the header stack, so the rail drops the tab', () => {
+  const html = render({ mobile: true });
+  assert.doesNotMatch(html, />子代理/, 'the phone rail must not offer a second subagent entry');
+  assert.match(html, />浏览器/);
+  assert.match(html, />文件/);
+  // A tab saved on desktop is not offered after rotating to a phone layout.
+  assert.match(html, /aria-selected="true"[^>]*>浏览器/, 'an unavailable saved tab falls back to the browser');
+});

@@ -511,6 +511,20 @@ export async function createApp(options: AppOptions) {
     }
     if (input.drafts) { patch.drafts = {}; for (const [id, raw] of Object.entries(object(input.drafts))) { if (!snapshot().agents.some(a => a.id === id)) continue; const draft = object(raw); patch.drafts[id] = { text: text(draft.text, 100000), contexts: Array.isArray(draft.contexts) ? draft.contexts.filter((v): v is string => typeof v === 'string').slice(0, 20) : [] }; } }
     if (Array.isArray(input.suggestionsDismissed)) patch.suggestionsDismissed = input.suggestionsDismissed.filter((v): v is string => typeof v === 'string');
+    // A watermark may only point at a sequence the Agent really produced; anything newer is clamped,
+    // so a client can never hide an event that has not happened yet.
+    for (const key of ['completionSeen', 'attentionSeen'] as const) {
+      if (!input[key]) continue;
+      const field = key === 'completionSeen' ? 'completedSeq' : 'attentionSeq';
+      patch[key] = {};
+      for (const [id, raw] of Object.entries(object(input[key]))) {
+        if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) continue;
+        const target = snapshot().agents.find(agent => agent.id === id);
+        const current = target?.[field];
+        if (current === undefined) continue;
+        patch[key]![id] = Math.min(Math.floor(raw), current);
+      }
+    }
     return source.updateUi(patch);
   });
   app.patch<{ Params: { id: string } }>('/api/agents/:id', async request => {

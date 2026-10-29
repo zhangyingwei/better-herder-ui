@@ -1,15 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
-import rehypeSanitize from 'rehype-sanitize';
-import type { Agent, FileEntry, Message, MessageBlock, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
+import type { Agent, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { api } from '../api';
-import { KIND_LABELS } from '../agent-kind';
 import { userErrorText } from '../error-copy';
-import { STATUS_TEXT, statusLabel } from '../status-copy';
-import { FileViewer, fileLinkReference, fileMarkdownSchema, resolveFileLink } from './FileViewer';
+import { STATUS_TEXT } from '../status-copy';
+import { FileViewer } from './FileViewer';
 import { LiveBrowser } from './LiveBrowser';
 import { InlineNotice } from './Notices';
+import { SubagentDetail } from './SubagentView';
+import { ToolIcon as Icon } from './ToolIcon';
 import './tools.css';
 
 export interface ToolsProps {
@@ -26,26 +25,9 @@ export interface ToolsProps {
   mobile: boolean;
 }
 
-function Icon({ name, size = 15, className }: { name: 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'agents' | 'lock' | 'tool'; size?: number; className?: string }) {
-  const paths: Record<typeof name, ReactNode> = {
-    close: <path d="m6 6 12 12M18 6 6 18" />,
-    refresh: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 6.1A8 8 0 0 1 19.8 11M4.2 13A8 8 0 0 0 17.9 17.9" /></>,
-    search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></>,
-    file: <><path d="M14 3H6v18h12V7zM14 3v5h4M9 12h6M9 16h6" /></>,
-    folder: <path d="M3 6h7l2 2h9v12H3z" />,
-    chevron: <path d="m9 5 7 7-7 7" />,
-    agents: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 15a5 5 0 0 1 4 5" /></>,
-    lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
-    tool: <path d="m14 5 5 5M4 20l7-7a6 6 0 0 0 8-8l-4 4-3-3 4-4a6 6 0 0 0-8 8l-7 7z" />,
-  };
-  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
-}
-
 function StateNotice({ children, error = false, loading = false, retry }: { children: ReactNode; error?: boolean; loading?: boolean; retry?: () => void }) {
   return <InlineNotice tone={error ? 'error' : 'info'} loading={loading} retry={retry}>{children}</InlineNotice>;
 }
-
-function ReadOnly() { return <span className="tools-readonly"><Icon name="lock" size={11} />只读</span>; }
 
 function errorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -70,24 +52,28 @@ export function Tools(props: ToolsProps) {
   }, [panel.id, ui.selectedFile, ui.toolTab, onUi]);
 
   const selectFile = (path: string) => onUi({ selectedFile: path, toolTab: 'files' });
-  const tabs: { tab: ToolTab; label: string }[] = [{ tab: 'browser', label: '浏览器' }, { tab: 'files', label: '文件' }, { tab: 'subagents', label: '子代理' }];
+  // Phones reach subagents from the header avatar stack, so the rail only needs two tabs there.
+  const allTabs: { tab: ToolTab; label: string }[] = [{ tab: 'browser', label: '浏览器' }, { tab: 'files', label: '文件' }, { tab: 'subagents', label: '子代理' }];
+  const ordered = mobile ? allTabs.filter(item => item.tab !== 'subagents') : allTabs;
+  // A tab saved on desktop can still be active after rotating to a phone layout.
+  const activeTab = ordered.some(item => item.tab === ui.toolTab) ? ui.toolTab : 'browser';
   return <div className="tools" aria-label="工具">
     <header className="tools-header">
       <div className="tools-tabs" role="tablist" aria-label="工具标签">
-        {tabs.map(({ tab, label }, index) => <button type="button" role="tab" id={`${id}-${tab}`} aria-controls={`${id}-body`} aria-selected={ui.toolTab === tab} tabIndex={ui.toolTab === tab ? 0 : -1} className={`tools-tab${ui.toolTab === tab ? ' is-active' : ''}`} key={tab} onClick={() => onUi({ toolTab: tab })} onKeyDown={event => {
+        {ordered.map(({ tab, label }, index) => <button type="button" role="tab" id={`${id}-${tab}`} aria-controls={`${id}-body`} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} className={`tools-tab${activeTab === tab ? ' is-active' : ''}`} key={tab} onClick={() => onUi({ toolTab: tab })} onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
-          const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-          onUi({ toolTab: tabs[next].tab });
-          document.getElementById(`${id}-${tabs[next].tab}`)?.focus();
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? ordered.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + ordered.length) % ordered.length;
+          onUi({ toolTab: ordered[next].tab });
+          document.getElementById(`${id}-${ordered[next].tab}`)?.focus();
         }}>{label}{tab === 'subagents' && (agent?.source !== 'herdr' || children.length > 0) && <span className="tools-count">{children.length}</span>}</button>)}
       </div>
       <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>
     </header>
-    <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${ui.toolTab}`}>
-      {ui.toolTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
-      {ui.toolTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
-      {ui.toolTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <StateNotice>此会话尚无 Agent。启动 Agent 后可在这里查看子代理进度。</StateNotice>)}
+    <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
+      {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
+      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
+      {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <StateNotice>此会话尚无 Agent。启动 Agent 后可在这里查看子代理进度。</StateNotice>)}
     </div>
   </div>;
 }
@@ -162,111 +148,9 @@ function Subagents({ project, parent, agents, messages, runs, onOpenFile }: { pr
   const selected = (selection.parentId === parent.id && agents.find(agent => agent.id === selection.id)) || agents[0];
   useEffect(() => { setSelection({ parentId: parent.id, id: undefined }); }, [parent.id]);
   if (!selected) return <StateNotice>尚未读取到可显示的子代理内容。Claude 子代理写入原生记录后会显示在这里。</StateNotice>;
-  const thread = messages.filter(message => message.agentId === selected.id && message.panelId === selected.panelId);
-  const activity = runs.filter(run => run.agentId === selected.id && run.panelId === selected.panelId);
-  const live = selected.status === 'running' || activity.some(run => run.status === 'running');
   return <div className="tools-subagents">
     <div className="tools-agent-list" aria-label="选择子代理">{agents.map(agent => <button type="button" key={agent.id} className={`tools-agent-chip${selected.id === agent.id ? ' is-active' : ''}`} aria-pressed={selected.id === agent.id} onClick={() => setSelection({ parentId: parent.id, id: agent.id })}><span className={`tools-status-dot is-${agent.status}`} /><span>{agent.name}</span><small>{STATUS_TEXT[agent.status]}</small></button>)}</div>
-    <div className="tools-agent-heading"><Icon name="agents" size={14} /><strong>{selected.name}</strong><span>{STATUS_TEXT[selected.status]}</span>{live && <span className="tools-live"><span className="tools-status-dot is-running" />实时</span>}<ReadOnly /></div>
-    <div className="tools-agent-model">{[KIND_LABELS[selected.kind] ?? selected.kind, selected.model, selected.reasoning].filter(Boolean).join(' · ')}</div>
-    <SubagentThread key={selected.id} project={project} messages={thread} runs={activity} live={live} onOpenFile={onOpenFile} />
+    <SubagentDetail agent={selected} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />
     <div className="tools-agent-footer">只读查看子代理进度，在主对话中继续交流。</div>
   </div>;
-}
-
-function SubagentThread({ project, messages, runs, live, onOpenFile }: { project: Project; messages: Message[]; runs: Run[]; live: boolean; onOpenFile: (path: string) => void }) {
-  const host = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useLayoutEffect(() => { if (follow.current && host.current) host.current.scrollTop = host.current.scrollHeight; }, [messages, runs]);
-  return <div className="tools-agent-thread" ref={host} onScroll={event => { const element = event.currentTarget; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; }}>
-    {!messages.length && !runs.length && <StateNotice>{live ? '子代理正在开始工作…' : '暂无消息与运行记录。'}</StateNotice>}
-    {messages.map(message => <article className={`tools-message is-${message.role}`} key={message.id}>
-      {message.role !== 'assistant' && <div className="tools-message-heading"><span>{message.role === 'user' ? '任务' : '系统'}</span><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>}
-      {messageContents(message.blocks, project, onOpenFile)}
-    </article>)}
-    {runs.map(run => <section className="tools-run" aria-label="运行步骤" key={run.id}>
-      <div className="tools-run-heading"><strong>运行步骤</strong><span className={`tools-status-label is-${run.status}`}>{STATUS_TEXT[run.status]}</span></div>
-      {run.steps.length ? <ol>{run.steps.map(step => <li key={step.id}><span className={`tools-status-dot is-${step.status}`} /><span>{step.label}</span><small>{STATUS_TEXT[step.status]}</small></li>)}</ol> : <p>暂无步骤记录</p>}
-      {run.error && <div className="tools-run-error" role="alert">{run.error}</div>}
-    </section>)}
-    {live && <div className="tools-streaming" role="status"><span className="tools-spinner" />正在接收子代理进度…</div>}
-  </div>;
-}
-
-/** Tool calls are progress noise; group consecutive ones behind a closed disclosure. */
-function messageContents(blocks: MessageBlock[], project: Project, onOpenFile: (path: string) => void) {
-  const nodes: ReactNode[] = [];
-  let tools: Extract<MessageBlock, { type: 'tool' }>[] = [];
-  const flush = () => {
-    if (!tools.length) return;
-    nodes.push(<ToolGroup key={`tools-${nodes.length}`} blocks={tools} project={project} onOpenFile={onOpenFile} />);
-    tools = [];
-  };
-  blocks.forEach((block, index) => {
-    if (block.type === 'tool' && /^(bash|edit|multiedit|write)$/i.test(block.name)) {
-      // Commands and file edits explain what the subagent is doing; keep one line visible.
-      flush();
-      nodes.push(<ToolLine key={`tool-${index}`} block={block} />);
-      return;
-    }
-    if (block.type === 'tool') { tools.push(block); return; }
-    flush();
-    nodes.push(<MessageContent key={`block-${index}`} project={project} block={block} onOpenFile={onOpenFile} />);
-  });
-  flush();
-  return nodes;
-}
-
-function toolStatusKind(statuses: string[]): 'error' | 'cancelled' | 'running' | 'done' | '' {
-  if (statuses.some(value => /fail|error/i.test(value))) return 'error';
-  if (statuses.some(value => /cancel|stop|abort/i.test(value))) return 'cancelled';
-  if (statuses.some(value => !/done|complete|success/i.test(value))) return 'running';
-  return statuses.length ? 'done' : '';
-}
-
-/** Bash and edits stay visible: one ellipsized target line, expanded for the full text. */
-function ToolLine({ block }: { block: Extract<MessageBlock, { type: 'tool' }> }) {
-  const target = block.target.trim();
-  const status = toolStatusKind(block.status ? [block.status] : []);
-  return <details className="tools-tool-line">
-    <summary>
-      <Icon name="tool" size={13} />
-      <strong>{block.name}</strong>
-      <code title={target}>{target}</code>
-      {block.status && <span className={`tools-tool-group-status is-${status}`}><span className={`tools-status-dot is-${status}`} />{statusLabel(block.status)}</span>}
-      <Icon name="chevron" size={12} className="tools-tool-line-caret" />
-    </summary>
-    <pre>{target}</pre>
-  </details>;
-}
-
-function ToolGroup({ blocks, project, onOpenFile }: { blocks: Extract<MessageBlock, { type: 'tool' }>[]; project: Project; onOpenFile: (path: string) => void }) {
-  const status = toolStatusKind(blocks.flatMap(block => block.status ? [block.status] : []));
-  const names = [...new Set(blocks.map(block => block.name))].join(' · ');
-  return <details className="tools-tool-group">
-    <summary>
-      <Icon name="tool" size={13} />
-      <strong>工具调用</strong>
-      <span className="tools-tool-count">{blocks.length}</span>
-      <em title={names}>{names}</em>
-      {status && <span className={`tools-tool-group-status is-${status}`}><span className={`tools-status-dot is-${status}`} />{STATUS_TEXT[status]}</span>}
-      <Icon name="chevron" size={12} className="tools-tool-group-caret" />
-    </summary>
-    <div className="tools-tool-group-body">{blocks.map((block, index) => <MessageContent key={`${block.id ?? 'tool'}-${index}`} project={project} block={block} onOpenFile={onOpenFile} />)}</div>
-  </details>;
-}
-
-function MessageContent({ project, block, onOpenFile }: { project: Project; block: MessageBlock; onOpenFile: (path: string) => void }) {
-  if (block.type === 'text') return <div className="tools-markdown"><ReactMarkdown skipHtml rehypePlugins={[[rehypeSanitize, fileMarkdownSchema]]} urlTransform={url => resolveFileLink(url, project) || /^https?:\/\//i.test(url) ? url : ''} components={{ a: ({ children, href }) => {
-    const path = href ? resolveFileLink(href, project) : null;
-    return path ? <button type="button" className="tools-file-link" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(href!, project)!)}>{children}</button> : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
-  }, img: ({ alt }) => <span className="tools-image-alt">{alt ? `[图片：${alt}]` : '[图片]'}</span> }}>{block.text}</ReactMarkdown></div>;
-  if (block.type === 'thinking') return <details className="tools-thinking"><summary>思考过程{block.seconds != null && <span>{block.seconds} 秒</span>}</summary><div>{block.text}</div></details>;
-  if (block.type === 'interaction') return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>询问</strong><code>{block.questions.map(question => question.question).join(' · ')}</code></span>{block.answered !== false && <small>已回答</small>}</div>;
-  if (block.type === 'tool') {
-    const path = block.target && /^(?:file:\/\/|\/|\.\.?\/|[^\s/]+\/|[^\s/]+\.[a-z\d]+(?::\d+(?::\d+)?)?$)/i.test(block.target) ? resolveFileLink(block.target, project) : null;
-    return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!)}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{statusLabel(block.status)}</small>}</div>;
-  }
-  if (block.type !== 'file') return null;
-  return <button type="button" className="tools-file-card" onClick={() => onOpenFile(block.path)} title={`打开 ${block.path}`}><Icon name="file" size={17} /><span>{block.path}<small>{block.applied ? '已应用 · 点击只读查看' : '点击只读查看'}</small></span>{(block.added != null || block.removed != null) && <span className="tools-file-changes">{block.added != null && <span className="is-added">+{block.added}</span>}{block.removed != null && <span className="is-removed">−{block.removed}</span>}</span>}</button>;
 }

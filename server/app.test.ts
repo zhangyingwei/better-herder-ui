@@ -1079,13 +1079,44 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(f.server.snapshot().ui.drafts[A1].text, 'DRAFT-ONLY-IN-MEMORY');
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'), saved = JSON.parse(disk);
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
-  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'collapsed', 'lastPanels', 'panels', 'suggestionsDismissed']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
   assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
   await f.restart();
   assert.deepEqual(f.server.snapshot().ui.drafts, {}); assert.deepEqual(f.server.snapshot().messages, []);
   assert.equal(f.server.snapshot().ui.panels[T1].toolWidth, 510);
   assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+});
+
+test('ui patch keeps seen watermarks only up to the current sequence', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'done';
+  f.herdr.native.panes[0].revision = 1;
+  await f.server.source.refresh();
+  const done = (await f.call('GET', '/api/state')).json().agents.find((item: { id: string }) => item.id === A1);
+  assert.equal(typeof done.completedSeq, 'number');
+
+  // Sequences start from Date.now(), so "future" must be relative to the Agent's current value.
+  const completed = await f.call('PATCH', '/api/ui', { completionSeen: { [A1]: done.completedSeq + 1, missing: 4, negative: -2, text: '3' } });
+  assert.equal(completed.statusCode, 200, completed.body);
+  let ui = (await f.call('GET', '/api/state')).json().ui;
+  assert.equal(ui.completionSeen[A1], done.completedSeq);
+  assert.equal(ui.completionSeen.missing, undefined);
+  assert.equal(ui.completionSeen.negative, undefined);
+  assert.equal(ui.completionSeen.text, undefined);
+
+  // attentionSeq only exists while the Agent waits for input; the done watermark must survive.
+  f.herdr.native.panes[0].agent_status = 'blocked';
+  f.herdr.native.panes[0].revision = 2;
+  await f.server.source.refresh();
+  const waiting = (await f.call('GET', '/api/state')).json().agents.find((item: { id: string }) => item.id === A1);
+  assert.equal(typeof waiting.attentionSeq, 'number');
+  const attention = await f.call('PATCH', '/api/ui', { attentionSeen: { [A1]: waiting.attentionSeq + 1, missing: 2 } });
+  assert.equal(attention.statusCode, 200, attention.body);
+  ui = (await f.call('GET', '/api/state')).json().ui;
+  assert.equal(ui.attentionSeen[A1], waiting.attentionSeq);
+  assert.equal(ui.attentionSeen.missing, undefined);
+  assert.equal(ui.completionSeen[A1], done.completedSeq);
 });
 
 test('an idle Agent switches model through its native /model command and keeps the selection', async t => {
