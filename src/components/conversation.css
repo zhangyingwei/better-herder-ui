@@ -199,10 +199,20 @@
 .cv-config-option.is-selected .cv-config-option-description { color: #6f8574; }
 .cv-config-option > svg { width: 15px; height: 15px; flex: none; color: #3f7254; }
 .cv-config-empty, .cv-config-note { margin: 4px 8px 6px; color: #a3a39a; font-size: 11px; }
-.cv-config-levels { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
-.cv-config-level { min-height: 26px; padding: 3px 10px; border: 1px solid #e2e2dc; border-radius: 999px; background: #fff; color: #6b6b63; font-size: 11px; }
-.cv-config-level:hover { background: #f5f5f1; }
-.cv-config-level.is-selected { border-color: #9fb294; background: #eef4ea; color: #33503d; }
+/* The effort scale stays pinned: the model list scrolls, this control never hides. */
+.cv-config-effort { flex: none; padding: 2px 10px 4px; border-top: 1px solid #f0f0ea; background: #fcfcfa; }
+.cv-config-effort .cv-config-section h3 { margin: 7px 4px 4px; }
+.cv-config-levels { padding: 2px 4px 2px; }
+/* iOS segmented control: one flat track, one white thumb that slides between segments. */
+.cv-config-level-track { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 9px; background: #f1f1ec; isolation: isolate; }
+.cv-config-level-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; z-index: -1; width: calc((100% - 4px) / var(--cv-levels)); border-radius: 7px; background: #fff; box-shadow: 0 1px 2.5px #1a1a140f, 0 0 0 .5px #1a1a1410; transform: translateX(calc(var(--cv-level-index) * 100%)); transition: transform .3s cubic-bezier(.32, .72, 0, 1), opacity .16s ease; }
+.cv-config-level-thumb.is-hidden { opacity: 0; }
+.cv-config-level { position: relative; z-index: 1; min-height: 26px; padding: 0 3px; border: 0; border-radius: 7px; background: transparent; color: #7c7c73; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s ease, transform .1s ease-out; }
+.cv-config-level:hover { color: #45453f; }
+.cv-config-level:active { transform: scale(.96); }
+.cv-config-level.is-selected { color: #24241f; font-weight: 600; }
+.cv-config-level:focus-visible { outline: 2px solid #9fb294; outline-offset: -2px; }
+.cv-config-level-hint { min-height: 14px; margin: 3px 6px 4px; color: #a3a39a; font-size: 10px; letter-spacing: .01em; }
 .cv-config-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; border-top: 1px solid #eeeeea; background: #fcfcfa; }
 .cv-config-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #96968d; font-size: 10px; }
 .cv-config-apply { min-height: 30px; padding: 0 13px; border-radius: 8px; background: #373734; color: #fff; font-size: 11px; }
@@ -445,8 +455,13 @@
   .cv-config-sheet .cv-config-option-description { font-size: 12px; }
   .cv-config-sheet .cv-config-option > svg { width: 20px; height: 20px; color: #3f7254; }
   .cv-config-sheet .cv-config-empty, .cv-config-sheet .cv-config-note { margin: 6px 2px; font-size: 12px; }
-  .cv-config-sheet .cv-config-levels { gap: 8px; padding: 2px 0 8px; }
-  .cv-config-sheet .cv-config-level { min-height: 36px; padding: 0 14px; border-radius: 10px; font-size: 14px; }
+  .cv-config-sheet .cv-config-effort { flex: none; padding: 0 16px calc(env(safe-area-inset-bottom) + 8px); border-top: .5px solid rgba(60, 60, 67, .12); background: #fff; }
+  .cv-config-sheet .cv-config-effort .cv-config-section h3 { margin: 12px 0 5px; }
+  .cv-config-sheet .cv-config-levels { padding: 2px 0 4px; }
+  .cv-config-sheet .cv-config-level-track { padding: 2px; border-radius: 11px; background: #f2f2f7; }
+  .cv-config-sheet .cv-config-level-thumb { top: 2px; bottom: 2px; border-radius: 9px; box-shadow: 0 3px 8px #0000001f, 0 0 0 .5px #0000000a; }
+  .cv-config-sheet .cv-config-level { min-height: 32px; padding: 0 2px; font-size: 11.5px; }
+  .cv-config-sheet .cv-config-level-hint { margin: 4px 2px 6px; font-size: 12px; }
   .cv-config-sheet-status { flex: none; margin: 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 12px); border-top: .5px solid rgba(60, 60, 67, .12); color: #8c8c83; font-size: 12px; text-align: center; }
 }
 @keyframes cv-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }

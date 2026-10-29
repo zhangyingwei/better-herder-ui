@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import type { AgentCapability, PendingAgentConfig } from '../../shared/types';
 import { useScrimDismiss } from '../scrim';
 
@@ -29,6 +29,23 @@ export function configPatch(current: { model: string; reasoning: string }, draft
   if (draft.model !== current.model) patch.model = draft.model;
   if (draft.reasoning !== current.reasoning) patch.reasoning = draft.reasoning;
   return patch;
+}
+
+/** What each CLI's effort keyword actually means, so the scale reads as more than five words. */
+const LEVEL_HINTS: Record<string, string> = {
+  off: '不进行推理，直接回答',
+  none: '不进行推理，直接回答',
+  minimal: '最少推理，优先速度',
+  low: '轻量推理，响应更快',
+  medium: '速度与深度均衡',
+  high: '更深入推理，适合复杂任务',
+  xhigh: '高强度推理，适合难题',
+  max: '最高强度，最慢也最严谨',
+  ultra: '最高强度，并可自动拆分任务',
+};
+
+export function levelHint(level: string): string {
+  return LEVEL_HINTS[level] ?? '';
 }
 
 function Check() {
@@ -140,12 +157,18 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
       {!visibleModels.length && <p className="cv-config-empty">没有匹配的模型。</p>}
     </div>
   </section>;
+  const levelIndex = levels.indexOf(draftReasoning);
   const effort = levels.length > 0 && <section className="cv-config-section">
     <h3 id={levelLabelId}>思考强度</h3>
     {!levels.includes(displayReasoning) && <p className="cv-config-note">当前使用：{displayReasoning || '默认'}</p>}
     <div role="radiogroup" aria-labelledby={levelLabelId} className="cv-config-levels">
-      {levels.map(level => <button type="button" role="radio" aria-checked={draftReasoning === level} className={`cv-config-level${draftReasoning === level ? ' is-selected' : ''}`} key={level} onClick={() => setDraftReasoning(level)}>{level}</button>)}
+      <div className="cv-config-level-track" style={{ '--cv-levels': levels.length } as CSSProperties}>
+        {/* One shared thumb slides between segments; the buttons themselves stay flat. */}
+        <span className={`cv-config-level-thumb${levelIndex < 0 ? ' is-hidden' : ''}`} aria-hidden="true" style={{ '--cv-level-index': Math.max(levelIndex, 0) } as CSSProperties} />
+        {levels.map(level => <button type="button" role="radio" aria-checked={draftReasoning === level} className={`cv-config-level${draftReasoning === level ? ' is-selected' : ''}`} key={level} onClick={() => setDraftReasoning(level)}>{level}</button>)}
+      </div>
     </div>
+    <p className="cv-config-level-hint" aria-live="polite">{levelIndex >= 0 ? levelHint(draftReasoning) : '未选择时由 CLI 决定'}</p>
   </section>;
 
   return <div className="cv-config" ref={rootRef}>
@@ -157,7 +180,8 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     </button>
     {open && !mobile && <div className="cv-config-pop" role="dialog" aria-label="模型与思考强度">
       <header className="cv-config-head"><strong>模型与思考强度</strong><button type="button" className="cv-config-close" aria-label="关闭" onClick={close}><Close /></button></header>
-      <div className="cv-config-body">{search}{models}{effort}</div>
+      <div className="cv-config-body">{search}{models}</div>
+      {effort && <div className="cv-config-effort">{effort}</div>}
       <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status || '修改后点「应用」生效'}</span>{retryMode ? <button type="button" className="cv-config-apply" onClick={retry}>重试</button> : <button type="button" className="cv-config-apply" onClick={apply}>应用</button>}</footer>
     </div>}
     {open && mobile && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
@@ -168,7 +192,8 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
           <h2>模型与思考强度</h2>
           <button type="button" className="cv-sheet-done" onClick={retryMode ? retry : apply}>{retryMode ? '重试' : '完成'}</button>
         </header>
-        <div className="cv-config-body">{search}{models}{effort}</div>
+        <div className="cv-config-body">{search}{models}</div>
+        {effort && <div className="cv-config-effort">{effort}</div>}
         {status && <p className="cv-config-sheet-status" role="status">{status}</p>}
       </div>
     </div>}

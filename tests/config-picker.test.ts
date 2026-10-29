@@ -129,6 +129,18 @@ test('a failed switch offers retry with the failed values', () => {
   assert.doesNotMatch(html, /class="cv-config-apply">应用</);
 });
 
+test('the effort scale is one segmented track with a sliding thumb', () => {
+  const selected = render({ defaultOpen: true, reasoning: 'high' });
+  assert.match(selected, /class="cv-config-level-track" style="--cv-levels:2"/);
+  assert.match(selected, /class="cv-config-level-thumb" aria-hidden="true" style="--cv-level-index:1"/);
+  assert.match(selected, /cv-config-level-hint[^>]*>更深入推理，适合复杂任务</);
+  const unset = render({ defaultOpen: true, reasoning: '', model: 'model-a' });
+  assert.match(unset, /cv-config-level-thumb is-hidden/);
+  assert.match(unset, /未选择时由 CLI 决定/);
+  assert.equal(compiled.exports.levelHint('ultra'), '最高强度，并可自动拆分任务');
+  assert.equal(compiled.exports.levelHint('unknown-level'), '');
+});
+
 test('mobile renders an iOS sheet with one done action', () => {
   const html = render({ mobile: true, defaultOpen: true });
   assert.match(html, /class="cv-sheet-layer"/);
