@@ -576,15 +576,10 @@ test('the capsule brings you back to the message you sent before the reply', { t
     });
     const tone = (color: string) => (color.match(/rgba?\(([^)]+)\)/)?.[1] ?? color).split(',').slice(0, 3).map(Number).join(',');
     assert.deepEqual(tones && { capsule: tone(tones[0]), bubble: tone(tones[1]) }, { capsule: '243,243,240', bubble: '243,243,240' }, 'the capsule shares the tone of your own message');
-    // With older history still to load, the "load earlier" pill owns the top edge.
+    // Older history loads automatically; no manual pill should occupy the top edge.
     await app.page.evaluate(`window.qa.update({ agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: '', reasoning: '', history: { cursor: 0, hasMore: true } } })`);
-    await app.page.locator('.cv-earlier').waitFor();
-    assert.equal(await app.page.evaluate(() => {
-      const earlier = document.querySelector('.cv-earlier')?.getBoundingClientRect();
-      const pill = document.querySelector('.cv-capsule')?.getBoundingClientRect();
-      if (!earlier || !pill) return null;
-      return pill.bottom <= earlier.top || pill.top >= earlier.bottom || pill.left >= earlier.right || pill.right <= earlier.left;
-    }), true, 'the capsule stays clear of the earlier-messages button');
+    await app.page.waitForTimeout(200);
+    assert.equal(await app.page.locator('.cv-earlier').count(), 0, 'automatic loading does not show a manual earlier-messages button');
     await capsule.click();
     await app.page.waitForFunction(`(() => {
       const scroller = document.querySelector('.cv-scroll');

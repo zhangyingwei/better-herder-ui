@@ -1383,7 +1383,7 @@ function ConversationContent(props: ConversationProps) {
   ];
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
-    {agent.history?.hasMore && <div className="cv-earlier-wrap"><button type="button" className="cv-earlier" disabled={earlier === 'loading'} onClick={() => void loadEarlier()}>{earlier === 'loading' ? <><span className="cv-spinner" />正在加载更早的消息…</> : earlier === 'error' ? '加载失败，点击重试' : <><Icon name="up" />加载更早的消息</>}</button></div>}
+    {agent.history?.hasMore && earlier !== 'idle' && <div className="cv-earlier-wrap">{earlier === 'loading' ? <div className="cv-earlier cv-earlier-status" role="status"><span className="cv-spinner" />正在加载更早的消息…</div> : <button type="button" className="cv-earlier" onClick={() => void loadEarlier()}>加载失败，点击重试</button>}</div>}
     <div className="cv-scroll-shell">
     <div className={`cv-scroll${showDock ? ' is-docked' : ''}`} ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
       const scroller = event.currentTarget;
@@ -1433,7 +1433,7 @@ function ConversationContent(props: ConversationProps) {
       </div>
     </div>}
     </div>
-    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${agent.history?.hasMore ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+    {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
       <span className="cv-capsule-text">{capsuleSnippet}</span>
     </button>}
     {showLatest && <div className={`cv-latest-wrap${showDock ? ' is-raised' : ''}`}><button type="button" className="cv-latest" onClick={jumpToLatest}><Icon name="down" />回到最新</button></div>}
