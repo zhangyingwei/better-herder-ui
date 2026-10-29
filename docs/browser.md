@@ -1,90 +1,69 @@
-# Chromium 只读预览服务
+# 远程交互浏览器
 
-`server/browser.ts` 导出 `BrowserService`，使用 Playwright 启动独立的 headless Chromium，返回 `shared/types.ts` 的 `BrowserPreview`。服务不连接、不关闭、不读取现有用户浏览器，也不使用用户浏览器的登录数据。
+右栏「浏览器」是一个跑在服务端的真实浏览器：`server/browser.ts` 用 Playwright 启动隔离的 headless Chromium，通过 WebSocket 把 JPEG 帧推到前端 canvas；前端的鼠标、滚轮、键盘、触摸和导航命令再转发回 Chromium 执行。它不是 iframe，也不是只读截图。
+
+设计细节和协议见 [`docs/implementation/remote-browser.md`](implementation/remote-browser.md)，消息类型在 `shared/browser.ts`。
 
 ## 接入
 
 ```ts
 import { BrowserService } from './browser.js';
 
-const appPort = Number(process.env.PORT ?? 4310);
 const browsers = new BrowserService({
-  blockedPorts: [appPort], // 追加到固定禁用的 4310、5173。
-  allowedOrigins: [], // 默认仅允许 loopback；按需列出完整 origin。
+  blockedPorts: [Number(process.env.PORT ?? 4310)], // 再加代理自身端口（服务内部自动加入）
+  allowedOrigins: [], // 默认仅允许 loopback；按需列出完整 origin
 });
 
-const preview = await browsers.preview('panel-id', {
-  url: 'http://127.0.0.1:3000/',
-  viewport: { width: 375, height: 812 },
-  scrollY: 0,
-});
+// app.ts 在 WS upgrade 时把 socket 交给服务；一个 panel 复用一个页面。
+server.on('connection', socket => browsers.attach(panelId, socket));
 
-// 关闭面板时释放会话；服务退出时释放全部会话、Chromium 和代理。
-await browsers.closeSession('panel-id');
-await browsers.close();
+await browsers.closeSession(panelId); // 关闭 panel 时释放
+await browsers.close();               // 应用退出时释放
 ```
 
-同一应用共用一个服务实例。主会话负责在整体接入时验收 HTTP 入口、错误处理、面板关闭和应用退出流程。应用端口发生变化时，必须将实际端口加入 `blockedPorts`。不要把工作台令牌、Cookie、Authorization 或其他用户请求头传给浏览器。
+客户端先 `POST /api/browser/:panelId/ticket` 换取一次性票据，再连接 `/api/browser/:panelId/live?ticket=…`。票据 30 秒有效、只能使用一次，并且绑定 panel。
 
-### 输入和结果
+## 会话
 
-| 字段 | 规则 |
+| 项目 | 规则 |
 | --- | --- |
-| `sessionId` | 非空字符串，最多 256 个字符。不同会话拥有独立 Cookie、localStorage 和页面上下文。 |
-| `input.url` | 完整的 HTTP/HTTPS URL，必须通过下述网络规则。 |
-| `input.viewport.width` | 240–2560 的整数，单位为 CSS 像素。 |
-| `input.viewport.height` | 240–2160 的整数，单位为 CSS 像素。 |
-| `input.scrollY` | 默认 `0`，范围为 0–10000000 的有限数值；浏览器将超出文档的滚动量限制到实际底部。 |
-| `preview.image` | 真实 Chromium PNG 截图，格式为 `data:image/png;base64,...`，只截取当前视口，设备像素比为 1。 |
-| `preview.url`、`preview.title` | 截图页面的最终 URL 和标题。 |
-| `preview.viewport` | 实际使用的宽高。 |
-| `preview.scrollY`、`preview.scrollHeight` | 实际滚动位置和文档高度，单位为 CSS 像素。 |
-
-UI 提供 `375×812`、`768×1024`、`1280×800`、`1440×900` 四档，服务接受范围内的整数尺寸。每次预览重新加载目标页面后滚动和截图，因此相同 URL 的刷新也会读取最新内容。服务不提供点击、输入、表单提交或浏览器脚本执行 API。
-
-最多保留 4 个内存会话。第 5 个会话回收最近最少使用的会话；被回收会话的 Cookie 和存储随上下文一起销毁。调用串行执行，防止同一页面的并发截图和会话回收相互干扰。`closeSession` 与 `close` 可重复调用；`close` 后不能再次预览。单次导航和截图各自最多等待 15 秒，DNS 解析最多等待 5 秒。
+| 页面隔离 | 每个 panel 一个独立 `BrowserContext`，Cookie、localStorage 互不共享。 |
+| 上限 | 最多 4 个页面；第 5 个回收最久未使用的，并通知其客户端。 |
+| 断线 | WebSocket 断开后页面保留 2 分钟，重连直接复用；超时关闭上下文。 |
+| 视口 | 240–2560 × 240–2160 的整数 CSS 像素，设备像素比为 1。 |
+| 帧 | CDP `Page.startScreencast`，JPEG quality 72，只推变化帧；发送缓冲超过 2 MB 时丢帧。 |
+| 输入 | CDP `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText` / `dispatchTouchEvent`。 |
+| 导航 | `page.goto(..., waitUntil: 'domcontentloaded')`；`load` 后回 idle；前进/后退通过 `Page.getNavigationHistory` 计算。 |
+| 弹窗与下载 | 额外窗口自动关闭，下载禁用，`dialog` 自动 dismiss。 |
 
 ## 网络边界
 
-- 默认只允许 `localhost`、IPv4 `127.0.0.0/8`、IPv6 `::1` 的 HTTP/HTTPS 请求。其他主机，包括公网和局域网地址，必须逐一配置完整 `allowedOrigins`，例如 `https://preview.example.com:8443`；不支持通配符、路径或凭据。
-- 固定拒绝端口 `4310` 和 `5173`；`blockedPorts` 只能追加，`allowedOrigins` 不能覆盖。规则适用于任意主机上的对应端口，也适用于页面的 fetch、iframe、图片、脚本和重定向，防止读取工作台页面、令牌和 API。
-- 拒绝 `file:`、其他非 HTTP/HTTPS 协议、userinfo、控制字符、反斜线、metadata 主机和已知 metadata IP、链路本地地址、未指定地址、组播和 IPv4 映射 IPv6 地址。配置 origin 也不能放行这些地址。
-- 每次网络连接都经过服务独立创建的本机代理。代理重新验证目标并解析 DNS，再连接已经验证的 IP，避免在校验后重新解析主机名。`localhost` 的全部 DNS 结果必须为 loopback；任何主机的 DNS 结果包含禁止地址时都会拒绝连接。HTTPS 使用目标 IP 建立 CONNECT 隧道，TLS 证书仍由 Chromium 验证，不自动忽略自签名证书错误。
-- Chromium 的普通路由回调只覆盖重定向链的第一跳，因此服务同时使用 CDP `Fetch` 检查每次请求和重定向响应的 `Location`。HTTP 代理也检查重定向目标。拒绝的顶层导航返回错误；拒绝的子资源保持不可用，允许主页面继续截图。
-- 网络方法只允许 GET/HEAD。关闭 WebSocket、Service Worker、下载和额外弹窗；对文档增加 `worker-src 'none'` 内容安全策略，禁止 Worker 和 SharedWorker 建立独立网络目标。关闭 QUIC，并限制 WebRTC 使用非代理 UDP。
+- 默认只允许 `localhost`、IPv4 `127.0.0.0/8`、IPv6 `::1`。其他主机（包括公网和局域网）必须逐条配置完整 `allowedOrigins`，不支持通配符、路径或凭据。
+- 拒绝 `file:`、非 HTTP/HTTPS 协议、userinfo、控制字符、反斜线、metadata 主机和已知 metadata IP、链路本地地址、未指定地址、组播和 IPv4 映射 IPv6 地址。配置 origin 也不能放行这些地址。
+- 每次网络连接都经过服务独立创建的本机代理。代理重新验证目标、解析 DNS 并连接已验证的 IP，避免校验后重新解析；域名解析到 loopback 或私网地址会被拒绝（直接填写 IP 的局域网地址需要在白名单中）。
+- HTTP、HTTPS（CONNECT 隧道）和 WebSocket（代理 `upgrade`）都走同一套校验。GET/HEAD 之外的请求、Worker、WebSocket 允许通过，这是交互式浏览和 dev server HMR 所必需的。
+- 工作台 API 端口和代理端口固定拒绝，防止预览页读取工作台 API、令牌或递归代理。Vite 前端端口 5173 刻意放行，便于预览自己的 dev server。
+- 只使用 Chromium 自己的临时配置，不读取用户浏览器的 Cookie、登录数据或扩展。
 
-页面 JavaScript 仍会运行，以便渲染项目应用。依赖 Worker、Service Worker、WebSocket 或外部 CDN 的功能可能不可用；只放行可信且确有需要的 origin。只读限制不能改变目标服务器的行为：若目标服务器把写操作放在 GET 接口，加载页面仍可能触发该接口。不要把具有这类行为的服务纳入预览范围。
+交互式浏览器会在目标页面执行脚本并可以提交表单。只把你信任的服务加入白名单；默认的 loopback 范围意味着它能够访问这台机器上的其他本地服务。被允许的外部站点同样可以向本机服务发起请求（即使响应受同源策略限制，无 CORS 请求仍可发出），不要把不可信站点和敏感本地服务同时打开。
 
-## 错误处理和 Chromium 安装
+## 错误处理
 
-服务抛出标准 `Error`，附带 `statusCode` 和 `expose: true`，可直接交给主 app 的错误处理器。
+服务端把导航失败映射成可操作的中文提示：端口无服务、DNS 失败、连接超时、证书无效、HTTP 状态、策略拦截。客户端在画布上显示错误浮层并保留最后一次画面，可点击重试。
 
-| `statusCode` | 情况 | 处理 |
-| --- | --- | --- |
-| `400` | URL、origin 配置、禁用端口、session、viewport 或 scrollY 无效。 | 显示错误消息，修正输入或服务配置。 |
-| `502` | 页面连接、证书、HTTP 状态、加载或截图失败，包括加载期间被拒绝的重定向。 | 显示错误消息，检查项目服务和依赖资源，然后重试。 |
-| `503` | Chromium 无法启动或服务已关闭。 | 安装 Chromium，或为已关闭的服务创建新实例。 |
-
-未安装兼容 Chromium 时，错误消息为「Chromium 浏览器不可用」，并给出以下恢复命令。在项目目录执行：
+Chromium 不可用时返回 `页面预览组件不可用`。在项目目录执行：
 
 ```sh
 npx playwright install chromium
 ```
 
-服务使用 Playwright 缓存中的 headless 浏览器。已验证当前缓存可启动 Chromium `156.0.8078.4`，不需要下载安装。浏览器升级后应重新运行模块测试。
-
-## 模块验收
+## 验收
 
 ```sh
 node --import tsx --test server/browser.test.ts
-
-node_modules/.bin/tsc --noEmit --target ES2023 --module ESNext \
-  --moduleResolution Bundler --strict --esModuleInterop --skipLibCheck \
-  server/browser.ts server/browser.test.ts shared/types.ts
+node --import tsx --test tests/live-browser.test.ts
+npx tsc --noEmit
+npm run build
 ```
 
-测试使用临时本机 HTTP fixture，不连接真实工作台或公网服务。覆盖 URL 和配置拒绝规则、400/502/503 错误契约、浏览器缺失、四档真实 PNG 尺寸、滚动、Cookie 隔离、会话关闭与 LRU 回收、并发调用、显式 origin、正常及被禁重定向、fetch/iframe/图片子资源、POST、WebSocket 和 Worker 禁用。被禁资源指向第二个本机 fixture，并断言服务实际收到的请求数为 0。
-
-Chromium 不可用时，仅跳过真实浏览器测试，并在测试结果中说明原因；输入校验和浏览器缺失测试仍会执行。模块测试不替代主会话的前后端集成验收。
-
-实现依据：[Playwright 网络拦截与代理](https://playwright.dev/docs/network)、[BrowserContext 路由与会话隔离](https://playwright.dev/docs/api/class-browsercontext)。
+服务端测试使用本机 fixture 验证：URL/端口/metadata 拒绝、真实 JPEG 帧、点击、键盘、滚轮、触摸、WebSocket 代理、Worker、视口切换、导航与历史、重连复用页面、禁止端口重定向不被访问。客户端测试覆盖坐标映射、滚轮归一化、键盘命令、SSR 状态和 mock WebSocket 操作。真机 iOS 软键盘与不同 Android 输入法仍建议手工验收。

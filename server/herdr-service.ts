@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, Message, Panel, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
-import { readAgentTranscript } from './transcripts.js';
+import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
+import { readAgentTranscript, type TranscriptInput } from './transcripts.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
@@ -13,9 +14,20 @@ export interface NativeSnapshot { version: string; protocol: number; focused_tab
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
+/** Keep one copy of each native message when a page and the newest window overlap. */
+function mergeMessages(older: Message[], latest: Message[]): Message[] {
+  const seen = new Set<string>();
+  return [...older, ...latest].filter(message => seen.has(message.id) ? false : (seen.add(message.id), true));
+}
 const numericLabel = /^\d+$/;
+const generatedName = /^web-(?:claude|codex|pi)-/;
 // A plain shell reports its working directory as the terminal title; that is not a session name.
 const pathTitle = (value: string) => !/\s/.test(value) && (value.startsWith('~') || /^[A-Za-z]:[\\/]/.test(value) || value.includes('/'));
+/** The terminal title carries the session topic once the Agent starts working; spinner prefixes are decoration. */
+function paneTopic(pane: HerdrPane) {
+  const title = (pane.terminal_title_stripped || pane.terminal_title || '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+/g, ' ').trim();
+  return title && !genericTitle.test(title) && !numericLabel.test(title) && !pathTitle(title) ? title : '';
+}
 /** Herdr's default tab label is a number (per workspace, not the global tab number);
  * the pane terminal title carries the session topic. Explicit tab or pane renames always win. */
 function panelTitle(tab: NativeSnapshot['tabs'][number], panes: HerdrPane[], labels: Map<string, string>) {
@@ -23,10 +35,15 @@ function panelTitle(tab: NativeSnapshot['tabs'][number], panes: HerdrPane[], lab
   if (label && !numericLabel.test(label)) return label;
   const paneLabel = panes.map(pane => labels.get(pane.pane_id)?.trim()).find(Boolean);
   if (paneLabel) return paneLabel;
-  const title = panes
-    .map(pane => (pane.terminal_title_stripped || pane.terminal_title || '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+/g, ' ').trim())
-    .find(value => value && !genericTitle.test(value) && !pathTitle(value));
+  const title = panes.map(paneTopic).find(Boolean);
   return title || (label ? `面板 ${label}` : `Tab ${tab.number}`);
+}
+/** An Agent tab needs to say what that Agent is working on, not just repeat its kind.
+ * Explicit names and pane renames win; otherwise the session topic replaces `Claude Code 2`. */
+function agentName(pane: HerdrPane, labels: Map<string, string>, kind: string) {
+  const reported = pane.name?.trim();
+  if (reported && !generatedName.test(reported) && !genericTitle.test(reported)) return reported;
+  return labels.get(pane.pane_id)?.trim() || paneTopic(pane) || kindName(kind);
 }
 /** Sessions that share a topic still need distinct entries in the sidebar and switcher. */
 function dedupeTitles(panels: Panel[]) {
@@ -51,7 +68,24 @@ export class HerdrService extends EventEmitter {
   private firstSeen = new Map<string, string>();
   private branches = new Map<string, { value: string; expires: number }>();
   private fallback = new Map<string, { identity: string; revision: number; text: string; at: number }>();
+  /** Agents that have returned native messages at least once; a missing session must not blank them later. */
+  private nativeSeen = new Set<string>();
+  /** A prompt delivered from the workbench proves the startup screen is over. */
+  private prompted = new Set<string>();
+  /** Status history distinguishes a startup banner from a real turn's terminal output. */
+  private worked = new Set<string>();
+  private finished = new Set<string>();
   private blockedReads = new Map<string, { identity: string; text: string; at: number }>();
+  /** Codex often has no agent_session; its footer is the only current-model source. */
+  private footers = new Map<string, { identity: string; at: number; model?: string; reasoning?: string }>();
+  /** Keep the last confirmed value while a turn hides the footer or the native log. */
+  private lastKnown = new Map<string, { model?: string; reasoning?: string }>();
+  /** Model/effort changes requested in the composer; applied after the current turn ends. */
+  private configs = new Map<string, PendingAgentConfig>();
+  /** Requested values stay visible until the native log records the same model/effort. */
+  private modelState = new Map<string, { model?: string; reasoning?: string; baselineModel: string; baselineReasoning: string; at: number }>();
+  // Claude transcript pages loaded on demand; only the newest window comes from the initial read.
+  private pages = new Map<string, { identity: string; input: TranscriptInput; older: Message[]; cursor: number; hasMore: boolean }>();
   private view: Snapshot;
   private fingerprint = '';
   private seq = Date.now();
@@ -62,11 +96,85 @@ export class HerdrService extends EventEmitter {
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
   get raw() { return this.native; }
+  /** Load the page of messages before the current oldest one; Claude only. */
+  async historyPage(agentId: string, before: number) {
+    const entry = this.pages.get(agentId);
+    if (!entry || entry.input.kind !== 'claude') throw Object.assign(new Error('当前会话不支持加载更早的消息'), { statusCode: 400, expose: true });
+    if (!Number.isSafeInteger(before) || before <= 0 || before !== entry.cursor) throw Object.assign(new Error('历史位置已变化，请刷新后重试'), { statusCode: 409, expose: true });
+    const page = await this.readTranscript(entry.input, { before });
+    if (page.source !== 'native') throw Object.assign(new Error(page.reason || '无法读取更早的消息'), { statusCode: 422, expose: true });
+    const known = new Set(entry.older.map(message => message.id));
+    entry.older = [...page.messages.filter(message => !known.has(message.id)), ...entry.older];
+    entry.cursor = page.cursor ?? 0;
+    entry.hasMore = Boolean(page.hasMore);
+    const messages = mergeMessages(entry.older, this.view.messages).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
+    const agents = this.view.agents.map(agent => agent.id === agentId ? { ...agent, history: { cursor: entry.cursor, hasMore: entry.hasMore } } : agent);
+    this.view = { ...this.view, messages, agents, seq: this.seq };
+    this.seq++; this.view.seq = this.seq; this.emit('change', this.snapshot());
+    return { messages: page.messages, cursor: entry.cursor, hasMore: entry.hasMore };
+  }
   private seen(id: string) { if (!this.firstSeen.has(id)) this.firstSeen.set(id, new Date().toISOString()); return this.firstSeen.get(id)!; }
   private async branch(path: string) {
     const cached = this.branches.get(path); if (cached && cached.expires > Date.now()) return cached.value;
     let value = ''; try { value = (await exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 1500 })).stdout.trim(); } catch { /* Non-Git workspace. */ }
     this.branches.set(path, { value, expires: Date.now() + 30000 }); return value;
+  }
+  /** Drop cached terminal text so the next refresh reads the screen after an interactive answer. */
+  forgetTerminal(agentId: string) { this.fallback.delete(agentId); this.blockedReads.delete(agentId); }
+  /** The workbench handed this Agent a prompt, so its terminal now holds a conversation, not a banner. */
+  markPrompted(agentId: string) { this.prompted.add(agentId); }
+  /** Replace the capability list after a fresh local CLI probe. */
+  setCapabilities(capabilities: AgentCapability[]) {
+    this.capabilities = capabilities;
+    this.view = { ...this.view, capabilities, seq: this.seq };
+    this.seq++; this.view.seq = this.seq;
+    this.emit('change', this.snapshot());
+  }
+  /** Queue or update a model/effort request. The next idle refresh applies it. */
+  setPendingConfig(agentId: string, config: PendingAgentConfig | null) {
+    if (config) this.configs.set(agentId, { ...config }); else this.configs.delete(agentId);
+    this.touchAgent(agentId);
+  }
+  pendingConfig(agentId: string): PendingAgentConfig | undefined {
+    const config = this.configs.get(agentId);
+    return config ? { ...config } : undefined;
+  }
+  pendingConfigs(): { agentId: string; config: PendingAgentConfig }[] {
+    return [...this.configs].map(([agentId, config]) => ({ agentId, config: { ...config } }));
+  }
+  /** Keep the requested values visible until the transcript reports a different model/effort. */
+  setModelState(agentId: string, patch: { model?: string; reasoning?: string }) {
+    const agent = this.view.agents.find(item => item.id === agentId);
+    const previous = this.modelState.get(agentId);
+    this.modelState.set(agentId, {
+      model: patch.model ?? previous?.model,
+      reasoning: patch.reasoning ?? previous?.reasoning,
+      baselineModel: previous?.baselineModel ?? agent?.model ?? '',
+      baselineReasoning: previous?.baselineReasoning ?? agent?.reasoning ?? '',
+      at: Date.now(),
+    });
+    this.touchAgent(agentId);
+  }
+  /** Drop in-memory state when a pane disappears or is replaced. */
+  clearAgentConfig(agentId: string) {
+    this.configs.delete(agentId);
+    this.modelState.delete(agentId);
+  }
+  private touchAgent(agentId: string) {
+    const config = this.configs.get(agentId);
+    const state = this.modelState.get(agentId);
+    this.view = {
+      ...this.view,
+      agents: this.view.agents.map(agent => agent.id === agentId ? {
+        ...agent,
+        model: state?.model ?? agent.model,
+        reasoning: state?.reasoning ?? agent.reasoning,
+        pendingConfig: config ? { ...config } : undefined,
+      } : agent),
+      seq: this.seq,
+    };
+    this.seq++; this.view.seq = this.seq;
+    this.emit('change', this.snapshot());
   }
   private schedule = () => { if (this.closed || this.refreshTimer) return; this.refreshTimer = setTimeout(() => { this.refreshTimer = undefined; void this.refresh(); }, 80); };
   /** Terminal UI (approval or question) is not part of native transcripts; read its visible screen while blocked. */
@@ -114,6 +222,13 @@ export class HerdrService extends EventEmitter {
       const native = response.snapshot; if (!native || !Array.isArray(native.workspaces)) throw new Error('Herdr 返回了无法识别的会话数据');
       this.native = native;
       for (const key of this.fallback.keys()) if (!native.panes.some(p => p.pane_id === key)) this.fallback.delete(key);
+      // Pane IDs are reused after close; a recycled pane is a new Agent that must start empty again.
+      for (const key of this.nativeSeen) if (!native.panes.some(p => p.pane_id === key)) this.nativeSeen.delete(key);
+      for (const set of [this.prompted, this.worked, this.finished]) for (const key of set) if (!native.panes.some(p => p.pane_id === key)) set.delete(key);
+      for (const key of this.configs.keys()) if (!native.panes.some(p => p.pane_id === key)) this.configs.delete(key);
+      for (const key of this.modelState.keys()) if (!native.panes.some(p => p.pane_id === key)) this.modelState.delete(key);
+      for (const key of this.footers.keys()) if (!native.panes.some(p => p.pane_id === key)) this.footers.delete(key);
+      for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
       const projects: Project[] = native.workspaces.map(w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const paths = [...new Set(panes.map(p => p.cwd || p.foreground_cwd).filter((v): v is string => !!v))];
@@ -130,47 +245,169 @@ export class HerdrService extends EventEmitter {
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
         const kind = actual.agent!;
-        const agent: Agent = { id: pane.pane_id, panelId: pane.tab_id, parentAgentId: null, kind: kind as Agent['kind'], name: actual.name || kindName(kind), status: status(actual.agent_status), model: '', reasoning: '', sessionId: actual.agent_session?.value, source: 'herdr', inputReady: actual.interactive_ready !== false && !['blocked', 'unknown'].includes(actual.agent_status) };
+        const agent: Agent = { id: pane.pane_id, panelId: pane.tab_id, parentAgentId: null, kind: kind as Agent['kind'], name: agentName(actual, labels, kind), status: status(actual.agent_status), model: '', reasoning: '', sessionId: actual.agent_session?.value, source: 'herdr', inputReady: actual.interactive_ready !== false && !['blocked', 'unknown'].includes(actual.agent_status) };
         if (!agent.inputReady) agent.readOnlyReason = actual.agent_status === 'blocked' ? 'Agent 正在等待审批或回答，请在下方直接处理。' : '这个 Agent 暂时不能接收消息，请稍后重试。';
+        if (agent.status === 'running') this.worked.add(agent.id);
+        if (agent.status === 'done' && this.worked.has(agent.id)) this.finished.add(agent.id);
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
           if (text) agent.pendingInput = { text };
         }
-        let history: Awaited<ReturnType<typeof readAgentTranscript>> | undefined;
-        if (actual.agent_session && (actual.cwd || actual.foreground_cwd)) history = await this.readTranscript({ kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }).catch(() => undefined);
+        const transcriptInput: TranscriptInput | undefined = actual.agent_session && (actual.cwd || actual.foreground_cwd)
+          ? { kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
+          : undefined;
+        const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
+        let terminalOutput = '', terminalReadTried = false;
+        // Pi's session file can exist with no messages while its trust menu is still waiting, so
+        // the visible screen is checked before choosing the native or terminal branch.
+        let piScreen: string | undefined;
+        if (kind === 'pi' && agent.status !== 'queued' && (history?.source !== 'native' || !history.messages.length)) {
+          try {
+            const read = await this.api.call<any>('agent.read', { target: agent.id, source: 'visible', format: 'text', strip_ansi: true });
+            piScreen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+          } catch { piScreen = undefined; }
+        }
+        if (piScreen !== undefined && /Trust project folder\?/.test(piScreen)) {
+          agent.inputReady = false;
+          agent.readOnlyReason = 'Pi 正在等待目录信任确认。';
+          // Only the default "Trust" row is offered: other rows need cursor movement that the
+          // workbench cannot verify, so those stay a Herdr-terminal decision.
+          if (/^\s*[→❯›>]\s*Trust\s*$/m.test(piScreen)) {
+            agent.pendingInput = { callId: 'pi-trust', questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }] };
+          }
+        }
         if (history?.source === 'native') {
-          agent.historySource = 'native'; messages.push(...history.messages);
+          agent.historySource = 'native';
+          this.nativeSeen.add(agent.id);
+          // Pages loaded by the reader stay merged with the newest window on every refresh.
+          const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
+          if (this.pages.get(agent.id)?.identity !== identity) this.pages.delete(agent.id);
+          const page = this.pages.get(agent.id);
+          messages.push(...mergeMessages(page?.older ?? [], history.messages));
+          if (transcriptInput && kind === 'claude' && history.cursor !== undefined) {
+            if (page) {
+              page.input = transcriptInput;
+              if (!page.older.length) { page.cursor = history.cursor; page.hasMore = Boolean(history.hasMore); }
+            } else {
+              this.pages.set(agent.id, { identity, input: transcriptInput, older: [], cursor: history.cursor, hasMore: Boolean(history.hasMore) });
+            }
+            const entry = this.pages.get(agent.id)!;
+            agent.history = { cursor: entry.cursor, hasMore: entry.hasMore };
+          }
           for (const child of history.children ?? []) { agents.push(child.agent); messages.push(...child.messages); runs.push(...child.runs); }
         } else {
-          agent.historySource = 'terminal';
-          const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.name ?? null]);
-          if (this.fallback.get(agent.id)?.identity !== identity) this.fallback.delete(agent.id);
-          const old = this.fallback.get(agent.id);
-          let output = old?.text ?? '';
-          if (!old || old.revision !== actual.revision || Date.now() - old.at > 2500) {
-            try {
-              let read: any;
-              try { read = await this.api.call<any>('agent.read', { target: agent.id, source: 'recent_unwrapped', lines: 1000, format: 'text', strip_ansi: true }); }
-              catch (error) {
-                // History is unavailable until the Agent is idle; the visible screen is still readable.
-                if ((error as { code?: string })?.code !== 'agent_not_idle') throw error;
-                read = await this.api.call<any>('agent.read', { target: agent.id, source: 'visible', format: 'text', strip_ansi: true });
+          this.pages.delete(agent.id);
+          // A freshly started Claude/Codex has no native log until its first turn, and Herdr may
+          // publish agent_session only after that turn. Until the Agent has been prompted or has
+          // completed a turn, keep the conversation empty rather than showing the startup banner;
+          // a blocked Agent still shows its terminal question. Terminal reads are skipped entirely.
+          const firstTurn = agent.status !== 'queued' && !this.nativeSeen.has(agent.id)
+            && !this.prompted.has(agent.id) && !this.finished.has(agent.id)
+            && (!transcriptInput || history?.missing === true);
+          if (firstTurn && kind !== 'pi') {
+            this.fallback.delete(agent.id);
+          } else {
+            terminalReadTried = true;
+            const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.name ?? null]);
+            if (this.fallback.get(agent.id)?.identity !== identity) this.fallback.delete(agent.id);
+            const old = this.fallback.get(agent.id);
+            let output = old?.text ?? '';
+            if (kind === 'pi' && firstTurn && piScreen !== undefined) {
+              // The trust probe already read the visible screen; reuse it instead of a second RPC.
+              output = piScreen;
+              this.fallback.set(agent.id, { identity, revision: actual.revision ?? 0, text: output, at: Date.now() });
+            } else if (!old || old.revision !== actual.revision || Date.now() - old.at > 2500) {
+              try {
+                let read: any;
+                // The visible screen is the only place Pi's trust menu lives; scrollback keeps a
+                // confirmed menu forever, which would otherwise keep input disabled.
+                const source = kind === 'pi' && firstTurn ? 'visible' : 'recent_unwrapped';
+                try { read = await this.api.call<any>('agent.read', { target: agent.id, source, ...(source === 'recent_unwrapped' ? { lines: 1000 } : {}), format: 'text', strip_ansi: true }); }
+                catch (error) {
+                  // History is unavailable until the Agent is idle; the visible screen is still readable.
+                  if ((error as { code?: string })?.code !== 'agent_not_idle') throw error;
+                  read = await this.api.call<any>('agent.read', { target: agent.id, source: 'visible', format: 'text', strip_ansi: true });
+                }
+                output = read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '';
+                this.fallback.set(agent.id, { identity, revision: actual.revision ?? 0, text: String(output), at: Date.now() });
+              } catch {
+                output = ''; this.fallback.delete(agent.id); agent.inputReady = false;
+                agent.readOnlyReason = '暂时无法读取终端输出，正在重试；恢复后可继续发送。';
               }
-              output = read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '';
-              this.fallback.set(agent.id, { identity, revision: actual.revision ?? 0, text: String(output), at: Date.now() });
-            } catch {
-              output = ''; this.fallback.delete(agent.id); agent.inputReady = false;
-              agent.readOnlyReason = '暂时无法读取终端输出，正在重试；恢复后可继续发送。';
+            }
+            // Pi's trust prompt keeps the native status idle, so its screen is read only to disable
+            // input while the Agent waits; the conversation still stays empty. Later approvals on an
+            // Agent that already produced native messages keep showing the terminal.
+            terminalOutput = String(output);
+            if (kind === 'pi' && firstTurn) {
+              this.fallback.delete(agent.id);
+            } else {
+              agent.historySource = 'terminal';
+              if (output) messages.push({ id: `${agent.id}:terminal`, panelId: agent.panelId, agentId: agent.id, role: 'system', presentation: 'terminal', blocks: [{ type: 'text', text: String(output) }], createdAt: this.seen(agent.id) });
             }
           }
-          if (kind === 'pi' && /Trust project folder\?/.test(String(output))) {
-            agent.inputReady = false;
-            agent.readOnlyReason = 'Pi 正在等待目录信任确认，请先在 Herdr 中确认。';
-          }
-          if (output) messages.push({ id: `${agent.id}:terminal`, panelId: agent.panelId, agentId: agent.id, role: 'system', presentation: 'terminal', blocks: [{ type: 'text', text: String(output) }], createdAt: this.seen(agent.id) });
         }
-        const pending = messages.filter(m => m.agentId === agent.id).findLast(m => m.blocks.some(b => b.type === 'interaction' && !b.answered))?.blocks.findLast((b): b is Extract<import('../shared/types.js').MessageBlock, { type: 'interaction' }> => b.type === 'interaction' && !b.answered);
+        let footerModel = '', footerReasoning = '';
+        if (kind === 'codex' && !history?.model && !terminalOutput && !terminalReadTried && ['idle', 'done'].includes(agent.status)) {
+          // The transcript may be absent entirely (and a startup banner is deliberately not
+          // shown). Read the visible footer without turning it into conversation content.
+          // Cache briefly so the 750 ms refresh does not add RPCs.
+          const identity = JSON.stringify([actual.agent_session ?? null, actual.revision ?? 0, actual.name ?? null]);
+          const cached = this.footers.get(agent.id);
+          if (cached && cached.identity === identity && Date.now() - cached.at < 2500) {
+            footerModel = cached.model ?? ''; footerReasoning = cached.reasoning ?? '';
+          } else {
+            try {
+              const read = await this.api.call<any>('agent.read', { target: agent.id, source: 'visible', format: 'text', strip_ansi: true });
+              const text = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+              const config = parseTerminalConfig('codex', text);
+              this.footers.set(agent.id, { identity, at: Date.now(), ...config });
+              footerModel = config.model ?? ''; footerReasoning = config.reasoning ?? '';
+            } catch { this.footers.delete(agent.id); }
+          }
+        }
+        // Only the newest message can still be waiting for an answer. An abandoned
+        // AskUserQuestion keeps its unanswered block forever, so scanning older
+        // messages would revive a question the Agent has already moved past.
+        const latest = messages.filter(m => m.agentId === agent.id).at(-1);
+        const pending = latest?.blocks.findLast((b): b is Extract<import('../shared/types.js').MessageBlock, { type: 'interaction' }> => b.type === 'interaction' && !b.answered);
         if (pending) agent.pendingInput = { questions: pending.questions, callId: pending.id };
+        // Herdr exposes no model field; the native log, the TUI footer, and a confirmed
+        // composer request are the only sources.
+        const capability = this.capabilities.find(item => item.kind === agent.kind);
+        const terminal = parseTerminalConfig(agent.kind, terminalOutput);
+        const nativeModel = matchDiscoveredModel(capability?.models ?? [], history?.model || terminal.model || footerModel || '');
+        const nativeReasoning = history?.reasoning ?? terminal.reasoning ?? footerReasoning ?? '';
+        // A running turn may hide the footer; keep the last confirmed value instead of blanking it.
+        const previousKnown = this.lastKnown.get(agent.id);
+        if (nativeModel || nativeReasoning) this.lastKnown.set(agent.id, {
+          model: nativeModel || previousKnown?.model,
+          reasoning: nativeReasoning || previousKnown?.reasoning,
+        });
+        const known = this.lastKnown.get(agent.id);
+        const state = this.modelState.get(agent.id);
+        if (state) {
+          // A transcript change is authoritative; a terminal footer may be a cached frame from
+          // before the switch, so let the requested value win briefly. A routed alias can make
+          // Claude report a provider model that is not one of the CLI's own options; keep the
+          // discovered alias the user chose in that case.
+          const stateIsDiscovered = !!state.model && (capability?.models ?? []).some(model => model.id === state.model);
+          const nativeIsDiscovered = !!nativeModel && (capability?.models ?? []).some(model => model.id === nativeModel);
+          if (nativeModel && nativeModel !== state.baselineModel && (history?.model !== undefined || Date.now() - state.at > 3000) && !(stateIsDiscovered && !nativeIsDiscovered)) {
+            // The native log/footer caught up with this request, or changed on its own; it wins.
+            this.modelState.delete(agent.id);
+            agent.model = nativeModel;
+            agent.reasoning = nativeReasoning;
+          } else {
+            agent.model = state.model ?? nativeModel;
+            agent.reasoning = state.reasoning ?? nativeReasoning;
+          }
+        } else {
+          agent.model = nativeModel || known?.model || '';
+          agent.reasoning = nativeReasoning || known?.reasoning || '';
+        }
+        const config = this.configs.get(agent.id);
+        if (config) agent.pendingConfig = { ...config };
         agents.push(agent);
         if (['running', 'queued'].includes(agent.status)) {
           const own = messages.filter(m => m.agentId === agent.id), lastUser = own.findLast(m => m.role === 'user');
@@ -179,6 +416,15 @@ export class HerdrService extends EventEmitter {
         }
       }));
       agents.sort((a, b) => a.panelId.localeCompare(b.panelId) || a.id.localeCompare(b.id));
+      const usedNames = new Map<string, number>();
+      for (const agent of agents) {
+        if (agent.parentAgentId) continue;
+        const base = generatedName.test(agent.name) ? kindName(agent.kind) : agent.name;
+        const key = `${agent.panelId}\u0000${base}`;
+        const count = (usedNames.get(key) ?? 0) + 1;
+        usedNames.set(key, count);
+        agent.name = count === 1 ? base : `${base} ${count}`;
+      }
       messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
       runs.sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
       const ids = new Set(panels.map(p => p.id));

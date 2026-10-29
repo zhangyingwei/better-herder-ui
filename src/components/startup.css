@@ -1,0 +1,128 @@
+/* The first screen before the workbench: warm paper, a breathing wordmark, and a slow waveform. */
+.startup.startup-loading {
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(120% 85% at 50% 44%, #fbfbf7 0%, #f4f5ef 58%, #eef0e9 100%);
+}
+
+/* A wide, barely visible light field drifting across the paper. */
+.startup.startup-loading::before {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  background: radial-gradient(closest-side, #3f725413, transparent 70%);
+  animation: startup-drift 14s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.startup-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: startup-enter .45s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.startup-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+/* The halo sits behind the mark and breathes with it. */
+.startup-mark::before {
+  content: '';
+  position: absolute;
+  inset: -75% -30%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #4a7c5c26, #4a7c5c00 72%);
+  opacity: .55;
+  animation: startup-breathe 5.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.startup.startup-loading .wordmark {
+  position: relative;
+  height: 34px;
+  animation: startup-mark 5.6s ease-in-out infinite;
+}
+
+.startup-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  margin: 30px 0 20px;
+  color: #5f8468;
+}
+
+.startup-wave i {
+  display: block;
+  width: 3px;
+  height: var(--h, 10px);
+  border-radius: 2px;
+  background: currentColor;
+  opacity: .55;
+  transform-origin: center;
+  animation: startup-wave var(--dur, 1.6s) ease-in-out var(--delay, 0s) infinite;
+}
+
+.startup-label {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: .02em;
+  color: #99998d;
+}
+
+@keyframes startup-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes startup-mark {
+  0%, 100% { opacity: .86; }
+  50% { opacity: 1; }
+}
+
+@keyframes startup-breathe {
+  0%, 100% { opacity: .35; transform: scale(.94); }
+  50% { opacity: .9; transform: scale(1.05); }
+}
+
+@keyframes startup-wave {
+  0%, 100% { transform: scaleY(.42); opacity: .4; }
+  50% { transform: scaleY(1); opacity: .8; }
+}
+
+@keyframes startup-drift {
+  from { transform: translate3d(-3%, -2%, 0) scale(1); }
+  to { transform: translate3d(3%, 2%, 0) scale(1.08); }
+}
+
+/* Phones center the wait screen instead of inheriting the login page's top-aligned white layout. */
+@media (min-width: 960px) {
+  .startup-wave { gap: 9px; margin: 32px 0 22px; }
+
+  .startup-wave i { width: 4px; }
+}
+
+@media (max-width: 959px) {
+  .startup.startup-loading {
+    justify-content: center;
+    align-items: center;
+    height: var(--app-height, 100dvh);
+    overflow: hidden;
+    padding: 24px;
+    background: radial-gradient(130% 90% at 50% 42%, #fbfbf7 0%, #f3f4ee 62%, #eceee6 100%);
+  }
+
+  .startup.startup-loading .wordmark { height: 30px; }
+
+  .startup-wave { gap: 5px; margin: 28px 0 18px; height: 24px; }
+
+  .startup-wave i { width: 2.5px; }
+
+  .startup-label { font-size: 13px; }
+}

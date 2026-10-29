@@ -1,15 +1,18 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { VirtualItem } from '@tanstack/react-virtual';
+import type { ReactVirtualizer, VirtualItem } from '@tanstack/react-virtual';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, PendingMessage, Run, Status } from '../../shared/types';
+import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
+import { useScrimDismiss } from '../scrim';
+import { ConfigPicker } from './ConfigPicker';
 import './conversation.css';
 
 export interface ConversationProps {
@@ -20,7 +23,8 @@ export interface ConversationProps {
   draft: { text: string; contexts: string[] };
   connected: boolean;
   onDraft: (draft: { text: string; contexts: string[] }) => void;
-  onSend: () => Promise<void>;
+  onSend: (confirm?: boolean) => Promise<void>;
+  onUploadFile: (file: File) => Promise<string>;
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
   onAnswer: (input: { keys?: string[]; text?: string; option?: number }) => Promise<void>;
@@ -30,8 +34,11 @@ export interface ConversationProps {
   onConfigure: (patch: { model?: string; reasoning?: string }) => void;
   onOpenFile: (path: string) => void;
   searchFiles: (query: string) => Promise<FileEntry[]>;
+  listProjectFiles: (path: string) => Promise<FileEntry[]>;
+  listCommands?: (agentId: string) => Promise<SlashCommand[]>;
   suggestionsDismissed: boolean;
   onDismissSuggestions: () => void;
+  onLoadEarlier?: () => Promise<void>;
 }
 
 type ComposerToken = { kind: 'file' | 'command'; query: string; start: number; end: number };
@@ -48,7 +55,7 @@ export function getComposerToken(text: string, caret: number): ComposerToken | n
 export function getCommandSuggestions(commands: AgentCapability['commands'], query: string) {
   return commands.filter(({ name }) => {
     const normalized = name.replace(/^\//, '');
-    return /^[a-z][\w:-]*$/i.test(normalized) && normalized.toLowerCase().startsWith(query.toLowerCase());
+    return /^[a-z][\w:.-]*$/i.test(normalized) && normalized.toLowerCase().startsWith(query.toLowerCase());
   });
 }
 
@@ -56,17 +63,23 @@ const isActive = (status: Status) => status === 'running' || status === 'queued'
 const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0].id === 'herdr';
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 
-function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'close' | 'plus' | 'spark' | 'tool' | 'retry'; className?: string }) {
+function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'chevron'; className?: string }) {
   const paths = {
     file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
     stop: 'M7 7h10v10H7z',
     down: 'M12 4v16m-6-6 6 6 6-6',
+    up: 'M12 20V4m-6 6 6-6 6 6',
     close: 'm6 6 12 12M6 18 18 6',
     plus: 'M12 5v14M5 12h14',
     spark: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',
     tool: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
     retry: 'M4 11a8 8 0 1 1 2 7M4 4v7h7',
+    folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z',
+    check: 'm5 12 4 4L19 6',
+    image: 'M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5',
+    upload: 'M12 16V4m-5 5 5-5 5 5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2',
+    chevron: 'm9 6 6 6-6 6',
   };
   return <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
@@ -130,13 +143,20 @@ function Markdown({ text, onOpenFile }: { text: string; onOpenFile: Conversation
   }}>{text}</ReactMarkdown></div>;
 }
 
+function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 'thinking' }>; onOpenFile: ConversationProps['onOpenFile'] }) {
+  // Long thinking can be tens of kilobytes; parse its Markdown only when the reader opens it.
+  const deferred = block.text.length > 2000;
+  const [open, setOpen] = useState(false);
+  return <details className="cv-thinking" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><Icon name="spark" /><span>思考过程{block.seconds !== undefined ? ` · ${block.seconds} 秒` : ''}</span></summary>
+    {(!deferred || open) && <Markdown text={block.text} onOpenFile={onOpenFile} />}
+  </details>;
+}
+
 function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean; onOpenFile: ConversationProps['onOpenFile'] }) {
   switch (block.type) {
     case 'text': return user ? <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div> : <Markdown text={block.text} onOpenFile={onOpenFile} />;
-    case 'thinking': return <details className="cv-thinking">
-      <summary><Icon name="spark" /><span>思考过程{block.seconds !== undefined ? ` · ${block.seconds} 秒` : ''}</span></summary>
-      <Markdown text={block.text} onOpenFile={onOpenFile} />
-    </details>;
+    case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
     case 'tool': {
       const commandWithArguments = /shell|bash|exec|terminal|command/i.test(block.name) && /\s/u.test(block.target.trim());
       const reference = commandWithArguments ? null : parseFileReference(block.target);
@@ -152,6 +172,7 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
         <div><strong>{question.question}</strong>{!!question.options.length && <span className="cv-interaction-options">{question.options.map(option => option.label).join(' · ')}</span>}</div>
       </div>)}
     </div> : null;
+    case 'command': return <div className="cv-command-chip"><Icon name="tool" /><code title={`${block.name}${block.args ? ` ${block.args}` : ''}`}>{block.name}{block.args ? ` ${block.args}` : ''}</code><span>命令</span></div>;
     case 'file': return <button type="button" className="cv-file-card" onClick={() => onOpenFile(block.path)} title={block.path}>
       <Icon name="file" /><span className="cv-file-path">{block.path}</span><span className="cv-file-stats">
         {block.added !== undefined && <span className="cv-added">+{block.added}</span>}
@@ -161,18 +182,20 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
   }
 }
 
-function MessageView({ message, agent, onOpenFile, streaming, onMount }: { message: Message; agent: Agent; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void }) {
+// Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
+// a keystroke changes only the draft, and every other message keeps its object identity.
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount }: { message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void }) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
   return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
-  }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agent.name} 的消息`}>
+  }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agentName} 的消息`}>
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
     {message.blocks.map((block, index) => message.presentation === 'terminal' && block.type === 'text' ? <pre className="cv-terminal-output" key={index}><FileText text={block.text} onOpenFile={onOpenFile} /></pre> : <Block key={index} block={block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}
   </article>;
-}
+});
 
 function RunCard({ run, connected, busy, pending, error, onAction }: {
   run: Run; connected: boolean; busy: boolean; pending?: 'stop' | 'retry'; error?: string;
@@ -195,16 +218,31 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 };
 
-export function Composer({ agent, capability, draft, connected, onDraft, onSend, onAnswer, onConfigure, searchFiles, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
+type Attachment = { id: number; name: string; image: boolean; previewUrl?: string; path?: string; status: 'uploading' | 'ready' | 'error'; error?: string };
+type Picker = { path: string; entries: FileEntry[] | null; selected: string[]; status: 'loading' | 'done' | 'error'; error: string };
+const maxAttachmentBytes = 20 * 1024 * 1024;
+const maxAttachments = 6;
+const maxContexts = 20;
+const attachmentType = /^image\/(?:png|jpe?g|gif|webp)$/i;
+const imageName = /\.(?:png|jpe?g|gif|webp)$/i;
+
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function Composer({ agent, capability, draft, connected, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLFormElement>(null);
   const composing = useRef(false);
   const sendingRef = useRef(false);
   const submittedRef = useRef<string | null>(null);
@@ -223,15 +261,68 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const [answerInput, setAnswerInput] = useState('');
   const [answering, setAnswering] = useState('');
   const [answerError, setAnswerError] = useState('');
+  const [commandCatalog, setCommandCatalog] = useState<SlashCommand[]>(capability?.commands ?? []);
+  const [commandStatus, setCommandStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const commandRequest = useRef(0);
+  const [confirmCommand, setConfirmCommand] = useState<{ name: string; text: string } | null>(null);
+  const [menuRoom, setMenuRoom] = useState<number | null>(null);
   const [queueAction, setQueueAction] = useState<{ id: string; action: 'send' | 'discard' } | null>(null);
   // Shown immediately on send so the message lands in the queue before the server echoes it.
   const [optimistic, setOptimistic] = useState<{ id: string; text: string }[]>([]);
+  // Uploaded files are stored where the Agent can read them; the message carries their @path.
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const attachmentSeq = useRef(0);
+  /** Mentions this composer inserted, by attachment id, so later uploads cannot reverse pick order. */
+  const placedMentions = useRef<{ id: number; mention: string }[]>([]);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // The "+" menu offers project files and local uploads; the project picker browses directories.
+  const [addMenu, setAddMenu] = useState<'menu' | 'project' | null>(null);
+  const [picker, setPicker] = useState<Picker>({ path: '', entries: null, selected: [], status: 'loading', error: '' });
+  const [pickerRevision, setPickerRevision] = useState(0);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dismissSheet = useScrimDismiss(() => setAddMenu(null));
+  // Phones get iOS action sheets and page sheets instead of popovers above the composer.
+  const [mobileLayout, setMobileLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 959px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 959px)');
+    const sync = () => setMobileLayout(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  const browseRef = useRef(listProjectFiles);
+  browseRef.current = listProjectFiles;
+  const mounted = useRef(true);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const attachmentsRef = useRef(attachments); attachmentsRef.current = attachments;
+  const fallbackCommandsRef = useRef(capability?.commands ?? []);
+  fallbackCommandsRef.current = capability?.commands ?? [];
+  useEffect(() => {
+    if (!listCommands) { setCommandCatalog(fallbackCommandsRef.current); setCommandStatus('idle'); return; }
+    const request = ++commandRequest.current;
+    setCommandStatus('loading');
+    listCommands(agent.id).then(rows => {
+      if (!mounted.current || commandRequest.current !== request) return;
+      setCommandCatalog(rows);
+      setCommandStatus('idle');
+    }, () => {
+      if (!mounted.current || commandRequest.current !== request) return;
+      setCommandStatus('error');
+    });
+  }, [agent.id, listCommands]);
+  useEffect(() => () => { mounted.current = false; for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); }, []);
   useEffect(() => {
     setOptimistic(items => {
       const next = items.filter(item => !pending.some(entry => entry.text === item.text));
       return next.length === items.length ? items : next;
     });
   }, [pending]);
+  useEffect(() => {
+    setConfirmCommand(current => current && draft.text.trim() !== current.text.trim() ? null : current);
+  }, [draft.text]);
   const menuId = useId();
   const hintId = useId();
   const caps = capability?.kind === agent.kind ? capability : undefined;
@@ -241,11 +332,86 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   const tokenKey = token ? JSON.stringify(token) : '';
   const menuOpen = !!token && tokenKey !== dismissedToken;
   const fileQuery = menuOpen && token?.kind === 'file' ? token.query : null;
-  const commands = token?.kind === 'command' ? getCommandSuggestions(caps?.commands ?? [], token.query) : [];
+  const commands = token?.kind === 'command' ? getCommandSuggestions(commandCatalog.filter(commandOffered), token.query) : [];
   const files = fileSearch.query === fileQuery && fileSearch.status === 'done'
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
   const optionCount = token?.kind === 'file' ? files.length : commands.length;
-  const canSend = connected && caps?.available !== false && !!draft.text.trim() && !sending && !submitted;
+  const uploading = attachments.some(item => item.status === 'uploading');
+  const canSend = connected && caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
+  const pickerOpen = addMenu === 'project';
+  const pickerSegments = picker.path ? picker.path.split('/') : [];
+
+  function writeDraft(next: { text: string; contexts: string[] }) {
+    draftRef.current = next;
+    onDraft(next);
+  }
+
+  function addFiles(files: File[]) {
+    if (!files.length) return;
+    const room = Math.max(0, maxAttachments - attachmentsRef.current.length);
+    if (files.length > room) setSendError(room === 0 ? `每条消息最多附带 ${maxAttachments} 个文件。` : `最多一次附带 ${maxAttachments} 个文件。`);
+    const oversized = files.filter(file => file.size > maxAttachmentBytes);
+    if (oversized.length) setSendError('单个文件不能超过 20 MB。');
+    for (const file of files.filter(item => item.size <= maxAttachmentBytes).slice(0, room)) {
+      const id = ++attachmentSeq.current;
+      // Only the four supported image types get a thumbnail; anything else is a file chip.
+      const image = attachmentType.test(file.type) || (!file.type && imageName.test(file.name));
+      const previewUrl = image ? URL.createObjectURL(file) : undefined;
+      setAttachments(current => [...current, { id, name: file.name || '文件', image, previewUrl, status: 'uploading' }]);
+      void onUploadFile(file).then(path => {
+        if (!mounted.current) return;
+        // The prompt is text-only: an @path mention is what makes the Agent read the file.
+        const mention = `@${path} `;
+        const current = draftRef.current;
+        if (!current.text.includes(mention)) {
+          // Keep pick order even when a later upload finishes first: place it before a
+          // later-picked mention, or after the last earlier one still in the text.
+          const commandLength = /^\/\S+\s*/.exec(current.text)?.[0].length ?? 0;
+          const located = placedMentions.current
+            .map(entry => ({ ...entry, at: current.text.indexOf(entry.mention) }))
+            .filter(entry => entry.at >= 0)
+            .sort((a, b) => a.at - b.at);
+          const later = located.find(entry => entry.id > id);
+          const at = later ? later.at : located.length ? located[located.length - 1].at + located[located.length - 1].mention.length : commandLength;
+          placedMentions.current.push({ id, mention });
+          writeDraft({ ...current, text: current.text.slice(0, at) + mention + current.text.slice(at) });
+        }
+        setAttachments(list => list.map(item => item.id === id ? { ...item, path, status: 'ready' } : item));
+      }, error => {
+        if (!mounted.current) return;
+        setAttachments(list => list.map(item => item.id === id ? { ...item, status: 'error', error: userErrorText(error) } : item));
+        setSendError(`附件上传失败：${userErrorText(error)}`);
+      });
+    }
+  }
+
+  function removeAttachment(item: Attachment) {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    setAttachments(list => list.filter(entry => entry.id !== item.id));
+    if (!item.path) return;
+    const mention = `@${item.path} `;
+    const current = draftRef.current;
+    if (current.text.includes(mention)) {
+      placedMentions.current = placedMentions.current.filter(entry => entry.mention !== mention);
+      writeDraft({ ...current, text: current.text.replace(mention, '') });
+    }
+  }
+
+  function clearAttachments() {
+    for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    placedMentions.current = [];
+    setAttachments([]);
+  }
+
+  function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.items)
+      .filter(item => item.kind === 'file')
+      .map(item => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    addFiles(files);
+  }
 
   async function answer(input: { keys?: string[]; text?: string; option?: number }, marker: string) {
     if (answering) return;
@@ -294,6 +460,108 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
   useEffect(() => {
     popupRef.current?.querySelector<HTMLElement>(`[data-option-index="${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
+  // A phone keyboard shrinks the visual viewport, not the layout viewport. Cap the popup to the
+  // room actually above the composer so its first rows are not pushed off-screen.
+  useLayoutEffect(() => {
+    if (!menuOpen) { setMenuRoom(null); return; }
+    const update = () => {
+      const form = composerRef.current;
+      if (!form) return;
+      const visualTop = window.visualViewport?.offsetTop ?? 0;
+      // The app header and agent tabs stay above the conversation; the menu must not slide under them.
+      const conversationTop = form.closest('.conversation')?.getBoundingClientRect().top ?? visualTop;
+      const room = Math.floor(form.getBoundingClientRect().top - Math.max(visualTop, conversationTop) - 8);
+      setMenuRoom(Math.max(72, Math.min(340, room)));
+    };
+    update();
+    const timer = window.setTimeout(update, 300);
+    const viewport = window.visualViewport;
+    window.addEventListener('resize', update);
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', update);
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
+    };
+  }, [menuOpen]);
+
+  // The project picker loads one directory at a time; a stale response never replaces a newer path.
+  useEffect(() => {
+    if (!pickerOpen) return;
+    let cancelled = false;
+    const path = picker.path;
+    setPicker(current => ({ ...current, entries: null, status: 'loading', error: '' }));
+    if (!connected) {
+      setPicker(current => current.path === path ? { ...current, entries: [], status: 'error', error: '连接恢复后可浏览项目文件。' } : current);
+      return;
+    }
+    browseRef.current(path).then(entries => {
+      if (cancelled) return;
+      setPicker(current => current.path === path
+        ? { ...current, status: 'done', entries: [...entries].sort((a, b) => Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'en')) }
+        : current);
+    }, error => {
+      if (!cancelled) setPicker(current => current.path === path ? { ...current, entries: [], status: 'error', error: errorText(error) } : current);
+    });
+    return () => { cancelled = true; };
+  }, [pickerOpen, picker.path, pickerRevision, connected]);
+
+  useEffect(() => {
+    if (!addMenu) return;
+    function close(event: Event) {
+      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') setAddMenu(null); return; }
+      const target = event.target instanceof Node ? event.target : null;
+      if (addMenuRef.current?.contains(target) || pickerRef.current?.contains(target) || sheetRef.current?.contains(target)) return;
+      // Phone sheets close on their own click. Closing on pointerdown would
+      // remove the sheet before the click is dispatched, so the tap would land
+      // on the composer underneath.
+      if (target instanceof Element && target.closest('.cv-sheet-layer')) return;
+      setAddMenu(null);
+    }
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [addMenu]);
+
+  function openDirectory(path: string) {
+    setPicker(current => ({ ...current, path, entries: null, status: 'loading', error: '' }));
+  }
+
+  function togglePickerFile(path: string) {
+    setPicker(current => ({ ...current, selected: current.selected.includes(path) ? current.selected.filter(item => item !== path) : [...current.selected, path] }));
+  }
+
+  function addPickedFiles() {
+    if (!picker.selected.length) return;
+    const current = draftRef.current;
+    const merged = [...new Set([...current.contexts, ...picker.selected])];
+    if (merged.length > maxContexts) setSendError(`每条消息最多添加 ${maxContexts} 个参考文件。`);
+    writeDraft({ ...current, contexts: merged.slice(0, maxContexts) });
+    setAddMenu(null);
+  }
+
+  const addOptions = [
+    { key: 'project', icon: 'folder' as const, title: '项目文件', hint: '浏览项目目录，选择参考文件', run: () => { setPicker({ path: '', entries: null, selected: [], status: 'loading', error: '' }); setAddMenu('project'); } },
+    { key: 'image', icon: 'image' as const, title: '上传图片', hint: '从相册或设备选择图片', run: () => { setAddMenu(null); imageInputRef.current?.click(); } },
+    { key: 'file', icon: 'upload' as const, title: '上传文件', hint: '任意文件，保存到项目后再发送', run: () => { setAddMenu(null); fileInputRef.current?.click(); } },
+  ];
+  const pickerCrumbs = <nav className="cv-picker-crumbs" aria-label="项目目录">
+    <button type="button" aria-current={picker.path ? undefined : 'page'} onClick={() => openDirectory('')}>项目</button>
+    {pickerSegments.map((segment, index) => <Fragment key={`${segment}-${index}`}>
+      <span aria-hidden="true">/</span>
+      <button type="button" aria-current={index === pickerSegments.length - 1 ? 'page' : undefined} onClick={() => openDirectory(pickerSegments.slice(0, index + 1).join('/'))}>{segment}</button>
+    </Fragment>)}
+  </nav>;
+  const pickerList = <div className="cv-picker-list">
+    {picker.status === 'loading' && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在读取目录…</p>}
+    {picker.status === 'error' && <div className="cv-popup-state" role="alert"><span>读取失败：{picker.error}</span><button type="button" className="cv-text-button" onClick={() => setPickerRevision(value => value + 1)}>重试</button></div>}
+    {picker.status === 'done' && !picker.entries?.length && <p className="cv-popup-state" role="status">这个目录是空的。</p>}
+    {picker.entries?.map(entry => entry.type === 'directory'
+      ? <button type="button" key={entry.path} className="cv-popup-option is-folder" title={entry.path} onClick={() => openDirectory(entry.path)}><Icon name="folder" /><span><strong>{entry.name}</strong><small>{entry.path}</small></span><Icon name="chevron" className="cv-picker-chevron" /></button>
+      : <button type="button" key={entry.path} aria-pressed={picker.selected.includes(entry.path)} title={entry.path} className={`cv-popup-option${picker.selected.includes(entry.path) ? ' is-picked' : ''}`} onClick={() => togglePickerFile(entry.path)}><span className="cv-picker-check" aria-hidden="true">{picker.selected.includes(entry.path) && <Icon name="check" />}</span><span><strong>{entry.name}</strong><small>{fileSize(entry.size)}</small></span></button>)}
+  </div>;
 
   function focusAt(position: number) {
     requestAnimationFrame(() => {
@@ -320,16 +588,6 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     setDismissedToken(tokenKey);
   }
 
-  function insertFileTrigger() {
-    const input = textareaRef.current;
-    const start = input?.selectionStart ?? draft.text.length;
-    const end = input?.selectionEnd ?? start;
-    const insertion = `${start > 0 && !/\s/.test(draft.text[start - 1]) ? ' ' : ''}@`;
-    setDismissedToken('');
-    onDraft({ ...draft, text: draft.text.slice(0, start) + insertion + draft.text.slice(end) });
-    focusAt(start + insertion.length);
-  }
-
   async function runQueueAction(id: string, action: 'send' | 'discard', run: () => Promise<void>) {
     if (queueAction) return;
     setQueueAction({ id, action }); setSendError('');
@@ -344,17 +602,29 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     }
   }
 
-  async function send() {
+  async function send(confirm = false) {
     if (!canSend || composing.current || sendingRef.current || submittedRef.current === fingerprint) return;
+    const trimmed = draft.text.trim();
+    if (trimmed.startsWith('/')) {
+      if (draft.contexts.length) { setSendError('斜杠命令不能附带文件，请先移除附件。'); return; }
+      const typed = parseTypedCommand(commandCatalog, trimmed);
+      if (typed) {
+        const form = commandForm(typed.command, typed.argument);
+        if (form?.interaction === 'terminal') { setSendError('这个命令需要在 Herdr 终端中完成。'); return; }
+        if (form?.interaction === 'dialog') { setSendError('请使用输入框下方的模型与思考强度选择器。'); return; }
+        if (typed.command.danger && !confirm) { setConfirmCommand({ name: typed.command.name, text: draft.text }); return; }
+      }
+    }
     sendingRef.current = true;
     setSending(true);
     setSendError('');
     const local = { id: `local-${Date.now()}-${Math.random().toString(16).slice(2)}`, text: draft.text };
     setOptimistic(items => [...items, local]);
     try {
-      await onSend();
+      await onSend(confirm || undefined);
       submittedRef.current = fingerprint;
       setSubmitted(true);
+      clearAttachments();
       // The server echo normally replaces this row; drop it even if that echo is lost.
       setTimeout(() => setOptimistic(items => items.filter(item => item.id !== local.id)), 5000);
     } catch (error) {
@@ -364,6 +634,29 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       sendingRef.current = false;
       setSending(false);
     }
+  }
+
+  function confirmRun() {
+    const pending = confirmCommand;
+    if (!pending) return;
+    setConfirmCommand(null);
+    if (draftRef.current.text.trim() !== pending.text.trim()) { setSendError('草稿已改变，请重新发送。'); return; }
+    void send(true);
+  }
+
+  function commandScope(command: SlashCommand): string {
+    if (command.source === 'skill') return '技能 · ';
+    if (command.source === 'prompt') return '模板 · ';
+    if (command.source === 'command') return command.origin === 'project' ? '项目命令 · ' : '用户命令 · ';
+    return '';
+  }
+
+  function commandWarning(name: string): string {
+    if (name === 'clear') return '这会清空当前对话上下文。';
+    if (name === 'exit' || name === 'quit') return '这会结束当前 Agent 进程。';
+    if (name === 'logout') return '这会退出登录，其他会话也可能受影响。';
+    if (name === 'new') return '这会开始新会话，当前上下文不再继续。';
+    return '这个操作可能不可撤销。';
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -380,10 +673,19 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); }
   }
 
-  const configurationDisabled = !connected || caps?.available === false || busy || sending;
+  // A busy Agent queues the change; the picker applies model and effort together.
+  const configError = agent.pendingConfig?.state === 'error' ? agent.pendingConfig.error || '模型设置失败。' : '';
+  const trustInput = agent.pendingInput?.callId === 'pi-trust';
   return <div className="cv-composer-area">
+    {confirmCommand && <div className="cv-command-confirm" role="alert">
+      <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
+      <div className="cv-command-confirm-actions">
+        <button type="button" className="cv-text-button" onClick={() => setConfirmCommand(null)}>取消</button>
+        <button type="button" className="cv-command-confirm-run" disabled={!connected || sending} onClick={confirmRun}>运行</button>
+      </div>
+    </div>}
     {agent.pendingInput && <section className="cv-pending" aria-label="Agent 等待回答">
-      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{agent.name} 正在等待你的回答</strong><span>选择选项或发送按键，回答会直接交给 Agent。</span></div>
+      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agent.name} 正在等待你的回答`}</strong><span>{trustInput ? '确认后 Pi 才能开始工作，信任决定只会在你点击时提交。' : '选择选项或发送按键，回答会直接交给 Agent。'}</span></div>
       {agent.pendingInput.questions?.map((question, questionIndex) => <div className="cv-pending-question" key={`${question.question}-${questionIndex}`}>
         <p className="cv-pending-q">{question.header && <span className="cv-pending-q-head">{question.header}</span>}{question.question}</p>
         <div className="cv-pending-options" role="group" aria-label={question.question}>
@@ -398,10 +700,10 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
       {!agent.pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
         {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
       </div>}
-      <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput }, 'text'); }}>
+      {!trustInput && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput }, 'text'); }}>
         <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
         <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
-      </form>
+      </form>}
       {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
     </section>}
     {(optimistic.length > 0 || pending.length > 0) && <ol className="cv-queue" aria-label="排队消息">
@@ -416,9 +718,9 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
         {item.state !== 'sending' && item.state !== 'sent' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
       </li>)}
     </ol>}
-    <form className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
-      {menuOpen && <div className="cv-composer-popup" ref={popupRef}>
-        <div className="cv-popup-heading">{token?.kind === 'file' ? '添加文件上下文' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
+    <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
+      {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
+        <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
         <div id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
           {token?.kind === 'file' ? <>
             {(fileSearch.query !== fileQuery || fileSearch.status === 'loading') && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在搜索文件…</p>}
@@ -426,17 +728,43 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
             {fileSearch.query === fileQuery && fileSearch.status === 'done' && !files.length && <p className="cv-popup-state" role="status">没有找到可添加的文件。</p>}
             {files.map((file, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={file.path} title={file.path} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="file" /><span><strong>{file.name}</strong><small>{file.path}</small></span></button>)}
           </> : <>
-            {!commands.length && <p className="cv-popup-state" role="status">没有匹配的可用命令。</p>}
-            {commands.map((command, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={command.name} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="tool" /><span><strong>/{command.name.replace(/^\//, '')}</strong><small>{command.description}</small></span></button>)}
+            {!commands.length && <p className="cv-popup-state" role="status">{commandStatus === 'loading' ? '正在加载命令…' : commandStatus === 'error' ? '命令加载失败，可以直接输入命令。' : '没有匹配的可用命令。'}</p>}
+            {commands.map((command, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={command.name} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="tool" /><span><strong>/{command.name.replace(/^\//, '')}</strong><small>{commandScope(command)}{command.argumentHint ? `${command.argumentHint} · ` : ''}{command.description}</small></span></button>)}
           </>}
         </div>
       </div>}
+      {pickerOpen && (mobileLayout
+        ? <div className="cv-sheet-layer is-picker" role="presentation">
+          <div className="cv-picker-sheet" role="dialog" aria-modal="true" aria-label="选择项目文件" ref={pickerRef}>
+            <header className="cv-sheet-nav">
+              <button type="button" className="cv-sheet-cancel" onClick={() => setAddMenu(null)}>取消</button>
+              <h2>项目文件</h2>
+              <button type="button" className="cv-sheet-done" disabled={!picker.selected.length} onClick={addPickedFiles}>添加{picker.selected.length ? ` (${picker.selected.length})` : ''}</button>
+            </header>
+            {pickerCrumbs}
+            {pickerList}
+          </div>
+        </div>
+        : <div className="cv-composer-popup cv-project-picker" role="dialog" aria-label="选择项目文件" ref={pickerRef}>
+          {pickerCrumbs}
+          {pickerList}
+          <div className="cv-picker-footer">
+            <span role="status">{picker.selected.length ? `已选择 ${picker.selected.length} 个文件` : '选择要参考的文件'}</span>
+            <button type="button" className="cv-picker-add" disabled={!picker.selected.length} onClick={addPickedFiles}>添加</button>
+          </div>
+        </div>)}
       {!!draft.contexts.length && <div className="cv-context-chips" aria-label="已添加的文件">{draft.contexts.map((path, index) => <span className="cv-context-chip" key={`${path}-${index}`} title={path}>
         <Icon name="file" /><span>{path}</span><button type="button" aria-label={`移除 ${path}`} onClick={() => onDraft({ ...draft, contexts: draft.contexts.filter(context => context !== path) })}><Icon name="close" /></button>
       </span>)}</div>}
+      {!!attachments.length && <div className="cv-attachments" aria-label="附件">{attachments.map(item => <div className={`cv-attachment is-${item.status}${item.image ? '' : ' is-file'}`} key={item.id}>
+        {item.image && item.previewUrl ? <img src={item.previewUrl} alt={item.name} /> : <span className="cv-attachment-file" title={item.name}><Icon name="file" /><span>{item.name}</span></span>}
+        {item.status === 'uploading' && <span className="cv-attachment-state" role="status" aria-label="正在上传"><span className="cv-spinner" /></span>}
+        {item.status === 'error' && <span className="cv-attachment-state is-error" role="alert" title={item.error}>!</span>}
+        <button type="button" aria-label={`移除 ${item.name}`} onClick={() => removeAttachment(item)}><Icon name="close" /></button>
+      </div>)}</div>}
       <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
         onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
-        onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)}
+        onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
         onPointerDown={event => {
           // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
           // Focus without scrolling on touch layouts so the header never moves.
@@ -447,21 +775,30 @@ export function Composer({ agent, capability, draft, connected, onDraft, onSend,
         }}
         onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
       <div className="cv-composer-tools">
-        <button type="button" className="cv-icon-button" aria-label="添加文件上下文" title="添加文件上下文" onClick={insertFileTrigger}><Icon name="plus" /></button>
-        {!!caps?.models.length && <label className="cv-config"><span className="cv-sr-only">模型</span><select aria-label="模型" value={agent.model} disabled={configurationDisabled} onChange={event => onConfigure({ model: event.currentTarget.value })}>
-          {!caps.models.some(model => model.id === agent.model) && <option value={agent.model} disabled>{agent.model || '选择模型'}</option>}
-          {caps.models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
-        </select></label>}
-        {!!caps?.reasoning.length && <label className="cv-config"><span className="cv-sr-only">思考强度</span><select aria-label="思考强度" value={agent.reasoning} disabled={configurationDisabled} onChange={event => onConfigure({ reasoning: event.currentTarget.value })}>
-          {!caps.reasoning.includes(agent.reasoning) && <option value={agent.reasoning} disabled>{agent.reasoning || '思考强度'}</option>}
-          {caps.reasoning.map(reasoning => <option key={reasoning} value={reasoning}>{reasoning || '默认思考强度'}</option>)}
-        </select></label>}
+        <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
+        <input ref={fileInputRef} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
+        <div className="cv-add" ref={addMenuRef}>
+          <button type="button" className="cv-icon-button" aria-label="添加附件" title="添加项目文件或上传附件" aria-haspopup="menu" aria-expanded={!!addMenu} onClick={() => { if (!addMenu && mobileLayout) textareaRef.current?.blur(); setAddMenu(value => value ? null : 'menu'); }}><Icon name="plus" /></button>
+          {addMenu === 'menu' && !mobileLayout && <div className="cv-add-menu" role="menu" aria-label="添加附件">
+            {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}><Icon name={option.icon} /><span><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}
+          </div>}
+        </div>
+        {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={onConfigure} />}
         <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend}><Icon name="send" /></button>
       </div>
+      {addMenu === 'menu' && mobileLayout && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
+        <div className="cv-action-sheet" role="menu" aria-label="添加附件" ref={sheetRef}>
+          <p className="cv-action-sheet-title">添加附件</p>
+          <div className="cv-action-group">
+            {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}>{option.title}</button>)}
+          </div>
+          <button type="button" className="cv-action-cancel" onClick={() => setAddMenu(null)}>取消</button>
+        </div>
+      </div>}
     </form>
-    {sendError && <p className="cv-composer-error" role="alert">{sendError}</p>}
+    {(sendError || configError) && <p className="cv-composer-error" role="alert">{sendError || configError}</p>}
     <div className="cv-composer-hint" id={hintId}>
-      <span role="status">{!connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
+      <span role="status" className={!connected ? 'is-offline' : undefined}>{!connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
     </div>
   </div>;
 }
@@ -476,10 +813,25 @@ function readScroll(agentId: string): ScrollPosition | undefined {
     if (saved && typeof saved === 'object' && 'top' in saved && typeof saved.top === 'number' && Number.isFinite(saved.top) && saved.top >= 0 && 'following' in saved && typeof saved.following === 'boolean') return saved as ScrollPosition;
   } catch { /* In-memory positions still work when storage is unavailable. */ }
 }
-function saveScroll(agentId: string, position: ScrollPosition) {
-  scrollPositions.set(agentId, position);
-  try { sessionStorage.setItem(`conversation-scroll:${agentId}`, JSON.stringify(position)); } catch { /* Storage is optional. */ }
+const pendingScrollWrites = new Set<string>();
+let scrollWriteTimer: ReturnType<typeof setTimeout> | undefined;
+function flushScrollWrites() {
+  if (scrollWriteTimer !== undefined) { clearTimeout(scrollWriteTimer); scrollWriteTimer = undefined; }
+  if (!pendingScrollWrites.size) return;
+  for (const agentId of pendingScrollWrites) {
+    const position = scrollPositions.get(agentId);
+    if (!position) continue;
+    try { sessionStorage.setItem(`conversation-scroll:${agentId}`, JSON.stringify(position)); } catch { /* Storage is optional. */ }
+  }
+  pendingScrollWrites.clear();
 }
+function saveScroll(agentId: string, position: ScrollPosition) {
+  // Momentum scrolling fires this many times a second; keep the in-memory value current but batch storage writes.
+  scrollPositions.set(agentId, position);
+  pendingScrollWrites.add(agentId);
+  if (scrollWriteTimer === undefined) scrollWriteTimer = setTimeout(flushScrollWrites, 200);
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushScrollWrites);
 
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
@@ -490,23 +842,74 @@ function ConversationContent(props: ConversationProps) {
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
   const [showLatest, setShowLatest] = useState(false);
+  const [earlier, setEarlier] = useState<'idle' | 'loading' | 'error'>('idle');
+  const firstMessageId = useRef<string | undefined>(undefined);
+  const listRef = useRef<Message[]>([]);
+  const virtualizedRef = useRef(false);
+  const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, HTMLDivElement> | null>(null);
+  const pinCancel = useRef<(() => void) | null>(null);
+  const lastLoadAt = useRef(0);
+  const lastScrollSave = useRef(0);
+  const loadingEarlier = useRef(false);
   const [pendingActions, setPendingActions] = useState<Record<string, 'stop' | 'retry'>>({});
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
   const ownMessages = useMemo(() => messages.filter(message => message.agentId === agent.id), [messages, agent.id]);
+  firstMessageId.current = ownMessages[0]?.id;
+  listRef.current = ownMessages;
   const ownRuns = useMemo(() => runs.filter(run => run.agentId === agent.id), [runs, agent.id]);
   const displayRuns = useMemo(() => ownRuns.filter(run => !isSyntheticHerdrRun(run)), [ownRuns]);
   const activeRun = ownRuns.findLast(run => isActive(run.status));
   const busy = !!activeRun || isActive(agent.status);
   const streamingMessageId = busy ? ownMessages.findLast(message => message.role === 'assistant' && (!activeRun || message.runId === activeRun.id))?.id : undefined;
-  const seenMessages = useRef(new Set(ownMessages.map(message => message.id)));
+  const loadEarlier = useCallback(async () => {
+    if (!props.onLoadEarlier || loadingEarlier.current || !agent.history?.hasMore) return;
+    loadingEarlier.current = true;
+    lastLoadAt.current = Date.now();
+    following.current = false;
+    const anchorId = firstMessageId.current;
+    setEarlier('loading');
+    try { await props.onLoadEarlier(); setEarlier('idle'); }
+    catch { setEarlier('error'); }
+    finally {
+      loadingEarlier.current = false;
+      if (anchorId) {
+        // Pages arrive in several batches; keep the message that was on top pinned until things settle.
+        pinCancel.current?.();
+        let active = true;
+        pinCancel.current = () => { active = false; };
+        const deadline = performance.now() + 3000;
+        let lastIndex = 0, pending = -1, stableAt = performance.now();
+        const pin = () => {
+          if (!active) return;
+          const index = listRef.current.findIndex(message => message.id === anchorId);
+          if (index > 0 && index !== lastIndex) { lastIndex = index; pending = index; stableAt = performance.now(); }
+          // Batches and virtual measurements settle for a moment before moving the view once.
+          if (pending > 0 && performance.now() - stableAt > 300) {
+            const scroller = scrollRef.current;
+            if (virtualizedRef.current) virtualizerRef.current?.scrollToIndex(pending, { align: 'start' });
+            else if (scroller) {
+              const element = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchorId)}"]`);
+              if (element) scroller.scrollTop = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+            }
+            pending = -1;
+          }
+          if (performance.now() < deadline) requestAnimationFrame(pin);
+          else active = false;
+        };
+        requestAnimationFrame(pin);
+      }
+    }
+  }, [props.onLoadEarlier, agent.history?.hasMore]);
+  const seenMessages = useRef<Set<string> | null>(null);
+  if (!seenMessages.current) seenMessages.current = new Set(ownMessages.map(message => message.id));
   const mountMessage = useCallback((id: string, node: HTMLElement | null) => {
-    if (!node || seenMessages.current.has(id)) return;
-    seenMessages.current.add(id);
+    if (!node || seenMessages.current!.has(id)) return;
+    seenMessages.current!.add(id);
     if (following.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) node.classList.add('cv-message-enter');
   }, []);
   useLayoutEffect(() => {
     // Record offscreen arrivals too, so virtual row remounts never replay their entrance.
-    for (const message of ownMessages) seenMessages.current.add(message.id);
+    for (const message of ownMessages) seenMessages.current!.add(message.id);
   }, [ownMessages]);
   const empty = ownMessages.length === 0 && displayRuns.length === 0 && !activeRun;
   const virtualized = ownMessages.length > 100;
@@ -543,6 +946,8 @@ function ConversationContent(props: ConversationProps) {
     followOnAppend: following.current,
     scrollEndThreshold: 72,
   });
+  virtualizedRef.current = virtualized;
+  virtualizerRef.current = virtualizer;
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -567,6 +972,8 @@ function ConversationContent(props: ConversationProps) {
       else scroller.scrollTop = scroller.scrollHeight;
     }
   }, [ownMessages, displayRuns, virtualized, virtualizer]);
+
+  useEffect(() => () => { pinCancel.current?.(); }, []);
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
@@ -605,11 +1012,15 @@ function ConversationContent(props: ConversationProps) {
   ];
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
+    {agent.history?.hasMore && <div className="cv-earlier-wrap"><button type="button" className="cv-earlier" disabled={earlier === 'loading'} onClick={() => void loadEarlier()}>{earlier === 'loading' ? <><span className="cv-spinner" />正在加载更早的消息…</> : earlier === 'error' ? '加载失败，点击重试' : <><Icon name="up" />加载更早的消息</>}</button></div>}
     <div className="cv-scroll" ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
       const scroller = event.currentTarget;
       following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 72;
       setShowLatest(!following.current);
-      saveScroll(agent.id, { top: scroller.scrollTop, following: following.current });
+      // Storage writes are synchronous; a scroll gesture does not need every frame persisted.
+      const now = Date.now();
+      if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(agent.id, { top: scroller.scrollTop, following: following.current }); }
+      if (scroller.scrollTop < 240 && Date.now() - lastLoadAt.current > 800) void loadEarlier();
     }}>
       <div ref={contentRef} className={`cv-content${empty ? ' cv-content-empty' : ''}${virtualized ? ' cv-content-virtual' : ''}`} style={virtualized ? { height: virtualizer.getTotalSize() } : undefined}>
         {empty ? <div className="cv-empty">
@@ -620,11 +1031,11 @@ function ConversationContent(props: ConversationProps) {
         </div> : virtualized ? virtualizer.getVirtualItems().map(item => {
           const row = rows[item.index];
           return <div key={item.key} className="cv-virtual-row" data-index={item.index} data-message-id={row.message?.id} ref={virtualizer.measureElement} style={{ transform: `translateY(${item.start}px)` }}>
-            {row.message && <MessageView message={row.message} agent={agent} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
+            {row.message && <MessageView message={row.message} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
             {row.runs.map(renderRun)}
           </div>;
         }) : rows.map(row => <Fragment key={row.key}>
-          {row.message && <MessageView message={row.message} agent={agent} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
+          {row.message && <MessageView message={row.message} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
           {row.runs.map(renderRun)}
         </Fragment>)}
       </div>

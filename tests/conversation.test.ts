@@ -9,6 +9,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
+import type { AgentCapability, SlashCommand } from '../shared/types.js';
 
 const filename = fileURLToPath(new URL('../src/components/Conversation.tsx', import.meta.url));
 const compiled: { exports: Record<string, any> } = { exports: {} };
@@ -26,9 +27,9 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true,
-    onDraft: () => {}, onSend: async () => {}, onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
+    onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
     pending: [], onPendingSend: async () => {}, onPendingDiscard: async () => {},
-    onConfigure: () => {}, onOpenFile: () => {}, searchFiles: async () => [],
+    onConfigure: () => {}, onOpenFile: () => {}, searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
 }
@@ -54,6 +55,20 @@ test('only the selected agent messages and runs are rendered', () => {
   assert.match(html, /从这里开始/);
 });
 
+test('Pi trust is one confirmation choice, never a terminal card', () => {
+  const html = render({
+    agent: {
+      id: 'a', panelId: 'p', parentAgentId: null, kind: 'pi', name: 'Pi', status: 'idle', model: '', reasoning: '',
+      inputReady: false, readOnlyReason: 'Pi 正在等待目录信任确认。',
+      pendingInput: { callId: 'pi-trust', questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }] },
+    },
+  });
+  assert.match(html, /Pi 需要信任这个项目目录/);
+  assert.match(html, /信任此目录/);
+  assert.doesNotMatch(html, /发送回答/, 'a trust menu never accepts free text');
+  assert.doesNotMatch(html, /cv-terminal-heading/);
+});
+
 test('empty, offline, and unavailable composers cannot send', () => {
   assert.match(render(), /aria-label="发送消息"[^>]*disabled/);
   assert.match(render({ draft: { text: 'hello', contexts: [] }, connected: false }), /aria-label="发送消息"[^>]*disabled/);
@@ -61,12 +76,13 @@ test('empty, offline, and unavailable composers cannot send', () => {
   assert.doesNotMatch(render({ draft: { text: 'hello', contexts: [] } }), /aria-label="发送消息"[^>]*disabled/);
 });
 
-test('configuration selectors follow capabilities and draft contexts can be removed', () => {
+test('the config picker follows capabilities and draft contexts can be removed', () => {
   const html = render({ draft: { text: '', contexts: ['src/main.ts'] }, capability: { kind: 'codex', name: 'Codex', available: true, models: [{ id: 'model-a', name: 'Model A' }], reasoning: ['high'], commands: [], supportsSubagents: false } });
-  assert.match(html, /aria-label="模型"/);
-  assert.match(html, /aria-label="思考强度"/);
+  assert.match(html, /aria-label="模型与思考强度：Model A · high"/);
+  assert.match(html, /cv-config-trigger-model">Model A</);
+  assert.match(html, /cv-config-trigger-reasoning">high</);
   assert.match(html, /aria-label="移除 src\/main.ts"/);
-  assert.doesNotMatch(render(), /aria-label="模型"|aria-label="思考强度"/);
+  assert.doesNotMatch(render(), /aria-label="模型与思考强度/);
 });
 
 test('synthetic Herdr runs keep the stop control without a run card', () => {
@@ -122,6 +138,12 @@ test('a pending question renders its options for direct answering', () => {
   assert.doesNotMatch(html, /aria-label="快捷回答"/);
 });
 
+test('user slash commands render as a compact chip', () => {
+  const html = render({ messages: [{ id: 'command', panelId: 'p', agentId: 'a', role: 'user', createdAt: '', blocks: [{ type: 'command', name: '/compact', args: 'keep tests' }] }] });
+  assert.match(html, /class="cv-command-chip"/);
+  assert.match(html, /\/compact keep tests/);
+});
+
 test('tool, thinking, and changed file blocks keep their content', () => {
   const html = render({ messages: [{ id: 'm', panelId: 'p', agentId: 'a', role: 'assistant', createdAt: '', blocks: [
     { type: 'tool', name: 'Read', target: 'src/main.ts', status: 'done' },
@@ -164,9 +186,10 @@ test('10000 messages use a bounded virtual window and retain the newest run', ()
   assert.match(html, /最新运行步骤/);
 });
 
-test('default reasoning retains its label and no agent switch autofocus is introduced', () => {
-  const html = render({ agent: { ...props().agent, reasoning: '' }, capability: { kind: 'codex', name: 'Codex', available: true, models: [], reasoning: ['', 'high'], commands: [], supportsSubagents: false } });
-  assert.match(html, />默认思考强度<\/option>/);
+test('default reasoning shows a placeholder and no agent switch autofocus is introduced', () => {
+  const html = render({ agent: { ...props().agent, model: '', reasoning: '' }, capability: { kind: 'codex', name: 'Codex', available: true, models: [], reasoning: ['', 'high'], commands: [], supportsSubagents: false } });
+  assert.match(html, /cv-config-trigger-model">默认模型</);
+  assert.doesNotMatch(html, /cv-config-trigger-reasoning/);
   assert.doesNotMatch(html, /autofocus/i);
 });
 
@@ -223,6 +246,173 @@ test('only the current assistant response has a streaming cursor and initial his
   assert.match(html, /cv-run-pulse/);
   assert.doesNotMatch(html, /cv-message-enter/);
   assert.doesNotMatch(render({ messages }), /cv-message-streaming/);
+});
+
+test('the composer offers project files and image or file uploads', () => {
+  const html = render();
+  assert.match(html, /aria-label="添加附件"/);
+  assert.match(html, /<input type="file" accept="image\/\*" multiple/);
+  assert.equal((html.match(/type="file"/g) ?? []).length, 2, 'one picker for images and one for any file');
+});
+
+/** Serve the real composer so the add menu, picker and uploads run in a browser. */
+async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = []) {
+  const bundle = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Conversation } from './src/components/Conversation';
+      const root = createRoot(document.getElementById('root'));
+      const state = ${JSON.stringify(props())};
+      const commands = ${JSON.stringify(commandFixtures)};
+      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [] };
+      Object.assign(state, {
+        onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
+        onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
+        onUploadFile: async file => { qa.uploaded = file.name; return '/project/.herdr-attachments/' + file.name; },
+        listCommands: async () => commands,
+        listProjectFiles: async path => { qa.calls.push(path); return path === ''
+          ? [{ name: 'src', path: 'src', type: 'directory', size: 0 }, { name: 'README.md', path: 'README.md', type: 'file', size: 12 }]
+          : [{ name: 'main.ts', path: 'src/main.ts', type: 'file', size: 2048 }]; },
+        searchFiles: async () => [],
+      });
+      function render() { root.render(<Conversation {...state} />); }
+      render();
+    `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'tsx' },
+    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' },
+  });
+  const css = readFileSync(new URL('../src/components/conversation.css', import.meta.url), 'utf8');
+  const server = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width, height } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  await page.goto(`http://127.0.0.1:${address.port}`);
+  await page.locator('textarea').waitFor();
+  return { page, errors, close: async () => { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); } };
+}
+
+test('the add menu browses project directories and picked files become context', { timeout: 30000 }, async () => {
+  const app = await openComposer();
+  try {
+    await app.page.getByRole('button', { name: '添加附件' }).click();
+    await app.page.getByRole('menuitem', { name: /项目文件/ }).click();
+    await app.page.locator('.cv-picker-list').getByRole('button', { name: /src/ }).click();
+    await app.page.locator('.cv-picker-list').getByRole('button', { name: /main\.ts/ }).click();
+    await app.page.getByRole('button', { name: '添加', exact: true }).click();
+    assert.deepEqual(await app.page.evaluate('window.qa.calls'), ['', 'src']);
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['src/main.ts']);
+    assert.match(await app.page.locator('.cv-context-chip').innerText(), /src\/main\.ts/);
+    assert.equal(await app.page.locator('.cv-project-picker').count(), 0);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('the add menu uploads any file and mentions the saved path', { timeout: 30000 }, async () => {
+  const app = await openComposer();
+  try {
+    await app.page.getByRole('button', { name: '添加附件' }).click();
+    await app.page.getByRole('menuitem', { name: /上传文件/ }).click();
+    await app.page.locator('input[type=file]:not([accept])').setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# notes') });
+    await app.page.waitForFunction(`window.qa.uploaded === 'notes.md'`);
+    await app.page.locator('.cv-attachment.is-file').waitFor();
+    assert.match(await app.page.locator('.cv-attachment.is-file').innerText(), /notes\.md/);
+    assert.match(await app.page.locator('textarea').inputValue(), /@\/project\/\.herdr-attachments\/notes\.md/);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('phones use an iOS action sheet and a full page picker instead of popovers', { timeout: 30000 }, async () => {
+  const app = await openComposer(390, 844);
+  try {
+    await app.page.getByRole('button', { name: '添加附件' }).click();
+    const sheet = app.page.locator('.cv-action-sheet');
+    await sheet.waitFor();
+    assert.equal(await app.page.locator('.cv-add-menu').count(), 0, 'the desktop popover stays off phones');
+    assert.deepEqual(await sheet.getByRole('menuitem').allInnerTexts(), ['项目文件', '上传图片', '上传文件']);
+    assert.match(await sheet.locator('.cv-action-sheet-title').innerText(), /添加附件/);
+    assert.ok(await sheet.getByRole('button', { name: '取消' }).isVisible());
+
+    await sheet.getByRole('menuitem', { name: '项目文件' }).click();
+    const picker = app.page.locator('.cv-picker-sheet');
+    await picker.waitFor();
+    assert.equal(await app.page.locator('.cv-project-picker').count(), 0);
+    assert.match(await picker.locator('.cv-sheet-nav h2').innerText(), /项目文件/);
+    await picker.locator('.cv-picker-list').getByRole('button', { name: /src/ }).click();
+    await picker.locator('.cv-picker-list').getByRole('button', { name: /main\.ts/ }).click();
+    assert.equal(await picker.locator('.cv-popup-option[aria-pressed="true"]').count(), 1, 'a phone row shows a round selection mark');
+    await picker.getByRole('button', { name: '添加 (1)', exact: true }).click();
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['src/main.ts']);
+    assert.equal(await app.page.locator('.cv-sheet-layer').count(), 0);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('slash commands load into the composer and destructive ones ask first', { timeout: 30000 }, async () => {
+  const commands: SlashCommand[] = [
+    { name: 'compact', description: '压缩上下文', source: 'builtin', forms: [{ match: 'bare', interaction: 'none' }], visibility: 'offered' },
+    { name: 'clear', description: '清空上下文', source: 'builtin', forms: [{ match: 'bare', interaction: 'none' }], visibility: 'offered', danger: true },
+    { name: 'config', description: '配置', source: 'builtin', forms: [{ match: 'bare', interaction: 'terminal' }], visibility: 'terminal' },
+    { name: 'commit', description: '提交改动', source: 'command', origin: 'project', forms: [{ match: 'bare', interaction: 'none' }], visibility: 'offered' },
+  ];
+  const app = await openComposer(1200, 800, commands);
+  try {
+    const textarea = app.page.locator('textarea');
+    await textarea.fill('/');
+    await app.page.locator('.cv-popup-option').first().waitFor();
+    const labels = await app.page.locator('.cv-popup-option strong').allInnerTexts();
+    assert.deepEqual(labels.sort(), ['/clear', '/commit', '/compact']);
+    assert.ok(!labels.includes('/config'), 'terminal commands stay out of the menu');
+    await textarea.fill('/comm');
+    await app.page.locator('.cv-popup-option').filter({ hasText: '/commit' }).click();
+    await app.page.locator('.cv-composer-popup').waitFor({ state: 'detached' });
+    assert.equal(await textarea.inputValue(), '/commit ');
+    await textarea.press('Enter');
+    await app.page.waitForFunction('window.qa.sends.length === 1');
+    assert.deepEqual(await app.page.evaluate('window.qa.sends'), [{ confirm: false, text: '/commit ' }]);
+    await textarea.fill('/clear');
+    await textarea.press('Escape');
+    await app.page.locator('.cv-composer-popup').waitFor({ state: 'detached' });
+    await textarea.press('Enter');
+    await app.page.locator('.cv-command-confirm').waitFor();
+    assert.match(await app.page.locator('.cv-command-confirm').innerText(), /清空当前对话上下文/);
+    assert.equal(await app.page.evaluate('window.qa.sends.length'), 1);
+    await app.page.getByRole('button', { name: '运行', exact: true }).click();
+    await app.page.waitForFunction('window.qa.sends.length === 2');
+    assert.deepEqual(await app.page.evaluate('window.qa.sends[1]'), { confirm: true, text: '/clear' });
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('a short phone viewport keeps the command menu above the composer', { timeout: 30000 }, async () => {
+  const commands: SlashCommand[] = Array.from({ length: 20 }, (_, index) => ({
+    name: `cmd${index}`, description: `命令 ${index}`, source: 'builtin' as const,
+    forms: [{ match: 'bare' as const, interaction: 'none' as const }], visibility: 'offered' as const,
+  }));
+  const app = await openComposer(390, 380, commands);
+  try {
+    const textarea = app.page.locator('textarea');
+    await textarea.fill('/');
+    await app.page.locator('.cv-popup-option').first().waitFor();
+    await app.page.waitForTimeout(600);
+    assert.equal(await app.page.locator('.cv-composer-popup.is-compact').count(), 1, 'a cramped menu hides secondary descriptions');
+    const popup = await app.page.locator('.cv-composer-popup').boundingBox();
+    const form = await app.page.locator('.cv-composer').boundingBox();
+    assert.ok(popup && form);
+    assert.ok(popup.y >= 0, `popup top ${popup.y} stays visible`);
+    assert.ok(popup.y + popup.height <= form.y + 1, 'popup ends above the composer');
+    assert.ok(popup.height <= 340, 'the room cap never grows past the desktop maximum');
+    const last = app.page.locator('.cv-popup-option').last();
+    await last.scrollIntoViewIfNeeded();
+    assert.ok(await last.isVisible(), 'every row stays reachable by scrolling the menu');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
 });
 
 test('native file callbacks, one-time entrance, scroll intent, IME and reduced motion stay intact', { timeout: 30000 }, async () => {
@@ -315,4 +505,30 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     await browser?.close();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+
+test('the config picker is hidden when only the synthetic CLI default exists', () => {
+  const html = render({ capability: { kind: 'codex', name: 'Codex', available: true, models: [{ id: '', name: 'CLI 默认' }], reasoning: [''], commands: [], supportsSubagents: false } });
+  assert.doesNotMatch(html, /aria-label="模型与思考强度/);
+});
+
+test('a busy Agent still offers model switching and shows the queued choice', () => {
+  const capability: AgentCapability = { kind: 'codex', name: 'Codex', available: true, models: [{ id: 'model-a', name: 'A' }, { id: 'model-b', name: 'B' }], reasoning: ['', 'high', 'low'], commands: [], supportsSubagents: false };
+  const agent = { ...props().agent, status: 'running' as const, model: 'model-a', reasoning: 'high', pendingConfig: { model: 'model-b', reasoning: 'low', state: 'queued' as const } };
+  const html = render({ agent, capability, draft: { text: 'next', contexts: [] } });
+  assert.match(html, /模型设置将在当前轮次结束后生效/);
+  const trigger = html.match(/<button[^>]*aria-label="模型与思考强度[^"]*"[^>]*>/)?.[0] ?? '';
+  assert.ok(trigger); assert.doesNotMatch(trigger, /disabled/);
+  assert.match(html, /cv-config-trigger-model">B</);
+  assert.match(html, /cv-config-trigger-reasoning">low</);
+});
+
+test('a failed model switch shows the error and leaves the picker usable', () => {
+  const capability: AgentCapability = { kind: 'codex', name: 'Codex', available: true, models: [{ id: 'model-a', name: 'A' }, { id: 'model-b', name: 'B' }], reasoning: ['', 'high'], commands: [], supportsSubagents: false };
+  const agent = { ...props().agent, pendingConfig: { model: 'model-b', state: 'error' as const, error: '这个模型不在本机 CLI 的模型列表中。' } };
+  const html = render({ agent, capability });
+  assert.match(html, /这个模型不在本机 CLI 的模型列表中/);
+  const trigger = html.match(/<button[^>]*aria-label="模型与思考强度[^"]*"[^>]*>/)?.[0] ?? '';
+  assert.ok(trigger); assert.doesNotMatch(trigger, /disabled/);
 });

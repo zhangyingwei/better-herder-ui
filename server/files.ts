@@ -130,6 +130,18 @@ async function resolveTarget(root: string, path: string, access?: FileAccess): P
   return { target, display: target };
 }
 
+/**
+ * Reference files only appear as a path in the prompt; the Agent reads them itself.
+ * Do not decode here: images, PDFs and archives are legitimate project references.
+ */
+export async function validateProjectFile(root: string, path: string): Promise<void> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    if (!(await stat(target)).isFile()) throw new FileServiceError('只能添加文件作为参考', 400);
+  });
+}
+
 export async function validateProjectPath(input: string, allowedRoots: string[]): Promise<string> {
   return withSafeErrors(async () => {
     if (!Array.isArray(allowedRoots)) throw new FileServiceError('项目路径配置无效', 400);

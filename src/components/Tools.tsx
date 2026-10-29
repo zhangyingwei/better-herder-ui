@@ -267,5 +267,6 @@ function MessageContent({ project, block, onOpenFile }: { project: Project; bloc
     const path = block.target && /^(?:file:\/\/|\/|\.\.?\/|[^\s/]+\/|[^\s/]+\.[a-z\d]+(?::\d+(?::\d+)?)?$)/i.test(block.target) ? resolveFileLink(block.target, project) : null;
     return <div className="tools-tool-call"><Icon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!)}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{statusLabel(block.status)}</small>}</div>;
   }
+  if (block.type !== 'file') return null;
   return <button type="button" className="tools-file-card" onClick={() => onOpenFile(block.path)} title={`打开 ${block.path}`}><Icon name="file" size={17} /><span>{block.path}<small>{block.applied ? '已应用 · 点击只读查看' : '点击只读查看'}</small></span>{(block.added != null || block.removed != null) && <span className="tools-file-changes">{block.added != null && <span className="is-added">+{block.added}</span>}{block.removed != null && <span className="is-removed">−{block.removed}</span>}</span>}</button>;
 }

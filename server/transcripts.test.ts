@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -49,6 +49,18 @@ test('exports a default reader and injectable roots without creating directories
   const result = await native!.createTranscriptReader({ claude: missing })(f.input);
   unavailable(result, missing);
   assert.ok(!(await readdir(f.base)).includes('not-created'));
+});
+
+test('a session log that has not been created is marked missing, while a corrupt log is not', async t => {
+  const f = await fixture(t);
+  const result = await f.read(f.input);
+  unavailable(result, f.base);
+  assert.equal((result as { missing?: boolean }).missing, true);
+
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'user-uuid', message: { role: 'user', content: 'hello' } })], 'not-json\n');
+  const corrupt = await f.read(f.input);
+  unavailable(corrupt, f.base);
+  assert.notEqual((corrupt as { missing?: boolean }).missing, true);
 });
 
 test('Claude merges native assistant IDs, text, thinking, completed tools and applied files', async t => {
@@ -125,6 +137,139 @@ test('Claude rejects mismatched session or cwd metadata', async t => {
     await jsonl(f.claudePath(), [f.claude('user', { ...changes, uuid: 'user', message: { role: 'user', content: 'PRIVATE' } })]);
     unavailable(await f.read(f.input), f.base);
   }
+});
+
+test('Claude accepts entries written from a subdirectory of the Herdr cwd', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'sub', cwd: join(f.cwd, 'internal', 'skills'), message: { role: 'user', content: 'Inside project' } })]);
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.equal(result.messages[0].id, 'sub');
+});
+
+function subagentDir(f: { claudePath(): string }) {
+  return join(dirname(f.claudePath()), SESSION, 'subagents');
+}
+
+test('Claude subagent logs become child agents linked to their Agent tool call', async t => {
+  const f = await fixture(t);
+  const directory = subagentDir(f);
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'parent-user', message: { role: 'user', content: 'delegate' } }),
+    f.claude('assistant', { uuid: 'parent-tool', message: { id: 'parent-message', role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'Agent', input: { description: '只读核对', subagent_type: 'general-purpose', prompt: 'delegate' } }] } }),
+    f.claude('user', { uuid: 'parent-result', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'SUBAGENT_UI_OK' }] } }),
+  ]);
+  await jsonl(join(directory, 'agent-child123.jsonl'), [
+    f.claude('user', { uuid: 'child-user', agentId: 'child123', isSidechain: true, message: { role: 'user', content: 'delegate' } }),
+    f.claude('assistant', { uuid: 'child-assistant', agentId: 'child123', isSidechain: true, message: { id: 'child-message', role: 'assistant', content: [{ type: 'text', text: 'SUBAGENT_UI_OK' }] } }),
+  ]);
+  await writeFile(join(directory, 'agent-child123.meta.json'),
+    JSON.stringify({ agentType: 'general-purpose', description: '只读核对', toolUseId: 'call-1', finished: true }));
+
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages.map(message => message.id), ['parent-user', 'parent-message']);
+  assert.ok(!JSON.stringify(result.messages).includes('SUBAGENT_UI_OK'), 'subagent content never leaks into the parent conversation');
+  assert.equal(result.children?.length, 1);
+  const [child] = result.children!;
+  assert.equal(child.agent.id, 'pane-agent:subagent:child123');
+  assert.equal(child.agent.parentAgentId, 'pane-agent');
+  assert.equal(child.agent.panelId, 'panel');
+  assert.equal(child.agent.kind, 'claude');
+  assert.equal(child.agent.name, '只读核对');
+  assert.equal(child.agent.status, 'done');
+  assert.equal(child.agent.inputReady, false);
+  assert.deepEqual(child.messages.map(message => [message.id, message.agentId, message.panelId]), [
+    ['child-user', child.agent.id, 'panel'], ['child-message', child.agent.id, 'panel'],
+  ]);
+  assert.deepEqual(child.messages.map(message => message.blocks), [
+    [{ type: 'text', text: 'delegate' }], [{ type: 'text', text: 'SUBAGENT_UI_OK' }],
+  ]);
+  assert.deepEqual(child.runs, []);
+});
+
+test('Claude subagent cache refreshes when only the child log grows', async t => {
+  const f = await fixture(t);
+  const path = join(subagentDir(f), 'agent-child123.jsonl');
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'parent-user', message: { role: 'user', content: 'delegate' } })]);
+  await jsonl(path, [
+    f.claude('user', { uuid: 'child-user', agentId: 'child123', isSidechain: true, message: { role: 'user', content: 'delegate' } }),
+    f.claude('assistant', { uuid: 'child-first', agentId: 'child123', isSidechain: true, message: { id: 'child-first', role: 'assistant', content: [{ type: 'text', text: 'WORKING' }] } }),
+  ]);
+  const first = await f.read(f.input);
+  assert.equal(first.children?.[0].messages.length, 2);
+
+  await appendFile(path, JSON.stringify(f.claude('assistant', { uuid: 'child-later', agentId: 'child123', isSidechain: true, message: { id: 'child-later', role: 'assistant', content: [{ type: 'text', text: 'STILL_WORKING' }] } })) + '\n');
+  const second = await f.read(f.input);
+  assert.equal(second.children?.[0].messages.length, 3, 'a child append invalidates the parent transcript cache');
+  assert.match(JSON.stringify(second.children), /STILL_WORKING/);
+  assert.deepEqual(second.messages, first.messages);
+});
+
+test('Claude subagent status follows meta and the parent tool result without inventing content', async t => {
+  const f = await fixture(t);
+  const directory = subagentDir(f);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'parent-tools', message: { id: 'parent-tools', role: 'assistant', content: [
+      { type: 'tool_use', id: 'call-ok', name: 'Agent', input: { description: '完成' } },
+      { type: 'tool_use', id: 'call-bg', name: 'Agent', input: { description: '后台' } },
+      { type: 'tool_use', id: 'call-bad', name: 'Agent', input: { description: '失败' } },
+    ] } }),
+    f.claude('user', { uuid: 'parent-results', message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'call-ok', content: 'ok' },
+      { type: 'tool_result', tool_use_id: 'call-bad', is_error: true, content: 'boom' },
+    ] } }),
+  ]);
+  const write = async (id: string, text: string, meta?: object) => {
+    await jsonl(join(directory, `agent-${id}.jsonl`), [
+      f.claude('user', { uuid: `${id}-user`, agentId: id, isSidechain: true, message: { role: 'user', content: 'go' } }),
+      f.claude('assistant', { uuid: `${id}-assistant`, agentId: id, isSidechain: true, message: { id: `${id}-message`, role: 'assistant', content: [{ type: 'text', text }] } }),
+    ]);
+    if (meta) await writeFile(join(directory, `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  await write('done', 'FINISHED', { description: '完成', toolUseId: 'call-ok' });
+  await write('bg', 'WAITING', { description: '后台', toolUseId: 'call-bg', finished: false });
+  await write('bad', 'FAILED', { description: '失败', toolUseId: 'call-bad' });
+  await writeFile(join(directory, 'agent-empty.jsonl'), '');
+
+  const result = await f.read(f.input);
+  assert.deepEqual(Object.fromEntries(result.children!.map(child => [child.agent.id.split(':').at(-1), child.agent.status])),
+    { bad: 'error', bg: 'running', done: 'done' });
+  assert.deepEqual(result.children!.map(child => child.agent.name).sort(), ['后台', '失败', '完成']);
+});
+
+test('Claude ignores subagent logs that escape the session directory', { timeout: 2000 }, async t => {
+  if (process.platform === 'win32') return t.skip('POSIX fixture');
+  const f = await fixture(t);
+  const directory = subagentDir(f);
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'parent', message: { role: 'user', content: 'parent' } })]);
+  await mkdir(directory, { recursive: true });
+  const outside = join(f.base, 'outside-agent.jsonl');
+  await jsonl(outside, [f.claude('user', { uuid: 'outside-user', agentId: 'evil', isSidechain: true, message: { role: 'user', content: 'PRIVATE_SUBAGENT' } })]);
+  await symlink(outside, join(directory, 'agent-evil.jsonl'));
+
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.children, []);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE_SUBAGENT'));
+});
+
+test('Claude never reads subagents through a directory symlink into another session', { timeout: 2000 }, async t => {
+  if (process.platform === 'win32') return t.skip('POSIX fixture');
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'parent', message: { role: 'user', content: 'parent' } })]);
+  const otherSession = join(dirname(f.claudePath()), OTHER, 'subagents');
+  await jsonl(join(otherSession, 'agent-other.jsonl'), [
+    f.claude('user', { uuid: 'other-user', sessionId: OTHER, agentId: 'other', isSidechain: true, message: { role: 'user', content: 'OTHER_SESSION_PRIVATE' } }),
+  ]);
+  const session = join(dirname(f.claudePath()), SESSION);
+  await mkdir(session, { recursive: true });
+  await symlink(otherSession, join(session, 'subagents'));
+
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.children, []);
+  assert.ok(!JSON.stringify(result).includes('OTHER_SESSION_PRIVATE'));
 });
 
 test('Codex locates only a filename UUID, validates session_meta and reads native response items', async t => {
@@ -259,17 +404,33 @@ test('unknown schemas return unavailable instead of displaying serialized object
   }
 });
 
-test('64 MiB and 10,000 record limits fail explicitly without returning partial history', async t => {
+test('Claude tail windows page through long logs while Codex keeps explicit limits', async t => {
   const f = await fixture(t);
-  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'u', message: { role: 'user', content: 'Hello' } })]);
-  await truncate(f.claudePath(), 64 * 1024 * 1024 + 1);
-  const sizeResult = await f.read(f.input);
-  unavailable(sizeResult, f.base);
-  assert.match(sizeResult.reason!, /64|大小|上限/);
-  await jsonl(f.claudePath(), Array.from({ length: 10001 }, (_, i) => f.claude('user', { uuid: `u-${i}`, message: { role: 'user', content: 'Hi' } })));
-  const countResult = await f.read(f.input);
-  unavailable(countResult, f.base);
-  assert.match(countResult.reason!, /10,?000|条|上限/);
+  await jsonl(f.claudePath(), Array.from({ length: 10001 }, (_, i) => f.claude('user', { uuid: `u-${i}`, message: { role: 'user', content: `Hi ${i}` } })));
+  const first = await f.read(f.input);
+  assert.equal(first.source, 'native');
+  assert.equal(first.hasMore, true);
+  assert.ok((first.cursor ?? 0) > 0);
+  assert.equal(first.messages.at(-1)!.id, 'u-10000');
+
+  const ids = new Set(first.messages.map(message => message.id));
+  let cursor = first.cursor!, hasMore: boolean = Boolean(first.hasMore), pages = 1;
+  while (hasMore && pages < 20) {
+    const page = await f.read(f.input, { before: cursor });
+    assert.equal(page.source, 'native');
+    for (const message of page.messages) { assert.ok(!ids.has(message.id), `duplicate ${message.id}`); ids.add(message.id); }
+    cursor = page.cursor!; hasMore = page.hasMore!; pages++;
+  }
+  assert.equal(hasMore, false);
+  assert.equal(ids.size, 10001);
+  assert.ok(ids.has('u-0'));
+
+  // Codex still depends on its file header and keeps the explicit size limit instead of paging.
+  await jsonl(f.codexPath(), [f.codexHeader, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] } }]);
+  await truncate(f.codexPath(), 64 * 1024 * 1024 + 1);
+  const codexResult = await f.read({ ...f.input, kind: 'codex' });
+  unavailable(codexResult, f.base);
+  assert.match(codexResult.reason!, /64|大小|上限/);
 });
 
 test('transcript paths reject symlinks, devices and FIFOs without blocking', { timeout: 2000 }, async t => {
@@ -343,4 +504,45 @@ test('concurrent polls share one read, while agent/panel association remains exa
   const other = await f.read({ ...f.input, agentId: 'other-pane', panelId: 'other-panel' });
   assert.equal(other.messages[0].agentId, 'other-pane');
   assert.equal(other.messages[0].panelId, 'other-panel');
+});
+
+test('native logs expose the latest model and effort, while user-facing commands become chips', async t => {
+  const f = await fixture(t);
+  const command = (name: string, args: string) => f.claude('user', { uuid: `${name}-${args}`, message: { role: 'user', content: `<command-name>/${name}</command-name>             <command-message>${name}</command-message>             <command-args>${args}</command-args>` } });
+  const stdout = (text: string) => f.claude('user', { uuid: `stdout-${text}`, message: { role: 'user', content: `<local-command-stdout>${text}</local-command-stdout>` } });
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'u1', message: { role: 'user', content: 'Hi' } }),
+    f.claude('assistant', { uuid: 'a1', effort: 'high', message: { id: 'a1', role: 'assistant', model: 'deepseek-flash', content: [{ type: 'text', text: 'Done' }] } }),
+    command('compact', ''),
+    command('model', 'sonnet'), stdout('Set model to `GPT-5.6-Sol · Codex` and saved as your default for new sessions'),
+    command('effort', 'low'), stdout('Set effort level to low (saved as your default for new sessions): Quick'),
+  ]);
+  const claude = await f.read(f.input);
+  assert.equal(claude.source, 'native');
+  assert.deepEqual(claude.messages.map(message => message.id), ['u1', 'a1', 'compact-']);
+  assert.deepEqual(claude.messages[2]?.blocks, [{ type: 'command', name: '/compact' }]);
+  assert.equal(claude.model, 'sonnet');
+  assert.equal(claude.reasoning, 'low');
+
+  await jsonl(f.codexPath(), [
+    f.codexHeader,
+    { type: 'turn_context', timestamp: TIME, payload: { model: 'gpt-6-sol', effort: 'high' } },
+    { type: 'event_msg', timestamp: TIME, payload: { type: 'agent_message', message: 'ok' } },
+  ]);
+  const codex = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(codex.source, 'native');
+  assert.equal(codex.model, 'gpt-6-sol');
+  assert.equal(codex.reasoning, 'high');
+
+  await jsonl(f.piPath, [
+    f.piHeader,
+    { type: 'message', id: 'user', parentId: null, timestamp: TIME, message: { role: 'user', content: 'Hi' } },
+    { type: 'model_change', id: 'old', parentId: 'user', timestamp: TIME, provider: 'old', modelId: 'abandoned' },
+    { type: 'model_change', id: 'model', parentId: 'user', timestamp: TIME, provider: 'magpie', modelId: 'codex/gpt-6.1-sol' },
+    { type: 'thinking_level_change', id: 'thinking', parentId: 'model', timestamp: TIME, thinkingLevel: 'medium' },
+  ]);
+  const pi = await f.read({ ...f.input, kind: 'pi', session: { kind: 'path', value: f.piPath } });
+  assert.equal(pi.source, 'native');
+  assert.equal(pi.model, 'magpie/codex/gpt-6.1-sol');
+  assert.equal(pi.reasoning, 'medium');
 });

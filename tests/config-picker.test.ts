@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ConfigPickerProps } from '../src/components/ConfigPicker.js';
+
+const filename = fileURLToPath(new URL('../src/components/ConfigPicker.tsx', import.meta.url));
+const compiled: { exports: Record<string, any> } = { exports: {} };
+if (existsSync(filename)) {
+  const result = await build({
+    entryPoints: [filename], bundle: true, write: false, platform: 'node', format: 'cjs',
+    jsx: 'automatic', external: ['react', 'react/jsx-runtime'], loader: { '.css': 'empty' },
+  });
+  new Function('require', 'module', 'exports', result.outputFiles[0].text)(
+    createRequire(import.meta.url), compiled, compiled.exports,
+  );
+}
+
+function props(patch: Partial<ConfigPickerProps> = {}): ConfigPickerProps {
+  return {
+    capability: {
+      kind: 'codex', name: 'Codex', available: true,
+      models: [{ id: '', name: 'CLI 默认' }, { id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }],
+      reasoning: ['', 'low', 'high'], commands: [], supportsSubagents: false,
+    },
+    model: 'model-a', reasoning: 'high', connected: true, busy: false, mobile: false,
+    onApply: () => {}, ...patch,
+  };
+}
+
+function render(patch: Partial<ConfigPickerProps> = {}) {
+  assert.equal(typeof compiled.exports.ConfigPicker, 'function', 'ConfigPicker must be exported');
+  return renderToStaticMarkup(createElement(compiled.exports.ConfigPicker, props(patch)));
+}
+
+test('configPatch only sends the fields that changed', () => {
+  assert.equal(typeof compiled.exports.configPatch, 'function');
+  const patch = compiled.exports.configPatch;
+  assert.deepEqual(patch({ model: 'a', reasoning: 'high' }, { model: 'a', reasoning: 'high' }), {});
+  assert.deepEqual(patch({ model: 'a', reasoning: 'high' }, { model: 'b', reasoning: 'high' }), { model: 'b' });
+  assert.deepEqual(patch({ model: 'a', reasoning: 'high' }, { model: 'a', reasoning: 'low' }), { reasoning: 'low' });
+  assert.deepEqual(patch({ model: 'a', reasoning: 'high' }, { model: 'b', reasoning: 'low' }), { model: 'b', reasoning: 'low' });
+});
+
+test('the trigger names the current model and reasoning', () => {
+  const html = render();
+  assert.match(html, /aria-label="模型与思考强度：Model A · high"/);
+  assert.match(html, /cv-config-trigger-model">Model A</);
+  assert.match(html, /cv-config-trigger-reasoning">high</);
+  assert.doesNotMatch(html, /cv-config-pop|cv-config-sheet/);
+});
+
+test('shortModelLabel keeps the trigger compact', () => {
+  assert.equal(typeof compiled.exports.shortModelLabel, 'function');
+  const short = compiled.exports.shortModelLabel;
+  assert.equal(short('deepseek/deepseek-flash[1m]'), 'deepseek-flash[1m]');
+  assert.equal(short('fable (CLI 别名)'), 'fable');
+  assert.equal(short('gpt-6.1-sol'), 'gpt-6.1-sol');
+});
+
+test('the trigger shortens provider prefixes and hides a redundant default effort', () => {
+  const capability = {
+    kind: 'claude' as const, name: 'Claude Code', available: true,
+    models: [{ id: '', name: 'CLI 默认' }, { id: 'deepseek/deepseek-flash[1m]', name: 'deepseek/deepseek-flash[1m]' }],
+    reasoning: ['', 'high'], commands: [], supportsSubagents: false,
+  };
+  const model = render({ capability, model: 'deepseek/deepseek-flash[1m]', reasoning: 'high' });
+  assert.match(model, /cv-config-trigger-model">deepseek-flash\[1m\]</);
+  assert.match(model, /cv-config-trigger-reasoning">high</);
+  const fallback = render({ capability, model: '', reasoning: '' });
+  assert.match(fallback, /cv-config-trigger-model">默认模型</);
+  assert.doesNotMatch(fallback, /cv-config-trigger-reasoning/);
+  assert.match(render({ capability, model: '', reasoning: '', defaultOpen: true }), /当前使用默认模型/);
+});
+
+test('the desktop panel lists models and reasoning levels in one place', () => {
+  const html = render({ defaultOpen: true });
+  assert.match(html, /class="cv-config-pop" role="dialog" aria-label="模型与思考强度"/);
+  assert.doesNotMatch(html, /cv-config-sheet/);
+  assert.match(html, /placeholder="搜索模型"/);
+  const models = html.match(/<div role="radiogroup" aria-labelledby="[^"]+" class="cv-config-models">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.match(models, /Model A/);
+  assert.match(models, /Model B/);
+  assert.doesNotMatch(models, /CLI 默认/, 'the synthetic default is not a switchable model');
+  assert.equal((models.match(/role="radio"/g) ?? []).length, 2);
+  assert.equal((models.match(/aria-checked="true"/g) ?? []).length, 1);
+  assert.match(models, /aria-checked="true"[^>]*>[\s\S]*?Model A|is-selected[^>]*>[\s\S]*?Model A/);
+  const levels = html.match(/<div role="radiogroup" aria-labelledby="[^"]+" class="cv-config-levels">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.equal((levels.match(/role="radio"/g) ?? []).length, 2, 'the empty level is not offered');
+  assert.doesNotMatch(levels, />默认</);
+  for (const level of ['low', 'high']) assert.ok(levels.includes(`>${level}</button>`), level);
+  assert.match(html, /<button type="button" class="cv-config-apply">应用<\/button>/);
+});
+
+test('the desktop panel shows queued status instead of applying immediately', () => {
+  const html = render({ defaultOpen: true, busy: true, pending: { model: 'model-b', reasoning: 'low', state: 'queued' } });
+  assert.match(html, /将在当前轮次结束后生效/);
+  assert.match(html, /cv-config-trigger-model">Model B</);
+  assert.match(html, /cv-config-trigger-reasoning">low</);
+  assert.match(html, /aria-checked="true"[^>]*>[\s\S]*?Model B/);
+});
+
+test('a failed switch offers retry with the failed values', () => {
+  const html = render({ defaultOpen: true, pending: { model: 'model-b', state: 'error', error: '这个模型不可用。' } });
+  assert.match(html, /这个模型不可用。/);
+  assert.match(html, /<button type="button" class="cv-config-apply">重试<\/button>/);
+  assert.doesNotMatch(html, /class="cv-config-apply">应用</);
+});
+
+test('mobile renders an iOS sheet with one done action', () => {
+  const html = render({ mobile: true, defaultOpen: true });
+  assert.match(html, /class="cv-sheet-layer"/);
+  assert.match(html, /class="cv-config-sheet" role="dialog" aria-modal="true"/);
+  assert.match(html, /cv-config-grabber/);
+  assert.match(html, /<h2>模型与思考强度<\/h2>/);
+  assert.match(html, /class="cv-sheet-cancel">取消</);
+  assert.match(html, /class="cv-sheet-done">完成</);
+  assert.match(html, /Model A/);
+  assert.match(html, /Model B/);
+  assert.doesNotMatch(html, /cv-config-pop/);
+});
+
+test('disconnected and unavailable switches are disabled', () => {
+  assert.match(render({ connected: false }), /aria-label="模型与思考强度[^"]*"[^>]*disabled/);
+  assert.match(render({ capability: { kind: 'codex', name: 'Codex', available: false, models: [], reasoning: [], commands: [], supportsSubagents: false } }), /aria-label="模型与思考强度[^"]*"[^>]*disabled/);
+});

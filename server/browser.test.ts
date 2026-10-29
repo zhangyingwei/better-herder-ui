@@ -2,16 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { chromium } from 'playwright';
+import WebSocket, { WebSocketServer } from 'ws';
 import { BrowserService } from './browser.js';
+import type { BrowserCommand, BrowserEvent } from '../shared/browser.js';
 
 const viewport = { width: 375, height: 812 };
+type StateEvent = Extract<BrowserEvent, { type: 'state' }>;
 
-test('rejects unsafe URLs before starting Chromium', async () => {
+test('rejects unsafe URLs before talking to Chromium', async () => {
   const browser = new BrowserService();
   try {
     for (const url of [
@@ -20,15 +23,17 @@ test('rejects unsafe URLs before starting Chromium', async () => {
       'http://192.168.1.1/', 'http://0.0.0.0/', 'http://[::]/',
       'http://169.254.169.254/latest/meta-data/', 'http://2852039166/',
       'http://metadata.google.internal/', 'http://[fe80::1]/',
-      'http://[fd00:ec2::254]/',
-      'http://[::ffff:169.254.169.254]/', 'http://127.0.0.1.example.com/',
-      'http://127.0.0.1@evil.invalid/', 'http://user:secret@127.0.0.1/', 'http://@127.0.0.1/',
+      'http://[fd00:ec2::254]/', 'http://[::ffff:169.254.169.254]/',
+      'http://127.0.0.1.example.com/', 'http://127.0.0.1@evil.invalid/',
+      'http://user:secret@127.0.0.1/', 'http://@127.0.0.1/',
       'http://localhost./', 'http://127.0.0.1/\\@evil.invalid/',
     ]) {
-      // The final case is ambiguous input and must not silently change meaning.
-      await assert.rejects(browser.preview('unsafe', { url, viewport }), /URL|地址|origin|凭据/i, url);
+      const fake = fakeClient(browser);
+      fake.send({ type: 'open', url, viewport });
+      const event = await fake.waitFor(item => item.type === 'error', url);
+      assert.ok(event.type === 'error' && event.message, url);
+      fake.close();
     }
-    await assert.rejects(browser.preview('unsafe', { url: 'file:///etc/passwd', viewport }), { statusCode: 400, expose: true });
   } finally { await browser.close(); }
 });
 
@@ -37,19 +42,20 @@ test('origin configuration and blocked ports fail closed', async () => {
     'http://169.254.169.254', 'http://metadata.google.internal', 'http://metadata.google.internal.', 'http://[fd00:ec2::254]']) {
     assert.throws(() => new BrowserService({ allowedOrigins: [origin] }), /origin|地址|凭据|URL/i);
   }
-  const browser = new BrowserService({ allowedOrigins: ['http://127.0.0.1:43123'], blockedPorts: [43123] });
-  await assert.rejects(browser.preview('blocked', { url: 'http://127.0.0.1:43123/', viewport }), /端口|port/i);
-  await browser.close();
-  const defaults = new BrowserService({ allowedOrigins: ['http://localhost:4310', 'http://127.0.0.1:5173'] });
-  for (const url of ['http://localhost:4310/#token=secret', 'http://127.0.0.1:4310/api/state',
-    'http://127.0.0.2:4310/', 'https://[::1]:4310/', 'http://127.0.0.1:5173/']) {
-    await assert.rejects(defaults.preview('blocked', { url, viewport }), /端口|port/i);
-  }
-  await defaults.close();
+  // Seeded origins go through the same validation as the settings page.
+  assert.throws(() => new BrowserService({ allowedOrigins: ['http://127.0.0.1:43123'], blockedPorts: [43123] }), /端口|port/i);
+  const browser = new BrowserService({ blockedPorts: [43123] });
+  try {
+    const fake = fakeClient(browser);
+    fake.send({ type: 'open', url: 'http://127.0.0.1:43123/', viewport });
+    const blocked = await fake.waitFor(item => item.type === 'error');
+    assert.match(blocked.type === 'error' ? blocked.message : '', /端口|port/i);
+    fake.close();
+  } finally { await browser.close(); }
 });
 
 test('runtime settings validate and replace browser origins without restarting', async () => {
-  const browser = new BrowserService();
+  const browser = new BrowserService({ blockedPorts: [4310] });
   try {
     assert.deepEqual(browser.allowedOrigins, []);
     assert.deepEqual(browser.validateOrigins(['https://example.com/', 'https://example.com']), ['https://example.com']);
@@ -66,183 +72,404 @@ test('runtime settings validate and replace browser origins without restarting',
   } finally { await browser.close(); }
 });
 
-test('validates viewport, scroll and session ID without launching Chromium', async () => {
+test('a command without a session closes the socket so the client can reconnect', async () => {
   const browser = new BrowserService();
-  const input = { url: 'http://127.0.0.1:43124/', viewport };
-  for (const size of [{ width: 0, height: 812 }, { width: 2561, height: 812 },
-    { width: 375, height: 2161 }, { width: 375.5, height: 812 }, { width: NaN, height: 812 }]) {
-    await assert.rejects(browser.preview('s', { ...input, viewport: size }), /viewport|视口/i);
-  }
-  for (const scrollY of [-1, NaN, Infinity, 10_000_001]) {
-    await assert.rejects(browser.preview('s', { ...input, scrollY }), /scroll|滚动/i);
-  }
-  await assert.rejects(browser.preview('s', { ...input, viewport: { width: 1, height: 1 } }), { statusCode: 400, expose: true });
-  await assert.rejects(browser.preview('', input), /session|会话/i);
-  await browser.close();
-  await browser.close();
-  await browser.closeSession('unknown');
-  await assert.rejects(browser.preview('s', input), /关闭|closed/i);
+  try {
+    const fake = fakeClient(browser);
+    fake.send({ type: 'navigate', url: 'http://127.0.0.1:43124/' });
+    await fake.waitForClose(1011);
+  } finally { await browser.close(); }
 });
 
-test('missing Chromium produces a user-facing error and shuts its proxy down', { timeout: 15_000 }, async () => {
+test('invalid viewports and commands are rejected without a page', async () => {
+  const browser = new BrowserService();
+  try {
+    for (const size of [{ width: 0, height: 812 }, { width: 2561, height: 812 },
+      { width: 375, height: 2161 }, { width: 375.5, height: 812 }, { width: NaN, height: 812 }]) {
+      const fake = fakeClient(browser);
+      fake.send({ type: 'open', url: 'http://127.0.0.1:43124/', viewport: size });
+      const invalid = await fake.waitFor(item => item.type === 'error');
+      assert.match(invalid.type === 'error' ? invalid.message : '', /视口|viewport/i);
+      fake.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('missing Chromium produces a user-facing error', { timeout: 15_000 }, async () => {
   const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+    import WebSocket, { WebSocketServer } from 'ws';
     import { BrowserService } from './server/browser.ts';
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise(resolve => server.once('listening', resolve));
     const browser = new BrowserService();
-    try {
-      await browser.preview('missing', { url: 'http://127.0.0.1:43124', viewport: { width: 375, height: 812 } });
-      process.exitCode = 1;
-    } catch (error) { console.log(JSON.stringify({ message: error.message, statusCode: error.statusCode, expose: error.expose })); }
-    finally { await browser.close(); }
+    server.on('connection', socket => browser.attach('missing', socket));
+    const client = new WebSocket('ws://127.0.0.1:' + server.address().port);
+    client.on('open', () => client.send(JSON.stringify({ type: 'open', url: 'http://127.0.0.1:43124/', viewport: { width: 375, height: 812 } })));
+    client.on('message', data => { console.log(String(data)); client.close(); });
+    await new Promise(resolve => client.once('close', resolve));
+    await browser.close(); server.close();
   `], {
     cwd: new URL('..', import.meta.url), timeout: 10_000,
     env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(tmpdir(), `better-herdr-no-chromium-${randomUUID()}`) },
   });
-  const error = JSON.parse(stdout);
-  assert.match(error.message, /页面预览组件不可用/);
-  assert.doesNotMatch(error.message, /npx playwright|Chromium/);
-  assert.equal(error.statusCode, 503);
-  assert.equal(error.expose, true);
+  const event = JSON.parse(stdout.trim().split('\n').at(-1)!);
+  assert.equal(event.type, 'error');
+  assert.match(event.message, /页面预览组件不可用/);
+  assert.doesNotMatch(event.message, /npx playwright|Chromium/);
 });
 
-async function listen(server: Server): Promise<string> {
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });
+test('live session streams frames, forwards input, touch, history and WebSocket traffic', { timeout: 60_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  const frames: Buffer[] = [];
+  let again: WebSocket | undefined;
+  client.on('message', (data, isBinary) => { if (isBinary) frames.push(Buffer.from(data as Buffer)); else events.push(JSON.parse(String(data))); });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    const send = (command: BrowserCommand) => client.send(JSON.stringify(command));
+    send({ type: 'open', url: `http://127.0.0.1:${fixture.port}/`, viewport });
+    await waitFor(() => events.some(event => event.type === 'ready'), 'ready');
+    await waitFor(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'idle');
+    await waitFor(() => frames.length > 0, 'screencast frame');
+    assert.equal(frames[0].subarray(0, 2).toString('hex'), 'ffd8', 'frames are JPEG images');
+    assert.ok(frames[0].length > 500);
+
+    const firstIdle = events.filter((event): event is StateEvent => event.type === 'state' && event.status === 'idle').at(-1)!;
+    assert.equal(firstIdle.canGoBack, false, 'about:blank is not a history entry');
+
+    send({ type: 'pointer', action: 'down', x: 95, y: 50, button: 'left', clickCount: 1, buttons: 1 });
+    send({ type: 'pointer', action: 'up', x: 95, y: 50, button: 'left', clickCount: 1, buttons: 0 });
+    await waitFor(() => fixture.reports.get('click') === '1', 'click');
+
+    send({ type: 'pointer', action: 'down', x: 50, y: 300, button: 'left', clickCount: 1, buttons: 1, modifiers: 8 });
+    send({ type: 'pointer', action: 'move', x: 250, y: 300, button: 'left', clickCount: 0, buttons: 1, modifiers: 8 });
+    send({ type: 'pointer', action: 'up', x: 250, y: 300, button: 'left', clickCount: 1, buttons: 0, modifiers: 8 });
+    await waitFor(() => fixture.reports.get('moveButtons') === '1' && fixture.reports.get('dragShift') === '1', 'dragging forwards buttons and modifiers');
+
+    send({ type: 'pointer', action: 'down', x: 30, y: 250, button: 'left', clickCount: 1, buttons: 1 });
+    for (let x = 40; x <= 330; x += 10) send({ type: 'pointer', action: 'move', x, y: 250, button: 'left', clickCount: 0, buttons: 1 });
+    send({ type: 'pointer', action: 'up', x: 330, y: 250, button: 'left', clickCount: 1, buttons: 0 });
+    await waitFor(() => (fixture.reports.get('selection') ?? '').length > 0, 'drag selects text');
+
+    send({ type: 'pointer', action: 'down', x: 150, y: 120, button: 'left', clickCount: 1, buttons: 1 });
+    send({ type: 'pointer', action: 'up', x: 150, y: 120, button: 'left', clickCount: 1, buttons: 0 });
+    for (const letter of 'hello') send({ type: 'key', action: 'down', key: letter, code: `Key${letter.toUpperCase()}`, keyCode: letter.toUpperCase().charCodeAt(0), location: 0, text: letter, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false });
+    for (const letter of 'hello') send({ type: 'key', action: 'up', key: letter, code: `Key${letter.toUpperCase()}`, keyCode: letter.toUpperCase().charCodeAt(0), location: 0, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false });
+    await waitFor(() => fixture.reports.get('value') === 'hello', 'keyboard input');
+
+    send({ type: 'wheel', x: 200, y: 400, deltaX: 0, deltaY: 400 });
+    await waitFor(() => Number(fixture.reports.get('scroll') ?? 0) > 0, 'wheel scroll');
+    send({ type: 'touch', action: 'start', points: [{ x: 200, y: 700 }] });
+    send({ type: 'touch', action: 'move', points: [{ x: 200, y: 300 }] });
+    send({ type: 'touch', action: 'end', points: [{ x: 200, y: 300 }] });
+    await waitFor(() => fixture.reports.get('touch') === '1', 'touch input');
+
+    await waitFor(() => fixture.reports.get('ws') === 'pong', 'WebSocket through the proxy');
+    await waitFor(() => fixture.reports.get('worker') === 'worker-ok', 'dedicated Worker');
+
+    const beforeInterrupt = events.length;
+    send({ type: 'navigate', url: `http://127.0.0.1:${fixture.port}/slow` });
+    await waitFor(() => events.slice(beforeInterrupt).some(event => event.type === 'state' && event.status === 'loading'), 'slow navigation');
+    send({ type: 'navigate', url: `http://127.0.0.1:${fixture.port}/` });
+    await waitFor(() => events.slice(beforeInterrupt).some(event => event.type === 'state' && event.status === 'idle' && event.url === `http://127.0.0.1:${fixture.port}/`), 'navigation after interruption');
+    assert.equal(events.slice(beforeInterrupt).some(event => event.type === 'state' && event.status === 'error'), false, 'an interrupted navigation is not an error');
+
+    send({ type: 'resize', viewport: { width: 768, height: 1024 } });
+    await waitFor(() => events.some(event => event.type === 'meta' && event.viewport.width === 768), 'resize meta');
+
+    send({ type: 'navigate', url: `http://127.0.0.1:${fixture.port}/second` });
+    await waitFor(() => events.some(event => event.type === 'state' && event.status === 'idle' && /\/second$/.test(event.url ?? '')), 'navigate');
+    const secondIdle = events.filter((event): event is StateEvent => event.type === 'state' && event.status === 'idle' && /\/second$/.test(event.url ?? '')).at(-1)!;
+    assert.equal(secondIdle.canGoBack, true);
+    assert.equal(secondIdle.title, 'Second');
+
+    const beforeBack = events.length;
+    send({ type: 'history', action: 'back' });
+    await waitFor(() => events.slice(beforeBack).some(event => event.type === 'state' && event.status === 'idle' && event.url === `http://127.0.0.1:${fixture.port}/`), 'history back');
+
+    // A reconnect reuses the live page instead of reloading the saved address.
+    const closed = new Promise<void>(resolve => client.once('close', resolve));
+    client.close();
+    await closed;
+    again = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    const againEvents: BrowserEvent[] = [];
+    again.on('message', (data, isBinary) => { if (!isBinary) againEvents.push(JSON.parse(String(data))); });
+    await new Promise(resolve => again!.once('open', resolve));
+    again.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${fixture.port}/second`, viewport }));
+    let ready: BrowserEvent;
+    try { ready = await waitEvent(againEvents, event => event.type === 'ready'); }
+    catch (error) { console.error('reconnect events', JSON.stringify(againEvents)); throw error; }
+    assert.equal(ready.type === 'ready' ? ready.url : '', `http://127.0.0.1:${fixture.port}/`);
+    again.close();
+  } catch (error) {
+    console.error('live browser test failed:', error);
+    throw error;
+  } finally {
+    client.close();
+    again?.terminate();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('input sent while Chromium starts is replayed after the initial navigation', { timeout: 60_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  let closed: number | undefined;
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  client.on('close', code => { closed = code; });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    // Both frames are written before Chromium can finish launching. The navigate must
+    // wait for the open instead of tripping the "no session" reconnect path.
+    client.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${fixture.port}/`, viewport }));
+    client.send(JSON.stringify({ type: 'navigate', url: `http://127.0.0.1:${fixture.port}/second` }));
+    await waitFor(() => events.some(event => event.type === 'state' && event.status === 'idle' && /\/second$/.test(event.url ?? '')), 'queued navigation replayed');
+    assert.equal(closed, undefined, 'the socket is not closed while the session is starting');
+    assert.equal(events.some(event => event.type === 'error'), false);
+  } catch (error) {
+    console.error('startup replay test failed:', error);
+    throw error;
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('input arriving after ready queues behind earlier startup input', { timeout: 60_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  const base = `http://127.0.0.1:${fixture.port}`;
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `${base}/slow`, viewport }));
+    // Typed while Chromium was starting, so it waits behind the initial navigation.
+    client.send(JSON.stringify({ type: 'navigate', url: `${base}/second` }));
+    await waitEvent(events, event => event.type === 'ready');
+    // Typed after ready but while /slow is still loading; the newest intent must win.
+    client.send(JSON.stringify({ type: 'navigate', url: `${base}/` }));
+    await waitFor(() => {
+      const states = events.filter((event): event is StateEvent => event.type === 'state');
+      return states.some(event => event.status === 'loading' && event.url === `${base}/second`)
+        && states.some(event => event.status === 'idle' && event.url === `${base}/`);
+    }, 'newest navigation wins');
+    // /second is aborted by the newer navigation before it can reach `load`, so
+    // order is asserted on navigation starts and the final idle URL.
+    const loads = events.filter((event): event is StateEvent => event.type === 'state' && event.status === 'loading').map(event => event.url);
+    const second = loads.indexOf(`${base}/second`);
+    assert.ok(second > -1, 'the queued navigation ran');
+    assert.ok(loads.lastIndexOf(`${base}/`) > second, 'queued input runs before input that arrived later');
+    const idles = events.filter((event): event is StateEvent => event.type === 'state' && event.status === 'idle');
+    assert.equal(idles.at(-1)?.url, `${base}/`, 'the newest navigation is the final one');
+  } catch (error) {
+    console.error('startup ordering test failed:', error, JSON.stringify(events));
+    throw error;
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('target=_blank links open in the same remote view', { timeout: 60_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  const base = `http://127.0.0.1:${fixture.port}`;
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `${base}/`, viewport }));
+    await waitFor(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'idle');
+    const page = (service as any).sessions.get('panel')?.page;
+    assert.ok(page);
+    // A normal link must navigate through the forwarded pointer events.
+    const normal = await page.evaluate(() => {
+      const box = document.querySelector('#normal')!.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    client.send(JSON.stringify({ type: 'pointer', action: 'down', x: normal.x, y: normal.y, button: 'left', clickCount: 1, buttons: 1 }));
+    client.send(JSON.stringify({ type: 'pointer', action: 'up', x: normal.x, y: normal.y, button: 'left', clickCount: 1, buttons: 0 }));
+    await waitFor(() => page.url() === `${base}/second`, 'link click navigates', 10_000);
+    await page.goBack({ waitUntil: 'commit' });
+    await waitFor(() => page.url() === `${base}/`, 'back to fixture', 10_000);
+    // Search results commonly use target=_blank; the viewer must adopt that URL.
+    await page.click('#popup');
+    await waitFor(() => page.url() === `${base}/second`, 'popup URL adopted', 10_000);
+    assert.equal(page.context().pages().length, 1, 'the hidden popup is closed after adoption');
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('interactive browsing still blocks redirected destinations on forbidden ports', { timeout: 60_000 }, async () => {
+  const blocked = await startFixture();
+  const source = await startFixture();
+  const service = new BrowserService({ blockedPorts: [blocked.port] });
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('redirect', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${source.port}/redirect?to=${encodeURIComponent(`http://127.0.0.1:${blocked.port}/`)}`, viewport }));
+    await waitEvent(events, event => event.type === 'state' && event.status === 'error');
+    assert.equal(blocked.hits, 0, 'the forbidden destination must never be contacted');
+  } finally {
+    client.close();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await source.close();
+    await blocked.close();
+  }
+});
+
+function fakeClient(service: BrowserService) {
+  const emitter = new EventEmitter();
+  const sent: BrowserEvent[] = [];
+  const closes: number[] = [];
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(data: unknown) { if (typeof data === 'string') sent.push(JSON.parse(data)); },
+    close(code = 1000) { this.readyState = 3; closes.push(code); emitter.emit('close'); },
+    on(event: string, listener: (...args: unknown[]) => void) { emitter.on(event, listener); return this; },
+  };
+  service.attach(`fake-${randomUUID()}`, socket as never);
+  return {
+    send(command: BrowserCommand) { emitter.emit('message', Buffer.from(JSON.stringify(command)), false); },
+    close() { (socket as { close: (code?: number) => void }).close(); },
+    async waitForClose(code: number, timeout = 2000) {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        if (closes.includes(code)) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`timed out waiting for close ${code}; got ${JSON.stringify(closes)}`);
+    },
+    async waitFor(predicate: (event: BrowserEvent) => boolean, label = 'event', timeout = 5000) {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        const match = sent.find(predicate);
+        if (match) return match;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`timed out waiting for ${label}; got ${JSON.stringify(sent)}`);
+    },
+  };
+}
+
+async function waitFor(predicate: () => boolean, label: string, timeout = 20_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+async function waitEvent<T extends BrowserEvent>(events: BrowserEvent[], predicate: (event: BrowserEvent) => boolean, timeout = 20_000): Promise<T> {
+  await waitFor(() => events.some(predicate), 'browser event', timeout);
+  return events.find(predicate) as T;
+}
+
+async function startFixture() {
+  const reports = new Map<string, string>();
+  let hits = 0;
+  const server = createServer((request, response) => {
+    hits++;
+    const url = new URL(request.url ?? '/', 'http://fixture');
+    if (url.pathname === '/report') { for (const [key, value] of url.searchParams) reports.set(key, value); response.end('ok'); return; }
+    if (url.pathname === '/post') { reports.set('post', request.method ?? ''); response.end('ok'); return; }
+    if (url.pathname === '/redirect') { response.writeHead(302, { location: url.searchParams.get('to') ?? '/second' }); response.end(); return; }
+    if (url.pathname === '/slow') {
+      setTimeout(() => { if (!response.destroyed) { response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(page('Slow', '<h1>slow</h1>')); } }, 800);
+      return;
+    }
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (url.pathname === '/second') { response.end(page('Second', '<h1>second page</h1>')); return; }
+    response.end(page('Fixture', '<button id="btn">CLICK</button><input id="field" placeholder="type here"><a id="normal" href="/second">second</a><a id="popup" href="/second" target="_blank">popup</a>'));
   });
+  const wss = new WebSocketServer({ server });
+  wss.on('connection', socket => socket.on('message', data => socket.send(String(data) === 'ping' ? 'pong' : `echo:${data}`)));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  return `http://127.0.0.1:${address.port}`;
+  return {
+    reports,
+    get hits() { return hits; },
+    port: address.port,
+    async close() {
+      for (const socket of wss.clients) socket.terminate();
+      wss.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
 }
 
-async function stop(server: Server) {
-  server.closeAllConnections();
-  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+function page(title: string, body: string) {
+  return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+  <style>body{margin:0;height:2000px;font:16px sans-serif}button{position:absolute;left:20px;top:20px;width:150px;height:60px}input{position:absolute;left:20px;top:100px;width:300px;height:40px}a{position:absolute;left:20px;top:160px}</style>
+  ${body}
+  <p style="position:absolute;left:20px;top:240px;width:330px;line-height:1.6">AAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH IIII JJJJ</p>
+  <script>
+    document.querySelector('button')?.addEventListener('click', () => fetch('/report?click=1'));
+    document.querySelector('input')?.addEventListener('input', event => fetch('/report?value=' + encodeURIComponent(event.target.value)));
+    addEventListener('scroll', () => fetch('/report?scroll=' + Math.round(scrollY)));
+    addEventListener('touchmove', () => fetch('/report?touch=1'));
+    addEventListener('mousedown', event => fetch('/report?down=' + event.buttons + (event.shiftKey ? '&dragShift=1' : '')));
+    addEventListener('mousemove', event => { if (event.buttons) fetch('/report?moveButtons=' + event.buttons); });
+    addEventListener('mouseup', () => fetch('/report?selection=' + encodeURIComponent(String(getSelection() || ''))));
+    fetch('/post', { method: 'POST' }).then(() => fetch('/report?post=1')).catch(() => {});
+    const worker = new Worker(URL.createObjectURL(new Blob(['self.onmessage = () => self.postMessage("worker-ok")'], { type: 'text/javascript' })));
+    worker.onmessage = event => fetch('/report?worker=' + encodeURIComponent(event.data));
+    worker.postMessage('go');
+    const ws = new WebSocket('ws://' + location.host + '/ws');
+    ws.onopen = () => ws.send('ping');
+    ws.onmessage = event => fetch('/report?ws=' + encodeURIComponent(event.data));
+  </script>`;
 }
-
-let chromiumUnavailable = '';
-try {
-  const probe = await chromium.launch({ headless: true });
-  await probe.close();
-} catch (error) {
-  chromiumUnavailable = `Chromium unavailable: ${String(error)}`;
-}
-
-test('real Chromium screenshots, scrolling, viewports and cookie isolation', {
-  skip: chromiumUnavailable || false, timeout: 60_000,
-}, async t => {
-  const fixture = createServer((req, res) => {
-    res.setHeader('content-type', 'text/html; charset=utf-8');
-    if (req.url === '/set') res.setHeader('set-cookie', 'preview=private; Path=/; HttpOnly');
-    const title = req.url === '/cookie' ? (req.headers.cookie || 'empty') : 'Local fixture';
-    res.end(`<!doctype html><title>${title}</title><style>html{scroll-behavior:smooth}body{margin:0}
-      .top{height:1000px;background:#e23}.bottom{height:2200px;background:#25c}</style>
-      <div class="top">Top</div><div class="bottom">Bottom</div>`);
-  });
-  const origin = await listen(fixture);
-  const browser = new BrowserService();
-  t.after(async () => { await browser.close(); await stop(fixture); });
-  const first = await browser.preview('a', { url: `${origin}/`, viewport });
-  assert.equal(first.url, `${origin}/`);
-  assert.equal(first.title, 'Local fixture');
-  assert.deepEqual(first.viewport, viewport);
-  assert.equal(first.scrollY, 0);
-  assert.equal(first.scrollHeight, 3200);
-  assert.match(first.image, /^data:image\/png;base64,/);
-  const png = Buffer.from(first.image.split(',')[1], 'base64');
-  assert.equal(png.subarray(1, 4).toString(), 'PNG');
-  assert.equal(png.readUInt32BE(16), viewport.width);
-  assert.equal(png.readUInt32BE(20), viewport.height);
-  const scrolled = await browser.preview('a', { url: `${origin}/`, viewport, scrollY: 1300 });
-  assert.equal(scrolled.scrollY, 1300);
-  assert.notEqual(scrolled.image, first.image);
-  const clamped = await browser.preview('a', { url: `${origin}/`, viewport, scrollY: 1_000_000 });
-  assert.equal(clamped.scrollY, 3200 - viewport.height);
-  for (const size of [{ width: 768, height: 1024 }, { width: 1280, height: 800 }, { width: 1440, height: 900 }]) {
-    const shot = await browser.preview('a', { url: `${origin}/`, viewport: size });
-    const bytes = Buffer.from(shot.image.split(',')[1], 'base64');
-    assert.equal(bytes.readUInt32BE(16), size.width);
-    assert.equal(bytes.readUInt32BE(20), size.height);
-  }
-  await browser.preview('a', { url: `${origin}/set`, viewport });
-  assert.match((await browser.preview('a', { url: `${origin}/cookie`, viewport })).title, /preview=private/);
-  assert.equal((await browser.preview('b', { url: `${origin}/cookie`, viewport })).title, 'empty');
-  await browser.closeSession('a');
-  assert.equal((await browser.preview('a', { url: `${origin}/cookie`, viewport })).title, 'empty');
-  const explicitOrigin = origin.replace('127.0.0.1', 'localhost.');
-  const explicit = new BrowserService({ allowedOrigins: [explicitOrigin] });
-  t.after(() => explicit.close());
-  const granted = await explicit.preview('explicit', { url: explicitOrigin, viewport });
-  assert.equal(granted.title, 'Local fixture');
-  assert.equal(granted.url, `${explicitOrigin}/`);
-});
-
-test('evicts least recently used sessions, serializes callers and can recover after a failed navigation', {
-  skip: chromiumUnavailable || false, timeout: 60_000,
-}, async t => {
-  const fixture = createServer((req, res) => {
-    if (req.url === '/set') res.setHeader('set-cookie', 'id=old; Path=/');
-    res.end(`<title>${req.headers.cookie || 'empty'}</title>`);
-  });
-  const origin = await listen(fixture);
-  const browser = new BrowserService();
-  t.after(async () => { await browser.close(); await stop(fixture); });
-  await browser.preview('old', { url: `${origin}/set`, viewport });
-  await Promise.all(['b', 'c', 'd'].map(id => browser.preview(id, { url: `${origin}/set`, viewport })));
-  assert.match((await browser.preview('old', { url: origin, viewport })).title, /id=old/);
-  await browser.preview('e', { url: origin, viewport });
-  assert.equal((await browser.preview('b', { url: origin, viewport })).title, 'empty');
-  assert.match((await browser.preview('old', { url: origin, viewport })).title, /id=old/);
-  await assert.rejects(browser.preview('old', { url: 'http://127.0.0.1:1/', viewport }), { statusCode: 502, expose: true });
-  assert.equal((await browser.preview('old', { url: origin, viewport })).title, 'empty');
-});
-
-test('blocks redirects and subresources to blocked ports, including HTTPS, plus POST and WebSocket', {
-  skip: chromiumUnavailable || false, timeout: 60_000,
-}, async t => {
-  let blockedHits = 0;
-  let mutationHits = 0;
-  let upgradeHits = 0;
-  let workerHits = 0;
-  let credentialHits = 0;
-  const blocked = createServer((_req, res) => { blockedHits++; res.end('private workbench'); });
-  const blockedOrigin = await listen(blocked);
-  const blockedPort = Number(new URL(blockedOrigin).port);
-  const fixture = createServer((req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') mutationHits++;
-    if (req.url === '/worker.js' || req.url === '/sw.js') workerHits++;
-    if (req.url === '/secret') credentialHits++;
-    if (req.url === '/credentials') {
-      res.writeHead(302, { location: `http://user:secret@127.0.0.1:${(fixture.address() as { port: number }).port}/secret` });
-      res.end(); return;
-    }
-    if (req.url === '/chain') { res.writeHead(307, { location: '/redirect' }); res.end(); return; }
-    if (req.url?.startsWith('/redirect')) {
-      res.writeHead(302, { location: req.url === '/redirect-https' ? blockedOrigin.replace('http:', 'https:') : blockedOrigin });
-      res.end(); return;
-    }
-    if (req.url === '/allowed-redirect') { res.writeHead(302, { location: '/ok' }); res.end(); return; }
-    res.setHeader('content-type', 'text/html');
-    res.end(`<!doctype html><title>Safe fixture</title><img src="${blockedOrigin}/image">
-      <img src="/redirect-resource"><iframe src="${blockedOrigin}/frame"></iframe>
-      <script>fetch('/mutate',{method:'POST',body:'no'}).catch(()=>{});
-      fetch('${blockedOrigin}/api/state').catch(()=>{});fetch('/redirect-fetch').catch(()=>{});
-      try{new Worker('/worker.js')}catch{};try{new SharedWorker('/worker.js')}catch{};
-      navigator.serviceWorker?.register('/sw.js').catch(()=>{});
-      new WebSocket('ws://'+location.host+'/socket');</script>`);
-  });
-  fixture.on('upgrade', (_req, socket) => { upgradeHits++; socket.destroy(); });
-  const origin = await listen(fixture);
-  const browser = new BrowserService({ blockedPorts: [blockedPort] });
-  t.after(async () => { await browser.close(); await stop(fixture); await stop(blocked); });
-  for (const path of ['/redirect', '/redirect-https', '/chain', '/credentials']) {
-    await assert.rejects(browser.preview('guard', { url: `${origin}${path}`, viewport }), /预览|页面|端口|port/i);
-  }
-  const shot = await browser.preview('guard', { url: `${origin}/allowed-redirect`, viewport });
-  assert.equal(shot.url, `${origin}/ok`);
-  assert.equal(shot.title, 'Safe fixture');
-  assert.equal(blockedHits, 0, 'no blocked request or redirected subresource may reach the server');
-  assert.equal(mutationHits, 0, 'read-only pages cannot POST');
-  assert.equal(upgradeHits, 0, 'WebSockets cannot reach the server');
-  assert.equal(workerHits, 0, 'workers cannot create independent network targets');
-  assert.equal(credentialHits, 0, 'userinfo in redirect targets must be rejected before the next hop');
-});

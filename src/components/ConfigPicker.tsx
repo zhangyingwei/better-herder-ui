@@ -1,0 +1,172 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import type { AgentCapability, PendingAgentConfig } from '../../shared/types';
+import { useScrimDismiss } from '../scrim';
+
+export interface ConfigPatch { model?: string; reasoning?: string }
+export interface ConfigPickerProps {
+  capability: AgentCapability;
+  model: string;
+  reasoning: string;
+  pending?: PendingAgentConfig;
+  connected: boolean;
+  busy: boolean;
+  mobile: boolean;
+  /** Test-only opening aid; the composer uses the trigger. */
+  defaultOpen?: boolean;
+  onApply: (patch: ConfigPatch) => void;
+}
+
+/** Compact trigger label; the picker itself keeps the full name. */
+export function shortModelLabel(name: string): string {
+  const base = name.slice(name.lastIndexOf('/') + 1);
+  return base.replace(/ \(CLI 别名\)$/, '');
+}
+
+/** Only changed fields are sent, so an untouched "default" reasoning never becomes an invalid command. */
+export function configPatch(current: { model: string; reasoning: string }, draft: { model: string; reasoning: string }): ConfigPatch {
+  const patch: ConfigPatch = {};
+  if (draft.model !== current.model) patch.model = draft.model;
+  if (draft.reasoning !== current.reasoning) patch.reasoning = draft.reasoning;
+  return patch;
+}
+
+function Check() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>;
+}
+function Chevron() {
+  return <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;
+}
+function Close() {
+  return <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>;
+}
+
+export function ConfigPicker({ capability, model, reasoning, pending, connected, busy, mobile, defaultOpen = false, onApply }: ConfigPickerProps) {
+  const displayModel = pending?.model !== undefined ? pending.model : model;
+  const displayReasoning = pending?.reasoning !== undefined ? pending.reasoning : reasoning;
+  const [open, setOpen] = useState(defaultOpen);
+  const [draftModel, setDraftModel] = useState(displayModel);
+  const [draftReasoning, setDraftReasoning] = useState(displayReasoning);
+  const [query, setQuery] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const modelLabelId = useId();
+  const levelLabelId = useId();
+  const disabled = !connected || capability.available === false || pending?.state === 'sending';
+
+  // The discovered list starts with a synthetic default entry; it is not a model the CLI can switch to.
+  const modelOptions = capability.models.filter(item => item.id);
+  const modelName = (id: string) => {
+    const label = modelOptions.find(item => item.id === id)?.name || id;
+    return label ? shortModelLabel(label) : '默认模型';
+  };
+  const levels = capability.reasoning.filter(Boolean);
+  const showEffort = displayModel !== '' || displayReasoning !== '';
+  const triggerLabel = `模型与思考强度：${modelName(displayModel)}${showEffort ? ` · ${displayReasoning || '默认'}` : ''}`;
+  const normalized = query.trim().toLowerCase();
+  const visibleModels = modelOptions.filter(item => !normalized || item.name.toLowerCase().includes(normalized) || item.id.toLowerCase().includes(normalized));
+  const currentIsListed = modelOptions.some(item => item.id === displayModel);
+  const changed = draftModel !== displayModel || draftReasoning !== displayReasoning;
+  // "Retry" must resend the failed values, not silently apply a different draft.
+  const retryMode = pending?.state === 'error' && !changed;
+  const status = pending?.state === 'error'
+    ? pending.error || '模型设置失败。'
+    : pending?.state === 'sending'
+      ? '正在切换…'
+      : pending?.state === 'queued' || busy
+        ? '将在当前轮次结束后生效。'
+        : '';
+
+  function show() {
+    setDraftModel(displayModel);
+    setDraftReasoning(displayReasoning);
+    setQuery('');
+    setOpen(true);
+  }
+  function close() {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+  const dismissSheet = useScrimDismiss(close);
+  function apply() {
+    const patch = configPatch({ model: displayModel, reasoning: displayReasoning }, { model: draftModel, reasoning: draftReasoning });
+    if (Object.keys(patch).length) onApply(patch);
+    close();
+  }
+  function retry() {
+    if (pending?.state !== 'error') return apply();
+    const patch: ConfigPatch = {};
+    if (pending.model !== undefined) patch.model = pending.model;
+    if (pending.reasoning !== undefined) patch.reasoning = pending.reasoning;
+    if (Object.keys(patch).length) onApply(patch);
+    close();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  useEffect(() => {
+    if (!open || mobile) return;
+    const timer = window.setTimeout(() => searchRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open, mobile]);
+  useEffect(() => {
+    if (!open || mobile) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointer);
+    return () => document.removeEventListener('pointerdown', onPointer);
+  }, [open, mobile]);
+  useEffect(() => { if (disabled && open) setOpen(false); }, [disabled, open]);
+
+  const search = <label className="cv-config-search"><span className="cv-sr-only">搜索模型</span><input ref={searchRef} type="search" value={query} placeholder="搜索模型" autoComplete="off" onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); apply(); } }} /></label>;
+  const models = <section className="cv-config-section">
+    <h3 id={modelLabelId}>模型</h3>
+    {!displayModel && <p className="cv-config-note">当前使用默认模型</p>}
+    {!!displayModel && !currentIsListed && <p className="cv-config-note">当前使用 {displayModel}（不在本地列表）</p>}
+    <div role="radiogroup" aria-labelledby={modelLabelId} className="cv-config-models">
+      {visibleModels.map(item => <button type="button" role="radio" aria-checked={draftModel === item.id} className={`cv-config-option${draftModel === item.id ? ' is-selected' : ''}`} key={item.id} onClick={() => setDraftModel(item.id)}>
+        <span className="cv-config-option-label">{item.name}</span>
+        {draftModel === item.id && <Check />}
+      </button>)}
+      {!visibleModels.length && <p className="cv-config-empty">没有匹配的模型。</p>}
+    </div>
+  </section>;
+  const effort = levels.length > 0 && <section className="cv-config-section">
+    <h3 id={levelLabelId}>思考强度</h3>
+    {!levels.includes(displayReasoning) && <p className="cv-config-note">当前使用：{displayReasoning || '默认'}</p>}
+    <div role="radiogroup" aria-labelledby={levelLabelId} className="cv-config-levels">
+      {levels.map(level => <button type="button" role="radio" aria-checked={draftReasoning === level} className={`cv-config-level${draftReasoning === level ? ' is-selected' : ''}`} key={level} onClick={() => setDraftReasoning(level)}>{level}</button>)}
+    </div>
+  </section>;
+
+  return <div className="cv-config" ref={rootRef}>
+    <button ref={triggerRef} type="button" className="cv-config-trigger" aria-label={triggerLabel} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => open ? close() : show()}>
+      <span className="cv-config-trigger-model">{modelName(displayModel)}</span>
+      {showEffort && <span className="cv-config-trigger-sep" aria-hidden="true">·</span>}
+      {showEffort && <span className="cv-config-trigger-reasoning">{displayReasoning || '默认'}</span>}
+      <Chevron />
+    </button>
+    {open && !mobile && <div className="cv-config-pop" role="dialog" aria-label="模型与思考强度">
+      <header className="cv-config-head"><strong>模型与思考强度</strong><button type="button" className="cv-config-close" aria-label="关闭" onClick={close}><Close /></button></header>
+      <div className="cv-config-body">{search}{models}{effort}</div>
+      <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status || '修改后点「应用」生效'}</span>{retryMode ? <button type="button" className="cv-config-apply" onClick={retry}>重试</button> : <button type="button" className="cv-config-apply" onClick={apply}>应用</button>}</footer>
+    </div>}
+    {open && mobile && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
+      <div className="cv-config-sheet" role="dialog" aria-modal="true" aria-label="模型与思考强度">
+        <div className="cv-config-grabber" aria-hidden="true" />
+        <header className="cv-sheet-nav">
+          <button type="button" className="cv-sheet-cancel" onClick={close}>取消</button>
+          <h2>模型与思考强度</h2>
+          <button type="button" className="cv-sheet-done" onClick={retryMode ? retry : apply}>{retryMode ? '重试' : '完成'}</button>
+        </header>
+        <div className="cv-config-body">{search}{models}{effort}</div>
+        {status && <p className="cv-config-sheet-status" role="status">{status}</p>}
+      </div>
+    </div>}
+  </div>;
+}

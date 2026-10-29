@@ -3,13 +3,19 @@ export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancell
 export type ToolTab = 'browser' | 'files' | 'subagents';
 export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string }
 export interface Panel { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
-export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; inputReady?: boolean; readOnlyReason?: string; pendingInput?: { text?: string; questions?: InteractionQuestion[]; callId?: string } }
+export interface PendingAgentConfig { model?: string; reasoning?: string; state: 'queued' | 'sending' | 'error'; error?: string }
+export type CommandInteraction = 'none' | 'terminal' | 'dialog' | 'unknown';
+export type CommandMatch = 'bare' | 'other' | { sub: string };
+export interface CommandForm { match: CommandMatch; interaction: CommandInteraction; dialog?: string }
+/** A slash command the composer may offer, or guard when it is typed by hand. */
+export interface SlashCommand { name: string; description: string; source: 'builtin' | 'command' | 'skill' | 'prompt'; origin?: 'user' | 'project' | 'plugin' | 'bundled'; trigger?: '/' | '$' | '@'; forms?: CommandForm[]; visibility?: 'offered' | 'terminal' | 'agent-hidden'; argumentHint?: string; danger?: boolean }
+export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: { text?: string; questions?: InteractionQuestion[]; callId?: string }; pendingConfig?: PendingAgentConfig }
 export interface InteractionOption { label: string; description?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; options: InteractionOption[] }
-export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean };
+export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal' }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
-export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string }[]; reasoning: string[]; commands: { name: string; description: string }[]; supportsSubagents: boolean }
+export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
 export interface PanelUi { activeAgentId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
 export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
@@ -24,5 +30,4 @@ export interface FileContent { path: string; content: string; size: number; lang
 export interface FilePreview { path: string; kind: 'text' | 'markdown' | 'html' | 'image' | 'pdf' | 'audio' | 'video' | 'unsupported'; mime: string; size: number; language?: string; encoding?: string; content?: string; reason?: string }
 export interface WorkspaceInfo { id: string; name: string; path: string; agents: { id: string; name: string; kind: string; status: Status; tabId?: string }[] }
 export interface DirectoryListing { path: string; parent: string | null; entries: { name: string; path: string }[]; roots: { name: string; path: string }[] }
-export interface BrowserPreview { image: string; url: string; title: string; viewport: { width: number; height: number }; scrollY: number; scrollHeight: number }
 export const DEFAULT_PANEL_UI: PanelUi = { toolOpen: false, toolTab: 'browser', toolWidth: 420, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 };

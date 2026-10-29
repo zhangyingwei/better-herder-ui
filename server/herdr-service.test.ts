@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import type { AgentCapability, Message, Snapshot } from '../shared/types.js';
 import { HerdrService, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
-import type { TranscriptInput } from './transcripts.js';
+import type { AgentTranscript, TranscriptInput } from './transcripts.js';
 
 const capabilities: AgentCapability[] = (['claude', 'codex', 'pi'] as const).map(kind => ({
   kind, name: kind, available: true, models: [], reasoning: [], commands: [], supportsSubagents: false,
@@ -81,15 +81,19 @@ async function fixture(t: TestContext) {
   await preferences.load();
   const api = new FakeHerdr();
   const history = new Map<string, Message[]>();
+  const nativeConfig = new Map<string, { model?: string; reasoning?: string }>();
+  const children = new Map<string, NonNullable<AgentTranscript['children']>>();
   const transcriptCalls: TranscriptInput[] = [];
   const unavailable = new Set<string>();
+  const missing = new Set<string>();
   const service = new HerdrService(api, preferences, capabilities, async input => {
     transcriptCalls.push(structuredClone(input));
+    if (missing.has(input.agentId)) return { source: 'unavailable' as const, missing: true, messages: [], children: [] };
     if (unavailable.has(input.agentId)) throw new Error('native transcript unavailable');
-    return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: [] };
+    return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: structuredClone(children.get(input.agentId) ?? []), ...nativeConfig.get(input.agentId) };
   });
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, uiPath, preferences, api, service, history, transcriptCalls, unavailable };
+  return { root, cwd, uiPath, preferences, api, service, history, nativeConfig, children, transcriptCalls, unavailable, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -158,6 +162,35 @@ test('panels with the same session topic stay distinguishable', async t => {
   assert.deepEqual(f.service.snapshot().panels.map(panel => panel.title).sort(), ['同一个主题 · 1', '同一个主题 · 2']);
 });
 
+test('Agent tabs name the work, not the generated kind or its serial number', async t => {
+  const f = await fixture(t);
+  const first = pane(f.cwd);
+  const second = { ...pane(f.cwd), pane_id: 'native-workspace:tab-7:pane-20' };
+  first.terminal_title_stripped = '✳ 重构登录页';
+  second.terminal_title_stripped = '◑ 修复表格排序';
+  f.api.native = nativeSnapshot([first, second]);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents.map(agent => agent.name).sort(), ['修复表格排序', '重构登录页'], 'the pane terminal title carries the session topic');
+
+  f.api.native.agents[0].name = 'web-codex-b7390c2e';
+  for (const item of [f.api.native.panes[0], f.api.native.agents[0]]) item.terminal_title_stripped = '~/Developer/better-herder-ui';
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents.map(agent => agent.name).sort(), ['Codex', '修复表格排序'], 'a generated web-* name and a shell path are not titles');
+
+  f.api.labels.set(first.pane_id, '我重命名的 Agent');
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents.find(agent => agent.id === first.pane_id)?.name, '我重命名的 Agent', 'a pane rename outranks the kind fallback');
+
+  f.api.native.agents[1].name = '我命名的 Agent';
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents.find(agent => agent.id === second.pane_id)?.name, '我命名的 Agent', 'an explicit Agent name outranks the session topic');
+
+  f.api.labels.clear(); f.api.native.agents[1].name = '';
+  for (const item of [...f.api.native.panes, ...f.api.native.agents]) item.terminal_title_stripped = 'Codex';
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents.map(agent => agent.name).sort(), ['Codex', 'Codex 2'], 'kind names stay distinguishable when there is no topic');
+});
+
 test('native.agents metadata identifies a real Agent when its pane temporarily omits agent', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd);
@@ -175,6 +208,29 @@ test('native.agents metadata identifies a real Agent when its pane temporarily o
   assert.equal(snapshot.agents[0].sessionId, native.agent_session!.value);
   assert.equal(snapshot.agents[0].historySource, 'native');
   assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
+});
+
+test('native subagent records join the snapshot as child Agents without leaking into the parent conversation', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');
+  f.api.native = nativeSnapshot([native]);
+  const parent = transcript(native.pane_id, native.tab_id);
+  f.history.set(native.pane_id, parent);
+  const childId = `${native.pane_id}:subagent:child-1`;
+  f.children.set(native.pane_id, [{
+    agent: { id: childId, panelId: native.tab_id, parentAgentId: native.pane_id, kind: 'claude', name: '只读核对', status: 'done',
+      model: '', reasoning: '', source: 'herdr', inputReady: false, readOnlyReason: '子代理仅供查看，不能直接发送消息。' },
+    messages: [{ id: 'child-message', panelId: native.tab_id, agentId: childId, role: 'assistant', createdAt, blocks: [{ type: 'text', text: 'SUBAGENT_ONLY' }] }],
+    runs: [],
+  }]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  const child = snapshot.agents.find(agent => agent.id === childId);
+  assert.equal(child?.parentAgentId, native.pane_id);
+  assert.equal(child?.name, '只读核对');
+  assert.deepEqual(snapshot.messages.filter(message => message.agentId === native.pane_id), parent, 'child content never joins the parent conversation');
+  assert.deepEqual(snapshot.messages.filter(message => message.agentId === childId).map(message => message.id), ['child-message']);
+  assert.deepEqual(snapshot.agents.filter(agent => !agent.parentAgentId).map(agent => agent.id), [native.pane_id], 'a child never becomes an Agent tab');
 });
 
 test('a synthetic run exists only while the Agent is working', async t => {
@@ -235,6 +291,26 @@ test('an unanswered native question surfaces as pendingInput until its tool resu
   assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
 });
 
+test('an abandoned question does not resurface after the Agent moves on', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const interaction: Message = { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: false }] };
+  const continued: Message = { id: 'b', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'text', text: '继续执行' }] };
+  f.history.set(native.pane_id, [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    interaction,
+  ]);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+
+  // The question was abandoned without a tool result; later activity must retire it.
+  f.history.set(native.pane_id, [interaction, continued]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
+});
+
 test('snapshot maps every workspace and tab using native pane/session/message IDs and current metadata', async t => {
   const f = await fixture(t);
   const first = pane(f.cwd);
@@ -268,7 +344,7 @@ test('snapshot maps every workspace and tab using native pane/session/message ID
   assert.equal(snapshot.runs.find(run => run.agentId === first.pane_id)?.userMessageId, `${first.pane_id}:native-user`);
   assert.equal(f.transcriptCalls.find(input => input.agentId === first.pane_id)?.cwd, f.cwd);
   assert.deepEqual(f.transcriptCalls.find(input => input.agentId === first.pane_id)?.session, f.api.native.agents[0].agent_session);
-  assert.ok(f.api.calls.every(call => call.method === 'session.snapshot' || call.method === 'pane.list'));
+  assert.ok(f.api.calls.every(call => ['session.snapshot', 'pane.list', 'agent.read'].includes(call.method)));
   const ids = domainIds(snapshot);
   await f.service.refresh();
   assert.deepEqual(domainIds(f.service.snapshot()), ids, 'unchanged native messages retain IDs without duplicate appends');
@@ -431,6 +507,196 @@ test('terminal fallback is one system presentation, never invented user/assistan
   assert.equal(snapshot.messages.some(message => message.presentation === 'terminal'), false);
 });
 
+test('a freshly started Claude Agent without a native log stays empty instead of showing its startup terminal', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:fresh-claude', 'claude');
+  f.api.native = nativeSnapshot([native]);
+  f.missing.add(native.pane_id);
+  f.api.terminal.set(native.pane_id, '   Claude Code   \n   Welcome back');
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(f.api.calls.some(call => call.method === 'agent.read'), false, 'the startup banner is never read');
+
+  // The first turn creates the native log; its messages take over the empty conversation.
+  f.missing.delete(native.pane_id);
+  f.history.set(native.pane_id, transcript(native.pane_id, native.tab_id));
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
+});
+
+test('a starting Claude Agent stays empty while Herdr has not published the session yet', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd, 'native-workspace:tab-7:starting-claude', 'claude');
+  const { agent_session: _session, ...starting } = initial;
+  // Herdr reports a launching Agent as not interactive yet and with no session metadata.
+  const native = { ...starting, interactive_ready: false };
+  f.api.native = nativeSnapshot([native]);
+  f.api.terminal.set(native.pane_id, '   Claude Code   \n   cwd: workspace');
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.equal(snapshot.agents[0].sessionId, undefined);
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(f.api.calls.some(call => call.method === 'agent.read'), false, 'the startup banner is never read');
+
+  // The session appears but the first turn has not written the log yet.
+  f.missing.add(native.pane_id);
+  f.api.native = nativeSnapshot([{ ...native, interactive_ready: true, agent_session: initial.agent_session }]);
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(f.api.calls.some(call => call.method === 'agent.read'), false);
+
+  f.missing.delete(native.pane_id);
+  f.history.set(native.pane_id, transcript(native.pane_id, native.tab_id));
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
+});
+
+test('a Codex Agent without agent_session keeps its startup banner hidden until a prompt is sent', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-no-session', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  // Herdr's Codex integration can fail to report a session; the pane has no link to a native log.
+  const native = { ...starting, agent_status: 'working' };
+  f.api.native = nativeSnapshot([native]);
+  f.api.terminal.set(native.pane_id, 'OpenAI Codex v0.165\n> ');
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(f.api.calls.some(call => call.method === 'agent.read'), false, 'the startup banner is never read');
+
+  f.api.terminal.set(native.pane_id, 'OpenAI Codex v0.165\n> 请只回复两个字：收到\n收到\n');
+  f.api.native = nativeSnapshot([{ ...native, revision: 2, agent_status: 'idle' }]);
+  f.service.markPrompted(native.pane_id);
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.equal(snapshot.messages.length, 1);
+  assert.match(JSON.stringify(snapshot.messages[0].blocks), /收到/, 'the terminal conversation is visible once the Agent was prompted');
+});
+
+test('Pi trust is detected even when its session file exists but has no messages', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pi-empty-session', 'pi');
+  f.api.native = nativeSnapshot([native]);
+  f.history.set(native.pane_id, []);
+  f.api.terminal.set(native.pane_id, 'Trust project folder?\n→ Trust\n  Do not trust\n');
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(snapshot.agents[0].inputReady, false);
+  assert.equal(snapshot.agents[0].pendingInput?.callId, 'pi-trust', 'a readable but empty session must not hide the trust menu');
+});
+
+test('a completed turn shows the terminal again even without a workbench prompt', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-external', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'working' }]);
+  f.api.terminal.set(initial.pane_id, 'OpenAI Codex v0.165\n> 外部会话\n回答完成\n');
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().messages, []);
+
+  f.api.native = nativeSnapshot([{ ...starting, revision: 2, agent_status: 'done' }]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.match(JSON.stringify(snapshot.messages[0].blocks), /回答完成/);
+});
+
+test('a blocked Claude Agent without a session still shows its terminal question', async t => {
+  const f = await fixture(t);
+  const initial = pane(f.cwd, 'native-workspace:tab-7:blocked-claude', 'claude');
+  const { agent_session: _session, ...starting } = initial;
+  const native = { ...starting, agent_status: 'blocked', interactive_ready: false };
+  f.api.native = nativeSnapshot([native]);
+  const question = 'Do you trust the files in this folder?\n  1. Yes\n  2. No';
+  f.api.terminal.set(native.pane_id, question);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.equal(snapshot.agents[0].inputReady, false);
+  assert.deepEqual(snapshot.messages[0].blocks, [{ type: 'text', text: question }]);
+});
+
+test('an Agent that already showed native messages never becomes blank when its session metadata disappears', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:recovering-claude', 'claude');
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].historySource, 'native');
+
+  const { agent_session: _session, ...withoutSession } = native;
+  f.api.native = nativeSnapshot([withoutSession]);
+  f.api.terminal.set(native.pane_id, 'CURRENT_TERMINAL_SCREEN');
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.deepEqual(snapshot.messages.map(message => message.presentation), ['terminal']);
+  assert.deepEqual(snapshot.messages[0].blocks, [{ type: 'text', text: 'CURRENT_TERMINAL_SCREEN' }]);
+
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
+});
+
+test('a fresh Pi Agent stays empty while it waits for directory trust', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:fresh-pi', 'pi');
+  f.api.native = nativeSnapshot([native]);
+  f.missing.add(native.pane_id);
+  const menu = 'Trust project folder?\n→ Trust\n  Do not trust\n';
+  f.api.terminal.set(native.pane_id, menu);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, [], 'the trust menu is terminal interaction, not a message');
+  assert.equal(snapshot.agents[0].inputReady, false);
+  assert.equal(snapshot.agents[0].pendingInput?.callId, 'pi-trust');
+});
+
+test('a freshly started Pi Agent stays empty until its native log exists', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:starting-pi', 'pi');
+  f.api.native = nativeSnapshot([native]);
+  f.missing.add(native.pane_id);
+  f.api.terminal.set(native.pane_id, 'π  Welcome\nType your prompt to continue.');
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, []);
+  assert.equal(snapshot.agents[0].inputReady, true);
+
+  const menu = 'Trust project folder?\nAllow this project folder\nCancel';
+  f.api.native = nativeSnapshot([{ ...native, revision: 2 }]);
+  f.api.terminal.set(native.pane_id, menu);
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, [], 'the terminal card never appears before native messages');
+  assert.equal(snapshot.agents[0].inputReady, false);
+
+  // Accepting trust creates the native log; its messages take over the terminal view.
+  f.missing.delete(native.pane_id);
+  f.history.set(native.pane_id, transcript(native.pane_id, native.tab_id));
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id));
+});
+
 test('same-pane session A to B never reuses A terminal body when the new read fails', async t => {
   const f = await fixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -490,37 +756,39 @@ test('same-identity terminal read failure clears the previous body after cache e
   assert.doesNotMatch(JSON.stringify(snapshot), /SAME_IDENTITY_OLD_TERMINAL_BODY/);
 });
 
-test('Pi terminal trust confirmation disables input without changing native idle; ordinary terminal stays ready', async t => {
+test('Pi trust stays a pending choice without changing native idle or answering the menu', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd, 'native-workspace:tab-7:pi-pane', 'pi');
   f.api.native = nativeSnapshot([native]);
-  f.unavailable.add(native.pane_id);
-  const menu = 'Trust project folder?\nAllow this project folder\nCancel';
+  f.missing.add(native.pane_id);
+  const menu = 'Trust project folder?\n/workspace\n\n→ Trust\n  Trust parent folder\n  Do not trust\n\n↑↓ navigate  enter select';
   f.api.terminal.set(native.pane_id, menu);
 
   await f.service.refresh();
   let snapshot = f.service.snapshot();
   assert.equal(snapshot.agents[0].kind, 'pi');
-  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.equal(snapshot.agents[0].historySource, undefined);
+  assert.deepEqual(snapshot.messages, [], 'the trust menu is never rendered as a terminal card');
   assert.equal(snapshot.agents[0].status, 'idle');
   assert.equal(snapshot.agents[0].inputReady, false);
-  assert.match(snapshot.agents[0].readOnlyReason ?? '', /Herdr/);
+  assert.equal(snapshot.agents[0].pendingInput?.callId, 'pi-trust');
+  assert.deepEqual(snapshot.agents[0].pendingInput?.questions?.[0]?.options.map(option => option.label), ['信任此目录']);
   assert.equal(f.service.raw?.agents[0].agent_status, 'idle');
   assert.equal(f.service.raw?.agents[0].interactive_ready, true);
-  assert.equal(snapshot.messages[0].role, 'system');
-  assert.equal(snapshot.messages[0].presentation, 'terminal');
-  assert.deepEqual(snapshot.messages[0].blocks, [{ type: 'text', text: menu }]);
+  assert.deepEqual(f.api.calls.find(call => call.method === 'agent.read')?.params,
+    { target: native.pane_id, source: 'visible', format: 'text', strip_ansi: true }, 'the visible screen, not scrollback, decides trust');
 
+  // Once the menu is gone the Agent accepts messages again; no terminal text appears.
   f.api.native = nativeSnapshot([{ ...native, revision: 2 }]);
-  const ordinary = 'Pi ready\nType your prompt to continue.';
-  f.api.terminal.set(native.pane_id, ordinary);
+  f.api.terminal.set(native.pane_id, 'Pi ready\nType your prompt to continue.');
   await f.service.refresh();
   snapshot = f.service.snapshot();
-  assert.equal(snapshot.agents[0].historySource, 'terminal');
+  assert.equal(snapshot.agents[0].historySource, undefined);
   assert.equal(snapshot.agents[0].status, 'idle');
   assert.equal(snapshot.agents[0].inputReady, true);
   assert.equal(snapshot.agents[0].readOnlyReason, undefined);
-  assert.deepEqual(snapshot.messages[0].blocks, [{ type: 'text', text: ordinary }]);
+  assert.equal(snapshot.agents[0].pendingInput, undefined);
+  assert.deepEqual(snapshot.messages, []);
   assert.ok(f.api.calls.every(call => ['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)), 'never answer the native menu');
 });
 
@@ -564,4 +832,32 @@ test('close removes listeners and timers without stopping or prompting any Herdr
   assert.deepEqual(f.api.calls, before);
   assert.ok(f.api.calls.every(call => ['session.snapshot', 'agent.read', 'pane.list'].includes(call.method)));
   assert.equal(f.api.calls.some(call => /stop|prompt|send|create|delete|close/.test(call.method)), false);
+});
+
+test('native model and effort reach the Agent, and a requested change stays visible until the log catches up', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([native]);
+  f.nativeConfig.set(native.pane_id, { model: 'deepseek-flash', reasoning: 'high' });
+  await f.service.refresh();
+  const initial = f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!;
+  assert.equal(initial.model, 'deepseek-flash');
+  assert.equal(initial.reasoning, 'high');
+
+  f.service.setModelState(native.pane_id, { model: 'sonnet', reasoning: 'low' });
+  const requested = f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!;
+  assert.equal(requested.model, 'sonnet');
+  assert.equal(requested.reasoning, 'low');
+
+  f.service.setPendingConfig(native.pane_id, { model: 'sonnet', reasoning: 'low', state: 'queued' });
+  assert.equal(f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!.pendingConfig?.state, 'queued');
+
+  // Once the native log reports the new values, the temporary override is dropped.
+  f.nativeConfig.set(native.pane_id, { model: 'sonnet', reasoning: 'low' });
+  await f.service.refresh();
+  const caughtUp = f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!;
+  assert.equal(caughtUp.model, 'sonnet');
+  assert.equal(caughtUp.reasoning, 'low');
+  f.service.setPendingConfig(native.pane_id, null);
+  assert.equal(f.service.snapshot().agents.find(agent => agent.id === native.pane_id)!.pendingConfig, undefined);
 });

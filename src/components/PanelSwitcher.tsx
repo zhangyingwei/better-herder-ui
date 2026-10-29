@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { Agent, Panel } from '../../shared/types';
 import { PANEL_STATUS_TEXT, panelMark, panelOrder, panelStack, panelState, type PanelState } from '../panel-switcher';
+import { useScrimDismiss } from '../scrim';
 
 const CloseIcon = () => (
   <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
@@ -28,6 +29,7 @@ function PanelSwitchSheet({ panels, activeId, agents, onSelect, onNewPanel, onCl
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+  const dismiss = useScrimDismiss(onClose);
   const ordered = panelOrder(panels, activeId);
 
   useEffect(() => {
@@ -49,7 +51,7 @@ function PanelSwitchSheet({ panels, activeId, agents, onSelect, onNewPanel, onCl
   }, []);
 
   return (
-    <motion.div className="panel-sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <motion.div className="panel-sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}>
       <motion.div ref={ref} className="panel-sheet" role="dialog" aria-modal="true" aria-label="切换会话" tabIndex={-1}
         initial={reduced ? { opacity: 0 } : { y: '100%' }} animate={reduced ? { opacity: 1 } : { y: 0 }} exit={reduced ? { opacity: 0 } : { y: '100%' }}
         transition={reduced ? { duration: .12 } : { type: 'spring', stiffness: 330, damping: 36 }}>

@@ -1,18 +1,20 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { createApp, type AppOptions } from './app.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
-import type { AgentCapability, Snapshot } from '../shared/types.js';
+import type { AgentCapability, SlashCommand, Snapshot } from '../shared/types.js';
 
 const W1 = 'herdr-workspace-one', W2 = 'herdr-workspace-two';
 const T1 = 'herdr-tab-one', T2 = 'herdr-tab-two', A1 = 'herdr-pane-agent';
-const capability: AgentCapability = { kind: 'claude', name: 'Claude Code', available: true, models: [], reasoning: [], commands: [], supportsSubagents: true };
+const capability: AgentCapability = { kind: 'claude', name: 'Claude Code', available: true, models: [{ id: '', name: 'CLI 默认' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'gpt-6-sol', name: 'GPT-6-Sol' }], reasoning: ['', 'low', 'high'], commands: [], supportsSubagents: true };
 type Rpc = { method: string; params: Record<string, unknown>; timeoutMs?: number };
 
 class FakeHerdr extends EventEmitter implements HerdrTransport {
@@ -76,6 +78,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         if (tabs.has(this.native.focused_tab_id || '')) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
         result = { ok: true }; break;
       }
+      case 'pane.close': {
+        assert.ok(this.native.panes.some(pane => pane.pane_id === params.pane_id), 'Close must address a real fixture pane');
+        this.native.panes = this.native.panes.filter(pane => pane.pane_id !== params.pane_id);
+        result = { ok: true }; break;
+      }
       case 'tab.close': {
         const panes = new Set(this.native.panes.filter(pane => pane.tab_id === params.tab_id).map(pane => pane.pane_id));
         this.native.tabs = this.native.tabs.filter(tab => tab.tab_id !== params.tab_id);
@@ -89,7 +96,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   }
 }
 
-async function setup(t: TestContext, legacy = false) {
+async function setup(t: TestContext, legacy = false, readTranscript: AppOptions['readTranscript'] = async () => ({ messages: [], source: 'unavailable' }), extra: Partial<AppOptions> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'bh-native-api-')));
   const dataDir = join(root, 'data');
   await mkdir(dataDir);
@@ -119,10 +126,10 @@ async function setup(t: TestContext, legacy = false) {
   let herdr = new FakeHerdr(native);
   const transcriptCalls: unknown[] = [];
   const options: AppOptions = { dataDir, allowedRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
-    readTranscript: async input => { transcriptCalls.push(input); return { messages: [], source: 'unavailable' }; } };
+    readTranscript: async input => { transcriptCalls.push(input); return readTranscript!(input); } };
   const peers = new Set<WebSocket>();
   let server: Awaited<ReturnType<typeof createApp>>;
-  try { server = await createApp({ ...options, herdr }); }
+  try { server = await createApp({ ...options, ...extra, herdr }); }
   catch (error) { herdr.close(); await rm(root, { recursive: true, force: true }); throw error; }
   t.after(async () => {
     for (const peer of peers) peer.terminate();
@@ -132,7 +139,7 @@ async function setup(t: TestContext, legacy = false) {
   return { root, dataDir, peers, call, transcriptCalls, get server() { return server; }, get herdr() { return herdr; },
     restart: async () => {
       const state = structuredClone(herdr.native);
-      await server.app.close(); herdr = new FakeHerdr(state); server = await createApp({ ...options, herdr });
+      await server.app.close(); herdr = new FakeHerdr(state); server = await createApp({ ...options, ...extra, herdr });
     },
     socket: (url: string, origin?: string) => { const peer = new WebSocket(url, origin ? { headers: { origin } } : {}); peers.add(peer); return peer; },
   };
@@ -218,6 +225,128 @@ test('WebSocket requires an authorized origin and single-use ticket; shutdown ne
   noNativeMutation(f.herdr);
 });
 
+test('large JSON and static assets compress when the client accepts it', async t => {
+  const staticDir = await realpath(await mkdtemp(join(tmpdir(), 'bh-static-')));
+  t.after(() => rm(staticDir, { recursive: true, force: true }));
+  await mkdir(join(staticDir, 'assets'));
+  const script = 'export const value = 42;\n'.repeat(400);
+  await writeFile(join(staticDir, 'index.html'), '<!doctype html><div id="root"></div>');
+  await writeFile(join(staticDir, 'assets', 'app.js'), script);
+  const f = await setup(t, false, undefined, { staticDir });
+
+  const plain = await f.call('GET', '/api/state');
+  assert.equal(plain.statusCode, 200, plain.body);
+  const brotli = await f.call('GET', '/api/state', undefined, { 'accept-encoding': 'br' });
+  assert.equal(brotli.statusCode, 200, brotli.body);
+  assert.equal(brotli.headers['content-encoding'], 'br');
+  assert.match(String(brotli.headers.vary), /Accept-Encoding/i);
+  assert.ok(brotli.rawPayload.length < plain.rawPayload.length, 'brotli must shrink the snapshot');
+  const decoded = JSON.parse(brotliDecompressSync(brotli.rawPayload).toString('utf8')) as Snapshot;
+  assert.deepEqual(decoded.projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(decoded.messages, plain.json<Snapshot>().messages);
+  const gzip = await f.call('GET', '/api/state', undefined, { 'accept-encoding': 'gzip' });
+  assert.equal(gzip.headers['content-encoding'], 'gzip');
+  assert.deepEqual((JSON.parse(gunzipSync(gzip.rawPayload).toString('utf8')) as Snapshot).panels.map(panel => panel.id), [T1, T2]);
+
+  // Static assets take the same path and keep their immutable cache policy.
+  const asset = await f.server.app.inject({ url: '/assets/app.js', headers: { 'accept-encoding': 'br' } });
+  assert.equal(asset.statusCode, 200);
+  assert.equal(asset.headers['content-encoding'], 'br');
+  assert.match(String(asset.headers['cache-control']), /immutable/);
+  assert.equal(brotliDecompressSync(asset.rawPayload).toString('utf8'), script);
+  const rawAsset = await f.server.app.inject({ url: '/assets/app.js' });
+  assert.equal(rawAsset.headers['content-encoding'], undefined, 'a client without Accept-Encoding gets the original bytes');
+  assert.equal(rawAsset.rawPayload.toString('utf8'), script);
+});
+
+test('event sockets replay only what a client missed instead of resending the snapshot', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}`, events = `ws://127.0.0.1:${address.port}/api/events`;
+  const ticket = async () => { const response = await f.call('POST', '/api/events-ticket', {}); assert.equal(response.statusCode, 200); return response.json().ticket as string; };
+  const before = f.server.snapshot().seq;
+  assert.equal((await f.call('PATCH', '/api/ui', { collapsed: [W1] })).statusCode, 200);
+  const after = f.server.snapshot().seq;
+  assert.ok(after > before, 'the UI change must advance the event sequence');
+
+  const peer = f.socket(`${events}?ticket=${await ticket()}&since=${before}`, origin);
+  const frames: { type: string; seq: number }[] = [];
+  peer.on('message', data => frames.push(JSON.parse(String(data))));
+  await once(peer, 'open');
+  await waitUntil(() => frames.length > 0, 'replayed event');
+  assert.ok(frames.every(frame => frame.type !== 'reset'), 'a recent cursor never costs a full snapshot');
+  assert.ok(frames.some(frame => frame.type === 'ui' && frame.seq === after), 'the missed frame is delivered');
+
+  const quiet = f.socket(`${events}?ticket=${await ticket()}&since=${f.server.snapshot().seq}`, origin);
+  const quietFrames: unknown[] = [];
+  quiet.on('message', data => quietFrames.push(data));
+  await once(quiet, 'open');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(quietFrames, [], 'a caught-up client receives no duplicate snapshot');
+  peer.terminate(); quiet.terminate();
+});
+
+test('browser live connection issues panel-bound one-time tickets and streams a real page', { timeout: 30_000 }, async t => {
+  const f = await setup(t);
+  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
+  const appOrigin = `http://127.0.0.1:${address.port}`;
+  const site = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    response.end('<!doctype html><title>Live Fixture</title><h1>live</h1>');
+  });
+  await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve));
+  const siteAddress = site.address(); assert.ok(siteAddress && typeof siteAddress !== 'string');
+  t.after(async () => { site.closeAllConnections(); await new Promise<void>(resolve => site.close(() => resolve())); });
+
+  const panelId = f.server.snapshot().panels[0].id;
+  const ticketResponse = await f.call('POST', `/api/browser/${encodeURIComponent(panelId)}/ticket`, {});
+  assert.equal(ticketResponse.statusCode, 200, ticketResponse.body);
+  const ticket = ticketResponse.json().ticket as string;
+  const eventsTicket = (await f.call('POST', '/api/events-ticket', {})).json().ticket as string;
+  await rejectedSocket(f.socket(`ws://127.0.0.1:${address.port}/api/browser/${encodeURIComponent(panelId)}/live?ticket=${eventsTicket}`, appOrigin));
+
+  const liveUrl = `ws://127.0.0.1:${address.port}/api/browser/${encodeURIComponent(panelId)}/live?ticket=${ticket}`;
+  const peer = f.socket(liveUrl, appOrigin);
+  const events: { type: string; status?: string; message?: string }[] = [];
+  let frame: Buffer | undefined;
+  peer.on('message', (data, isBinary) => {
+    if (isBinary) { frame ??= Buffer.from(data as Buffer); return; }
+    events.push(JSON.parse(String(data)));
+  });
+  await once(peer, 'open');
+  peer.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${siteAddress.port}/`, viewport: { width: 375, height: 812 } }));
+  await waitUntil(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'live browser idle');
+  assert.equal(frame?.subarray(0, 2).toString('hex'), 'ffd8');
+
+  // maxPayload is measured in UTF-8 bytes, while input is capped in UTF-16 characters.
+  // A 128K-character CJK paste must not trip the WebSocket frame limit.
+  peer.send(JSON.stringify({ type: 'text', text: '汉'.repeat(128 * 1024) }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(peer.readyState, WebSocket.OPEN, 'large UTF-8 input stays within the frame limit');
+
+  // The actual bound port is blocked even when PORT differs from the listen address.
+  peer.send(JSON.stringify({ type: 'open', url: `${appOrigin}/`, viewport: { width: 375, height: 812 } }));
+  await waitUntil(() => events.some(event => event.type === 'error' && /端口/.test(event.message ?? '')), 'workbench port blocked');
+
+  await rejectedSocket(f.socket(liveUrl, appOrigin));
+  const closed = once(peer, 'close');
+  const deleted = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+  const [code] = await closed;
+  assert.equal(code, 4000, 'deleting a project closes its browser sessions');
+});
+
+async function waitUntil(predicate: () => boolean, label: string, timeout = 15_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
 test('state uses original Herdr IDs, ignores old SQLite and refreshes only injected terminal content', async t => {
   const f = await setup(t, true), legacy = await readFile(join(f.dataDir, 'state.sqlite'));
   const response = await f.call('GET', '/api/state'); assert.equal(response.statusCode, 200, response.body);
@@ -240,6 +369,103 @@ test('state uses original Herdr IDs, ignores old SQLite and refreshes only injec
   assert.deepEqual((await readdir(f.dataDir)).sort(), ['state.sqlite', 'ui-preferences.json']);
 });
 
+test('Pi trust can be confirmed from the workbench only while Trust is the selected row', async t => {
+  const f = await setup(t, false, async () => ({ messages: [], source: 'unavailable', missing: true }));
+  const pane = f.herdr.native.panes[0];
+  Object.assign(pane, { agent: 'pi', agent_session: { agent: 'pi', kind: 'id', source: 'fixture', value: 'fixture-pi-session' } });
+  const menu = 'Trust project folder?\n/workspace\n\n→ Trust\n  Trust parent folder\n  Do not trust\n\n↑↓ navigate  enter select';
+  f.herdr.output.set(A1, menu);
+  const state = await f.call('GET', '/api/state');
+  const agent = state.json<Snapshot>().agents.find(item => item.id === A1)!;
+  assert.equal(agent.pendingInput?.callId, 'pi-trust');
+  assert.equal(agent.inputReady, false);
+  assert.deepEqual(f.herdr.callsFor('agent.read').at(-1)?.params, { target: A1, source: 'visible', format: 'text', strip_ansi: true });
+  assert.deepEqual(f.server.snapshot().messages, [], 'the menu never becomes a terminal message');
+
+  // Text and raw keys cannot answer a trust decision.
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { text: 'yes' })).statusCode, 409);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'] })).statusCode, 409);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0);
+
+  const confirmed = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
+  assert.equal(confirmed.statusCode, 200, confirmed.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+
+  // A cursor that moved away from Trust is never confirmed: the choice falls back to Herdr.
+  f.herdr.output.set(A1, 'Trust project folder?\n  Trust\n→ Do not trust\n');
+  pane.revision = (pane.revision ?? 0) + 1;
+  const moved = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
+  assert.equal(moved.statusCode, 409);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 1);
+});
+
+test('a Codex Agent without agent_session shows its terminal once the workbench sends a prompt', async t => {
+  const f = await setup(t, false, async () => ({ messages: [], source: 'unavailable', missing: true }));
+  const pane = f.herdr.native.panes[0];
+  Object.assign(pane, { agent: 'codex', agent_status: 'idle' });
+  delete (pane as { agent_session?: unknown }).agent_session;
+  f.herdr.output.set(A1, 'OpenAI Codex v0.165\n> ');
+  await f.server.source.refresh();
+  assert.deepEqual(f.server.snapshot().messages, [], 'the startup banner stays hidden');
+
+  f.herdr.output.set(A1, 'OpenAI Codex v0.165\n> 你好\n收到\n');
+  pane.revision = (pane.revision ?? 0) + 1;
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '你好', requestId: 'codex-terminal' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '你好' });
+  const state = await f.call('GET', '/api/state');
+  const messages = state.json<Snapshot>().messages;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].presentation, 'terminal');
+  assert.match(JSON.stringify(messages[0].blocks), /收到/);
+});
+
+test('agent command catalogs are project-scoped and slash sends are guarded', async t => {
+  const f = await setup(t);
+  const commandsDir = join(f.root, 'one', '.claude', 'commands');
+  await mkdir(commandsDir, { recursive: true });
+  await writeFile(join(commandsDir, 'demo.md'), '---\ndescription: Demo command\n---\nDo the demo.');
+  const listed = await f.call('GET', `/api/agents/${A1}/commands`);
+  assert.equal(listed.statusCode, 200, listed.body);
+  const commands = listed.json<{ commands: SlashCommand[] }>().commands;
+  assert.ok(commands.some(command => command.name === 'demo' && command.source === 'command' && command.origin === 'project'));
+  assert.ok(commands.some(command => command.name === 'compact' && command.source === 'builtin'));
+  assert.ok(commands.some(command => command.name === 'config' && command.visibility === 'terminal'));
+
+  const run = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/demo', requestId: 'command-demo' });
+  assert.equal(run.statusCode, 200, run.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').at(-1)?.params.text, '/demo');
+
+  const terminal = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/config', requestId: 'command-config' });
+  assert.equal(terminal.statusCode, 409);
+  assert.match(terminal.json<{ error: string }>().error, /终端/);
+  const dialog = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/model', requestId: 'command-model' });
+  assert.equal(dialog.statusCode, 409);
+  assert.match(dialog.json<{ error: string }>().error, /模型与思考强度/);
+  const dangerous = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/clear', requestId: 'command-clear' });
+  assert.equal(dangerous.statusCode, 409);
+  assert.match(dangerous.json<{ error: string }>().error, /确认/);
+  const confirmed = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/clear', requestId: 'command-clear-confirmed', confirm: true });
+  assert.equal(confirmed.statusCode, 200, confirmed.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').at(-1)?.params.text, '/clear');
+
+  const withContext = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/compact', requestId: 'command-context', contexts: ['hello.txt'] });
+  assert.equal(withContext.statusCode, 400);
+  assert.match(withContext.json<{ error: string }>().error, /不能附带/);
+});
+
+test('a Pi Agent rejected as an unnamed agent is prompted by typing into its TUI', async t => {
+  const f = await setup(t);
+  const pane = f.herdr.native.panes[0];
+  Object.assign(pane, { agent: 'pi', agent_status: 'idle' });
+  f.herdr.onPrompt = () => { throw new Error(`agent ${A1} is not an active named agent`); };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '你好', requestId: 'pi-typed' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.deepEqual(f.herdr.callsFor('pane.send_text').at(-1)?.params, { pane_id: A1, text: '你好' });
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+});
+
 test('existing paths activate the original workspace; new paths create an unfocused native workspace without starting Agents', async t => {
   const f = await setup(t);
   const existing = await f.call('POST', '/api/projects', { path: join(f.root, 'two') });
@@ -257,7 +483,7 @@ test('existing paths activate the original workspace; new paths create an unfocu
   assert.equal(f.herdr.callsFor('pane.split').length, 0);
 });
 
-test('new panels call tab.create; Agents start only on explicit selection and split occupied panes without replacing them', async t => {
+test('new panels call tab.create; every Agent selection starts a new tab in the current panel', async t => {
   const f = await setup(t);
   assert.equal(f.herdr.callsFor('agent.start').length, 0);
   const created = await f.call('POST', `/api/projects/${W1}/panels`, {});
@@ -272,12 +498,16 @@ test('new panels call tab.create; Agents start only on explicit selection and sp
   assert.equal(start.params.kind, 'claude'); assert.equal(start.params.timeout_ms, 30000); assert.equal(start.timeoutMs, 35000);
   assert.equal(f.herdr.callsFor('pane.split').length, 0);
   const again = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude' });
-  assert.equal(again.json().id, first.id); assert.equal(f.herdr.callsFor('agent.start').length, 1);
-  const second = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'codex' });
-  assert.equal(second.statusCode, 200, second.body); assert.notEqual(second.json().id, first.id);
+  assert.equal(again.statusCode, 200, again.body); assert.notEqual(again.json().id, first.id);
   assert.deepEqual(f.herdr.callsFor('pane.split')[0].params, { target_pane_id: first.id, direction: 'right', cwd: join(f.root, 'one'), focus: false });
   assert.equal(f.herdr.callsFor('agent.start').length, 2);
+  const second = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'codex' });
+  assert.equal(second.statusCode, 200, second.body); assert.notEqual(second.json().id, again.json().id);
+  assert.deepEqual(f.herdr.callsFor('pane.split')[1].params, { target_pane_id: again.json().id, direction: 'right', cwd: join(f.root, 'one'), focus: false });
+  assert.equal(f.herdr.callsFor('agent.start').length, 3);
   assert.equal(f.herdr.native.panes.find(pane => pane.pane_id === first.id)?.agent, 'claude');
+  const names = f.server.snapshot().agents.filter(agent => agent.panelId === panelId).map(agent => agent.name);
+  assert.deepEqual(names, ['Claude Code', 'Claude Code 2', 'Codex']);
 });
 
 test('a new shell pre-spawn rejection refreshes its empty pane and retries with the identical Agent start name', async t => {
@@ -386,6 +616,48 @@ test('a working Agent with a native question accepts a navigated option', async 
   const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1 });
   assert.equal(response.statusCode, 200, response.body);
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'enter'] });
+});
+
+test('picked images and files land beside the project while forged images and names cannot escape', async t => {
+  const f = await setup(t);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const saved = await f.call('POST', `/api/agents/${A1}/attachments`, { name: 'shot.png', content_type: 'image/jpeg', data_base64: png });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const path = saved.json().path as string;
+  assert.ok(path.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), path);
+  assert.match(path, /-shot\.png$/, 'the stored extension follows the signature, not the claim');
+  assert.deepEqual(await readFile(path), Buffer.from(png, 'base64'));
+
+  const notes = Buffer.from('# 说明\n', 'utf8');
+  const picked = await f.call('POST', `/api/agents/${A1}/attachments`, { name: '发布 说明.md', content_type: 'text/markdown', data_base64: notes.toString('base64') });
+  assert.equal(picked.statusCode, 200, picked.body);
+  const pickedPath = picked.json().path as string;
+  assert.ok(pickedPath.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), pickedPath);
+  assert.match(pickedPath, /-发布-说明\.md$/);
+  assert.deepEqual(await readFile(pickedPath), notes);
+
+  const traversal = await f.call('POST', `/api/agents/${A1}/attachments`, { name: '../../evil.sh', content_type: 'text/x-shellscript', data_base64: notes.toString('base64') });
+  assert.equal(traversal.statusCode, 200, traversal.body);
+  const escaped = traversal.json().path as string;
+  assert.ok(escaped.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), escaped);
+  assert.match(escaped, /-evil\.sh$/);
+
+  const forged = await f.call('POST', `/api/agents/${A1}/attachments`, { name: 'fake.png', content_type: 'image/png', data_base64: Buffer.from('not an image').toString('base64') });
+  assert.equal(forged.statusCode, 400);
+  assert.match(forged.json().error, /PNG|JPEG|GIF|WebP/);
+  assert.equal((await f.call('POST', '/api/agents/missing/attachments', { name: 'a.png', content_type: 'image/png', data_base64: png })).statusCode, 404);
+});
+
+test('project files referenced as context only need to exist, including binary ones', async t => {
+  const f = await setup(t);
+  await writeFile(join(f.root, 'one', 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  const response = await f.call('POST', `/api/agents/${A1}/messages`, { content: '看一下这张图', requestId: 'binary-context', contexts: ['shot.png'] });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '看一下这张图\n\n项目内参考文件：\n- shot.png' });
+  const directory = await f.call('POST', `/api/agents/${A1}/messages`, { content: '目录', requestId: 'directory-context', contexts: [''] });
+  assert.equal(directory.statusCode, 400);
+  const missing = await f.call('POST', `/api/agents/${A1}/messages`, { content: '缺失', requestId: 'missing-context', contexts: ['nope.ts'] });
+  assert.equal(missing.statusCode, 404);
 });
 
 test('stop refreshes a stale running state and never sends ctrl+c to a settled run', async t => {
@@ -546,6 +818,55 @@ test('panels close through Herdr without emptying a project or silently killing 
   assert.equal(f.herdr.callsFor('tab.close').length, 2);
 });
 
+test('agents close through Herdr without emptying a panel or silently killing a running Agent', async t => {
+  const f = await setup(t);
+  const added = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex' });
+  assert.equal(added.statusCode, 200, added.body);
+  const agentId = added.json().id;
+  assert.equal(f.server.snapshot().ui.panels[T1]?.activeAgentId, agentId, 'the new Agent becomes active');
+
+  const closed = await f.call('DELETE', `/api/agents/${agentId}`, {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('pane.close')[0].params, { pane_id: agentId });
+  assert.equal(f.server.snapshot().agents.some(agent => agent.id === agentId), false);
+  assert.equal(f.server.snapshot().ui.panels[T1]?.activeAgentId, A1, 'closing the active Agent hands the tab back to a sibling');
+
+  assert.equal((await f.call('DELETE', `/api/agents/${A1}`, {})).statusCode, 400, 'the last Agent of a panel stays open');
+
+  const again = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi' });
+  assert.equal(again.statusCode, 200, again.body);
+  const runningId = again.json().id;
+  Object.assign(f.herdr.native.panes.find(pane => pane.pane_id === runningId)!, { agent_status: 'working' });
+  await f.server.source.refresh();
+  assert.equal((await f.call('DELETE', `/api/agents/${runningId}`, {})).statusCode, 409);
+  assert.equal(f.herdr.callsFor('pane.close').length, 1);
+  const forced = await f.call('DELETE', `/api/agents/${runningId}`, { force: true });
+  assert.equal(forced.statusCode, 200, forced.body);
+  assert.equal(f.herdr.callsFor('pane.close').length, 2);
+});
+
+test('closing an Agent tab selects its right neighbor, the left one at the end, and leaves an inactive tab alone', async t => {
+  const f = await setup(t);
+  const second = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex' });
+  const third = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi' });
+  assert.equal(second.statusCode, 200, second.body); assert.equal(third.statusCode, 200, third.body);
+  const secondId = second.json().id, thirdId = third.json().id;
+  const active = () => f.server.snapshot().ui.panels[T1]?.activeAgentId;
+
+  assert.equal((await f.call('PATCH', '/api/ui', { panels: { [T1]: { activeAgentId: secondId } } })).statusCode, 200);
+  assert.equal((await f.call('DELETE', `/api/agents/${secondId}`, {})).statusCode, 200);
+  assert.equal(active(), thirdId, 'the tab to the right becomes active');
+
+  const fourth = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude' });
+  const fourthId = fourth.json().id;
+  assert.equal((await f.call('PATCH', '/api/ui', { panels: { [T1]: { activeAgentId: fourthId } } })).statusCode, 200);
+  assert.equal((await f.call('DELETE', `/api/agents/${thirdId}`, {})).statusCode, 200);
+  assert.equal(active(), fourthId, 'closing an inactive tab keeps the current one');
+
+  assert.equal((await f.call('DELETE', `/api/agents/${fourthId}`, {})).statusCode, 200);
+  assert.equal(active(), A1, 'closing the last tab falls back to the left neighbor');
+});
+
 test('native project preview and binary assets retain authentication, size and project path boundaries', async t => {
   const f = await setup(t), folder = join(f.root, 'one');
   await writeFile(join(folder, '.private.txt'), 'PRIVATE FIXTURE');
@@ -590,4 +911,73 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.deepEqual(f.server.snapshot().ui.drafts, {}); assert.deepEqual(f.server.snapshot().messages, []);
   assert.equal(f.server.snapshot().ui.panels[T1].toolWidth, 510);
   assert.deepEqual(await readdir(f.dataDir), ['ui-preferences.json']);
+});
+
+test('an idle Agent switches model through its native /model command and keeps the selection', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet and saved as your default for new sessions');
+  const response = await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(JSON.parse(response.body), { ok: true, queued: false, confirmed: true });
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '/model sonnet' });
+  const agent = f.server.snapshot().agents.find(item => item.id === A1)!;
+  assert.equal(agent.model, 'sonnet');
+  assert.equal(agent.pendingConfig, undefined);
+});
+
+test('model switching rejects values the local CLI never declared and never types them', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  const before = f.herdr.callsFor('agent.prompt').length;
+  const response = await f.call('PATCH', `/api/agents/${A1}`, { model: 'not-listed' });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.match(JSON.parse(response.body).error, /本机 CLI 的模型列表/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, before);
+});
+
+test('a model choice made while the Agent is working waits for idle, then runs before the next message', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const queued = await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.deepEqual(JSON.parse(queued.body), { ok: true, queued: true });
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.pendingConfig?.state, 'queued');
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  await f.call('GET', '/api/state');
+  for (let i = 0; i < 20 && f.server.snapshot().agents.find(item => item.id === A1)?.model !== 'sonnet'; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '/model sonnet' });
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.model, 'sonnet');
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.pendingConfig, undefined);
+});
+
+test('new Agents start with the chosen model and effort as native CLI arguments', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', model: 'sonnet', reasoning: 'high' });
+  assert.equal(response.statusCode, 200, response.body);
+  const started = f.herdr.callsFor('agent.start').at(-1)!;
+  assert.deepEqual(started.params.args, ['--model', 'sonnet', '--effort', 'high']);
+});
+
+test('a queued model change is applied before the next queued message, not after it', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  await f.call('GET', '/api/state');
+  await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  await f.call('POST', `/api/agents/${A1}/messages`, { content: 'hello after switch', requestId: 'queue-one' });
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  await f.call('GET', '/api/state');
+  for (let i = 0; i < 30 && f.herdr.callsFor('agent.prompt').length < 2; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'hello after switch']);
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.model, 'sonnet');
 });

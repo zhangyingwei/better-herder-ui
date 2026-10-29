@@ -1,8 +1,8 @@
 import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Agent, InteractionOption, InteractionQuestion, Message, MessageBlock, Run } from '../shared/types.js';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Agent, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
 
 export interface TranscriptInput {
   kind: string;
@@ -17,20 +17,42 @@ export interface AgentTranscript {
   children?: { agent: Agent; messages: Message[]; runs: Run[] }[];
   source: 'native' | 'unavailable';
   reason?: string;
+  /** The Agent has not written its native log yet; this is not a corrupt or unsupported log. */
+  missing?: boolean;
+  /** Byte offset of the oldest record in this page; feed back as "before" to load earlier messages. */
+  cursor?: number;
+  hasMore?: boolean;
+  /** Latest model/effort the native CLI recorded or selected; neither guesses provider availability. */
+  model?: string;
+  reasoning?: string;
 }
+interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string }
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
+/** Claude history is read in tail windows so long sessions keep their messages instead of falling back to terminal text. */
+const CLAUDE_PAGE_BYTES = 4 * 1024 * 1024;
+const CLAUDE_PAGE_RECORDS = 3_000;
+const CLAUDE_HEAD_BYTES = 256 * 1024;
+/** Subagents live in <sessionId>/subagents/agent-<id>.jsonl; read a bounded tail of each. */
+const CLAUDE_CHILD_BYTES = 2 * 1024 * 1024;
+const CLAUDE_CHILD_RECORDS = 2_000;
+const MAX_CHILDREN = 20;
+const CHILD_META_BYTES = 64 * 1024;
+const CHILD_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
+export interface TranscriptPage { before?: number }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Wire = Record<string, unknown>;
 type RecordLine = { data: Wire; line: number };
+interface ChildFile { path: string; metaPath: string; agentId: string; size: number; stamp: string }
 class TranscriptError extends Error {}
 const object = (value: unknown): Wire => value && typeof value === 'object' && !Array.isArray(value) ? value as Wire : {};
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const array = (value: unknown): Wire[] => Array.isArray(value) ? value.map(object) : [];
 function fail(reason: string): never { throw new TranscriptError(reason); }
 function unavailable(error: unknown): AgentTranscript {
-  return { messages: [], children: [], source: 'unavailable', reason: error instanceof TranscriptError ? error.message : '无法读取 Herdr 关联的原生会话日志' };
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+  return { messages: [], children: [], source: 'unavailable', ...(code === 'ENOENT' || code === 'ENOTDIR' ? { missing: true } : {}), reason: error instanceof TranscriptError ? error.message : '无法读取 Herdr 关联的原生会话日志' };
 }
 function within(root: string, target: string): boolean {
   const rest = relative(root, target);
@@ -43,6 +65,11 @@ function timestamp(value: unknown): string {
 }
 function sameCwd(value: unknown, cwd: string): boolean {
   return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && resolve(value) === resolve(cwd);
+}
+/** Claude records the cwd of each entry, so an Agent that ran `cd` inside the project must stay readable. */
+function sameCwdOrInside(value: unknown, cwd: string): boolean {
+  if (typeof value !== 'string' || !isAbsolute(value) || value.includes('\0')) return false;
+  return within(resolve(cwd), resolve(value));
 }
 function validate(input: TranscriptInput): void {
   if (!input || !['claude', 'codex', 'pi'].includes(input.kind)) fail('不支持此代理的原生会话日志');
@@ -86,46 +113,129 @@ async function inspect(root: string, path: string): Promise<FileIdentity> {
   if (!info.isFile()) fail('原生会话日志必须是常规文件');
   const actual = await fs.realpath(path);
   if (!within(canonical, actual)) fail('原生会话日志不在允许的会话目录内');
-  if (info.size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
   return { root: canonical, path, actual, info, stamp: stamp(info) };
 }
 
-async function readLog(identity: FileIdentity): Promise<{ records: RecordLine[]; stable: boolean }> {
+/** Read a byte range, aligned to the line boundaries inside it. */
+async function readRange(identity: FileIdentity, start: number, end: number, maxRecords: number): Promise<{ records: RecordLine[]; cursor: number }> {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > identity.info.size) fail('原生会话读取范围无效');
   const file = await fs.open(identity.actual, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     const checked = await inspect(identity.root, identity.path);
     if (!info.isFile() || checked.actual !== identity.actual || info.ino !== checked.info.ino || info.dev !== checked.info.dev) fail('原生会话日志路径已变化，请重试');
-    if (info.size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
-    const chunks: Buffer[] = [];
+    if (end > info.size) fail('原生会话日志已缩短，请刷新后重试');
+    const length = end - start;
+    const buffer = Buffer.allocUnsafe(length);
     let size = 0;
-    while (size <= MAX_BYTES) {
-      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_BYTES + 1 - size));
-      const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+    while (size < length) {
+      const { bytesRead } = await file.read(buffer, size, length - size, start + size);
       if (!bytesRead) break;
-      chunks.push(chunk.subarray(0, bytesRead)); size += bytesRead;
+      size += bytesRead;
     }
-    if (size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
     const after = await inspect(identity.root, identity.path);
-    if (after.actual !== identity.actual || info.ino !== after.info.ino || info.dev !== after.info.dev) fail('原生会话日志路径已变化，请重试');
-    const source = Buffer.concat(chunks, size).toString('utf8');
-    const records: RecordLine[] = [];
-    let offset = 0, line = 0;
-    while (offset < source.length) {
-      const newline = source.indexOf('\n', offset);
-      const raw = source.slice(offset, newline < 0 ? source.length : newline).trim();
-      line++; offset = newline < 0 ? source.length : newline + 1;
+    if (after.actual !== identity.actual || after.info.ino !== info.ino || after.info.dev !== info.dev) fail('原生会话日志路径已变化，请重试');
+    const bytes = buffer.subarray(0, size);
+    const atEnd = end >= after.info.size;
+    let from = 0, line = 0;
+    if (start > 0) {
+      const newline = bytes.indexOf(10);
+      if (newline < 0) return { records: [], cursor: end };
+      from = newline + 1;
+    }
+    let position = start + from;
+    let cursor = position;
+    const records: (RecordLine & { offset: number })[] = [];
+    while (from < bytes.length) {
+      const newline = bytes.indexOf(10, from);
+      if (newline < 0 && !atEnd) break;
+      const raw = bytes.subarray(from, newline < 0 ? bytes.length : newline).toString('utf8').trim();
+      const lineStart = position;
+      position = newline < 0 ? end : position + (newline - from) + 1;
+      from = newline < 0 ? bytes.length : newline + 1;
+      line++;
       if (!raw) continue;
       let value: unknown;
       try { value = JSON.parse(raw); }
       catch { if (newline < 0) break; fail('原生会话日志包含损坏的完整记录'); }
       if (!value || typeof value !== 'object' || Array.isArray(value)) fail('无法识别原生会话日志格式');
-      if (records.length >= MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
-      records.push({ data: object(value), line });
+      records.push({ data: object(value), line, offset: lineStart });
     }
-    if (!records.length) fail('原生会话日志尚无完整记录');
-    return { records, stable: identity.stamp === after.stamp };
+    const kept = records.length > maxRecords ? records.slice(-maxRecords) : records;
+    if (!kept.length) return { records: [], cursor };
+    cursor = kept[0].offset;
+    return { records: kept.map(({ offset: _offset, ...record }) => record), cursor };
   } finally { await file.close(); }
+}
+
+/** Validate association from the head; a tail window alone might not carry the session fields. */
+async function claudeHead(identity: FileIdentity, input: TranscriptInput): Promise<void> {
+  const end = Math.min(identity.info.size, CLAUDE_HEAD_BYTES);
+  if (end <= 0) return;
+  const { records } = await readRange(identity, 0, end, 100);
+  let associated = false;
+  for (const row of records) {
+    const data = row.data;
+    if (data.sessionId !== undefined) {
+      if (text(data.sessionId).toLowerCase() !== input.session.value.toLowerCase()) fail('Claude 原生日志的会话 ID 与 Herdr 不一致');
+      associated = true;
+    }
+    if (data.cwd !== undefined && !sameCwdOrInside(data.cwd, input.cwd)) fail('Claude 原生日志的工作目录与 Herdr 不一致');
+  }
+  if (records.length && !associated) fail('Claude 原生日志缺少可靠的会话 ID');
+}
+
+/** The newest complete lines that end at `end`, growing the window if one record is larger than a page. */
+async function claudeWindow(identity: FileIdentity, end: number, maxRecords: number): Promise<{ records: RecordLine[]; cursor: number }> {
+  let span = CLAUDE_PAGE_BYTES;
+  for (;;) {
+    const start = Math.max(0, end - span);
+    const result = await readRange(identity, start, end, maxRecords);
+    if (result.records.length) return result;
+    if (start === 0) fail('原生会话日志尚无完整记录');
+    span *= 2;
+  }
+}
+
+/** Claude keeps every subagent under <sessionId>/subagents; never read outside that session directory. */
+async function claudeSubagents(identity: FileIdentity, input: TranscriptInput): Promise<{ root: string; files: ChildFile[] } | undefined> {
+  try {
+    const session = await fs.realpath(join(dirname(identity.path), input.session.value));
+    if (!within(identity.root, session)) return undefined;
+    const root = await fs.realpath(join(session, 'subagents'));
+    if (!within(session, root)) return undefined;
+    return { root, files: await claudeChildFiles(root) };
+  } catch { return undefined; }
+}
+
+async function claudeChildFiles(directory: string): Promise<ChildFile[]> {
+  let names: string[];
+  try { names = await fs.readdir(directory); } catch { return []; }
+  const found: (ChildFile & { mtime: number })[] = [];
+  for (const name of names) {
+    const match = CHILD_FILE.exec(name);
+    if (!match) continue;
+    const path = join(directory, name), metaPath = join(directory, `agent-${match[1]}.meta.json`);
+    try {
+      const info = await fs.stat(path);
+      if (!info.isFile()) continue;
+      const meta = await fs.stat(metaPath).catch(() => undefined);
+      found.push({ path, metaPath, agentId: match[1], size: info.size, mtime: info.mtimeMs,
+        stamp: `${match[1]}:${info.size}:${info.mtimeMs}:${meta?.size ?? 0}:${meta?.mtimeMs ?? 0}` });
+    } catch { /* A child that disappears between readdir and stat is simply not listed. */ }
+  }
+  // Bound long sessions by keeping the newest children, then order stamps deterministically.
+  found.sort((a, b) => b.mtime - a.mtime || a.agentId.localeCompare(b.agentId));
+  return found.slice(0, MAX_CHILDREN).sort((a, b) => a.agentId.localeCompare(b.agentId))
+    .map(({ mtime: _mtime, ...file }) => file);
+}
+
+async function childMeta(root: string, path: string): Promise<Wire> {
+  try {
+    const identity = await inspect(root, path);
+    if (identity.info.size > CHILD_META_BYTES) return {};
+    return object(JSON.parse(await fs.readFile(identity.actual, 'utf8')));
+  } catch { return {}; }
 }
 
 function argumentsOf(value: unknown): Wire {
@@ -222,45 +332,138 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
       if (block.type === 'tool_result') { result(block.tool_use_id, block.is_error === true); answered(block.tool_use_id); }
     }
   }
-  return { message, tool, result, content, messages: () => [...messages.values()] };
+  /** A command typed by the user is visible; the picker's own /model and /effort stay out of the flow. */
+  function command(row: RecordLine, nativeId: unknown, name: string, args: string) {
+    const block: MessageBlock = args ? { type: 'command', name, args } : { type: 'command', name };
+    message(row, 'user', nativeId, [block]);
+  }
+  return { message, tool, result, content, command, messages: () => [...messages.values()] };
 }
 
-function claude(records: RecordLine[], input: TranscriptInput): Message[] {
+/** Validate the Herdr association carried by Claude records; returns whether the window had one. */
+function claudeAssociation(records: RecordLine[], input: TranscriptInput): boolean {
   const sessionId = input.session.value;
-  let associated = false, recognized = 0, unknown = 0;
-  const out = collector(input, sessionId);
-  const metadata = new Set(['mode', 'permission-mode', 'system', 'progress', 'queue-operation', 'file-history-snapshot', 'summary', 'last-prompt', 'custom-title', 'agent-name', 'agent-color', 'pr-link']);
+  let associated = false;
   for (const row of records) {
     const data = row.data;
     if (data.sessionId !== undefined) {
       if (text(data.sessionId).toLowerCase() !== sessionId.toLowerCase()) fail('Claude 原生日志的会话 ID 与 Herdr 不一致');
       associated = true;
     }
-    if (data.cwd !== undefined && !sameCwd(data.cwd, input.cwd)) fail('Claude 原生日志的工作目录与 Herdr 不一致');
+    if (data.cwd !== undefined && !sameCwdOrInside(data.cwd, input.cwd)) fail('Claude 原生日志的工作目录与 Herdr 不一致');
+  }
+  return associated;
+}
+
+const COMMAND_NAME = /^<command-name>([\s\S]*?)<\/command-name>/;
+const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+const LOCAL_STDOUT = /^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
+const LOCAL_COMMAND_META = /^<local-command-(?:caveat|stderr)>/;
+/** Claude records slash commands as user rows; they are UI output, not conversation messages. */
+function claudeCommand(raw: string): { name: string; args: string } | null {
+  const name = COMMAND_NAME.exec(raw)?.[1]?.trim();
+  if (!name) return null;
+  return { name, args: COMMAND_ARGS.exec(raw)?.[1]?.trim() ?? '' };
+}
+
+function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = true, includeSidechain = false): ParsedTranscript {
+  const sessionId = input.session.value;
+  const associated = claudeAssociation(records, input);
+  let recognized = 0, unknown = 0;
+  const out = collector(input, sessionId);
+  const metadata = new Set(['mode', 'permission-mode', 'system', 'progress', 'queue-operation', 'file-history-snapshot', 'summary', 'last-prompt', 'custom-title', 'agent-name', 'agent-color', 'pr-link']);
+  let selectedModel = '', selectedReasoning = '', actualModel = '', actualReasoning = '';
+  let pendingCommand: { name: string; args: string } | null = null;
+  for (const row of records) {
+    const data = row.data;
     if (metadata.has(text(data.type))) continue;
     if (data.type !== 'user' && data.type !== 'assistant') { unknown++; continue; }
     const payload = object(data.message);
     if (payload.role !== data.type) { unknown++; continue; }
     recognized++;
-    if (data.isMeta === true || data.isSidechain === true) continue;
+    if (data.isMeta === true || (!includeSidechain && data.isSidechain === true)) continue;
+    if (data.type === 'user' && typeof payload.content === 'string') {
+      const raw = payload.content;
+      const command = claudeCommand(raw);
+      if (command) {
+        pendingCommand = command;
+        if (!/^\/(?:model|effort|thinking|reasoning)$/i.test(command.name)) out.command(row, data.uuid || payload.id, command.name, command.args);
+        continue;
+      }
+      if (LOCAL_COMMAND_META.test(raw)) { pendingCommand = null; continue; }
+      const stdout = LOCAL_STDOUT.exec(raw);
+      if (stdout) {
+        const output = stdout[1].trim();
+        // A rejected command leaves the previous selection in force.
+        if (pendingCommand?.name === '/model' && /^Set model to\b/.test(output) && pendingCommand.args) selectedModel = pendingCommand.args;
+        if (pendingCommand?.name === '/effort' && /^Set effort level to\b/.test(output) && pendingCommand.args) selectedReasoning = pendingCommand.args;
+        pendingCommand = null;
+        continue;
+      }
+    }
+    if (data.type === 'assistant') {
+      if (text(payload.model)) actualModel = text(payload.model);
+      if (text(data.effort)) actualReasoning = text(data.effort);
+    }
     out.content(row, data.type, data.type === 'assistant' ? payload.id || data.uuid : data.uuid || payload.id, payload.content);
   }
-  if (!associated) fail('Claude 原生日志缺少可靠的会话 ID');
+  if (mustAssociate && !associated) fail('Claude 原生日志缺少可靠的会话 ID');
   if (unknown && !recognized) fail('无法识别 Claude 原生会话日志格式');
-  return out.messages();
+  // The last successful slash command is the user's explicit choice; the assistant row is what ran.
+  // Prefer the choice so routed aliases keep the option the user selected.
+  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning };
 }
 
-function codex(records: RecordLine[], input: TranscriptInput): Message[] {
+/** Only children with real parsed content are published; metadata alone is not a subagent. */
+async function claudeChildren(root: string, files: ChildFile[], input: TranscriptInput, parentMessages: Message[]): Promise<NonNullable<AgentTranscript['children']>> {
+  const toolStatus = new Map<string, string>();
+  for (const message of parentMessages) for (const block of message.blocks) {
+    if (block.type === 'tool' && block.id && /^(?:agent|task)$/i.test(block.name)) toolStatus.set(block.id, block.status ?? '');
+  }
+  const children: NonNullable<AgentTranscript['children']> = [];
+  for (const file of files) {
+    try {
+      const identity = await inspect(root, file.path);
+      const end = identity.info.size;
+      const { records } = await readRange(identity, Math.max(0, end - CLAUDE_CHILD_BYTES), end, CLAUDE_CHILD_RECORDS);
+      const meta = await childMeta(root, file.metaPath);
+      const id = `${input.agentId}:subagent:${file.agentId}`;
+      const parsed = claude(records, { ...input, agentId: id }, false, true);
+      if (!parsed.messages.length) continue;
+      const result = toolStatus.get(text(meta.toolUseId)) ?? '';
+      const finished = meta.finished === true ? 'done' as const : meta.finished === false ? 'running' as const : undefined;
+      const status: Status = result === 'error' ? 'error' : finished ?? (result === 'done' ? 'done' : 'running');
+      children.push({
+        agent: {
+          id, panelId: input.panelId, parentAgentId: input.agentId, kind: 'claude',
+          name: (text(meta.description) || text(meta.agentType) || '子代理').slice(0, 120),
+          status, model: text(meta.model) === 'inherit' ? parsed.model ?? '' : text(meta.model) || parsed.model || '', reasoning: '',
+          source: 'herdr', inputReady: false, readOnlyReason: '子代理仅供查看，不能直接发送消息。',
+        },
+        messages: parsed.messages, runs: [],
+      });
+    } catch { /* One unreadable child must not hide the parent conversation or its siblings. */ }
+  }
+  children.sort((a, b) => (a.messages[0]?.createdAt ?? '').localeCompare(b.messages[0]?.createdAt ?? '') || a.agent.id.localeCompare(b.agent.id));
+  return children;
+}
+
+function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
   const header = records[0].data, meta = object(header.payload);
   if (header.type !== 'session_meta' || text(meta.id).toLowerCase() !== input.session.value.toLowerCase() || !sameCwd(meta.cwd, input.cwd)) fail('Codex session_meta 与 Herdr 会话 ID 或工作目录不一致');
   const out = collector(input, text(meta.id), timestamp(header.timestamp));
   const nativeRoles = new Set(records.filter(r => r.data.type === 'response_item' && object(r.data.payload).type === 'message').map(r => text(object(r.data.payload).role)));
   const nativeReasoning = records.some(r => r.data.type === 'response_item' && object(r.data.payload).type === 'reasoning');
-  let recognized = 0, unknown = 0;
+  let recognized = 0, unknown = 0, model = '', reasoning = '';
   for (const row of records.slice(1)) {
     const data = row.data, payload = object(data.payload);
     if (data.type === 'session_meta') fail('Codex 原生日志包含重复会话头');
-    if (data.type === 'turn_context') continue;
+    if (data.type === 'turn_context') {
+      // Each turn carries the model and effort actually used for that turn.
+      if (text(payload.model)) model = text(payload.model);
+      if (text(payload.effort) || text(payload.reasoning_effort)) reasoning = text(payload.effort) || text(payload.reasoning_effort);
+      continue;
+    }
     if (data.type === 'response_item') {
       if (payload.type === 'message') {
         recognized++;
@@ -293,10 +496,10 @@ function codex(records: RecordLine[], input: TranscriptInput): Message[] {
     } else unknown++;
   }
   if (unknown && !recognized) fail('无法识别 Codex 原生会话日志格式');
-  return out.messages();
+  return { messages: out.messages(), model, reasoning };
 }
 
-function pi(records: RecordLine[], input: TranscriptInput): Message[] {
+function pi(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
   const header = records[0].data;
   if (header.type !== 'session' || !text(header.id) || !sameCwd(header.cwd, input.cwd)
     || (input.session.kind === 'id' && header.id !== input.session.value) || ![2, 3].includes(Number(header.version))) fail('Pi 原生会话头与 Herdr 关联不一致或版本不支持');
@@ -318,43 +521,80 @@ function pi(records: RecordLine[], input: TranscriptInput): Message[] {
     current = index.get(text(parent));
   }
   const metadata = new Set(['model_change', 'thinking_level_change', 'usage', 'compaction', 'context_edit', 'branch_summary', 'custom', 'custom_message', 'label', 'session_info']);
-  let recognized = 0, unknown = 0;
+  let recognized = 0, unknown = 0, model = '', reasoning = '';
   for (const row of path.reverse()) {
-    if (metadata.has(text(row.data.type))) continue;
-    if (row.data.type !== 'message') { unknown++; continue; }
+    const type = text(row.data.type);
+    if (type === 'model_change') {
+      const provider = text(row.data.provider), modelId = text(row.data.modelId);
+      if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
+      continue;
+    }
+    if (type === 'thinking_level_change') {
+      if (text(row.data.thinkingLevel)) reasoning = text(row.data.thinkingLevel);
+      continue;
+    }
+    if (metadata.has(type)) continue;
+    if (type !== 'message') { unknown++; continue; }
     const payload = object(row.data.message); recognized++;
+    if (payload.role === 'assistant') {
+      const provider = text(payload.provider), modelId = text(payload.model);
+      if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
+    }
     if (payload.role === 'user' || payload.role === 'assistant') out.content(row, payload.role, row.data.id, payload.content);
     if (payload.role === 'toolResult') out.result(payload.toolCallId, payload.isError === true);
   }
   if (unknown && !recognized) fail('无法识别 Pi 原生会话日志格式');
-  return out.messages();
+  return { messages: out.messages(), model, reasoning };
 }
 
 /** All caches are bounded process memory. Every hit rechecks realpath, inode, mtime and size. */
-export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}): (input: TranscriptInput) => Promise<AgentTranscript> {
+export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}): (input: TranscriptInput, page?: TranscriptPage) => Promise<AgentTranscript> {
   const roots: TranscriptRoots = { claude: join(homedir(), '.claude', 'projects'), codex: join(homedir(), '.codex', 'sessions'), pi: join(homedir(), '.pi', 'agent', 'sessions'), ...overrides };
   const cache = new Map<string, { stamp: string; result: AgentTranscript; bytes: number }>();
   const pending = new Map<string, Promise<AgentTranscript>>();
   let cachedBytes = 0;
-  async function load(input: TranscriptInput, key: string): Promise<AgentTranscript> {
+  async function load(input: TranscriptInput, key: string, page?: TranscriptPage): Promise<AgentTranscript> {
     const root = await fs.realpath(roots[input.kind as keyof TranscriptRoots]);
     const path = input.kind === 'claude'
       ? join(root, resolve(input.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${input.session.value}.jsonl`)
       : input.session.kind === 'path' ? input.session.value : await findSession(root, input.session.value, input.kind);
     const identity = await inspect(root, path);
+    // Subagent logs change even while the parent log is waiting, so their stat stamps share the cache key.
+    const subagents = input.kind === 'claude' ? await claudeSubagents(identity, input) : undefined;
+    const cacheStamp = `${identity.actual}:${identity.stamp}|${subagents?.files.map(file => file.stamp).join('|') ?? ''}`;
     const previous = cache.get(key);
-    if (previous?.stamp === `${identity.actual}:${identity.stamp}`) {
+    if (previous?.stamp === cacheStamp) {
       cache.delete(key); cache.set(key, previous); return previous.result;
     }
     if (previous) { cachedBytes -= previous.bytes; cache.delete(key); }
-    const { records, stable } = await readLog(identity);
     let result: AgentTranscript;
-    try {
-      const messages = input.kind === 'claude' ? claude(records, input) : input.kind === 'codex' ? codex(records, input) : pi(records, input);
-      result = { messages, children: [], source: 'native' };
-    } catch (error) { result = unavailable(error); }
-    if (stable) {
-      cache.set(key, { stamp: `${identity.actual}:${identity.stamp}`, result, bytes: identity.info.size }); cachedBytes += identity.info.size;
+    if (input.kind === 'claude') {
+      // Tail window: long histories stay structured instead of failing the whole session.
+      const size = identity.info.size;
+      const before = page?.before;
+      if (before !== undefined && (before <= 0 || before > size)) fail('历史游标无效');
+      try {
+        const { records, cursor } = await claudeWindow(identity, before ?? size, CLAUDE_PAGE_RECORDS);
+        // Tail windows normally carry sessionId/cwd; only fall back to the head when they do not.
+        if (!claudeAssociation(records, input)) await claudeHead(identity, input);
+        const parsed = claude(records, input, false);
+        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, children: [], source: 'native', cursor, hasMore: cursor > 0 };
+        if (subagents?.files.length) result.children = await claudeChildren(subagents.root, subagents.files, input, result.messages).catch(() => []);
+      } catch (error) { result = unavailable(error); }
+    } else {
+      try {
+        if (identity.info.size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
+        const { records } = await readRange(identity, 0, identity.info.size, MAX_RECORDS + 1);
+        if (records.length > MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
+        const parsed = input.kind === 'codex' ? codex(records, input) : pi(records, input);
+        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, children: [], source: 'native' };
+      } catch (error) { result = unavailable(error); }
+    }
+    const after = await inspect(root, path).catch(() => undefined);
+    const childBytes = subagents?.files.reduce((sum, file) => sum + Math.min(file.size, CLAUDE_CHILD_BYTES), 0) ?? 0;
+    const bytes = input.kind === 'claude' ? Math.min(identity.info.size, CLAUDE_PAGE_BYTES) + childBytes : identity.info.size;
+    if (after && after.stamp === identity.stamp) {
+      cache.set(key, { stamp: cacheStamp, result, bytes }); cachedBytes += bytes;
       while (cache.size > 8 || cachedBytes > MAX_BYTES) {
         const oldest = cache.keys().next().value!;
         cachedBytes -= cache.get(oldest)!.bytes; cache.delete(oldest);
@@ -362,12 +602,13 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
     }
     return result;
   }
-  return async input => {
+  return async (input, page) => {
     try {
       validate(input);
-      const key = JSON.stringify([input.kind, input.session.kind, input.session.value, resolve(input.cwd), input.agentId, input.panelId]);
+      if (page?.before !== undefined && input.kind !== 'claude') fail('仅 Claude 原生会话支持加载更早的消息');
+      const key = JSON.stringify([input.kind, input.session.kind, input.session.value, resolve(input.cwd), input.agentId, input.panelId, page?.before ?? null]);
       let reading = pending.get(key);
-      if (!reading) { reading = load({ ...input, session: { ...input.session } }, key); pending.set(key, reading); }
+      if (!reading) { reading = load({ ...input, session: { ...input.session } }, key, page); pending.set(key, reading); }
       try { return structuredClone(await reading); }
       finally { if (pending.get(key) === reading) pending.delete(key); }
     } catch (error) { return unavailable(error); }

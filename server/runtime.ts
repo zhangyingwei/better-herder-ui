@@ -21,7 +21,7 @@ export interface RuntimeHandle { stop: () => void; done: Promise<void> }
 const exec = promisify(execFile);
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const REASONING: Record<AgentKind, string[]> = {
-  codex: ['', 'low', 'medium', 'high', 'xhigh'],
+  codex: ['', 'low', 'medium', 'high', 'xhigh', 'ultra'],
   claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
   pi: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };

@@ -1,17 +1,21 @@
 import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { HerdrClient } from './herdr-client.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
+import { compress, preferredEncoding } from './compression.js';
 import { discoverRuntime } from './runtime.js';
-import { validateProjectPath, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
+import { discoverCommands } from './commands.js';
+import { commandForm, parseTypedCommand } from '../shared/commands.js';
+import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
+import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { listDirectories } from './directories.js';
-import type { AgentCapability, PanelUi, PendingMessage, PreviewScope, Snapshot, UiState } from '../shared/types.js';
+import type { AgentCapability, AgentKind, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
@@ -20,6 +24,30 @@ function text(value: unknown, max = 10000) { if (typeof value !== 'string' || va
 function previewScope(value: unknown): PreviewScope {
   if (value === 'project' || value === 'roots' || value === 'any') return value;
   return fail('文件预览范围设置无效');
+}
+/** Attachments live inside the project so Agents can read them without a permission prompt. */
+const attachmentDirectory = '.herdr-attachments';
+const maxAttachmentBytes = 20 * 1024 * 1024;
+const attachmentExtensions: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const imageTypes = new Set(Object.keys(attachmentExtensions));
+const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
+/** A signature check, not a decode: the browser often guesses the type from the file name. */
+function imageSignature(data: Buffer): string | null {
+  const has = (offset: number, signature: string) => data.subarray(offset, offset + signature.length).equals(Buffer.from(signature, 'latin1'));
+  if (has(0, '\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (has(0, '\xff\xd8\xff')) return 'image/jpeg';
+  if (has(0, 'GIF87a') || has(0, 'GIF89a')) return 'image/gif';
+  if (has(0, 'RIFF') && has(8, 'WEBP')) return 'image/webp';
+  return null;
+}
+/** Uploaded names are only labels: drop every directory part and character the file system may dislike. */
+function attachmentName(value: unknown): { base: string; extension: string } {
+  const name = typeof value === 'string' ? value.replace(/\\/g, '/').split('/').pop() ?? '' : '';
+  const extension = extname(name).toLowerCase();
+  return {
+    base: basename(name, extname(name)).replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'file',
+    extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
+  };
 }
 export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3] }
 export async function createApp(options: AppOptions) {
@@ -31,9 +59,25 @@ export async function createApp(options: AppOptions) {
   const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
   const transport = options.herdr ?? new HerdrClient({ socketPath: options.herdrSocket });
   const discovered = options.capabilities ?? (await discoverRuntime()).capabilities;
-  const capabilities = discovered.map(cap => ({ ...cap, models: [], reasoning: [], commands: [], supportsSubagents: false }));
+  // Herdr owns the Agent process, but the local CLIs still declare their models and effort levels.
+  // Keep those lists so the composer can send native /model and /effort commands; slash commands
+  // are discovered per project on demand (they depend on the cwd and its command files).
+  let capabilities = discovered.map(cap => ({ ...cap, commands: [], supportsSubagents: false }));
+  const canRediscover = !options.capabilities;
   const source = new HerdrService(transport, preferences, capabilities, options.readTranscript);
-  const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310), 5173] });
+  // Command files change rarely; the menu asks once a minute at most. Sending reads the same cache
+  // so a typed terminal-only command cannot slip past the guard while the browser is closed.
+  const commandCache = new Map<string, { at: number; commands: SlashCommand[] }>();
+  async function commandsFor(kind: AgentKind, cwd: string): Promise<SlashCommand[]> {
+    const key = `${kind}\0${cwd}`;
+    const cached = commandCache.get(key);
+    if (cached && Date.now() - cached.at < 60_000) return cached.commands;
+    const commands = await discoverCommands(kind, cwd);
+    if (commandCache.size >= 100) commandCache.delete(commandCache.keys().next().value!);
+    commandCache.set(key, { at: Date.now(), commands });
+    return commands;
+  }
+  const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310)] });
   // The launch environment seeds the list on first run. Once the settings page
   // has saved a list, that file is authoritative and replaces the seed.
   const storedBrowserOrigins = settings.settings.browserOrigins;
@@ -44,11 +88,22 @@ export async function createApp(options: AppOptions) {
   const roots = await Promise.all(options.allowedRoots.map(p => realpath(p).catch(() => resolve(p))));
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
+  const browserTickets = new Map<string, { expires: number; panelId: string }>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number }>();
   const startingAgents = new Set<string>();
   const stoppingRuns = new Map<string, { result: Promise<unknown>; expires: number }>();
   // Messages typed while an Agent is busy wait here; the next idle turn sends the head.
   const pending = new Map<string, PendingMessage[]>();
+  // Model switches and prompts share one ordered channel per Agent: both type into the same TUI.
+  const agentLocks = new Map<string, Promise<unknown>>();
+  function withAgentLock<T>(agentId: string, task: () => Promise<T>): Promise<T> {
+    const previous = agentLocks.get(agentId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(task);
+    const tail = next.then(() => undefined, () => undefined);
+    agentLocks.set(agentId, tail);
+    void tail.finally(() => { if (agentLocks.get(agentId) === tail) agentLocks.delete(agentId); });
+    return next;
+  }
   const sentAt = new Map<string, number>();
   const allPending = () => [...pending.values()].flat();
   function publishPending() { broadcast({ type: 'pending', pending: allPending() }); }
@@ -60,17 +115,152 @@ export async function createApp(options: AppOptions) {
   }
   let eventSeq = Date.now();
   let previousSnapshot = source.snapshot();
+  /** Recent frames let a reconnecting client catch up instead of downloading the whole snapshot again. */
+  const eventLog: { seq: number; data: string; bytes: number }[] = [];
+  let eventLogBytes = 0;
+  const maxEventLogBytes = 4 * 1024 * 1024;
+  const maxEventLogEntries = 1000;
+  function emit(data: string, seq: number) {
+    // JSON is UTF-16 in memory; counting bytes keeps the bound honest for CJK transcripts.
+    const bytes = data.length * 2;
+    eventLog.push({ seq, data, bytes }); eventLogBytes += bytes;
+    while (eventLog.length > 1 && (eventLogBytes > maxEventLogBytes || eventLog.length > maxEventLogEntries)) {
+      const dropped = eventLog.shift()!; eventLogBytes -= dropped.bytes;
+    }
+    for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.send(data);
+  }
   const snapshot = () => ({ ...source.snapshot(), pending: allPending(), seq: eventSeq });
   const promptText = (item: PendingMessage) => item.text + (item.contexts.length ? `\n\n项目内参考文件：\n${item.contexts.map(path => `- ${path}`).join('\n')}` : '');
-  async function deliver(target: { id: string }, item: PendingMessage) {
+  const screenText = (read: any) => String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+  async function readAgentScreen(targetId: string, from: 'recent_unwrapped' | 'visible' = 'recent_unwrapped') {
+    try {
+      const read = await transport.call<any>('agent.read', { target: targetId, source: from, ...(from === 'recent_unwrapped' ? { lines: 200 } : {}), format: 'text', strip_ansi: true });
+      return screenText(read);
+    } catch (error) {
+      // Scrollback is unavailable while a turn is running; the visible screen still is.
+      if (from !== 'visible' && (error as { code?: string })?.code === 'agent_not_idle') {
+        const read = await transport.call<any>('agent.read', { target: targetId, source: 'visible', format: 'text', strip_ansi: true });
+        return screenText(read);
+      }
+      throw error;
+    }
+  }
+  /** The Agent surface normally takes text; Pi can have no registered name until its first turn. */
+  async function submitAgentText(target: { id: string; kind?: string }, value: string) {
+    try {
+      await transport.call('agent.prompt', { target: target.id, text: value }, 10000);
+    } catch (error) {
+      // Pi's Herdr extension can leave the Agent unnamed, so agent.prompt is rejected with
+      // agent_not_ready even while its TUI sits at the prompt. Typing the same text is equivalent.
+      if (target.kind !== 'pi' || !(error instanceof Error) || !/not an active named agent/i.test(error.message)) throw error;
+      // Never type into a trust decision; only the explicit "信任此目录" choice may answer it.
+      if (/Trust project folder\?/.test(await readAgentScreen(target.id, 'visible'))) throw error;
+      await transport.call('pane.send_text', { pane_id: target.id, text: value });
+      await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+    }
+  }
+  async function deliver(target: { id: string; kind?: string }, item: PendingMessage) {
     item.state = 'sending'; delete item.error; publishPending();
     try {
-      await transport.call('agent.prompt', { target: target.id, text: promptText(item) }, 10000);
+      await withAgentLock(target.id, async () => {
+        // A change requested in the composer owns the prompt surface until it is applied.
+        const config = source.pendingConfig(target.id);
+        if (config && config.state !== 'error') throw new Error('模型设置正在应用，请稍后发送。');
+        await submitAgentText(target, promptText(item));
+      });
+      // A delivered prompt means the terminal now holds a conversation, so the
+      // startup-banner suppression must stop even when Herdr omits agent_session.
+      source.markPrompted(target.id);
       item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
     } catch (error) {
       item.state = 'error'; item.error = error instanceof Error ? error.message : '发送失败'; publishPending();
       throw error;
     }
+  }
+  const liveAgent = (id: string) => snapshot().agents.find(agent => agent.id === id && !agent.parentAgentId);
+  /** Poll the native log first, then the terminal, for the exact model/effort we asked for. */
+  async function verifyConfig(target: { id: string; kind: string }, requested: AgentConfigPatch, resolved: { model?: string; reasoning?: string }, commands: string[]): Promise<{ confirmed: boolean; error?: string }> {
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      let screen = '';
+      try { screen = await readAgentScreen(target.id); } catch { /* Keep polling the source. */ }
+      const parsed = parseConfigScreen(target.kind as 'claude' | 'codex' | 'pi', screen);
+      if (parsed.status === 'error') {
+        // Pi's invalid-model path opens a picker; always leave the TUI usable again.
+        if (target.kind === 'pi') { try { await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] }); } catch { /* The picker may already be gone. */ } }
+        return { confirmed: false, error: parsed.error };
+      }
+      // Claude writes the command result and Pi writes model_change immediately.
+      await source.refreshFresh();
+      const updated = liveAgent(target.id);
+      if (updated) {
+        const modelOk = requested.model === undefined || (resolved.model !== undefined && updated.model === resolved.model);
+        const reasoningOk = requested.reasoning === undefined || (resolved.reasoning !== undefined && updated.reasoning === resolved.reasoning);
+        if (modelOk && reasoningOk) return { confirmed: true };
+      }
+      if (parsed.status === 'ok') {
+        // Codex only records the new model in its next turn; the on-screen line is its confirmation.
+        if (target.kind === 'codex') return { confirmed: true };
+        // Claude may be routed to a different provider model; its command echo is the evidence.
+        if (commands.every(command => screen.includes(command))) return { confirmed: true };
+      }
+    }
+    return { confirmed: false };
+  }
+  /** Apply a model/effort request now, or queue it until Herdr reports the Agent idle. */
+  async function applyConfig(targetId: string, requested: AgentConfigPatch): Promise<{ ok: boolean; queued?: boolean; confirmed?: boolean; error?: string }> {
+    const target = liveAgent(targetId);
+    if (!target) return { ok: false, error: 'Agent 不存在或已退出' };
+    const capability = capabilities.find(item => item.kind === target.kind);
+    if (!capability?.available) return { ok: false, error: capability?.reason || '这个 Agent 当前不可用' };
+    const resolved = resolveConfig(target.kind, capability, requested);
+    if ('error' in resolved) return { ok: false, error: resolved.error };
+    if (!['idle', 'done'].includes(target.status) || target.inputReady === false || target.pendingInput) {
+      // Coalesce repeated selections; the next idle refresh applies the latest one.
+      source.setPendingConfig(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined });
+      return { ok: true, queued: true };
+    }
+    // The transcript/launch value is the current baseline; a queued request has not been sent yet.
+    const plan = configCommands(target.kind, { model: target.model, reasoning: target.reasoning }, resolved);
+    if (plan.error) return { ok: false, error: plan.error };
+    if (!plan.commands.length) { source.setPendingConfig(target.id, null); return { ok: true, queued: false, confirmed: true }; }
+    source.setPendingConfig(target.id, { ...requested, state: 'sending' });
+    let commands: string[] = [];
+    try {
+      await withAgentLock(target.id, async () => {
+        // A prompt may have started a turn while this request waited for the shared TUI lock.
+        const current = liveAgent(target.id);
+        if (!current || !['idle', 'done'].includes(current.status) || current.inputReady === false || current.pendingInput) {
+          throw Object.assign(new Error('Agent 正在处理当前轮次'), { requeue: true });
+        }
+        const fresh = configCommands(current.kind, { model: current.model, reasoning: current.reasoning }, resolved);
+        if (fresh.error) throw new Error(fresh.error);
+        commands = fresh.commands;
+        for (const command of commands) await submitAgentText(current, command);
+      });
+    } catch (error) {
+      if ((error as { requeue?: boolean }).requeue) {
+        source.setPendingConfig(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined });
+        return { ok: true, queued: true };
+      }
+      const message = error instanceof Error ? error.message : '切换失败';
+      source.setPendingConfig(target.id, { ...requested, state: 'error', error: message });
+      return { ok: false, error: message };
+    }
+    if (!commands.length) { source.setPendingConfig(target.id, null); return { ok: true, queued: false, confirmed: true }; }
+    const verified = await verifyConfig(target, requested, resolved, commands);
+    if (verified.error) {
+      source.setPendingConfig(target.id, { ...requested, state: 'error', error: verified.error });
+      return { ok: false, error: verified.error };
+    }
+    source.setModelState(target.id, {
+      ...(requested.model !== undefined ? { model: resolved.model } : {}),
+      ...(requested.reasoning !== undefined ? { reasoning: resolved.reasoning } : {}),
+    });
+    source.setPendingConfig(target.id, null);
+    void source.refreshFresh();
+    return { ok: true, queued: false, confirmed: verified.confirmed };
   }
   let draining = false;
   /** The head of each idle Agent's queue is sent once; a running Agent keeps its queue. */
@@ -79,9 +269,20 @@ export async function createApp(options: AppOptions) {
     draining = true;
     try {
       const current = snapshot();
+      // A model/effort change requested while the Agent was busy runs before the next message.
+      for (const { agentId, config } of source.pendingConfigs()) {
+        if (config.state !== 'queued') continue;
+        const target = current.agents.find(agent => agent.id === agentId && !agent.parentAgentId);
+        if (!target || !['idle', 'done'].includes(target.status) || target.inputReady === false || target.pendingInput) continue;
+        await applyConfig(agentId, { model: config.model, reasoning: config.reasoning });
+        break;
+      }
       for (const [agentId, list] of pending) {
         const target = current.agents.find(agent => agent.id === agentId && !agent.parentAgentId);
         if (!target || !['idle', 'done'].includes(target.status)) continue;
+        // Do not start a turn with the old model while a requested change is still in flight.
+        const config = source.pendingConfig(agentId);
+        if (config && config.state !== 'error') continue;
         const item = list.find(entry => entry.state === 'queued');
         if (!item) continue;
         try { await deliver(target, item); } catch { /* the row keeps the error */ }
@@ -132,6 +333,20 @@ export async function createApp(options: AppOptions) {
           : '操作未完成，请稍后重试。';
     reply.code(status).send({ error: message });
   });
+  // The workbench snapshot reaches several megabytes; phones on the LAN pay for every byte.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (!request.url.startsWith('/api/')) return payload;
+    if (typeof payload !== 'string' && !Buffer.isBuffer(payload)) return payload;
+    if (reply.getHeader('content-encoding')) return payload;
+    if (!/^application\/json\b/.test(String(reply.getHeader('content-type') ?? ''))) return payload;
+    const body = typeof payload === 'string' ? Buffer.from(payload) : payload;
+    if (body.length < 1024) return payload;
+    const encoding = preferredEncoding(request.headers['accept-encoding']);
+    if (!encoding) return payload;
+    const packed = compress(body, encoding);
+    reply.header('Content-Encoding', encoding).header('Vary', 'Accept-Encoding').header('Content-Length', packed.length);
+    return packed;
+  });
   app.post('/api/auth', async request => { if (!equal(text(object(request.body).token, 256), token)) fail('访问令牌不正确', 401); return { csrf }; });
   app.get('/api/session', async () => ({ csrf }));
   app.post('/api/logout', async () => ({ ok: true }));
@@ -155,7 +370,15 @@ export async function createApp(options: AppOptions) {
     if (origins) browsers.applyOrigins(origins);
     return { browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' };
   });
-  app.post('/api/runtime/refresh', async () => { await source.refreshFresh(); return { capabilities, runtime: snapshot().runtime }; });
+  app.post('/api/runtime/refresh', async () => {
+    if (canRediscover) {
+      const fresh = (await discoverRuntime()).capabilities;
+      capabilities = fresh.map(cap => ({ ...cap, commands: [], supportsSubagents: false }));
+      source.setCapabilities(capabilities);
+    }
+    await source.refreshFresh();
+    return { capabilities, runtime: snapshot().runtime };
+  });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, roots));
   app.get<{ Querystring: { path?: string } }>('/api/project-info', async request => {
@@ -193,8 +416,11 @@ export async function createApp(options: AppOptions) {
     const agents = snapshot().agents.filter(agent => agent.panelId === tab.id);
     if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && object(request.body).force !== true) fail('这个 Panel 中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
     await transport.call('tab.close', { tab_id: tab.id });
+    await browsers.closeSession(tab.id);
+    for (const [key, entry] of browserTickets) if (entry.panelId === tab.id) browserTickets.delete(key);
     let dropped = false;
     for (const agent of agents) {
+      source.clearAgentConfig(agent.id);
       for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
       if (pending.delete(agent.id)) dropped = true;
     }
@@ -207,22 +433,39 @@ export async function createApp(options: AppOptions) {
     if (snapshot().projects.length <= 1) fail('至少保留一个项目');
     const tabIds = new Set(snapshot().panels.filter(p => p.projectId === owner.id).map(p => p.id));
     if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
-    await transport.call('workspace.close', { workspace_id: owner.id, close_group: false }); await source.refreshFresh(); return { ok: true };
+    await transport.call('workspace.close', { workspace_id: owner.id, close_group: false });
+    for (const id of tabIds) {
+      await browsers.closeSession(id);
+      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
+    }
+    await source.refreshFresh(); return { ok: true };
   });
   app.post<{ Params: { id: string } }>('/api/panels/:id/agents', async request => {
-    await ready(); const tab = panel(request.params.id), owner = project(tab.projectId), kind = text(object(request.body).kind, 50);
+    await ready(); const tab = panel(request.params.id), owner = project(tab.projectId), body = object(request.body), kind = text(body.kind, 50);
     const cap = capabilities.find(c => c.kind === kind); if (!cap?.available) fail(cap?.reason || '这个 Agent 当前不可用', 503);
+    const model = body.model === undefined || body.model === '' ? '' : text(body.model, 256);
+    const reasoning = body.reasoning === undefined || body.reasoning === '' ? '' : text(body.reasoning, 32);
+    if (model && !cap.models.some(item => item.id === model)) fail('这个模型不在本机 CLI 的模型列表中');
+    if (reasoning && !cap.reasoning.includes(reasoning)) fail('这个思考强度不在本机 CLI 的选项中');
+    const args: string[] = [];
+    if (model) args.push('--model', model);
+    if (reasoning) {
+      if (kind === 'claude') args.push('--effort', reasoning);
+      else if (kind === 'codex') args.push('-c', `model_reasoning_effort=${JSON.stringify(reasoning)}`);
+      else args.push('--thinking', reasoning);
+    }
     if (startingAgents.has(tab.id)) fail('正在当前会话启动 Agent，请稍候', 409);
     startingAgents.add(tab.id);
     try {
-      const existing = snapshot().agents.find(a => a.panelId === tab.id && a.kind === kind && !a.parentAgentId);
-      if (existing) { await source.updateUi({ panels: { [tab.id]: { ...DEFAULT_PANEL_UI, ...preferences.ui.panels[tab.id], activeAgentId: existing.id } } }); return existing; }
+      // Every selection opens a new Agent tab; existing Agents stay untouched and switchable.
       let pane = source.raw?.panes.find(p => p.tab_id === tab.id && !p.agent);
       if (!pane) {
-        const target = source.raw?.panes.find(p => p.tab_id === tab.id); if (!target) fail('当前标签页没有可用的终端面板');
+        const activeId = preferences.ui.panels[tab.id]?.activeAgentId;
+        const target = source.raw?.panes.find(p => p.pane_id === activeId && p.tab_id === tab.id) ?? source.raw?.panes.find(p => p.tab_id === tab.id);
+        if (!target) fail('当前标签页没有可用的终端面板');
         const split = await transport.call<any>('pane.split', { target_pane_id: target.pane_id, direction: 'right', cwd: owner.path || null, focus: false }); pane = split.pane;
       }
-      const params = { name: `web-${kind}-${randomUUID().slice(0, 8)}`, kind, pane_id: pane!.pane_id, timeout_ms: 30000 };
+      const params = { name: `web-${kind}-${randomUUID().slice(0, 8)}`, kind, pane_id: pane!.pane_id, timeout_ms: 30000, ...(args.length ? { args } : {}) };
       const shellDeadline = Date.now() + 3500;
       let result: any;
       for (;;) {
@@ -243,6 +486,7 @@ export async function createApp(options: AppOptions) {
         await source.refreshFresh();
       }
       const value = agent(result.agent.pane_id);
+      if (model || reasoning) source.setModelState(value.id, { ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}) });
       await source.updateUi({ panels: { [tab.id]: { ...DEFAULT_PANEL_UI, ...preferences.ui.panels[tab.id], activeAgentId: value.id } } }); return value;
     } finally { startingAgents.delete(tab.id); }
   });
@@ -269,15 +513,51 @@ export async function createApp(options: AppOptions) {
     if (Array.isArray(input.suggestionsDismissed)) patch.suggestionsDismissed = input.suggestionsDismissed.filter((v): v is string => typeof v === 'string');
     return source.updateUi(patch);
   });
-  app.patch('/api/agents/:id', async () => fail('模型与推理设置请在 Herdr 中调整', 409));
+  app.patch<{ Params: { id: string } }>('/api/agents/:id', async request => {
+    const input = object(request.body), patch: AgentConfigPatch = {};
+    if (input.model !== undefined) patch.model = text(input.model, 256);
+    if (input.reasoning !== undefined) patch.reasoning = text(input.reasoning, 32);
+    if (patch.model === undefined && patch.reasoning === undefined) fail('没有可应用的设置');
+    await ready();
+    const target = agent(request.params.id);
+    const result = await applyConfig(target.id, patch);
+    if (!result.ok) fail(result.error || '设置未应用', 409);
+    return result;
+  });
+  app.delete<{ Params: { id: string } }>('/api/agents/:id', async request => {
+    await ready(); const target = agent(request.params.id);
+    const peers = snapshot().agents.filter(item => item.panelId === target.panelId && !item.parentAgentId);
+    // Closing the last pane would take its tab down with it; the Panel keeps one Agent.
+    if (peers.length <= 1) fail('每个 Panel 至少保留一个 Agent');
+    if (['running', 'queued'].includes(target.status) && object(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
+    await transport.call('pane.close', { pane_id: target.id });
+    source.clearAgentConfig(target.id);
+    for (const item of pending.get(target.id) ?? []) sentAt.delete(item.id);
+    if (pending.delete(target.id)) publishPending();
+    const activeId = preferences.ui.panels[target.panelId]?.activeAgentId;
+    if (!activeId || activeId === target.id) {
+      // Land on the tab that was next to the closed one, matching what the strip now shows.
+      const index = peers.findIndex(item => item.id === target.id);
+      const neighbor = peers[index + 1] ?? peers[index - 1];
+      if (neighbor) await source.updateUi({ panels: { [target.panelId]: { ...DEFAULT_PANEL_UI, ...preferences.ui.panels[target.panelId], activeAgentId: neighbor.id } } });
+    }
+    await source.refreshFresh();
+    return { ok: true };
+  });
   app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/agents/:id/history', async request => {
     const before = Number(request.query.before);
     if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
     return source.historyPage(request.params.id, before);
   });
+  app.get<{ Params: { id: string } }>('/api/agents/:id/commands', async request => {
+    await ready();
+    const target = agent(request.params.id);
+    const owner = project(panel(target.panelId).projectId);
+    return { commands: await commandsFor(target.kind, await validateProjectPath(owner.path, roots)) };
+  });
   app.post<{ Params: { id: string } }>('/api/agents/:id/messages', async request => {
     const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息内容不能为空');
-    const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts])).digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts, input.confirm === true])).digest('hex');
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
@@ -285,7 +565,21 @@ export async function createApp(options: AppOptions) {
       if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
-      for (const path of paths) await readProjectFile(await validateProjectPath(owner.path, roots), path);
+      if (paths.length) {
+        const root = await validateProjectPath(owner.path, roots);
+        for (const path of paths) await validateProjectFile(root, path);
+      }
+      if (content.startsWith('/')) {
+        if (paths.length) fail('斜杠命令不能附带文件上下文，请先移除附件。');
+        const commands = await commandsFor(target.kind, await validateProjectPath(owner.path, roots));
+        const typed = parseTypedCommand(commands, content);
+        if (typed) {
+          const form = commandForm(typed.command, typed.argument);
+          if (form?.interaction === 'terminal') fail('这个命令需要在 Herdr 终端中完成。', 409);
+          if (form?.interaction === 'dialog') fail('请使用输入框下方的模型与思考强度选择器。', 409);
+          if (typed.command.danger && input.confirm !== true) fail('这个命令会清空或结束当前会话，请确认后再发送。', 409);
+        }
+      }
       const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
       const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
       publishPending();
@@ -345,11 +639,28 @@ export async function createApp(options: AppOptions) {
     const option = input.option;
     if (option !== undefined && (!Number.isInteger(option) || (option as number) < 0)) fail('选项无效');
     if (!keys.length && !answer.trim() && option === undefined) fail('没有可发送的回答');
-    await ready(); const target = agent(request.params.id);
+    await ready(); await source.refreshFresh(); const target = agent(request.params.id);
     if (!target.pendingInput) fail('Agent 当前不在等待回答', 409);
+    if (target.pendingInput.callId === 'pi-trust') {
+      // Pi's trust menu has no numbered rows and its default selection is "Trust"; confirm only
+      // that exact row so a moved cursor is never answered by accident.
+      if (option !== 0 || answer.trim() || keys.length) fail('请选择「信任此目录」，或在 Herdr 中处理', 409);
+      const read = await transport.call<any>('agent.read', { target: target.id, source: 'visible', format: 'text', strip_ansi: true });
+      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      if (!/^\s*[→❯›>]\s*Trust\s*$/m.test(screen)) fail('Pi 的信任菜单已变化，请在 Herdr 中处理', 409);
+      await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      source.forgetTerminal(target.id);
+      await source.refreshFresh(); return { ok: true };
+    }
     if (option !== undefined) {
       const menu = await questionMenu(target.id);
-      if (!menu) fail('没有定位到等待回答的选项，请在终端中处理', 409);
+      if (!menu) {
+        // The screen moved on after the snapshot was taken: sync once more so the
+        // stale question disappears, then report why the answer was not delivered.
+        await source.refreshFresh();
+        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
+        fail('没有定位到等待回答的选项，请在终端中处理', 409);
+      }
       if ((option as number) >= menu.count) fail('选项超出范围');
       await transport.call('agent.send_keys', { target: target.id, keys: [...moves((option as number) - menu.current), 'enter'] });
     } else if (answer.trim()) {
@@ -363,6 +674,30 @@ export async function createApp(options: AppOptions) {
     }
     else await transport.call('agent.send_keys', { target: target.id, keys });
     await source.refreshFresh(); return { ok: true };
+  });
+  // Pasted or picked files: store them beside the project and hand back the path the
+  // prompt should mention. Herdr's prompt channel is text-only, so the Agent reads the file.
+  app.post<{ Params: { id: string } }>('/api/agents/:id/attachments', { bodyLimit: Math.ceil(maxAttachmentBytes / 3) * 4 + 1024 * 1024 }, async request => {
+    await ready(); const target = agent(request.params.id);
+    const owner = project(panel(target.panelId).projectId);
+    if (!owner.path) fail('项目没有可用目录，无法保存附件', 409);
+    const input = object(request.body);
+    const encoded = text(input.data_base64, Math.ceil(maxAttachmentBytes / 3) * 4 + 8);
+    const data = Buffer.from(encoded, 'base64');
+    if (!data.length) fail('附件内容为空');
+    if (data.length > maxAttachmentBytes) fail('单个附件不能超过 20 MB', 413);
+    const { base, extension } = attachmentName(input.name);
+    // Images are identified by their bytes. A file that claims to be one of the four
+    // supported images but does not start like one is refused instead of stored as is.
+    const image = imageSignature(data);
+    const claimedImage = imageTypes.has(String(input.content_type ?? '')) || imageExtensions.has(extension);
+    if (!image && claimedImage) fail('图片内容与格式不匹配，只支持 PNG、JPEG、GIF 或 WebP 图片');
+    const directory = join(owner.path, attachmentDirectory);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const path = join(directory, `${stamp}-${randomUUID().slice(0, 8)}-${base}${image ? `.${attachmentExtensions[image]}` : extension}`);
+    await writeFile(path, data, { mode: 0o600 });
+    return { ok: true, path };
   });
   app.post<{ Params: { id: string } }>('/api/runs/:id/stop', async request => {
     const runId = request.params.id;
@@ -383,39 +718,102 @@ export async function createApp(options: AppOptions) {
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
-  app.post<{ Params: { id: string } }>('/api/browser/:id/preview', async request => {
-    panel(request.params.id); const input = object(request.body), viewport = object(input.viewport), url = text(input.url, 4096);
-    try { const value = new URL(url), address = app.server.address(); if (typeof address === 'object' && address && Number(value.port || (value.protocol === 'https:' ? 443 : 80)) === address.port) fail('不能在预览中打开工作台自身'); } catch (error) { if (error instanceof Error && 'statusCode' in error) throw error; fail('请输入有效的项目地址'); }
-    return browsers.preview(request.params.id, { url, viewport: { width: Number(viewport.width), height: Number(viewport.height) }, scrollY: input.scrollY === undefined ? undefined : Number(input.scrollY) });
+  app.post<{ Params: { id: string } }>('/api/browser/:id/ticket', async request => {
+    panel(request.params.id);
+    for (const [key, entry] of browserTickets) if (entry.expires <= Date.now()) browserTickets.delete(key);
+    if (browserTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    browserTickets.set(ticket, { expires: Date.now() + 30000, panelId: request.params.id });
+    return { ticket };
   });
   if (options.staticDir) {
     const root = resolve(options.staticDir);
+    // A build's assets never change; keeping their compressed form avoids redoing the work per load.
+    const compressedAssets = new Map<string, Buffer>();
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: '接口不存在' });
       if (!['GET', 'HEAD'].includes(request.method)) return reply.code(405).send({ error: '请求方法不支持' });
       const path = resolve(root, `.${decodeURIComponent(request.url.split('?')[0])}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
-      let file = path; try { if (!(await stat(file)).isFile()) file = join(root, 'index.html'); } catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
+      let file = path, facts: Awaited<ReturnType<typeof stat>> | undefined;
+      try { facts = await stat(file); if (!facts.isFile()) { file = join(root, 'index.html'); facts = undefined; } }
+      catch { if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' }); file = join(root, 'index.html'); }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
       const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
       // Hashed assets may cache forever; the HTML must revalidate so a new build is picked up.
       reply.header('Cache-Control', extname(file) === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable');
-      try { return reply.type(mime[extname(file)] || 'application/octet-stream').send(await readFile(file)); } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }
+      try {
+        const body = await readFile(file), type = mime[extname(file)] || 'application/octet-stream';
+        reply.type(type);
+        const encoding = preferredEncoding(request.headers['accept-encoding']);
+        // Images and fonts are already compressed; the build's JS and CSS are what cost the most.
+        if (encoding && /^(?:text\/|application\/(?:javascript|json|manifest\+json)|image\/svg)/.test(type) && body.length >= 1024) {
+          const info = facts ?? await stat(file).catch(() => undefined);
+          const key = `${encoding}:${file}:${info?.mtimeMs ?? 0}:${info?.size ?? body.length}`;
+          let packed = compressedAssets.get(key);
+          if (!packed) {
+            packed = compress(body, encoding, 5);
+            if (compressedAssets.size >= 32) compressedAssets.delete(compressedAssets.keys().next().value!);
+            compressedAssets.set(key, packed);
+          }
+          return reply.header('Content-Encoding', encoding).header('Vary', 'Accept-Encoding').header('Content-Length', packed.length).send(packed);
+        }
+        return reply.send(body);
+      } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }
     });
   }
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  // Browsers always offer permessage-deflate; compressing the initial snapshot is most of the win.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } } });
+  // maxPayload counts UTF-8 bytes. Input text is capped at 128K UTF-16 characters,
+  // which can exceed 256K bytes once CJK characters are encoded (and JSON-escaped).
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  // Mobile browsers often survive a network switch without a close frame; ping like the events channel.
+  const browserAlive = new WeakMap<WebSocket, boolean>();
   app.server.on('upgrade', (request, socket, head) => {
-    const url = new URL(request.url ?? '/', 'http://localhost'), ticket = url.searchParams.get('ticket') ?? '', expires = tickets.get(ticket) ?? 0; tickets.delete(ticket);
-    if (url.pathname !== '/api/events' || expires <= Date.now() || !request.headers.origin || !originAllowed(request.headers.origin, request.headers.host ?? '')) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
-    wss.handleUpgrade(request, socket, head, peer => { peers.add(peer); peer.send(JSON.stringify({ type: 'reset', snapshot: snapshot(), seq: snapshot().seq })); peer.on('close', () => peers.delete(peer)); });
+    const reject = () => { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); };
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    if (!request.headers.origin || !originAllowed(request.headers.origin, request.headers.host ?? '')) { reject(); return; }
+    const ticket = url.searchParams.get('ticket') ?? '';
+    if (url.pathname === '/api/events') {
+      const expires = tickets.get(ticket) ?? 0; tickets.delete(ticket);
+      if (expires <= Date.now()) { reject(); return; }
+      const since = Number(url.searchParams.get('since') ?? 0);
+      wss.handleUpgrade(request, socket, head, peer => {
+        peers.add(peer);
+        peer.on('close', () => peers.delete(peer));
+        // Replay only when every missed frame is still logged; otherwise the snapshot is the only safe base.
+        const oldest = eventLog[0]?.seq ?? eventSeq + 1;
+        if (Number.isSafeInteger(since) && since > 0 && since <= eventSeq && since >= oldest - 1) {
+          for (const entry of eventLog) if (entry.seq > since) peer.send(entry.data);
+          return;
+        }
+        const value = snapshot();
+        peer.send(JSON.stringify({ type: 'reset', snapshot: value, seq: value.seq }));
+      });
+      return;
+    }
+    const browser = /^\/api\/browser\/([^/]+)\/live$/.exec(url.pathname);
+    if (browser) {
+      const entry = browserTickets.get(ticket); browserTickets.delete(ticket);
+      let panelId = '';
+      try { panelId = decodeURIComponent(browser[1]); } catch { reject(); return; }
+      if (!entry || entry.expires <= Date.now() || entry.panelId !== panelId || !source.snapshot().panels.some(item => item.id === panelId)) { reject(); return; }
+      browserWss.handleUpgrade(request, socket, head, peer => {
+        browserAlive.set(peer, true);
+        peer.on('pong', () => browserAlive.set(peer, true));
+        browsers.attach(panelId, peer);
+      });
+      return;
+    }
+    reject();
   });
   function broadcast(event: Record<string, unknown>) {
-    const data = JSON.stringify({ ...event, seq: ++eventSeq });
-    for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.send(data);
+    const seq = ++eventSeq;
+    emit(JSON.stringify({ ...event, seq }), seq);
   }
   const publish = (value: Snapshot) => {
     if (JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
-      eventSeq++; const data = JSON.stringify({ type: 'reset', snapshot: { ...value, seq: eventSeq }, seq: eventSeq });
-      for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.send(data);
+      const seq = ++eventSeq;
+      emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);
     } else {
       for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs'] as const) {
         const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
@@ -429,8 +827,21 @@ export async function createApp(options: AppOptions) {
   };
   source.on('change', publish);
   const keepalive = setInterval(() => { for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.ping(); }, 20000); keepalive.unref();
-  app.addHook('preClose', async () => { clearInterval(keepalive); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); source.close(); source.off('change', publish); wss.close(); await browsers.close(); });
+  const browserKeepalive = setInterval(() => {
+    for (const peer of browserWss.clients) {
+      if (browserAlive.get(peer) === false) { peer.terminate(); continue; }
+      browserAlive.set(peer, false);
+      try { peer.ping(); } catch { peer.terminate(); }
+    }
+  }, 20000);
+  browserKeepalive.unref();
+  app.addHook('onListen', async () => {
+    // PORT can differ from the actual bind address (tests, embedded use); block the real one.
+    const address = app.server.address();
+    if (address && typeof address === 'object') browsers.blockPort(address.port);
+  });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(browserKeepalive); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(browserKeepalive); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

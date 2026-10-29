@@ -24,7 +24,7 @@ export function shouldCloseDrawer(offset: number, width: number, velocity: numbe
   return offset >= width * OPEN_RATIO || velocity <= -OPEN_VELOCITY;
 }
 
-/** Leave controls alone so an edge swipe never turns a tap into a gesture. */
+/** Leave controls and horizontal tab strips alone so an edge swipe never turns a tap into a gesture. */
 export function isInteractiveTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest('button, a, input, textarea, select, option, [contenteditable="true"], [role="textbox"], [role="button"], [role="slider"], [role="tab"], [role="switch"]'));
+  return target instanceof Element && Boolean(target.closest('button, a, input, textarea, select, option, [contenteditable="true"], [role="textbox"], [role="button"], [role="slider"], [role="tab"], [role="switch"], [data-edge-swipe="ignore"]'));
 }
