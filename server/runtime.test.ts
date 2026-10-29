@@ -238,7 +238,7 @@ test('discovery keeps CLI default first and never controls Herdr sessions', asyn
   for (const cap of info.capabilities) {
     assert.deepEqual(cap.models[0], { id: '', name: 'CLI 默认' });
     assert.equal(new Set(cap.models.map(m => m.id)).size, cap.models.length);
-    assert.ok(cap.models.length <= 25);
+    assert.ok(cap.models.length <= 500);
     assert.equal(cap.reasoning[0], '');
   }
   assert.match(info.runtime.detail, /Herdr|herdr/);
@@ -265,9 +265,14 @@ test('local model discovery stays within each CLI, preserves configured models a
       claude: "stream-json --include-partial-messages --forward-subagent-text\n  --model <model>  Model alias (e.g. 'opus' or 'sonnet')\n  -n, --name Name",
       pi: '--mode --session-id --list-models',
     };
+    const catalog = { models: [
+      { slug: 'codex-catalog-hidden', visibility: 'hide', priority: 1 },
+      { slug: 'codex-catalog', display_name: 'Codex Catalog', description: 'Latest workhorse', visibility: 'list', priority: 1 },
+      { slug: 'codex-listed', display_name: 'From catalog', visibility: 'list', priority: 2 },
+    ] };
     for (const kind of ['codex', 'claude', 'pi']) {
       const path = join(cwd, kind);
-      const body = `if(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('--list-models')) console.log('provider  model  context  max-out  thinking  images\\nprivate  pi-listed  100K  10K  yes  no\\nprivate  pi-current  100K  10K  yes  no'); else console.log(${JSON.stringify(help[kind])});`;
+      const body = `if(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('debug') && process.argv.includes('models')) console.log(${JSON.stringify(JSON.stringify(catalog))}); else if(process.argv.includes('--list-models')) console.log('provider  model  context  max-out  thinking  images\\nprivate  pi-listed  100K  10K  yes  no\\nprivate  pi-current  100K  10K  yes  no'); else console.log(${JSON.stringify(help[kind])});`;
       await writeFile(path, `#!${process.execPath}\n${body}\n`); await chmod(path, 0o700);
     }
     process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
@@ -275,7 +280,8 @@ test('local model discovery stays within each CLI, preserves configured models a
     delete process.env.ANTHROPIC_MODEL;
     const info = await discoverRuntime();
     const ids = (kind: string) => info.capabilities.find(c => c.kind === kind)!.models.map(m => m.id);
-    assert.deepEqual(ids('codex'), ['', 'codex-current', 'codex-listed']);
+    assert.deepEqual(ids('codex'), ['', 'codex-current', 'codex-catalog', 'codex-listed']);
+    assert.equal(info.capabilities.find(c => c.kind === 'codex')!.models[2].description, 'Latest workhorse');
     assert.deepEqual(ids('claude'), ['', 'claude-current', 'opus', 'sonnet']);
     assert.deepEqual(ids('pi'), ['', 'private/pi-current', 'private/pi-listed']);
     assert.ok(!JSON.stringify(info).includes('SECRET_SENTINEL'));
@@ -283,12 +289,48 @@ test('local model discovery stays within each CLI, preserves configured models a
     await writeFile(join(dirs.codex, 'config.toml'), '[provider]\nmodel="nested-only"');
     await writeFile(join(dirs.codex, 'models_cache.json'), '{broken JSON');
     await writeFile(join(dirs.claude, 'settings.json'), '{broken JSON');
+    await writeFile(join(cwd, 'codex'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('debug')) process.exit(1); else console.log('--json --skip-git-repo-check');\n`);
     await writeFile(join(cwd, 'pi'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('--list-models')) process.exit(1); else console.log('--mode --session-id --list-models');\n`);
     const fallback = await discoverRuntime();
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'codex')!.models, [{ id: '', name: 'CLI 默认' }]);
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'claude')!.models.map(m => m.id), ['', 'opus', 'sonnet']);
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'pi')!.models, [{ id: '', name: 'CLI 默认' }]);
     assert.ok(fallback.capabilities.every(c => c.available));
+  } finally {
+    for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Claude lists exactly the models its own /model picker offers', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-claude-picker-'));
+  const dir = join(cwd, 'claude-home');
+  const keys = ['PATH', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_MODEL'] as const;
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    await mkdir(dir);
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({
+      model: 'group/smart-split[1m]',
+      modelPicker: { options: [
+        { model: 'group/smart-split[1m]', label: '难题给强模型，简单的给便宜模型 · routing group', description: 'via magpie' },
+        { model: 'codex/gpt-6.1-sol', label: 'GPT-6.1-Sol · Codex', description: 'joinwenb@gmail.com · via magpie' },
+        { model: 'not a model', label: 'invalid' },
+        { label: 'missing model' },
+      ] },
+    }));
+    // The picker wins over help-derived aliases; the CLI itself is otherwise unchanged.
+    await writeFile(join(cwd, 'claude'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else console.log("stream-json --include-partial-messages --forward-subagent-text\\n  --model <model>  Model alias (e.g. 'opus' or 'sonnet')");\n`);
+    await chmod(join(cwd, 'claude'), 0o700);
+    process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    delete process.env.ANTHROPIC_MODEL;
+    const info = await discoverRuntime();
+    const claude = info.capabilities.find(c => c.kind === 'claude')!;
+    assert.deepEqual(claude.models, [
+      { id: '', name: 'CLI 默认' },
+      { id: 'group/smart-split[1m]', name: '难题给强模型，简单的给便宜模型 · routing group', description: 'via magpie' },
+      { id: 'codex/gpt-6.1-sol', name: 'GPT-6.1-Sol · Codex', description: 'joinwenb@gmail.com · via magpie' },
+    ]);
   } finally {
     for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
     await rm(cwd, { recursive: true, force: true });

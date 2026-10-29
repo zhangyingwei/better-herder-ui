@@ -28,6 +28,8 @@ const REASONING: Record<AgentKind, string[]> = {
 const LABELS: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
 
 type ModelOption = AgentCapability['models'][number];
+/** Each CLI's own picker is the source of truth; a high ceiling only guards a runaway catalog. */
+const MAX_MODELS = 500;
 const defaultModels = (): ModelOption[] => [{ id: '', name: 'CLI 默认' }];
 async function optionalText(path: string): Promise<string> {
   try { return (await stat(path)).size <= 2 * 1024 * 1024 ? await readFile(path, 'utf8') : ''; }
@@ -40,21 +42,56 @@ async function optionalJson(path: string): Promise<Record<string, unknown>> {
 function modelId(value: unknown): value is string {
   return typeof value === 'string' && /^[\w][\w./:+-]{0,255}(?:\[[\w]+\])?$/.test(value) && !/^(https?|file):/i.test(value);
 }
+function clean(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').slice(0, 180) : '';
+}
+
+/** `modelPicker.options` is the table Claude Code's own /model panel renders. */
+function claudePicker(settings: Record<string, unknown>): ModelOption[] {
+  const picker = settings.modelPicker;
+  const options = picker && typeof picker === 'object' && !Array.isArray(picker) ? (picker as Record<string, unknown>).options : undefined;
+  if (!Array.isArray(options)) return [];
+  return options.flatMap(option => {
+    if (!option || typeof option !== 'object' || Array.isArray(option)) return [];
+    const entry = option as Record<string, unknown>;
+    if (!modelId(entry.model)) return [];
+    const label = clean(entry.label), description = clean(entry.description);
+    return [{ id: entry.model, name: label || entry.model, ...(description ? { description } : {}) }];
+  });
+}
+
+/** `codex debug models` renders the catalog the Codex /model picker is built from. */
+async function codexCatalog(): Promise<{ slug?: unknown; display_name?: unknown; description?: unknown; visibility?: unknown; priority?: unknown }[]> {
+  try {
+    const result = await exec('codex', ['debug', 'models'], { timeout: 8000, maxBuffer: 2 * 1024 * 1024 });
+    const data = JSON.parse(result.stdout) as { models?: unknown };
+    const models = Array.isArray(data.models) ? data.models : [];
+    return models
+      .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object' && !Array.isArray(m) && m.visibility === 'list')
+      .sort((a, b) => (typeof a.priority === 'number' ? a.priority : Infinity) - (typeof b.priority === 'number' ? b.priority : Infinity));
+  } catch { return []; }
+}
 
 /** Only read model declarations; never inspect auth files or return configuration objects. */
 async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]> {
   const models = defaultModels();
-  const add = (id: unknown, label?: unknown) => {
-    if (!modelId(id) || models.some(m => m.id === id) || models.length >= 25) return;
-    models.push({ id, name: typeof label === 'string' && label.trim() ? label.replace(/\s+/g, ' ').slice(0, 180) : id });
+  const add = (id: unknown, label?: unknown, description?: unknown) => {
+    if (!modelId(id) || models.some(m => m.id === id) || models.length >= MAX_MODELS) return;
+    const note = clean(description);
+    models.push({ id, name: clean(label) || id, ...(note ? { description: note } : {}) });
   };
   if (kind === 'codex') {
     const dir = process.env.CODEX_HOME || join(homedir(), '.codex');
-    const [config, cache] = await Promise.all([optionalText(join(dir, 'config.toml')), optionalJson(join(dir, 'models_cache.json'))]);
+    const [config, cache, catalog] = await Promise.all([
+      optionalText(join(dir, 'config.toml')), optionalJson(join(dir, 'models_cache.json')), codexCatalog(),
+    ]);
     // Only the root TOML model field, before any table; provider/profile fields are not model choices.
     const configured = config.split(/^\s*\[/m)[0].match(/^\s*model\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')\s*(?:#.*)?$/m);
     add(configured?.[1] || configured?.[2]);
-    if (Array.isArray(cache.models)) {
+    if (catalog.length) {
+      for (const model of catalog) add(model.slug, model.display_name, model.description);
+    } else if (Array.isArray(cache.models)) {
+      // Older CLIs have no catalog command; their cache is the same list the picker reads.
       const listed = cache.models.filter((m): m is Record<string, unknown> => !!m && typeof m === 'object' && m.visibility === 'list');
       listed.sort((a, b) => (typeof a.priority === 'number' ? a.priority : Infinity) - (typeof b.priority === 'number' ? b.priority : Infinity));
       for (const model of listed) add(model.slug, model.display_name);
@@ -62,11 +99,20 @@ async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]
   } else if (kind === 'claude') {
     const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
     const settings = await optionalJson(join(dir, 'settings.json'));
-    add(process.env.ANTHROPIC_MODEL || settings.model);
-    const start = help.search(/^\s{2}--model\s/m);
-    const entry = start < 0 ? '' : help.slice(start).split(/\n(?= {0,2}-)/)[0];
-    const aliases = entry.match(/\balias[\s\S]*?\(([\s\S]*?)\)/i)?.[1] || '';
-    for (const match of aliases.matchAll(/['"]([a-zA-Z][\w-]*)['"]/g)) add(match[1], `${match[1]}（CLI 别名）`);
+    const picker = claudePicker(settings);
+    // Keep the CLI's configured model first (it is the "default" target) but borrow the picker's label.
+    const configured = process.env.ANTHROPIC_MODEL || settings.model;
+    const known = picker.find(model => model.id === configured);
+    add(configured, known?.name, known?.description);
+    if (picker.length) {
+      for (const model of picker) add(model.id, model.name, model.description);
+    } else {
+      // Without a configured picker the CLI only advertises aliases in its help text.
+      const start = help.search(/^\s{2}--model\s/m);
+      const entry = start < 0 ? '' : help.slice(start).split(/\n(?= {0,2}-)/)[0];
+      const aliases = entry.match(/\balias[\s\S]*?\(([\s\S]*?)\)/i)?.[1] || '';
+      for (const match of aliases.matchAll(/['"]([a-zA-Z][\w-]*)['"]/g)) add(match[1], `${match[1]}（CLI 别名）`);
+    }
   } else if (help.includes('--list-models')) {
     const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
     const settings = await optionalJson(join(dir, 'settings.json'));

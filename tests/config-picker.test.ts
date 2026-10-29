@@ -60,6 +60,24 @@ test('shortModelLabel keeps the trigger compact', () => {
   assert.equal(short('deepseek/deepseek-flash[1m]'), 'deepseek-flash[1m]');
   assert.equal(short('fable (CLI 别名)'), 'fable');
   assert.equal(short('gpt-6.1-sol'), 'gpt-6.1-sol');
+  assert.equal(short('GPT-6.1-Sol · Codex'), 'GPT-6.1-Sol');
+  assert.equal(short('难题给强模型，简单的给便宜模型 · routing group'), '难题给强模型，简单的给便宜模型');
+});
+
+test('model options show the CLI picker description and match it in search', () => {
+  const capability = {
+    kind: 'claude' as const, name: 'Claude Code', available: true,
+    models: [
+      { id: '', name: 'CLI 默认' },
+      { id: 'group/smart-split[1m]', name: '难题给强模型 · routing group', description: 'via magpie' },
+      { id: 'codex/gpt-6.1-sol', name: 'GPT-6.1-Sol · Codex', description: 'joinwenb@gmail.com · via magpie' },
+    ],
+    reasoning: [''], commands: [], supportsSubagents: false,
+  };
+  const html = render({ capability, model: 'codex/gpt-6.1-sol', reasoning: '', defaultOpen: true });
+  assert.match(html, /cv-config-option-description">via magpie</);
+  assert.match(html, /cv-config-option-description">joinwenb@gmail\.com · via magpie</);
+  assert.match(html, /cv-config-option-label">GPT-6\.1-Sol · Codex</);
 });
 
 test('the trigger shortens provider prefixes and hides a redundant default effort', () => {

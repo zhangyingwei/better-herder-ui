@@ -18,8 +18,9 @@ export interface ConfigPickerProps {
 
 /** Compact trigger label; the picker itself keeps the full name. */
 export function shortModelLabel(name: string): string {
-  const base = name.slice(name.lastIndexOf('/') + 1);
-  return base.replace(/ \(CLI 别名\)$/, '');
+  // Picker labels often append " · <provider/group>"; the trigger only needs the model itself.
+  const base = name.slice(name.lastIndexOf('/') + 1).split(' · ')[0];
+  return base.replace(/ \(CLI 别名\)$/, '').replace(/（CLI 别名）$/, '');
 }
 
 /** Only changed fields are sent, so an untouched "default" reasoning never becomes an invalid command. */
@@ -64,7 +65,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
   const showEffort = displayModel !== '' || displayReasoning !== '';
   const triggerLabel = `模型与思考强度：${modelName(displayModel)}${showEffort ? ` · ${displayReasoning || '默认'}` : ''}`;
   const normalized = query.trim().toLowerCase();
-  const visibleModels = modelOptions.filter(item => !normalized || item.name.toLowerCase().includes(normalized) || item.id.toLowerCase().includes(normalized));
+  const visibleModels = modelOptions.filter(item => !normalized || item.name.toLowerCase().includes(normalized) || item.id.toLowerCase().includes(normalized) || (item.description ?? '').toLowerCase().includes(normalized));
   const currentIsListed = modelOptions.some(item => item.id === displayModel);
   const changed = draftModel !== displayModel || draftReasoning !== displayReasoning;
   // "Retry" must resend the failed values, not silently apply a different draft.
@@ -130,7 +131,10 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     {!!displayModel && !currentIsListed && <p className="cv-config-note">当前使用 {displayModel}（不在本地列表）</p>}
     <div role="radiogroup" aria-labelledby={modelLabelId} className="cv-config-models">
       {visibleModels.map(item => <button type="button" role="radio" aria-checked={draftModel === item.id} className={`cv-config-option${draftModel === item.id ? ' is-selected' : ''}`} key={item.id} onClick={() => setDraftModel(item.id)}>
-        <span className="cv-config-option-label">{item.name}</span>
+        <span className="cv-config-option-text">
+          <span className="cv-config-option-label">{item.name}</span>
+          {item.description && <span className="cv-config-option-description">{item.description}</span>}
+        </span>
         {draftModel === item.id && <Check />}
       </button>)}
       {!visibleModels.length && <p className="cv-config-empty">没有匹配的模型。</p>}
