@@ -106,10 +106,9 @@ button:active:not(:disabled){transform:scale(.98)}
 .action-sheet-group{display:contents}
 @media (max-width:959px){
   /* Shell: translucent material, wide enough that project names breathe. */
-  .sidebar{width:min(calc(100vw - 48px),360px);flex-basis:auto;padding:0;border-right:.5px solid rgba(90,90,80,.14);background:rgba(246,246,243,.9);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:0 0 32px rgba(0,0,0,.1);transition:transform .32s cubic-bezier(.32,.72,0,1);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;overscroll-behavior:contain}
-  .sidebar.is-open{transform:translateX(0)}
+  .sidebar{width:min(calc(100vw - 48px),360px);flex-basis:auto;padding:0;border-right:.5px solid rgba(90,90,80,.14);background:rgba(246,246,243,.9);box-shadow:0 0 32px rgba(0,0,0,.1);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;overscroll-behavior:contain}
   .sidebar button{user-select:none;-webkit-user-select:none}
-  .drawer-scrim{background:rgba(0,0,0,.26);-webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px)}
+  .drawer-scrim{background:rgba(0,0,0,.26)}
   .sidebar button:active:not(:disabled){transform:none}
   /* Navigation bar: small wordmark and a text Done action, like an iOS modal. */
   .sidebar .brand-line{flex:none;height:calc(44px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 6px 0 14px}
@@ -202,8 +201,17 @@ button:active:not(:disabled){transform:scale(.98)}
 @keyframes action-sheet-in{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
 @keyframes sheet-scrim-in{from{opacity:0}to{opacity:1}}
 @media (max-width:959px){
-  /* Edge-swipe drawers are driven by Motion; keep CSS from animating the same transform twice. */
-  .sidebar{transition:none;background:#f6f6f3;-webkit-backdrop-filter:none;backdrop-filter:none;touch-action:pan-y}
+  /* The drawer slides on the compositor: transform only, driven by CSS, so a busy
+     main thread (streaming replies, markdown re-render) can never stall it.
+     Dragging writes an inline transform with transition:none and hands the value
+     back to CSS on release, starting from wherever the finger left it. */
+  .sidebar{transform:translate3d(-100%,0,0);transition:transform var(--drawer-duration,.42s) cubic-bezier(.32,.72,0,1);background:#f6f6f3;-webkit-backdrop-filter:none;backdrop-filter:none;touch-action:pan-y}
+  .sidebar.is-open{transform:translate3d(0,0,0)}
+  .drawer-scrim{opacity:0;pointer-events:none;transition:opacity var(--drawer-duration,.42s) cubic-bezier(.32,.72,0,1);appearance:none;-webkit-appearance:none;border:0;padding:0;-webkit-tap-highlight-color:transparent}
+  .drawer-scrim.is-open{opacity:1;pointer-events:auto}
+  /* A press transform on a full-screen button makes iOS repaint edges and can
+     flash the native button face; the scrim only needs to swallow the tap. */
+  button.drawer-scrim:active:not(:disabled){transform:none}
   .sidebar-drag-zone{touch-action:pan-y;-webkit-user-select:none;user-select:none}
   .sidebar-grabber{width:36px;height:4px;border-radius:2px;background:rgba(60,60,50,.22);margin:0 auto 8px;touch-action:none}
   .sidebar .panel-row{touch-action:pan-y;-webkit-touch-callout:none}
@@ -240,3 +248,13 @@ button:active:not(:disabled){transform:scale(.98)}
 .boot-reconnect .secondary-button{width:100%;margin-top:8px}
 .modal-sheet-grabber{display:none}
 @media(max-width:959px){.modal-sheet-grabber{display:block;position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#d8d8d0;touch-action:none}}
+/* 分支可见性：主干分支保持安静，工作分支用可读的 chip 呈现。 */
+.title-group .branch-label{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;margin-top:5px;padding:2px 7px 2px 6px;border:1px solid #e5e6df;border-radius:5px;background:#f3f4ef;font-size:calc(11px * var(--ui-text-scale));line-height:1.45;color:#6d6f64;white-space:nowrap}
+.title-group .branch-label svg{color:#8b8f80}
+.title-group .branch-label.is-work{border-color:#d5e3d6;background:#e9f1e9;color:#3c6849}
+.title-group .branch-label.is-work svg{color:#4f7f5b}
+.title-group .branch-label.is-empty{border-color:transparent;background:none;padding-left:0;color:#a1a197}
+.title-group .branch-label.is-empty svg{color:#b4b4a9}
+.branch-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.panel-branch{max-width:64px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px;border-radius:4px;background:#e9f1e9;color:#3c6849;font-size:calc(9px * var(--ui-text-scale));line-height:1.5;flex:0 1 auto;letter-spacing:-.1px}
+@media(max-width:959px){.title-group .branch-label{font-size:calc(11px * var(--ui-text-scale))}}

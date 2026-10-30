@@ -176,7 +176,9 @@ function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 
  * the original thinking, tools and file cards one tap away. Nothing is invented
  * when the native record has no timestamps or output.
  */
-function Activity({ blocks, durationSeconds, onOpenFile }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile'] }) {
+// Memoized like MessageView: any unrelated workbench render (opening the phone
+// drawer, a state event elsewhere) must not re-parse the Markdown inside a group.
+const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile'] }) {
   const summary = activitySummary(blocks.map(item => item.block), durationSeconds);
   return <details className="cv-activity">
     <summary>
@@ -189,7 +191,7 @@ function Activity({ blocks, durationSeconds, onOpenFile }: { blocks: Conversatio
       {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} />)}
     </div>
   </details>;
-}
+});
 
 function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean; onOpenFile: ConversationProps['onOpenFile'] }) {
   switch (block.type) {
@@ -286,7 +288,7 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
  * A whole turn can arrive as one assistant message per tool call. On phones
  * those messages collapse into one summary row while keeping every real block.
  */
-function ProcessGroup({ messages, agentName, onOpenFile, streamingMessageId, onMount, durationSeconds }: {
+const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFile, streamingMessageId, onMount, durationSeconds }: {
   messages: Message[]; agentName: string; onOpenFile: ConversationProps['onOpenFile'];
   streamingMessageId: string | undefined; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number;
 }) {
@@ -303,7 +305,7 @@ function ProcessGroup({ messages, agentName, onOpenFile, streamingMessageId, onM
   }} aria-label={`${agentName} 的消息`}>
     <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} />
   </article>;
-}
+});
 
 function RunCard({ run, connected, busy, pending, error, onAction }: {
   run: Run; connected: boolean; busy: boolean; pending?: 'stop' | 'retry'; error?: string;
@@ -330,6 +332,8 @@ export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'dr
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** The textarea grew or shrank a line; the transcript settles to the new bottom in the same frame. */
+  onComposerGrow?: (state: { wasAtBottom: boolean; topBefore: number }) => void;
 };
 
 type Attachment = { id: number; name: string; image: boolean; previewUrl?: string; path?: string; status: 'uploading' | 'ready' | 'error'; error?: string };
@@ -346,7 +350,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -543,11 +547,20 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   useLayoutEffect(() => {
     const input = textareaRef.current;
     if (!input) return;
-    input.style.height = '0px';
+    // The transcript is the nearest scrollable ancestor; remember where it stood before measuring.
+    const scroller = input.closest('.conversation')?.querySelector<HTMLElement>('.cv-scroll');
+    const topBefore = scroller?.scrollTop ?? 0;
+    const wasAtBottom = !!scroller && scroller.scrollHeight - scroller.clientHeight - topBefore < 1;
+    // Measure from the natural two-row height, never from zero: a zero-height box puts the caret
+    // outside the visible area and Chrome answers by scrolling the transcript underneath.
+    input.style.height = 'auto';
     const height = input.scrollHeight;
     input.style.height = `${Math.min(170, Math.max(46, height))}px`;
     input.style.overflowY = height > 170 ? 'auto' : 'hidden';
-  }, [draft.text, textareaRef]);
+    // Measuring shrinks the textarea for an instant, which can clamp the transcript's scrollTop
+    // to a temporary maximum. Settle after every measurement so the final layout wins.
+    onComposerGrow?.({ wasAtBottom, topBefore });
+  }, [draft.text, textareaRef, onComposerGrow]);
 
   useEffect(() => {
     if (submittedRef.current !== null && (submittedRef.current !== fingerprint || busy)) {
@@ -1080,6 +1093,25 @@ function ConversationContent(props: ConversationProps) {
   const deliveryActions = useRef({ send: props.onPendingSend, discard: props.onPendingDiscard });
   deliveryActions.current = { send: props.onPendingSend, discard: props.onPendingDiscard };
   const openSendMenu = useCallback((message: Message) => setSendMenu(message), []);
+  // The composer's own layout effect runs first (children commit before parents); settling here
+  // moves the transcript with the input in a single frame, instead of squashing it then lifting it.
+  const settleComposerGrow = useRef<(state: { wasAtBottom: boolean; topBefore: number }) => void>(() => {});
+  settleComposerGrow.current = state => {
+    const scroller = scrollRef.current;
+    if (!scroller || jumping.current) return;
+    // Reading history: measuring may have clamped the scroll offset, so put the transcript back.
+    if (!state.wasAtBottom) {
+      if (Math.abs(scroller.scrollTop - state.topBefore) >= 1) scroller.scrollTop = state.topBefore;
+      return;
+    }
+    following.current = true;
+    // Measuring can clamp scrollTop to a temporary maximum; only correct real drift from the bottom.
+    if (Math.abs(scroller.scrollTop - (scroller.scrollHeight - scroller.clientHeight)) < 1) return;
+    if (virtualizedRef.current) virtualizerRef.current?.scrollToEnd();
+    else scroller.scrollTop = scroller.scrollHeight;
+    scheduleCapsule();
+  };
+  const onComposerGrow = useCallback((state: { wasAtBottom: boolean; topBefore: number }) => settleComposerGrow.current(state), []);
   const retryDelivery = useCallback(async (message: Message) => {
     if (message.pendingId) await deliveryActions.current.send(message.pendingId);
   }, []);
@@ -1595,7 +1627,7 @@ function ConversationContent(props: ConversationProps) {
         <button type="button" className="cv-action-cancel" onClick={() => setSendMenu(null)}>取消</button>
       </div>
     </div>}
-    <Composer {...props} inputRef={inputRef} activeRun={activeRun} />
+    <Composer {...props} inputRef={inputRef} activeRun={activeRun} onComposerGrow={onComposerGrow} />
   </section>;
 }
 
