@@ -4,10 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch server/index.ts",
+    "dev": "tsx watch server/main.ts",
     "dev:web": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
-    "start": "tsx server/index.ts",
+    "build": "tsc --noEmit && vite build && node scripts/build-server.mjs",
+    "build:binary": "npm run build && node scripts/build-binary.mjs",
+    "start": "node build/server.mjs",
+    "start:dev": "tsx server/main.ts",
     "test": "node --import tsx --test server/*.test.ts tests/*.test.ts",
     "check": "tsc --noEmit"
   },

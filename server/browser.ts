@@ -17,6 +17,8 @@ type Options = {
    * http(s) and the credential rule remain. Settings validation stays strict.
    */
   passthrough?: boolean;
+  /** Injectable for tests that need to simulate a missing browser. */
+  launch?: (options: ChromiumLaunchOptions) => Promise<Browser>;
 };
 type SessionPage = {
   id: string;
@@ -388,9 +390,33 @@ class GuardedProxy {
   }
 }
 
+type ChromiumLaunchOptions = NonNullable<Parameters<typeof chromium.launch>[0]>;
+
+/**
+ * Playwright's bundled Chromium is optional in a self-contained deployment.
+ * `chromium` covers both the Playwright cache and a `browsers/` directory next
+ * to the executable; `chrome` is the last resort so preview keeps working on a
+ * machine that only has Google Chrome installed.
+ */
+export async function launchChromium(
+  launch: (options: ChromiumLaunchOptions) => Promise<Browser>,
+  options: ChromiumLaunchOptions,
+): Promise<Browser> {
+  try {
+    return await launch({ ...options, channel: 'chromium' });
+  } catch (error) {
+    try {
+      return await launch({ ...options, channel: 'chrome' });
+    } catch {
+      throw error;
+    }
+  }
+}
+
 export class BrowserService {
   private readonly policy: UrlPolicy;
   private readonly passthrough: boolean;
+  private readonly launchBrowser: (options: ChromiumLaunchOptions) => Promise<Browser>;
   private readonly sessions = new Map<string, Session>();
   private readonly clients = new Map<string, WebSocket>();
   private readonly opening = new Map<string, Promise<{ session: Session; created: boolean }>>();
@@ -407,6 +433,7 @@ export class BrowserService {
   constructor(options: Options = {}) {
     this.policy = new UrlPolicy(options);
     this.passthrough = options.passthrough === true;
+    this.launchBrowser = options.launch ?? chromium.launch.bind(chromium);
   }
 
   validateOrigins(values: unknown): string[] { return this.policy.validateOrigins(values); }
@@ -917,11 +944,10 @@ export class BrowserService {
     try {
       const server = proxy ? await proxy.start() : undefined;
       if (server) this.policy.setProxyPort(Number(new URL(server).port));
-      const browser = await chromium.launch({
+      const browser = await launchChromium(this.launchBrowser, {
         // The headless shell omits Chromium's own error pages and certificate
         // interstitials. The full browser in new headless mode renders both, so
         // the canvas can show exactly what a real browser would show.
-        channel: 'chromium',
         headless: true,
         timeout: NAV_TIMEOUT,
         ...(server ? {
@@ -933,7 +959,7 @@ export class BrowserService {
       this.browser = browser;
       return browser;
     } catch (error) {
-      console.error('Chromium is unavailable for project preview. Run `npx playwright install chromium` in the project directory.');
+      console.error('Chromium 不可用：未找到 Playwright 缓存或系统 Chrome。可在二进制旁放置 browsers/ 目录，或运行 `npx playwright install chromium`。');
       await proxy?.close().catch(() => undefined);
       if (this.proxy === proxy) this.proxy = undefined;
       if (error instanceof BrowserServiceError) throw error;

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket, { WebSocketServer } from 'ws';
-import { BrowserService } from './browser.js';
+import { BrowserService, launchChromium } from './browser.js';
 import type { BrowserCommand, BrowserEvent } from '../shared/browser.js';
 
 const viewport = { width: 375, height: 812 };
@@ -122,7 +122,7 @@ test('missing Chromium produces a user-facing error', { timeout: 15_000 }, async
     import { BrowserService } from './server/browser.ts';
     const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
     await new Promise(resolve => server.once('listening', resolve));
-    const browser = new BrowserService();
+    const browser = new BrowserService({ launch: async () => { throw new Error('no browser installed'); } });
     server.on('connection', socket => browser.attach('missing', socket));
     const client = new WebSocket('ws://127.0.0.1:' + server.address().port);
     client.on('open', () => client.send(JSON.stringify({ type: 'open', url: 'http://127.0.0.1:43124/', viewport: { width: 375, height: 812 } })));
@@ -608,3 +608,22 @@ function page(title: string, body: string) {
     ws.onmessage = event => fetch('/report?ws=' + encodeURIComponent(event.data));
   </script>`;
 }
+
+test('launchChromium falls back to the system Chrome when bundled Chromium is missing', async () => {
+  const calls: string[] = [];
+  const fake = async (options: { channel?: string }) => {
+    calls.push(options.channel ?? '');
+    if (options.channel === 'chromium') throw new Error('missing chromium');
+    return { ok: true } as never;
+  };
+  const browser = await launchChromium(fake as never, { headless: true });
+  assert.deepEqual(calls, ['chromium', 'chrome']);
+  assert.deepEqual(browser, { ok: true });
+});
+
+test('launchChromium reports the original error when both channels fail', async () => {
+  const fake = async (options: { channel?: string }) => {
+    throw new Error(`no ${options.channel}`);
+  };
+  await assert.rejects(launchChromium(fake as never, { headless: true }), /no chromium/);
+});

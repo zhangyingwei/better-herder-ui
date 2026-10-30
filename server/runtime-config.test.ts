@@ -87,3 +87,19 @@ test('PORT must be a valid TCP port', async t => {
     assert.throws(() => resolveRuntimeConfig({ PORT: value }, cwd), /PORT 必须是 1-65535/);
   }
 });
+
+test('production mode defaults to the home data directory', async t => {
+  const cwd = await temp(t);
+  const home = await temp(t);
+  const config = resolveRuntimeConfig({}, cwd, { production: true, home });
+  assert.equal(config.dataDir, join(home, '.better-herdr'));
+  assert.equal(config.certPath, join(home, '.better-herdr', 'tls', 'server.crt'));
+  assert.equal(config.keyPath, join(home, '.better-herdr', 'tls', 'server.key'));
+});
+
+test('an explicit data directory still wins in production mode', async t => {
+  const cwd = await temp(t);
+  const home = await temp(t);
+  const config = resolveRuntimeConfig({ BETTER_HERDR_DATA: 'custom' }, cwd, { production: true, home });
+  assert.equal(config.dataDir, join(cwd, 'custom'));
+});

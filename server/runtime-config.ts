@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 /**
@@ -17,11 +18,23 @@ export interface RuntimeConfig {
   port: number;
 }
 
+export interface RuntimeConfigOptions {
+  /** Production builds keep data outside the launch directory. */
+  production?: boolean;
+  /** Injectable for tests. */
+  home?: string;
+}
+
 export function resolveRuntimeConfig(
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
+  options: RuntimeConfigOptions = {},
 ): RuntimeConfig {
-  const dataDir = resolve(cwd, env.BETTER_HERDR_DATA ?? '.better-herdr');
+  const dataDir = env.BETTER_HERDR_DATA
+    ? resolve(cwd, env.BETTER_HERDR_DATA)
+    : options.production
+      ? join(options.home ?? homedir(), '.better-herdr')
+      : resolve(cwd, '.better-herdr');
   const certPath = resolve(cwd, env.BETTER_HERDR_TLS_CERT ?? join(dataDir, 'tls', 'server.crt'));
   const keyPath = resolve(cwd, env.BETTER_HERDR_TLS_KEY ?? join(dataDir, 'tls', 'server.key'));
   const explicit = Boolean(env.BETTER_HERDR_TLS_CERT || env.BETTER_HERDR_TLS_KEY);
