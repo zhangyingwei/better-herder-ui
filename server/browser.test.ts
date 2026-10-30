@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -51,6 +52,26 @@ test('origin configuration and blocked ports fail closed', async () => {
     const blocked = await fake.waitFor(item => item.type === 'error');
     assert.match(blocked.type === 'error' ? blocked.message : '', /端口|port/i);
     fake.close();
+  } finally { await browser.close(); }
+});
+
+test('passthrough mode leaves network failures to Chromium', { timeout: 40_000 }, async () => {
+  const browser = new BrowserService({ passthrough: true, blockedPorts: [43123] });
+  try {
+    const fake = fakeClient(browser);
+    fake.send({ type: 'open', url: 'http://127.0.0.1:43123/', viewport });
+    const event = await fake.waitFor(item => item.type === 'error' || (item.type === 'state' && item.status === 'error'), 'navigation error', 30_000);
+    const message = event.type === 'error' ? event.message : event.type === 'state' ? event.message ?? '' : '';
+    // The blocked-port policy is intentionally off: Chromium's own connection error is reported.
+    assert.match(message, /端口没有服务|无法打开|连接超时/, message);
+    assert.doesNotMatch(message, /这个端口不能用于项目预览|只支持本机地址/);
+    fake.close();
+
+    const scheme = fakeClient(browser);
+    scheme.send({ type: 'open', url: 'file:///etc/passwd', viewport });
+    const rejected = await scheme.waitFor(item => item.type === 'error', 'scheme error', 5_000);
+    assert.match(rejected.type === 'error' ? rejected.message : '', /HTTP 或 HTTPS/);
+    scheme.close();
   } finally { await browser.close(); }
 });
 
@@ -300,7 +321,7 @@ test('input arriving after ready queues behind earlier startup input', { timeout
   }
 });
 
-test('target=_blank links open in the same remote view', { timeout: 60_000 }, async () => {
+test('target=_blank links open a switchable window', { timeout: 60_000 }, async () => {
   const fixture = await startFixture();
   const service = new BrowserService();
   const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -318,7 +339,9 @@ test('target=_blank links open in the same remote view', { timeout: 60_000 }, as
     await waitFor(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'idle');
     const page = (service as any).sessions.get('panel')?.page;
     assert.ok(page);
-    // A normal link must navigate through the forwarded pointer events.
+    // The fixture places both links at the same spot; move the plain one so the
+    // forwarded pointer hits it instead of the overlapping target=_blank link.
+    await page.evaluate(() => { (document.querySelector('#normal') as HTMLElement).style.top = '400px'; });
     const normal = await page.evaluate(() => {
       const box = document.querySelector('#normal')!.getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -328,10 +351,114 @@ test('target=_blank links open in the same remote view', { timeout: 60_000 }, as
     await waitFor(() => page.url() === `${base}/second`, 'link click navigates', 10_000);
     await page.goBack({ waitUntil: 'commit' });
     await waitFor(() => page.url() === `${base}/`, 'back to fixture', 10_000);
-    // Search results commonly use target=_blank; the viewer must adopt that URL.
+    // target=_blank keeps its window; the viewer switches to it and can come back.
     await page.click('#popup');
-    await waitFor(() => page.url() === `${base}/second`, 'popup URL adopted', 10_000);
-    assert.equal(page.context().pages().length, 1, 'the hidden popup is closed after adoption');
+    const session = () => (service as any).sessions.get('panel');
+    await waitFor(() => session()?.pages.size === 2, 'popup kept open', 10_000);
+    await waitFor(() => session()?.pages.get(session()?.activeId)?.page.url() === `${base}/second`, 'popup active', 10_000);
+    assert.equal(page.context().pages().length, 2, 'the popup stays open');
+    assert.ok(events.some(event => event.type === 'pages' && event.pages.length === 2), 'the client sees both windows');
+    const popupId = [...session().pages.keys()].find((id: string) => id !== 'main');
+    assert.ok(popupId, 'the popup has a window id');
+    client.send(JSON.stringify({ type: 'page', action: 'switch', id: 'main' }));
+    await waitFor(() => session()?.activeId === 'main' && page.url() === `${base}/`, 'switch back to main', 10_000);
+    client.send(JSON.stringify({ type: 'page', action: 'close', id: popupId }));
+    await waitFor(() => session()?.pages.size === 1, 'popup closed', 10_000);
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('JavaScript dialogs are held for the client to answer', { timeout: 30_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${fixture.port}/`, viewport }));
+    await waitEvent(events, event => event.type === 'state' && event.status === 'idle');
+    const page = (service as any).sessions.get('panel')?.page;
+    assert.ok(page);
+    await page.evaluate(() => { setTimeout(() => (document.querySelector('#prompt') as HTMLElement).click(), 0); });
+    const dialog = await waitEvent<Extract<BrowserEvent, { type: 'dialog' }>>(events, event => event.type === 'dialog');
+    assert.equal(dialog.dialogType, 'prompt');
+    assert.equal(dialog.defaultValue, 'guest');
+    client.send(JSON.stringify({ type: 'dialog', id: dialog.id, accept: true, text: 'Ada' }));
+    await waitFor(() => fixture.reports.get('prompt') === 'Ada', 'prompt answered');
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('file inputs ask the client for an upload', { timeout: 30_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${fixture.port}/`, viewport }));
+    await waitEvent(events, event => event.type === 'state' && event.status === 'idle');
+    const page = (service as any).sessions.get('panel')?.page;
+    assert.ok(page);
+    await page.evaluate(() => { setTimeout(() => (document.querySelector('#file') as HTMLElement).click(), 0); });
+    const chooser = await waitEvent<Extract<BrowserEvent, { type: 'filechooser' }>>(events, event => event.type === 'filechooser');
+    assert.equal(chooser.multiple, false);
+    const staged = service.stageFiles('panel', [{ name: 'hello.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') }]);
+    client.send(JSON.stringify({ type: 'files', ids: staged.map(file => file.id) }));
+    await waitFor(() => fixture.reports.get('file') === 'hello.txt', 'file handed to the chooser');
+  } finally {
+    client.close();
+    for (const socket of bridge.clients) socket.terminate();
+    await new Promise<void>(resolve => bridge.close(() => resolve()));
+    await service.close();
+    await fixture.close();
+  }
+});
+
+test('downloads are staged for the client to fetch', { timeout: 30_000 }, async () => {
+  const fixture = await startFixture();
+  const service = new BrowserService();
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>(resolve => bridge.once('listening', resolve));
+  bridge.on('connection', socket => service.attach('panel', socket));
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const events: BrowserEvent[] = [];
+  client.on('message', (data, isBinary) => { if (!isBinary) events.push(JSON.parse(String(data))); });
+  try {
+    await new Promise(resolve => client.once('open', resolve));
+    client.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${fixture.port}/`, viewport }));
+    await waitEvent(events, event => event.type === 'state' && event.status === 'idle');
+    const page = (service as any).sessions.get('panel')?.page;
+    assert.ok(page);
+    await page.click('#download');
+    const event = await waitEvent<Extract<BrowserEvent, { type: 'download' }>>(events, item => item.type === 'download');
+    assert.equal(event.name, 'hello.txt');
+    const file = service.download('panel', event.id);
+    assert.equal(readFileSync(file.path, 'utf8'), 'hello download');
   } finally {
     client.close();
     for (const socket of bridge.clients) socket.terminate();
@@ -424,6 +551,12 @@ async function startFixture() {
     const url = new URL(request.url ?? '/', 'http://fixture');
     if (url.pathname === '/report') { for (const [key, value] of url.searchParams) reports.set(key, value); response.end('ok'); return; }
     if (url.pathname === '/post') { reports.set('post', request.method ?? ''); response.end('ok'); return; }
+    if (url.pathname === '/download') {
+      response.setHeader('Content-Type', 'application/octet-stream');
+      response.setHeader('Content-Disposition', 'attachment; filename="hello.txt"');
+      response.end('hello download');
+      return;
+    }
     if (url.pathname === '/redirect') { response.writeHead(302, { location: url.searchParams.get('to') ?? '/second' }); response.end(); return; }
     if (url.pathname === '/slow') {
       setTimeout(() => { if (!response.destroyed) { response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(page('Slow', '<h1>slow</h1>')); } }, 800);
@@ -431,7 +564,7 @@ async function startFixture() {
     }
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (url.pathname === '/second') { response.end(page('Second', '<h1>second page</h1>')); return; }
-    response.end(page('Fixture', '<button id="btn">CLICK</button><input id="field" placeholder="type here"><a id="normal" href="/second">second</a><a id="popup" href="/second" target="_blank">popup</a>'));
+    response.end(page('Fixture', '<button id="btn">CLICK</button><input id="field" placeholder="type here"><a id="normal" href="/second">second</a><a id="popup" href="/second" target="_blank">popup</a><a id="download" href="/download" style="top:420px">download</a><button id="prompt" style="top:300px">PROMPT</button><input id="file" type="file" style="top:360px">'));
   });
   const wss = new WebSocketServer({ server });
   wss.on('connection', socket => socket.on('message', data => socket.send(String(data) === 'ping' ? 'pong' : `echo:${data}`)));
@@ -459,6 +592,8 @@ function page(title: string, body: string) {
   <script>
     document.querySelector('button')?.addEventListener('click', () => fetch('/report?click=1'));
     document.querySelector('input')?.addEventListener('input', event => fetch('/report?value=' + encodeURIComponent(event.target.value)));
+    document.querySelector('#prompt')?.addEventListener('click', () => { const value = prompt('Name?', 'guest'); if (value !== null) fetch('/report?prompt=' + encodeURIComponent(value)); });
+    document.querySelector('#file')?.addEventListener('change', event => fetch('/report?file=' + encodeURIComponent(Array.from(event.target.files || []).map(file => file.name).join(','))));
     addEventListener('scroll', () => fetch('/report?scroll=' + Math.round(scrollY)));
     addEventListener('touchmove', () => fetch('/report?touch=1'));
     addEventListener('mousedown', event => fetch('/report?down=' + event.buttons + (event.shiftKey ? '&dragShift=1' : '')));

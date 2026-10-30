@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, CompositionEvent, FormEvent, KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
-import type { BrowserCommand, BrowserEvent, BrowserButton, BrowserViewport } from '../../shared/browser';
+import type { BrowserCommand, BrowserEvent, BrowserButton, BrowserViewport, BrowserPageInfo, BrowserDialogType } from '../../shared/browser';
 import { BROWSER_LIMITS } from '../../shared/browser';
 import type { Panel, PanelUi, Project } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { api, apiBlob, ApiError } from '../api';
 import { userErrorText } from '../error-copy';
 import { InlineNotice } from './Notices';
 
@@ -13,7 +13,7 @@ const DEFAULT_VIEWPORT = VIEWPORTS[0];
 const RECONNECT_MAX = 10_000;
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
 
-type BrowserIconName = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'globe' | 'lock';
+type BrowserIconName = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'globe' | 'lock' | 'chevron';
 type Connection = 'connecting' | 'loading' | 'idle' | 'error';
 
 function BrowserIcon({ name, size = 15 }: { name: BrowserIconName; size?: number }) {
@@ -25,6 +25,7 @@ function BrowserIcon({ name, size = 15 }: { name: BrowserIconName; size?: number
     go: 'M5 12h14m-6-6 6 6-6 6',
     globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c2.5 2.4 4 5.5 4 9s-1.5 6.6-4 9c-2.5-2.4-4-5.5-4-9s1.5-6.6 4-9Z',
     lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
+    chevron: 'm6 9 6 6 6-6',
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
@@ -81,9 +82,28 @@ function normalizeAddress(value: string): string | null {
   if (!raw) return null;
   try {
     const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
     return url.href;
   } catch { return null; }
+}
+
+/** Passwords typed into the address bar stay in memory, never in panel state. */
+export function redactCredentials(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return url;
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.href;
+  } catch { return url; }
+}
+
+async function fileBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  return btoa(binary);
 }
 
 const isBitmap = (source: ImageBitmap | HTMLImageElement): source is ImageBitmap => typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap;
@@ -112,10 +132,18 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
   const [canGoForward, setCanGoForward] = useState(false);
   const [frameSize, setFrameSize] = useState(viewport);
   const [hasFrame, setHasFrame] = useState(false);
+  const [pages, setPages] = useState<BrowserPageInfo[]>([]);
+  const [activePageId, setActivePageId] = useState('main');
+  const [dialog, setDialog] = useState<{ id: number; dialogType: BrowserDialogType; message: string; defaultValue?: string; pageId?: string } | null>(null);
+  const [dialogText, setDialogText] = useState('');
+  const [chooser, setChooser] = useState<{ multiple: boolean } | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileError, setFileError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const keysRef = useRef<HTMLTextAreaElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const addressFocused = useRef(false);
   const sendRef = useRef<(command: BrowserCommand) => boolean>(() => false);
   const viewportRef = useRef(viewport);
@@ -203,18 +231,52 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
 
     const syncAddress = (url: string) => {
       // about:blank is the server's placeholder before the first navigation.
-      if (!url || url === 'about:blank') return;
+      // Chromium reports chrome-error:// for its own error pages; that is not a
+      // real address and must never replace or overwrite the requested one.
+      if (!url || url === 'about:blank' || !/^https?:\/\//i.test(url)) return;
       urlRef.current = url;
       setServerUrl(url);
       if (!addressFocused.current) setAddress(url);
       if (url !== persistedUrl.current) {
         persistedUrl.current = url;
-        onUiRef.current({ browserUrl: url });
+        // Basic Auth credentials stay in this tab's memory, not in saved panel state.
+        onUiRef.current({ browserUrl: redactCredentials(url) });
+      }
+    };
+
+    const saveDownload = async (file: { id: string; name: string }) => {
+      try {
+        const blob = await apiBlob(`/api/browser/${encodeURIComponent(panel.id)}/downloads/${encodeURIComponent(file.id)}`);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = file.name || 'download';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch (caught) {
+        setError(userErrorText(caught));
       }
     };
 
     const handleEvent = (message: BrowserEvent) => {
       if (message.type === 'ready' || message.type === 'meta') setFrameSize(message.viewport);
+      if (message.type === 'download') { void saveDownload(message); }
+      if (message.type === 'pages') {
+        setPages(message.pages);
+        setActivePageId(message.activeId);
+        // A dialog belongs to one page; drop it if that window disappeared.
+        setDialog(current => current?.pageId && !message.pages.some(item => item.id === current.pageId) ? null : current);
+      }
+      if (message.type === 'dialog') {
+        setDialog(message);
+        setDialogText(message.defaultValue ?? '');
+      }
+      if (message.type === 'filechooser') {
+        setChooser({ multiple: message.multiple });
+        setFileError('');
+      }
       if (message.type === 'ready') {
         attempt = 0;
         syncAddress(message.url);
@@ -266,6 +328,10 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
         if (disposed) return;
         setConnected(true);
         setStatus('loading');
+        // A reconnected server resends any dialog that is still blocking its page.
+        setDialog(null);
+        setChooser(null);
+        setFileError('');
         void send({ type: 'open', url: urlRef.current, viewport: viewportRef.current });
       };
       next.onmessage = message => {
@@ -359,7 +425,7 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
     persistedUrl.current = target;
     pendingNavigate.current = target;
     setStarted(true);
-    onUi({ browserUrl: target });
+    onUi({ browserUrl: redactCredentials(target) });
     if (sendRef.current({ type: 'navigate', url: target })) pendingNavigate.current = '';
   }
 
@@ -378,6 +444,53 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
     // Avoid a wasted first navigation to the previous URL before the forced one.
     if (target) urlRef.current = target;
     setRetryKey(value => value + 1);
+  }
+
+  function answerDialog(accept: boolean) {
+    if (!dialog) return;
+    sendRef.current({ type: 'dialog', id: dialog.id, accept, ...(accept && dialog.dialogType === 'prompt' ? { text: dialogText } : {}) });
+    setDialog(null);
+  }
+
+  function switchPage(id: string) {
+    if (!id || id === activePageId) return;
+    setActivePageId(id);
+    setHasFrame(false);
+    setError('');
+    sendRef.current({ type: 'page', action: 'switch', id });
+  }
+
+  function closePage() {
+    if (activePageId === 'main') return;
+    sendRef.current({ type: 'page', action: 'close', id: activePageId });
+  }
+
+  async function pickFiles(files: FileList | null) {
+    if (!chooser) return;
+    if (!files?.length) {
+      // An empty list cancels the browser's file chooser.
+      sendRef.current({ type: 'files', ids: [] });
+      setChooser(null);
+      return;
+    }
+    setFileBusy(true);
+    setFileError('');
+    try {
+      const payload = await Promise.all([...files].map(async file => ({
+        name: file.name,
+        content_type: file.type || 'application/octet-stream',
+        data_base64: await fileBase64(file),
+      })));
+      const result = await api<{ files: { id: string; name: string }[] }>(`/api/browser/${encodeURIComponent(panel.id)}/files`, {
+        method: 'POST', body: JSON.stringify({ files: payload }),
+      });
+      sendRef.current({ type: 'files', ids: result.files.map(file => file.id) });
+      setChooser(null);
+    } catch (caught) {
+      setFileError(userErrorText(caught));
+    } finally {
+      setFileBusy(false);
+    }
   }
 
   function focusKeyboard() {
@@ -511,9 +624,10 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
   const scale = zoom / 100;
   const loading = started && connected && (status === 'loading' || !hasFrame) && !error;
   const statusText = !started ? '未连接' : status === 'error' ? (connected ? '加载失败' : '连接异常') : status === 'loading' ? '正在加载…' : status === 'connecting' ? '正在连接…' : '已连接';
-  const notice = !hasFrame && error
-    ? <Notice error retry={retry}>{error}</Notice>
-    : <div className="tools-device" style={{ width: frameSize.width * scale, height: frameSize.height * scale }}>
+  // The canvas stays mounted on failure: Chromium renders its own connection and
+  // certificate pages there, and the user must be able to click "高级 → 继续前往".
+  // App-level errors move to a row above the canvas so they never cover the page.
+  const device = <div className="tools-device" style={{ width: frameSize.width * scale, height: frameSize.height * scale }}>
       <canvas ref={canvasRef} className="tools-browser-canvas-el" width={frameSize.width} height={frameSize.height}
         style={{ width: frameSize.width * scale, height: frameSize.height * scale }} role="application"
         aria-label="远程页面，点击后可滚动和输入"
@@ -524,7 +638,6 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
         onPaste={onPaste} onBlur={releaseModifiers} />
       {loading && <div className="tools-browser-loading" role="status"><span className="tools-spinner" />{hasFrame ? '正在加载…' : connected ? '正在加载页面…' : '正在连接远程页面…'}</div>}
       {started && !connected && !error && <div className="tools-browser-loading is-reconnect" role="status">{hasFrame ? '连接已断开，正在重连…' : '正在连接远程页面…'}</div>}
-      {hasFrame && error && <div className="tools-browser-error"><Notice error retry={retry}>{error}</Notice></div>}
     </div>;
 
   return <div className="tools-browser" aria-label="远程浏览器">
@@ -542,14 +655,49 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
         <button type="button" className="tools-icon-button" aria-label="刷新" title="刷新" onClick={() => history('reload')}><BrowserIcon name="reload" /></button>
         <button type="button" className="tools-icon-button" aria-label="停止加载" title="停止加载" disabled={status !== 'loading'} onClick={() => history('stop')}><BrowserIcon name="stop" /></button>
       </div>
-      <label>视口<select aria-label="预览视口" value={ui.viewport} onChange={event => { onUi({ viewport: event.target.value }); setFrameSize(parseViewport(event.target.value)); }}>{VIEWPORTS.map(value => <option key={value} value={value}>{value.replace('x', ' × ')}</option>)}</select></label>
-      <label>缩放<select aria-label="预览缩放" value={zoom} onChange={event => onUi({ zoom: Number(event.target.value) })}>{ZOOMS.map(value => <option key={value} value={value}>{value}%</option>)}</select></label>
-      <span className={`tools-browser-status is-${status}`} role="status">{statusText}</span>
+      <label className="tools-browser-select" title="预览视口">
+        <span className="tools-browser-select-label">视口</span>
+        <select aria-label="预览视口" value={ui.viewport} onChange={event => { onUi({ viewport: event.target.value }); setFrameSize(parseViewport(event.target.value)); }}>{VIEWPORTS.map(value => <option key={value} value={value}>{value.replace('x', ' × ')}</option>)}</select>
+        <BrowserIcon name="chevron" size={11} />
+      </label>
+      <label className="tools-browser-select" title="预览缩放">
+        <span className="tools-browser-select-label">缩放</span>
+        <select aria-label="预览缩放" value={zoom} onChange={event => onUi({ zoom: Number(event.target.value) })}>{ZOOMS.map(value => <option key={value} value={value}>{value}%</option>)}</select>
+        <BrowserIcon name="chevron" size={11} />
+      </label>
+      {pages.length > 1 && <label className="tools-browser-select" title="预览窗口">
+        <span className="tools-browser-select-label">窗口</span>
+        <select aria-label="预览窗口" value={activePageId} onChange={event => switchPage(event.target.value)}>{pages.map(item => <option key={item.id} value={item.id}>{item.title || item.url || item.id}</option>)}</select>
+        <BrowserIcon name="chevron" size={11} />
+      </label>}
+      {pages.length > 1 && activePageId !== 'main' && <button type="button" className="tools-browser-window-close" onClick={closePage}>关闭窗口</button>}
+      {(status !== 'idle' || !connected) && <span className={`tools-browser-status is-${status}`} role="status">{statusText}</span>}
     </div>
+    {started && error && <div className="tools-browser-error-row"><Notice error retry={retry}>{error}</Notice></div>}
+    {chooser && <div className="tools-browser-chooser" role="dialog" aria-label="页面请求选择文件">
+      <span>{fileBusy ? '正在上传…' : `页面请求选择文件${chooser.multiple ? '（可多选）' : ''}`}</span>
+      <button type="button" disabled={fileBusy} onClick={() => fileRef.current?.click()}>选择文件</button>
+      <button type="button" disabled={fileBusy} onClick={() => { sendRef.current({ type: 'files', ids: [] }); setChooser(null); }}>取消</button>
+      <input ref={fileRef} type="file" multiple={chooser.multiple} hidden onChange={event => void pickFiles(event.target.files)} />
+      {fileError && <span className="is-error">{fileError}</span>}
+    </div>}
     <div className={`tools-browser-canvas${hasFrame ? ' is-live' : ''}`} aria-busy={loading}>
       {title && started && <div className="tools-browser-title" title={serverUrl || address}>{title}</div>}
-      {started ? notice : <Notice>输入项目地址后按 Enter，在右栏直接浏览并操作页面。</Notice>}
+      {started ? device : <Notice>输入项目地址后按 Enter，在右栏直接浏览并操作页面。</Notice>}
     </div>
+    {dialog && <div className="tools-browser-dialog-backdrop">
+      <div className="tools-browser-dialog" role="dialog" aria-modal="true" aria-label="页面弹窗">
+        <p>{dialog.message || (dialog.dialogType === 'beforeunload' ? '确定要离开此页面吗？' : '页面弹窗')}</p>
+        {dialog.dialogType === 'prompt' && <input autoFocus value={dialogText} onChange={event => setDialogText(event.target.value)} onKeyDown={event => {
+          if (event.key === 'Enter') { event.preventDefault(); answerDialog(true); }
+          if (event.key === 'Escape') { event.preventDefault(); answerDialog(false); }
+        }} />}
+        <div className="tools-browser-dialog-actions">
+          {dialog.dialogType !== 'alert' && <button type="button" onClick={() => answerDialog(false)}>{dialog.dialogType === 'beforeunload' ? '留在页面' : '取消'}</button>}
+          <button type="button" autoFocus={dialog.dialogType !== 'prompt'} onClick={() => answerDialog(true)}>{dialog.dialogType === 'beforeunload' ? '离开' : '确定'}</button>
+        </div>
+      </div>
+    </div>}
     <div className="tools-browser-footer"><BrowserIcon name="lock" size={11} /><span>远程浏览器 · 可直接点击、输入和滚动</span></div>
   </div>;
 }

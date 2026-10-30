@@ -29,6 +29,7 @@
 .tools .tools-icon-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 5px; color: #85857f; }
 .tools .tools-icon-button:hover { color: #41413b; background: #f0f0ec; }
 .tools-body, .tools-files, .tools-browser, .tools-subagents { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.tools-browser { position: relative; }
 .subagent-detail { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .tools-notice { display: flex; align-items: flex-start; gap: 7px; padding: 22px 16px; color: var(--tools-muted); font-size: calc(12px * var(--ui-text-scale)); line-height: 1.7; overflow-wrap: anywhere; }
 .tools-notice.is-error { color: #a15950; }
@@ -61,11 +62,18 @@
 .tools-browser-address input::placeholder { color: #aaa9a1; }
 .tools-browser-address .tools-icon-button { width: 30px; height: 30px; }
 .tools-browser-address-error { flex: none; margin: 0; padding: 4px 12px 7px; color: #a15950; font-size: calc(10px * var(--ui-text-scale)); line-height: 1.6; }
-.tools-browser-controls { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 37px; padding: 5px 11px; border-bottom: 1px solid var(--tools-line); color: #96968e; font-size: calc(10px * var(--ui-text-scale)); }
+.tools-browser-controls { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 36px; padding: 4px 10px; border-bottom: 1px solid var(--tools-line); color: #96968e; font-size: calc(10px * var(--ui-text-scale)); }
 .tools-browser-controls label { display: flex; align-items: center; gap: 5px; }
-.tools-browser-controls select { max-width: 132px; min-height: 44px; padding: 2px 3px; border: 1px solid #e8e8e2; border-radius: 4px; background: #fff; color: #67675e; font: calc(10px * var(--ui-text-scale)) var(--tools-mono); }
-.tools-browser-nav { display: flex; flex: none; align-items: center; gap: 1px; margin-right: auto; }
-.tools-browser-nav .tools-icon-button { width: 30px; height: 30px; border-radius: 4px; color: #77776e; }
+.tools-browser-select { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 20px 0 8px; border-radius: 7px; background: #f1f1ec; color: #55554c; font: calc(10px * var(--ui-text-scale)) var(--tools-mono); cursor: pointer; }
+.tools-browser-select-label { color: #9a9a90; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: calc(9px * var(--ui-text-scale)); }
+.tools-browser-select select { appearance: none; -webkit-appearance: none; max-width: 128px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; outline: none; }
+.tools-browser-select > svg { position: absolute; right: 6px; width: 11px; height: 11px; color: #9a9a90; pointer-events: none; }
+.tools-browser-select:focus-within { background: #fff; box-shadow: 0 0 0 1.5px #cfcfc5, 0 1px 2px #24241c0d; }
+.tools-browser-select:active { background: #e9e9e2; }
+.tools-browser-window-close { flex: none; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: #8a6a5a; font: calc(10px * var(--ui-text-scale)) -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; cursor: pointer; }
+.tools-browser-window-close:hover { background: #f8eeea; }
+.tools-browser-nav { display: flex; flex: none; align-items: center; gap: 1px; }
+.tools-browser-nav .tools-icon-button { width: 28px; height: 28px; border-radius: 7px; color: #7d7d74; }
 .tools-browser-status { flex: none; margin-left: auto; padding: 2px 7px; border-radius: 999px; background: #f1f1ed; color: #8c8c83; font-size: calc(9px * var(--ui-text-scale)); white-space: nowrap; }
 .tools-browser-status.is-connecting, .tools-browser-status.is-loading { background: #f2f5ef; color: #74825f; }
 .tools-browser-status.is-error { background: #f8eeea; color: #a15950; }
@@ -80,9 +88,20 @@
 .tools-browser-loading { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: linear-gradient(#ffffffe6, #ffffff00); color: #8c8c83; font-size: calc(10px * var(--ui-text-scale)); pointer-events: none; }
 .tools-browser-loading .tools-spinner { width: 10px; height: 10px; margin: 0; }
 .tools-browser-loading.is-reconnect { top: auto; bottom: 0; padding-top: 18px; background: linear-gradient(#ffffff00, #fffffff2); color: #9a7a45; }
-.tools-browser-error { position: absolute; left: 8px; right: 8px; bottom: 8px; border: 1px solid #edd7cf; border-radius: 8px; background: #fffaf8; box-shadow: 0 4px 16px #24241c14; }
-.tools-browser-error .tools-notice { padding: 9px 10px; font-size: calc(11px * var(--ui-text-scale)); }
-.tools-browser-error .tools-text-button { min-height: 28px; }
+.tools-browser-error-row { flex: none; border-bottom: 1px solid var(--tools-line); background: #fffaf8; }
+.tools-browser-error-row .tools-notice { padding: 9px 12px; font-size: calc(11px * var(--ui-text-scale)); }
+.tools-browser-error-row .tools-text-button { min-height: 28px; }
+.tools-browser-chooser { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--tools-line); background: #f7f7f3; color: #5d5d55; font-size: calc(11px * var(--ui-text-scale)); }
+.tools-browser-chooser button { min-height: 28px; padding: 0 10px; border: 1px solid #dddcd4; border-radius: 6px; background: #fff; color: #4b4b44; font: inherit; cursor: pointer; }
+.tools-browser-chooser button:disabled { opacity: .6; cursor: default; }
+.tools-browser-chooser .is-error { flex-basis: 100%; color: #a15950; }
+.tools-browser-dialog-backdrop { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; padding: 16px; background: #24241c33; }
+.tools-browser-dialog { width: min(320px, 100%); max-height: 100%; overflow: auto; padding: 14px; border: 1px solid #e3e3dc; border-radius: 10px; background: #fff; box-shadow: 0 10px 30px #24241c26; }
+.tools-browser-dialog p { margin: 0 0 10px; color: #3f3f38; font-size: calc(12px * var(--ui-text-scale)); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tools-browser-dialog input { box-sizing: border-box; width: 100%; height: 32px; margin-bottom: 10px; padding: 0 8px; border: 1px solid #dddcd4; border-radius: 6px; color: #262622; font: inherit; }
+.tools-browser-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.tools-browser-dialog-actions button { min-height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: #f1f1ed; color: #4b4b44; font: inherit; cursor: pointer; }
+.tools-browser-dialog-actions button:last-child { background: #262622; color: #fff; }
 .tools-browser-footer { display: flex; flex: none; align-items: center; gap: 5px; padding: 7px 11px; border-top: 1px solid var(--tools-line); color: #96968c; font-size: calc(9px * var(--ui-text-scale)); }
 .tools-agent-list { display: flex; flex: none; align-items: stretch; gap: 18px; min-height: 46px; overflow-x: auto; padding: 0 14px; border-bottom: 1px solid var(--tools-line); background: #fff; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); }
 .tools-agent-list::-webkit-scrollbar { display: none; }
@@ -229,7 +248,11 @@
   .tools-browser-address-error { padding: 0 16px 6px; font-size: calc(12px * var(--ui-text-scale)); }
   .tools-browser-controls { min-height: 44px; gap: 8px; padding: 2px 12px 8px; border-bottom: .5px solid rgba(85,85,75,.14); color: #6b6b62; font-size: calc(13px * var(--ui-text-scale)); }
   .tools-browser-controls label { gap: 6px; }
-  .tools-browser-controls select { min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px; background: #f2f2ee; color: #44443d; font: calc(13px * var(--ui-text-scale)) -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; }
+  .tools-browser-select { height: 44px; padding: 0 28px 0 12px; border-radius: 10px; background: #f2f2ee; color: #44443d; font: calc(13px * var(--ui-text-scale)) -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; }
+  .tools-browser-select-label { font-size: calc(12px * var(--ui-text-scale)); color: #8c8c83; }
+  .tools-browser-select select { max-width: 150px; font: inherit; }
+  .tools-browser-select > svg { right: 9px; width: 13px; height: 13px; }
+  .tools-browser-window-close { height: 44px; padding: 0 12px; border-radius: 10px; font-size: calc(13px * var(--ui-text-scale)); }
   .tools-browser-nav { gap: 0; }
   .tools-browser-nav .tools-icon-button { color: #44443d; }
   .tools-browser-status { padding: 3px 8px; font-size: calc(11px * var(--ui-text-scale)); }
@@ -237,9 +260,15 @@
   .tools-browser-title { margin: 2px 4px 8px; color: #8c8c83; font-size: calc(12px * var(--ui-text-scale)); }
   .tools-browser-loading { padding: 10px 12px; font-size: calc(12px * var(--ui-text-scale)); }
   .tools-browser-loading.is-reconnect { padding-top: 22px; }
-  .tools-browser-error { left: 6px; right: 6px; bottom: 6px; border-radius: 10px; }
-  .tools-browser-error .tools-notice { padding: 12px; font-size: calc(13px * var(--ui-text-scale)); }
-  .tools-browser-error .tools-text-button { min-height: 32px; }
+  .tools-browser-error-row { border-bottom: .5px solid rgba(85,85,75,.14); }
+  .tools-browser-error-row .tools-notice { padding: 12px; font-size: calc(13px * var(--ui-text-scale)); }
+  .tools-browser-error-row .tools-text-button { min-height: 32px; }
+  .tools-browser-chooser { padding: 8px 12px; border-bottom: .5px solid rgba(85,85,75,.14); font-size: calc(13px * var(--ui-text-scale)); }
+  .tools-browser-chooser button { min-height: 36px; }
+  .tools-browser-dialog { width: min(330px, 100%); padding: 16px; border-radius: 12px; }
+  .tools-browser-dialog p { font-size: calc(14px * var(--ui-text-scale)); }
+  .tools-browser-dialog input { height: 40px; font-size: 16px; }
+  .tools-browser-dialog-actions button { min-height: 40px; padding: 0 14px; font-size: calc(14px * var(--ui-text-scale)); }
   .tools-device { border: .5px solid rgba(85,85,75,.18); border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
   .tools-browser-footer { padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); border-top: .5px solid rgba(85,85,75,.14); background: #f6f6f3; color: #8c8c83; font-size: calc(11px * var(--ui-text-scale)); }
   .tools-browser-footer svg { width: 12px; height: 12px; }

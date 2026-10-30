@@ -2,6 +2,8 @@
 
 右栏「浏览器」不再是截图查看器，而是一个真正的远程浏览器：Chromium 跑在服务端，`throttle` 帧通过 WebSocket 推到客户端 canvas，鼠标、滚轮、键盘、触摸和导航命令回传服务端执行。
 
+> **当前为直连模式（临时）**：`server/app.ts` 以 `passthrough: true` 创建 `BrowserService`。Chromium 不经过 `GuardedProxy` 直接联网，运行时白名单/私网/端口限制不生效；同时使用完整 Chromium 的 `channel: 'chromium'` 新无头模式，以便渲染浏览器自己的错误页和证书警告。恢复限制只需去掉该 flag。详见 [`docs/browser.md`](../browser.md)。
+
 ## 目标
 
 - 像浏览器一样使用：点击链接、填表单、滚动、前进/后退/刷新、地址栏导航。
@@ -35,19 +37,24 @@ server/app.ts ── attach(panelId, socket) ──▶ server/browser.ts (Browse
 - 导航：`navigate`、`history`（back/forward/reload/stop）。
 - 视口：`resize`。服务端重启 screencast 并回 `meta`。
 - 输入：`pointer`、`wheel`、`key`、`text`、`touch`。
-- 服务端事件：`ready`、`meta`、`state`、`error`。
+- 弹窗：`dialog`（accept/dismiss，prompt 带文本）。
+- 窗口：`page`（switch/close）；`window.open` 与 `target=_blank` 的页面保留在同一 context。
+- 文件选择：`files`（引用上传接口返回的 staged id）。
+- 服务端事件：`ready`、`meta`、`state`、`error`、`pages`、`dialog`、`filechooser`、`download`。
 - 帧：二进制 JPEG（不是 JSON），客户端 `binaryType = 'arraybuffer'`。
 
 ## 服务端
 
 ### 会话
 
-- `Map<panelId, Session>`，每个 Session 有独立 `BrowserContext`（Cookie、storage 隔离）和一个 `Page`。
+- `Map<panelId, Session>`，每个 Session 有独立 `BrowserContext`（Cookie、storage 隔离）和至少一个 `Page`。
+- 同一 context 内的 `window.open` 页面保留；客户端在「窗口」选择器里切换，服务端切换 CDP screencast 的目标。
 - 最多 4 个会话；LRU 回收。
 - WebSocket 断开后保留页面 2 分钟，方便切标签页回来；超时关闭 context。
 - 重新连接直接复用页面当前状态，不需要重新导航。
 - Chromium 冷启动期间的输入先排队，等 `open` 完成首屏导航后按序重放，不会因为会话尚未建立而断线重连；重放期间到达的新输入继续排队，避免旧输入覆盖新意图。
 - 没有客户端时停止 screencast，避免空闲会话继续编码画面。
+- 权限在 context 创建时授予；下载保存到 Chromium 临时目录并在会话关闭时清理；文件选择先由客户端上传到 `/api/browser/:id/files` 暂存。
 
 ### 帧
 
@@ -68,7 +75,7 @@ server/app.ts ── attach(panelId, socket) ──▶ server/browser.ts (Browse
 - `page.goto(url, { waitUntil: 'domcontentloaded' })`；`load` 后回 `state: idle`。
 - 主 frame 导航会更新地址栏；通过 CDP `Page.getNavigationHistory` 计算前进/后退可用性。
 - 导航失败映射成可读中文（连接被拒、DNS 失败、超时、证书、HTTP 状态、策略拦截），不再统一成「页面无法打开」。
-- 弹窗关闭，下载禁止，`dialog` 自动 dismiss。
+- 弹窗保留给客户端回答；`window.open` 页面保留并可切换；下载暂存后由客户端取回。
 
 ### 网络策略（相对旧版的变化）
 

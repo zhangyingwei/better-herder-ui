@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { HerdrClient } from './herdr-client.js';
@@ -103,7 +104,11 @@ export async function createApp(options: AppOptions) {
     commandCache.set(key, { at: Date.now(), commands });
     return commands;
   }
-  const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310)] });
+  // Temporary passthrough mode: the preview browser connects directly so the
+  // canvas mirrors Chromium's real pages, including its own TLS and network
+  // error pages. Restore the guarded proxy by removing this flag once the
+  // address policy is ready to be enforced again.
+  const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310)], passthrough: true });
   // The launch environment seeds the list on first run. Once the settings page
   // has saved a list, that file is authoritative and replaces the seed.
   const storedBrowserOrigins = settings.settings.browserOrigins;
@@ -1085,6 +1090,43 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex');
     browserTickets.set(ticket, { expires: Date.now() + 30000, panelId: request.params.id });
     return { ticket };
+  });
+  // The preview browser cannot read the viewer's disk. Files picked in the remote
+  // page are uploaded here, staged in memory, and handed to Playwright's chooser.
+  const maxBrowserFileBytes = 20 * 1024 * 1024;
+  const maxBrowserFiles = 8;
+  const maxBrowserUploadBytes = 50 * 1024 * 1024;
+  app.post<{ Params: { id: string } }>('/api/browser/:id/files', { bodyLimit: Math.ceil(maxBrowserUploadBytes / 3) * 4 + 2 * 1024 * 1024 }, async request => {
+    panel(request.params.id);
+    const input = object(request.body);
+    const list = Array.isArray(input.files) ? input.files : [];
+    if (!list.length) fail('请选择要上传的文件');
+    if (list.length > maxBrowserFiles) fail(`一次最多选择 ${maxBrowserFiles} 个文件`);
+    const files: { name: string; mimeType: string; buffer: Buffer }[] = [];
+    let total = 0;
+    for (const item of list) {
+      const file = object(item);
+      const encoded = text(file.data_base64, Math.ceil(maxBrowserFileBytes / 3) * 4 + 8);
+      const buffer = Buffer.from(encoded, 'base64');
+      if (!buffer.length) fail('文件内容为空');
+      if (buffer.length > maxBrowserFileBytes) fail('单个文件不能超过 20 MB', 413);
+      total += buffer.length;
+      if (total > maxBrowserUploadBytes) fail('文件总大小不能超过 50 MB', 413);
+      files.push({
+        name: text(file.name, 255) || 'file',
+        mimeType: text(file.content_type, 255) || 'application/octet-stream',
+        buffer,
+      });
+    }
+    return { files: browsers.stageFiles(request.params.id, files) };
+  });
+  app.get<{ Params: { id: string; fileId: string } }>('/api/browser/:id/downloads/:fileId', async (request, reply) => {
+    panel(request.params.id);
+    const file = browsers.download(request.params.id, request.params.fileId);
+    return reply
+      .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`)
+      .type('application/octet-stream')
+      .send(createReadStream(file.path));
   });
   if (options.staticDir) {
     const root = resolve(options.staticDir);

@@ -65,6 +65,11 @@ export function BrowserOriginsSettings() {
         : <>
           <div className="settings-card">
             <div className="settings-row is-static">
+              <span className="settings-row-note">直连模式：预览浏览器可访问任意 http/https 地址，下面的白名单暂时不生效。</span>
+            </div>
+          </div>
+          <div className="settings-card">
+            <div className="settings-row is-static">
               <span className="settings-row-value is-mono">localhost / 127.0.0.1 / ::1</span>
               <span className="settings-row-note">始终允许</span>
             </div>

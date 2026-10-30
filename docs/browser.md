@@ -4,14 +4,35 @@
 
 设计细节和协议见 [`docs/implementation/remote-browser.md`](implementation/remote-browser.md)，消息类型在 `shared/browser.ts`。
 
+## 当前状态：直连模式（临时）
+
+为了让预览“能先跑起来”，当前版本暂时关闭了地址限制：
+
+- 启动的是**完整 Chromium 的新无头模式**（`channel: 'chromium'`），不是 headless shell。只有前者会渲染浏览器自己的 `ERR_CONNECTION_REFUSED`、证书警告（含「高级 → 继续前往」）等页面；headless shell 对同样的错误只给白屏。
+- 不再挂 `GuardedProxy`，Chromium 直接联网。运行时的 origin 白名单、私网/metadata 地址拦截、工作台端口（4310）拦截都**不生效**；只保留 http/https 协议校验。Basic Auth 可以直接写 `http://user:pass@host`，面板持久化时会去掉密码。
+- 导航失败不再替换画布，Chromium 的错误页就是画布内容；应用只在画布上方显示一条窄提示，保证「高级 / 继续前往 / 重新加载」点得到。
+- 地址栏只接受并保存 http/https，`chrome-error://` 不会写入面板状态。
+- 浏览器功能全部放开：
+  - `alert/confirm/prompt/beforeunload` 由客户端渲染成应用内弹窗，确认后把结果回传页面；
+  - `window.open` / `target=_blank` 打开的新页面保留在同一个 context，工具栏出现「窗口」切换器，可切换或关闭；
+  - 文件选择通过 `POST /api/browser/:id/files` 上传，再由服务端交给 Playwright 的 `filechooser`；
+  - 摄像头、麦克风、定位、剪贴板、通知等权限在 context 中直接授予；
+  - 下载完成后暂存，通过 `GET /api/browser/:id/downloads/:id` 取回并保存到本地。
+- 唯一仍然看不到的是 `<select>` 下拉和日期选择器：它们由浏览器 chrome 绘制，不属于网页像素；键盘仍可操作，但选项列表不会出现在画布上。
+
+风险：预览页可以访问本机任意端口和任意 http(s) 站点，包括工作台 API。只应在单用户、本机或 VPN 内使用。恢复限制的方法是去掉 `server/app.ts` 里 `new BrowserService(...)` 的 `passthrough: true`。
+
+安装：`npx playwright install chromium` 现在会同时安装完整 Chromium（约 150–200 MB）和 headless shell；直连模式使用完整版。
+
 ## 接入
 
 ```ts
 import { BrowserService } from './browser.js';
 
 const browsers = new BrowserService({
-  blockedPorts: [Number(process.env.PORT ?? 4310)], // 再加代理自身端口（服务内部自动加入）
-  allowedOrigins: [], // 默认仅允许 loopback；按需列出完整 origin
+  passthrough: true, // 临时直连：跳过地址白名单与代理
+  blockedPorts: [Number(process.env.PORT ?? 4310)], // 受限模式下生效
+  allowedOrigins: [], // 受限模式下额外允许的 origin
 });
 
 // app.ts 在 WS upgrade 时把 socket 交给服务；一个 panel 复用一个页面。
@@ -34,9 +55,11 @@ await browsers.close();               // 应用退出时释放
 | 帧 | CDP `Page.startScreencast`，JPEG quality 72，只推变化帧；发送缓冲超过 2 MB 时丢帧。 |
 | 输入 | CDP `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText` / `dispatchTouchEvent`。 |
 | 导航 | `page.goto(..., waitUntil: 'domcontentloaded')`；`load` 后回 idle；前进/后退通过 `Page.getNavigationHistory` 计算。 |
-| 弹窗与下载 | 额外窗口自动关闭，下载禁用，`dialog` 自动 dismiss。 |
+| 弹窗与下载 | JS 对话框由客户端渲染并回传；`window.open` 页面保留为可切换窗口；文件选择走上传接口；下载暂存后由客户端取回。 |
 
 ## 网络边界
+
+> 注意：下方规则描述的是**受限模式**。当前 `server/app.ts` 以 `passthrough: true` 启动，这些运行时检查暂时不生效，见「当前状态：直连模式」。
 
 - 默认只允许 `localhost`、IPv4 `127.0.0.0/8`、IPv6 `::1`。其他主机（包括公网和局域网）必须逐条配置完整 `allowedOrigins`，不支持通配符、路径或凭据。
 - 拒绝 `file:`、非 HTTP/HTTPS 协议、userinfo、控制字符、反斜线、metadata 主机和已知 metadata IP、链路本地地址、未指定地址、组播和 IPv4 映射 IPv6 地址。配置 origin 也不能放行这些地址。
@@ -49,7 +72,9 @@ await browsers.close();               // 应用退出时释放
 
 ## 错误处理
 
-服务端把导航失败映射成可操作的中文提示：端口无服务、DNS 失败、连接超时、证书无效、HTTP 状态、策略拦截。客户端在画布上显示错误浮层并保留最后一次画面，可点击重试。
+直连模式下，连接失败、DNS 失败、证书错误等由 Chromium 自己渲染成页面（`ERROR_CONNECTION_REFUSED`、`您的连接不是私密连接` 等），画布原样显示，用户可以直接点浏览器页面上的「高级 → 继续前往」「重新加载」。应用只在画布上方显示一条窄提示说明原因并提供重试，不遮挡页面。
+
+受限模式下（代理开启时），服务端会把代理失败映射成中文提示。
 
 Chromium 不可用时返回 `页面预览组件不可用`。在项目目录执行：
 

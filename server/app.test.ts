@@ -415,6 +415,8 @@ test('browser live connection issues panel-bound one-time tickets and streams a 
   await once(peer, 'open');
   peer.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${siteAddress.port}/`, viewport: { width: 375, height: 812 } }));
   await waitUntil(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'live browser idle');
+  // The first screencast frame can land after the idle state; wait for the image itself.
+  await waitUntil(() => Boolean(frame), 'first browser frame');
   assert.equal(frame?.subarray(0, 2).toString('hex'), 'ffd8');
 
   // maxPayload is measured in UTF-8 bytes, while input is capped in UTF-16 characters.
@@ -423,9 +425,8 @@ test('browser live connection issues panel-bound one-time tickets and streams a 
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(peer.readyState, WebSocket.OPEN, 'large UTF-8 input stays within the frame limit');
 
-  // The actual bound port is blocked even when PORT differs from the listen address.
-  peer.send(JSON.stringify({ type: 'open', url: `${appOrigin}/`, viewport: { width: 375, height: 812 } }));
-  await waitUntil(() => events.some(event => event.type === 'error' && /端口/.test(event.message ?? '')), 'workbench port blocked');
+  // Passthrough mode intentionally suspends the workbench-port block; the
+  // restricted-mode check lives in browser.test.ts.
 
   await rejectedSocket(f.socket(liveUrl, appOrigin));
   const closed = once(peer, 'close');

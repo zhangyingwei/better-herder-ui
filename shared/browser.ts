@@ -10,6 +10,8 @@ export type BrowserViewport = { width: number; height: number };
 export type BrowserButton = 'left' | 'middle' | 'right';
 export type BrowserTouchAction = 'start' | 'move' | 'end' | 'cancel';
 export type BrowserStatus = 'loading' | 'idle' | 'error';
+export type BrowserDialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+export interface BrowserPageInfo { id: string; title: string; url: string }
 
 export interface BrowserTouchPoint { x: number; y: number }
 
@@ -36,7 +38,13 @@ export type BrowserCommand =
   }
   /** IME composition, paste, or a mobile keyboard that only reports text input. */
   | { type: 'text'; text: string }
-  | { type: 'touch'; action: BrowserTouchAction; points: BrowserTouchPoint[] };
+  | { type: 'touch'; action: BrowserTouchAction; points: BrowserTouchPoint[] }
+  /** Answer the pending alert/confirm/prompt shown by the page. */
+  | { type: 'dialog'; id: number; accept: boolean; text?: string }
+  /** Switch the canvas to another page opened with window.open / target=_blank, or close it. */
+  | { type: 'page'; action: 'switch' | 'close'; id: string }
+  /** Hand staged uploads to the page's pending file chooser; an empty list cancels it. */
+  | { type: 'files'; ids: string[] };
 
 export type BrowserEvent =
   /** The page is ready and frames are about to stream. */
@@ -44,7 +52,15 @@ export type BrowserEvent =
   /** The screencast dimensions changed (resize or first frame). */
   | { type: 'meta'; viewport: BrowserViewport }
   | { type: 'state'; status: BrowserStatus; url?: string; title?: string; canGoBack?: boolean; canGoForward?: boolean; message?: string }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /** Pages in this panel's browser context; the canvas follows activeId. */
+  | { type: 'pages'; pages: BrowserPageInfo[]; activeId: string }
+  /** The page is blocked on a JavaScript dialog until the client answers. */
+  | { type: 'dialog'; id: number; dialogType: BrowserDialogType; message: string; defaultValue?: string; pageId?: string }
+  /** The page asked the user to pick files. */
+  | { type: 'filechooser'; multiple: boolean }
+  /** A download finished in the remote browser and is ready to fetch. */
+  | { type: 'download'; id: string; name: string };
 
 export const BROWSER_LIMITS = {
   minWidth: 240,

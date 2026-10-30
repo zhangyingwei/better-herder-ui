@@ -53,7 +53,7 @@ export function Tools(props: ToolsProps) {
 
   const selectFile = (path: string) => onUi({ selectedFile: path, toolTab: 'files' });
   // Phones reach subagents from the header avatar stack, so the rail only needs two tabs there.
-  const allTabs: { tab: ToolTab; label: string }[] = [{ tab: 'browser', label: '浏览器' }, { tab: 'files', label: '文件' }, { tab: 'subagents', label: '子代理' }];
+  const allTabs: { tab: ToolTab; label: string }[] = [{ tab: 'files', label: '文件' }, { tab: 'subagents', label: '子代理' }, { tab: 'browser', label: '浏览器' }];
   const ordered = mobile ? allTabs.filter(item => item.tab !== 'subagents') : allTabs;
   // A tab saved on desktop can still be active after rotating to a phone layout.
   const activeTab = ordered.some(item => item.tab === ui.toolTab) ? ui.toolTab : 'browser';

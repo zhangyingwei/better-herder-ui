@@ -155,7 +155,7 @@ test('the live browser opens a socket, forwards input and follows server navigat
 
     await page.evaluate(`window.__sockets[0].emit({ type: 'ready', url: 'http://127.0.0.1:3000/', title: 'Fixture', viewport: { width: 375, height: 812 }, canGoBack: false, canGoForward: true })`);
     await page.getByText('Fixture').waitFor();
-    assert.equal(await page.locator('.tools-browser-status').innerText(), '已连接');
+    assert.equal(await page.locator('.tools-browser-status').count(), 0, 'an idle connection keeps the toolbar quiet');
     assert.equal(await page.getByRole('button', { name: '后退' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: '前进' }).isDisabled(), false);
 
@@ -198,6 +198,36 @@ test('the live browser opens a socket, forwards input and follows server navigat
     await page.evaluate(`window.__sockets[0].emit({ type: 'error', message: '地址被安全策略拦截' })`);
     await page.getByText('地址被安全策略拦截').waitFor();
     assert.equal(await page.locator('.tools-browser-status').innerText(), '加载失败');
+
+    // Chromium's error page is reported as chrome-error://. It must not replace the
+    // canvas (the page is still visible) or overwrite the address the user typed.
+    await page.evaluate(`window.__sockets[0].emit({ type: 'state', status: 'error', url: 'chrome-error://chromewebdata/', message: '目标端口没有服务在监听，请先启动项目。' })`);
+    await page.getByText('目标端口没有服务在监听，请先启动项目。').waitFor();
+    assert.equal(await page.locator('.tools-browser-status').innerText(), '加载失败');
+    assert.equal(await page.locator('.tools-browser-error-row').count(), 1);
+    assert.equal(await page.locator('canvas').count(), 1, 'the canvas stays mounted on failure');
+    assert.equal(await page.locator('input[aria-label="项目预览地址"]').inputValue(), 'http://127.0.0.1:3000/next');
+
+    // JavaScript dialogs render inside the panel and are answered over the socket.
+    await page.evaluate(`window.__sockets[0].emit({ type: 'dialog', id: 7, dialogType: 'prompt', message: 'Name?', defaultValue: 'guest' })`);
+    await page.locator('.tools-browser-dialog').waitFor();
+    assert.equal(await page.locator('.tools-browser-dialog input').inputValue(), 'guest');
+    await page.locator('.tools-browser-dialog input').fill('Ada');
+    await page.getByRole('button', { name: '确定' }).click();
+    await page.waitForFunction(`window.__sent.some(message => message.type === 'dialog' && message.accept === true && message.text === 'Ada')`);
+
+    // File chooser requests surface a row; cancelling answers with an empty list.
+    await page.evaluate(`window.__sockets[0].emit({ type: 'filechooser', multiple: false })`);
+    await page.locator('.tools-browser-chooser').waitFor();
+    await page.getByRole('button', { name: '取消' }).click();
+    await page.waitForFunction(`window.__sent.some(message => message.type === 'files' && message.ids.length === 0)`);
+
+    // target=_blank windows become switchable instead of replacing the page.
+    await page.evaluate(`window.__sockets[0].emit({ type: 'pages', pages: [{ id: 'main', title: 'Main', url: 'http://127.0.0.1:3000/' }, { id: 'w1', title: 'Popup', url: 'http://127.0.0.1:3000/second' }], activeId: 'w1' })`);
+    await page.locator('select[aria-label="预览窗口"]').waitFor();
+    assert.equal(await page.locator('select[aria-label="预览窗口"]').inputValue(), 'w1');
+    await page.locator('select[aria-label="预览窗口"]').selectOption('main');
+    await page.waitForFunction(`window.__sent.some(message => message.type === 'page' && message.action === 'switch' && message.id === 'main')`);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
