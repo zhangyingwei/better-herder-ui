@@ -95,7 +95,8 @@ export interface RegisterServiceWorkerOptions {
   scope?: string;
 }
 
-function isProductionBuild(): boolean {
+/** Exported so other browser-integration modules apply the same dev-build rule. */
+export function isProductionBuild(): boolean {
   try {
     return Boolean(import.meta.env.PROD);
   } catch {

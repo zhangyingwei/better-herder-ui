@@ -1,6 +1,9 @@
 import { createPublicKey, randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { request as httpsRequest, type RequestOptions } from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
+import { connect as tlsConnect, type TLSSocket } from 'node:tls';
+import type { Socket } from 'node:net';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import webpush from 'web-push';
@@ -21,10 +24,27 @@ export interface PushPayload {
   agentId: string;
   panelId: string;
   url: string;
+  /** Local test sends must be visible even while the workbench tab is on screen. */
+  force?: boolean;
 }
 
 export type PushSend = (subscription: PushSubscriptionRecord, payload: string) => Promise<unknown>;
 export type PushLog = (event: string, detail?: string) => void;
+
+/** What the settings page needs to tell "sent" apart from "reached the browser". */
+export interface PushTestOutcome {
+  devices: number;
+  failed: number;
+  error: string;
+}
+
+/** An outbound HTTP proxy for push services that a network blocks or throttles. */
+export interface PushProxyConfig {
+  host: string;
+  port: number;
+  /** Pre-formatted `Proxy-Authorization` value; never logged. */
+  auth?: string;
+}
 
 /** The request web-push builds for us; keeping it explicit makes cancellation testable. */
 export interface PushRequestDetails {
@@ -49,6 +69,8 @@ export interface PushServiceOptions {
   sendTimeoutMs?: number;
   /** Notifications are best-effort; bound the queue instead of retaining snapshots. */
   maxQueue?: number;
+  /** Explicit `null` disables the proxy even when the environment defines one. */
+  proxy?: PushProxyConfig | null;
 }
 
 interface VapidKeys { publicKey: string; privateKey: string }
@@ -236,6 +258,20 @@ function sendStatus(error: unknown): number | undefined {
   return typeof statusCode === 'number' ? statusCode : undefined;
 }
 
+/** Only the host reaches a log line or the UI; the endpoint itself is a credential. */
+function endpointHost(endpoint: string): string {
+  try { return new URL(endpoint).hostname; } catch { return '推送服务'; }
+}
+
+function failureText(host: string, error: unknown): string {
+  const status = sendStatus(error);
+  if (status !== undefined) return `${host} 返回 ${status}`;
+  const message = errorDetail(error);
+  if (/timeout|timed out/i.test(message)) return `${host} 连接超时`;
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|socket hang up/i.test(message)) return `${host} 无法连接`;
+  return `${host} 发送失败`;
+}
+
 /**
  * `http.request`'s timeout is an inactivity timeout: a push service that keeps
  * dribbling bytes can hold a request open forever. This wrapper owns the
@@ -315,6 +351,185 @@ export function sendPushRequest(
   });
 }
 
+/**
+ * Chrome's push service (fcm.googleapis.com) is unreachable on some networks,
+ * while Apple's endpoint is not. Accept one explicit proxy for push delivery
+ * instead of an implicit global one, so no other outbound call changes.
+ */
+export function parsePushProxy(value: string | undefined): PushProxyConfig | null {
+  const raw = (value ?? '').trim();
+  if (!raw) return null;
+  let url: URL;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== 'http:') return null;
+  const port = url.port ? Number(url.port) : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return null;
+  const auth = url.username
+    ? `Basic ${Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64')}`
+    : undefined;
+  return { host: url.hostname, port, ...(auth ? { auth } : {}) };
+}
+
+/** `BETTER_HERDR_PUSH_PROXY` wins; the conventional variables are a fallback. */
+export function defaultPushProxy(env: NodeJS.ProcessEnv = process.env): PushProxyConfig | null {
+  return parsePushProxy(env.BETTER_HERDR_PUSH_PROXY ?? env.HTTPS_PROXY ?? env.https_proxy);
+}
+
+/**
+ * Deliver one push through an HTTP CONNECT tunnel. `https.request` cannot use a
+ * forward proxy on its own, and a SOCKS proxy would need a dependency, so this
+ * writes the request onto the tunneled TLS socket directly.
+ */
+export function sendPushRequestThroughProxy(
+  details: PushRequestDetails,
+  timeoutMs: number,
+  proxy: PushProxyConfig,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tunnel: Socket | undefined;
+    let secure: TLSSocket | undefined;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      secure?.destroy();
+      tunnel?.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+
+    let target: URL;
+    try { target = new URL(details.endpoint); }
+    catch { finish(new Error('推送订阅地址无效')); return; }
+    const targetPort = target.port || '443';
+    const authority = `${target.hostname}:${targetPort}`;
+
+    const connectHeaders: Record<string, string> = { host: authority };
+    if (proxy.auth) connectHeaders['proxy-authorization'] = proxy.auth;
+    const connect = httpRequest({
+      host: proxy.host,
+      port: proxy.port,
+      method: 'CONNECT',
+      path: authority,
+      headers: connectHeaders,
+      agent: false,
+    });
+    timer = setTimeout(() => {
+      connect.destroy();
+      finish(new Error('push send timeout'));
+    }, timeoutMs);
+    connect.on('error', finish);
+    connect.on('connect', (response, socket) => {
+      tunnel = socket;
+      if (response.statusCode !== 200) {
+        finish(new Error(`推送代理返回 ${response.statusCode ?? '未知状态'}`));
+        return;
+      }
+      socket.on('error', finish);
+      secure = tlsConnect({ socket, servername: target.hostname });
+      secure.on('error', finish);
+      secure.on('end', () => finish(new Error('push response closed before completion')));
+
+      let head = '';
+      let status = 0;
+      secure.on('data', chunk => {
+        if (head.length < 1024) head += String(chunk).slice(0, 1024 - head.length);
+        if (!status) {
+          const line = /^HTTP\/1\.[01] (\d{3})/.exec(head);
+          if (line) status = Number(line[1]);
+        }
+        if (!status) return;
+        // Push services keep the connection open after answering, so waiting for
+        // a close would burn the whole timeout. The status line and the end of
+        // the headers are everything this request needs.
+        const headersEnd = head.indexOf('\r\n\r\n');
+        if (status >= 200 && status <= 299) { finish(); return; }
+        if (headersEnd >= 0) {
+          const body = head.slice(headersEnd + 4).trim().slice(0, 200);
+          finish(new Error(body ? `推送服务返回 ${status}：${body}` : `推送服务返回 ${status}`));
+        }
+      });
+
+      let raw = `${details.method} ${target.pathname}${target.search} HTTP/1.1\r\nHost: ${target.host}\r\n`;
+      for (const [name, value] of Object.entries(details.headers)) {
+        if (/^(?:host|connection|content-length)$/i.test(name)) continue;
+        raw += `${name}: ${value}\r\n`;
+      }
+      raw += `Content-Length: ${details.body ? details.body.length : 0}\r\nConnection: close\r\n\r\n`;
+      secure.write(raw);
+      if (details.body) secure.write(details.body);
+
+      secure.on('close', () => {
+        if (!status) finish(new Error('推送服务提前关闭连接'));
+      });
+    });
+    connect.end();
+  });
+}
+
+/**
+ * Check what the settings page is about to save. A probe proves the tunnel is
+ * reachable instead of leaving the first real notification to discover it.
+ */
+export function probePushService(
+  target: string,
+  proxy: PushProxyConfig | null,
+  timeoutMs = 6000,
+): Promise<void> {
+  const cut = target.lastIndexOf(':');
+  const hostname = cut === -1 ? target : target.slice(0, cut);
+  const port = cut === -1 ? 443 : Number(target.slice(cut + 1));
+  if (!hostname || !Number.isInteger(port) || port < 1 || port > 65_535) {
+    return Promise.reject(new Error('推送地址无效'));
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tunnel: Socket | undefined;
+    let secure: TLSSocket | undefined;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      secure?.destroy();
+      tunnel?.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    const handshake = () => {
+      secure = tlsConnect({ host: hostname, port, servername: hostname, ...(tunnel ? { socket: tunnel } : {}) });
+      secure.on('secureConnect', () => finish());
+      secure.on('error', finish);
+    };
+    timer = setTimeout(() => finish(new Error('连接超时')), timeoutMs);
+
+    if (!proxy) { handshake(); return; }
+
+    const authority = `${hostname}:${port}`;
+    const connect = httpRequest({
+      host: proxy.host,
+      port: proxy.port,
+      method: 'CONNECT',
+      path: authority,
+      headers: { host: authority, ...(proxy.auth ? { 'proxy-authorization': proxy.auth } : {}) },
+      agent: false,
+    });
+    connect.on('error', finish);
+    connect.on('connect', (response, socket) => {
+      tunnel = socket;
+      if (response.statusCode !== 200) {
+        finish(new Error(`代理拒绝连接：${response.statusCode ?? '未知状态'}`));
+        return;
+      }
+      handshake();
+    });
+    connect.end();
+  });
+}
+
 export class PushService {
   private subscriptions: StoredPushSubscription[];
   private baseline: Map<string, AgentSequences> | null = null;
@@ -327,7 +542,8 @@ export class PushService {
 
   private constructor(
     private readonly dataDir: string,
-    private readonly send: PushSend,
+    private readonly sendOverride: PushSend | undefined,
+    private proxy: PushProxyConfig | null,
     private readonly log: PushLog,
     private readonly vapid: VapidKeys | null,
     private readonly disabledReason: string,
@@ -347,10 +563,8 @@ export class PushService {
     const log = options.log ?? defaultLog;
     const sendTimeoutMs = Number.isFinite(options.sendTimeoutMs) && options.sendTimeoutMs! > 0 ? options.sendTimeoutMs! : defaultSendTimeoutMs;
     const maxQueue = Number.isFinite(options.maxQueue) && options.maxQueue! > 0 ? Math.trunc(options.maxQueue!) : defaultMaxQueue;
-    const send = options.send ?? ((subscription, payload) => sendPushRequest(
-      webpush.generateRequestDetails(subscription, payload),
-      sendTimeoutMs,
-    ));
+    const proxy = options.proxy === undefined ? defaultPushProxy() : options.proxy;
+    if (proxy && !options.send) log('push-proxy', `${proxy.host}:${proxy.port}`);
     let vapid: VapidKeys | null = null;
     let reason = '';
     let subscriptions: StoredPushSubscription[] = [];
@@ -374,11 +588,23 @@ export class PushService {
       // The private key must never reach the log; errors only carry the reason.
       log('push-disabled', reason);
     }
-    return new PushService(options.dataDir, send, log, vapid, reason, sendTimeoutMs, maxQueue, subscriptions);
+    return new PushService(options.dataDir, options.send, proxy, log, vapid, reason, sendTimeoutMs, maxQueue, subscriptions);
   }
 
   get available(): boolean { return this.vapid !== null; }
   get publicKey(): string { return this.vapid?.publicKey ?? ''; }
+  get proxyConfig(): PushProxyConfig | null { return this.proxy; }
+
+  /**
+   * Settings saves the proxy while the process runs; the next send must use it
+   * without a restart. The value is not part of the build or the env.
+   */
+  setProxy(next: PushProxyConfig | null): void {
+    const before = this.proxy;
+    this.proxy = next;
+    if (before?.host === next?.host && before?.port === next?.port) return;
+    this.log('push-proxy', next ? `${next.host}:${next.port}` : 'off');
+  }
   get reason(): string { return this.disabledReason; }
 
   private assertAvailable(): void {
@@ -435,20 +661,27 @@ export class PushService {
     await this.writeChain;
   }
 
-  /** Settings uses this to verify the delivery path without inventing an Agent transition. */
-  async sendTest(): Promise<number> {
+  /**
+   * Settings uses this to verify the delivery path without inventing an Agent
+   * transition. The outcome names failed devices: a time-out toward a blocked
+   * push service must not read as "sent" in the UI.
+   */
+  async sendTest(): Promise<PushTestOutcome> {
     this.assertAvailable();
-    const count = this.subscriptions.length;
-    if (count === 0) return 0;
-    await this.deliver({
+    const devices = this.subscriptions.length;
+    if (devices === 0) return { devices: 0, failed: 0, error: '' };
+    const { failed, error } = await this.deliver({
       title: 'Better Herdr',
       body: '测试通知 · 推送链路正常',
       tag: `test:${Date.now()}`,
       agentId: '',
       panelId: '',
       url: '/',
+      // The person pressing the button is looking at the workbench; suppressing
+      // the test because a tab is visible would look exactly like a failure.
+      force: true,
     });
-    return count;
+    return { devices, failed, error };
   }
 
   private collect(value: Snapshot): PushNotification[] {
@@ -490,11 +723,20 @@ export class PushService {
     }
   }
 
+  /** The proxy is read per send so a settings save takes effect immediately. */
+  private dispatch(subscription: PushSubscriptionRecord, message: string): Promise<unknown> {
+    if (this.sendOverride) return this.sendOverride(subscription, message);
+    const details = webpush.generateRequestDetails(subscription, message);
+    return this.proxy
+      ? sendPushRequestThroughProxy(details, this.sendTimeoutMs, this.proxy)
+      : sendPushRequest(details, this.sendTimeoutMs);
+  }
+
   private async sendWithTimeout(subscription: PushSubscriptionRecord, message: string): Promise<unknown> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        this.send(subscription, message),
+        this.dispatch(subscription, message),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('push send timeout')), this.sendTimeoutMs);
         }),
@@ -504,15 +746,17 @@ export class PushService {
     }
   }
 
-  private async deliver(payload: PushPayload): Promise<void> {
+  private async deliver(payload: PushPayload): Promise<{ failed: number; error: string }> {
     const targets = this.subscriptions.map(subscription => ({ ...subscription }));
-    if (targets.length === 0) return;
+    if (targets.length === 0) return { failed: 0, error: '' };
     const message = JSON.stringify(payload);
     const results = await Promise.allSettled(targets.map(target => {
       const { endpoint, expirationTime, keys } = target;
       return this.sendWithTimeout({ endpoint, expirationTime, keys: { ...keys } }, message);
     }));
     const expired = new Set<string>();
+    let failed = 0;
+    let error = '';
     results.forEach((result, index) => {
       if (result.status === 'fulfilled') return;
       const status = sendStatus(result.reason);
@@ -521,15 +765,20 @@ export class PushService {
         // during delivery gets a new revision and must survive this cleanup.
         expired.add(`${targets[index].endpoint}\u0000${targets[index].revision}`);
         this.log('push-subscription-expired', String(status));
-      } else {
-        // One failing endpoint must not affect the others, and it stays stored so
-        // a transient push-service outage can recover.
-        this.log('push-send-failed', status === undefined ? errorDetail(result.reason) : `${status} ${errorDetail(result.reason)}`);
+        return;
       }
+      // One failing endpoint must not affect the others, and it stays stored so
+      // a transient push-service outage can recover.
+      const host = endpointHost(targets[index].endpoint);
+      this.log('push-send-failed', status === undefined ? `${host} ${errorDetail(result.reason)}` : `${host} ${status} ${errorDetail(result.reason)}`);
+      failed += 1;
+      if (!error) error = failureText(host, result.reason);
     });
-    if (expired.size === 0) return;
-    const before = this.subscriptions.length;
-    this.subscriptions = this.subscriptions.filter(item => !expired.has(`${item.endpoint}\u0000${item.revision}`));
-    if (this.subscriptions.length !== before) await this.persist();
+    if (expired.size > 0) {
+      const before = this.subscriptions.length;
+      this.subscriptions = this.subscriptions.filter(item => !expired.has(`${item.endpoint}\u0000${item.revision}`));
+      if (this.subscriptions.length !== before) await this.persist();
+    }
+    return { failed, error };
   }
 }

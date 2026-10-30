@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { PreviewScope } from '../shared/types.js';
+import { parsePushProxy } from './push.js';
 
 const PREVIEW_SCOPES: readonly PreviewScope[] = ['project', 'roots', 'any'];
 
@@ -9,6 +10,8 @@ export interface AppSettings {
   browserOrigins?: string[];
   /** How far file previews may reach outside the current project. Missing means "project". */
   previewScope?: PreviewScope;
+  /** HTTP proxy for push delivery only. Missing means "use the environment". */
+  pushProxy?: string;
 }
 
 /**
@@ -28,9 +31,14 @@ export class SettingsStore {
       // Validate each setting on its own: an unknown or corrupt field must not discard the others.
       const origins = record.browserOrigins;
       const scope = record.previewScope;
+      const proxy = record.pushProxy;
       this.value = {
         ...(Array.isArray(origins) && origins.every(item => typeof item === 'string') ? { browserOrigins: [...origins] } : {}),
         ...(typeof scope === 'string' && PREVIEW_SCOPES.includes(scope as PreviewScope) ? { previewScope: scope as PreviewScope } : {}),
+        // A proxy URL the server cannot parse would silently fall back to no
+        // proxy and time out on every send, so it is dropped here and the
+        // environment default takes over.
+        ...(typeof proxy === 'string' && parsePushProxy(proxy) ? { pushProxy: proxy } : {}),
       };
     } catch { this.value = {}; }
   }

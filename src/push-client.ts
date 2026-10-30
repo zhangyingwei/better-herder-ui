@@ -1,4 +1,9 @@
+import { isProductionBuild } from './pwa';
+
 export type PushPermission = NotificationPermission | 'unsupported';
+
+/** A worker that cannot install would otherwise leave the toggle waiting forever. */
+export const SERVICE_WORKER_READY_TIMEOUT_MS = 8000;
 
 export interface PushState {
   supported: boolean;
@@ -16,6 +21,9 @@ export interface PushKeyResponse {
 export interface PushTestResult {
   ok: boolean;
   devices: number;
+  /** Devices the push service could not be reached for; `error` names the host. */
+  failed?: number;
+  error?: string;
 }
 
 type ApiFetch = <T>(path: string, options?: RequestInit) => Promise<T>;
@@ -103,6 +111,67 @@ async function registration(): Promise<ServiceWorkerRegistration | null> {
   return (await navigator.serviceWorker.getRegistration()) ?? null;
 }
 
+/**
+ * Chrome loads a page whose TLS certificate was bypassed, but refuses to
+ * register a worker for it. The generic "not ready" wording would hide the one
+ * thing the user can fix, so name the certificate instead.
+ */
+export function registrationFailureMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  if (/certificate|SSL|cert_/i.test(text)) {
+    return '浏览器没有信任工作台的 HTTPS 证书，通知服务无法注册。请在这台设备安装工作台根证书，并确认访问地址与证书一致后重试。';
+  }
+  return '通知服务尚未就绪，请刷新页面后重试。';
+}
+
+/**
+ * The shell registers the worker on load, but an explicit "enable notifications"
+ * can arrive before that effect runs, or after the browser dropped the
+ * registration with the site data. Registering on demand keeps the action the
+ * user asked for from failing for a reason the browser can still fix.
+ * Dev builds stay unregistered on purpose: a cached shell would fight HMR.
+ */
+export async function registerOnDemand(options: {
+  production?: boolean;
+  container?: ServiceWorkerContainer;
+} = {}): Promise<ServiceWorkerRegistration> {
+  const production = options.production ?? isProductionBuild();
+  const container = options.container ?? navigator.serviceWorker;
+  const existing = await container.getRegistration();
+  if (existing) return existing;
+  if (!production) throw new Error('通知服务尚未就绪，请刷新页面后重试。');
+  try {
+    const created = await container.register('/sw.js', { scope: '/' });
+    if (created) return created;
+  } catch (error) {
+    throw new Error(registrationFailureMessage(error));
+  }
+  throw new Error('通知服务尚未就绪，请刷新页面后重试。');
+}
+
+/**
+ * `pushManager.subscribe` needs an active worker. `ready` resolves for the
+ * controlling registration and never rejects, so race it against a deadline
+ * instead of letting a broken install freeze the settings toggle.
+ */
+export async function waitForActiveRegistration(
+  target: ServiceWorkerRegistration,
+  timeoutMs = SERVICE_WORKER_READY_TIMEOUT_MS,
+): Promise<ServiceWorkerRegistration> {
+  if (target.active) return target;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration>(resolve => { timer = setTimeout(() => resolve(target), timeoutMs); }),
+    ]);
+  } catch {
+    return target;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function readPushState(existing?: ServiceWorkerRegistration | null): Promise<PushState> {
   const availability = runtimeAvailability();
   if (!availability.supported) {
@@ -160,9 +229,8 @@ export async function enablePush(fetchApi: ApiFetch): Promise<PushState> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error('没有获得通知权限。');
   // A development server or a first visit may not have a worker yet. `ready`
-  // would wait forever, so fail with an actionable message instead.
-  if (!(await navigator.serviceWorker.getRegistration())) throw new Error('通知服务尚未就绪，请刷新页面后重试。');
-  const reg = await navigator.serviceWorker.ready;
+  // would wait forever, so register on demand and fail with an actionable message.
+  const reg = await waitForActiveRegistration(await registerOnDemand());
   const key = await fetchApi<PushKeyResponse>('/api/push/key');
   if (!key.available || !key.publicKey) throw new Error(key.reason || '推送暂不可用，请稍后重试。');
   const applicationServerKey = urlBase64ToUint8Array(key.publicKey);

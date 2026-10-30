@@ -15,7 +15,7 @@ import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
-import { parsePushSubscription, PushService } from './push.js';
+import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
 import type { AgentCapability, AgentKind, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
@@ -25,6 +25,22 @@ function text(value: unknown, max = 10000) { if (typeof value !== 'string' || va
 function previewScope(value: unknown): PreviewScope {
   if (value === 'project' || value === 'roots' || value === 'any') return value;
   return fail('文件预览范围设置无效');
+}
+
+/**
+ * Saved proxy wins over the environment; an empty string clears it so the
+ * launch default (BETTER_HERDR_PUSH_PROXY / HTTPS_PROXY) applies again.
+ * Credentials stay in the environment: they must not round-trip through an
+ * API response, a settings file, or a log line.
+ */
+function pushProxySetting(value: unknown): string | null {
+  if (typeof value !== 'string') fail('推送代理地址无效');
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = parsePushProxy(trimmed);
+  if (!parsed) fail('推送代理必须是 http:// 地址，例如 http://127.0.0.1:6152；不支持 SOCKS 和其他协议');
+  if (parsed.auth) fail('带用户名密码的代理请改用 BETTER_HERDR_PUSH_PROXY 环境变量');
+  return trimmed;
 }
 /** Attachments live inside the project so Agents can read them without a permission prompt. */
 const attachmentDirectory = '.herdr-attachments';
@@ -60,7 +76,13 @@ export async function createApp(options: AppOptions) {
   const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
   // Tests inject a service; production creates one from the data directory. create()
   // never throws, so a broken key file degrades push instead of the whole workbench.
-  const push = options.push ?? await PushService.create({ dataDir: options.dataDir });
+  const savedProxy = settings.settings.pushProxy;
+  const push = options.push ?? await PushService.create({
+    dataDir: options.dataDir,
+    proxy: savedProxy ? parsePushProxy(savedProxy) : defaultPushProxy(),
+  });
+  /** What the proxy setting resolves to right now, for the settings page. */
+  const effectivePushProxy = (): ReturnType<typeof defaultPushProxy> => parsePushProxy(settings.settings.pushProxy) ?? defaultPushProxy();
   const transport = options.herdr ?? new HerdrClient({ socketPath: options.herdrSocket });
   const discovered = options.capabilities ?? (await discoverRuntime()).capabilities;
   // Herdr owns the Agent process, but the local CLIs still declare their models and effort levels.
@@ -361,18 +383,44 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；无会话或消息存储' }));
-  app.get('/api/settings', async () => ({ browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' }));
+  /** Push proxy state: the saved value, and what the environment alone would use. */
+  function settingsSnapshot() {
+    const env = defaultPushProxy();
+    return {
+      browserOrigins: browsers.allowedOrigins,
+      previewScope: settings.settings.previewScope ?? 'project',
+      pushProxy: settings.settings.pushProxy ?? '',
+      pushProxyEnv: env ? `${env.host}:${env.port}` : '',
+    };
+  }
+  app.get('/api/settings', async () => settingsSnapshot());
   app.patch('/api/settings', async request => {
     const body = object(request.body);
     // Partial updates: the settings page saves one section without clobbering the other.
     const origins = body.browserOrigins === undefined ? undefined : browsers.validateOrigins(body.browserOrigins);
     const scope = body.previewScope === undefined ? undefined : previewScope(body.previewScope);
+    const proxy = body.pushProxy === undefined ? undefined : pushProxySetting(body.pushProxy);
     const patch: AppSettings = {};
     if (origins) patch.browserOrigins = origins;
     if (scope) patch.previewScope = scope;
+    // An explicit null removes the key, which restores the environment default.
+    if (proxy !== undefined) patch.pushProxy = proxy ?? undefined;
     if (Object.keys(patch).length) await settings.update(patch);
     if (origins) browsers.applyOrigins(origins);
-    return { browserOrigins: browsers.allowedOrigins, previewScope: settings.settings.previewScope ?? 'project' };
+    // Applied in-process: the next notification uses it without a restart.
+    if (proxy !== undefined) push.setProxy(proxy ? parsePushProxy(proxy) : defaultPushProxy());
+    return settingsSnapshot();
+  });
+  // A probe proves the tunnel before the first real notification discovers it.
+  app.post('/api/push/proxy/test', async () => {
+    const proxy = effectivePushProxy();
+    try {
+      await probePushService('fcm.googleapis.com:443', proxy);
+      return { ok: true, mode: proxy ? 'proxy' : 'direct', target: 'fcm.googleapis.com:443' };
+    } catch (caught) {
+      const detail = caught instanceof Error ? caught.message : String(caught);
+      return { ok: false, mode: proxy ? 'proxy' : 'direct', target: 'fcm.googleapis.com:443', error: detail };
+    }
   });
   // The public VAPID key is safe to hand out; the private key and subscription
   // endpoints stay server-side.
@@ -388,7 +436,7 @@ export async function createApp(options: AppOptions) {
   });
   app.post('/api/push/test', async () => {
     if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
-    return { ok: true, devices: await push.sendTest() };
+    return { ok: true, ...(await push.sendTest()) };
   });
   app.post('/api/push/unsubscribe', async request => {
     if (!push.available) fail(`推送暂不可用：${push.reason}`, 503);
@@ -717,6 +765,20 @@ export async function createApp(options: AppOptions) {
     }
   }
   const moves = (delta: number) => Array.from({ length: Math.abs(delta) }, () => delta > 0 ? 'down' : 'up');
+  /**
+   * The visible frame lags behind a typed answer by a beat. Waiting until the custom row holds
+   * the draft keeps the Submit arithmetic anchored to the cursor's real position.
+   */
+  async function typedMenu(paneId: string): Promise<Menu | null> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
+      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      const menu = parseQuestionMenu(screen);
+      if (menu && menu.custom === undefined) return menu;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return null;
+  }
   const reviewScreen = /review your answers|ready to submit your answers/i;
   /** The review heading only matters near the bottom; the transcript above may quote it too. */
   const reviewing = (screen: string) => reviewScreen.test(screen.trimEnd().split('\n').slice(-14).join('\n'));
@@ -833,13 +895,36 @@ export async function createApp(options: AppOptions) {
       if (!wasReview) await confirmReview(target.id);
       if (answeredIndex !== undefined) delivered = answeredIndex as number;
     } else if (answer.trim()) {
-      // Typing into the menu itself does nothing: open the custom answer row, clear its draft, then type.
+      // The custom row is an inline text field: it takes focus as soon as the cursor lands on
+      // it. Enter there does not "open" it — on an empty draft Claude declines the question,
+      // and in a multi-select list it toggles the row back off.
       const menu = await questionMenu(target.id);
-      if (menu?.custom !== undefined) {
-        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(menu.custom - menu.current), 'enter'] });
+      const custom = menu?.custom;
+      if (menu && custom === undefined) {
+        // Preview questions have no custom row at all; typing into their menu does nothing and
+        // the trailing Enter would answer whichever option is highlighted.
+        await source.refreshFresh();
+        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
+        fail('这个提问没有可填写的自定义选项，请在 Herdr 中直接回答', 409);
+      }
+      if (menu && custom !== undefined) {
+        if (custom !== menu.current) await transport.call('agent.send_keys', { target: target.id, keys: moves(custom - menu.current) });
+        // A retried answer keeps the previous draft in the row.
         await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
       }
-      await transport.call('pane.send_text', { pane_id: target.id, text: answer }); await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      await transport.call('pane.send_text', { pane_id: target.id, text: answer });
+      const question = answeredIndex === undefined ? undefined : target.pendingInput.questions?.[answeredIndex as number];
+      if (!menu) {
+        // A plain terminal prompt has no numbered menu; the typed text is the answer itself.
+        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      } else if (question?.multiSelect) {
+        // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
+        const submitMenu = await typedMenu(target.id);
+        if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409);
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
+      } else {
+        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      }
       // A typed answer to the last question also lands on the review screen.
       await confirmReview(target.id);
       if (answeredIndex !== undefined) delivered = answeredIndex as number;

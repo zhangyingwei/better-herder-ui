@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  allowedPushHosts, parsePushSubscription, pushHostAllowed, PushService, sendPushRequest,
+  allowedPushHosts, parsePushProxy, parsePushSubscription, pushHostAllowed, PushService, sendPushRequest,
   type PushPayload, type PushRequestDetails, type PushRequestFactory, type PushSend, type PushSubscriptionRecord,
 } from './push.js';
 import type { Agent, Snapshot } from '../shared/types.js';
@@ -513,12 +513,15 @@ test('sendTest notifies every stored device without changing the Agent baseline'
   await service.add(subscription('one'));
   await service.add(subscription('two'));
 
-  assert.equal(await service.sendTest(), 2);
+  assert.deepEqual(await service.sendTest(), { devices: 2, failed: 0, error: '' });
   assert.equal(sent.length, 2);
   assert.equal(sent[0].payload.body, '测试通知 · 推送链路正常');
   assert.match(sent[0].payload.tag, /^test:/);
   assert.equal(sent[0].payload.agentId, '');
   assert.equal(sent[0].payload.url, '/');
+  // The person clicking the test is looking at the workbench, so the worker
+  // must show it instead of suppressing it as a duplicate of a visible tab.
+  assert.equal(sent[0].payload.force, true);
 
   // A test notification must not make the next real snapshot look like history.
   service.observe(snapshot([agent({ id: 'agent-1', attentionSeq: 5 })]));
@@ -529,7 +532,32 @@ test('sendTest notifies every stored device without changing the Agent baseline'
 test('sendTest reports zero when no device has enabled notifications', async t => {
   const dir = await temp(t);
   const service = await PushService.create({ dataDir: dir, send: async () => undefined });
-  assert.equal(await service.sendTest(), 0);
+  assert.deepEqual(await service.sendTest(), { devices: 0, failed: 0, error: '' });
+});
+
+test('sendTest names the unreachable push service instead of claiming success', async t => {
+  const dir = await temp(t);
+  const logs: { event: string; detail?: string }[] = [];
+  const send: PushSend = async () => { throw new Error('push send timeout'); };
+  const service = await PushService.create({ dataDir: dir, send, log: (event, detail) => logs.push({ event, detail }) });
+  await service.add(subscription('windows', 'https://fcm.googleapis.com/fcm/send/one'));
+
+  const outcome = await service.sendTest();
+
+  assert.deepEqual(outcome, { devices: 1, failed: 1, error: 'fcm.googleapis.com 连接超时' }, '失败要写进设置页的返回值');
+  assert.equal(logs.filter(entry => entry.event === 'push-send-failed').length, 1);
+  assert.match(logs.find(entry => entry.event === 'push-send-failed')?.detail ?? '', /fcm\.googleapis\.com/, '日志带上推送主机名');
+});
+
+test('a blocked push host is the failure the proxy exists for', () => {
+  assert.deepEqual(parsePushProxy('http://127.0.0.1:6152'), { host: '127.0.0.1', port: 6152 });
+  assert.deepEqual(parsePushProxy('http://user:p%40ss@proxy.local:8080'), {
+    host: 'proxy.local', port: 8080, auth: `Basic ${Buffer.from('user:p@ss').toString('base64')}`,
+  });
+  assert.equal(parsePushProxy('http://proxy.local')?.port, 80, '默认端口可用');
+  assert.equal(parsePushProxy('socks5://127.0.0.1:6153'), null, 'SOCKS 需要额外依赖，明确拒绝');
+  assert.equal(parsePushProxy(''), null, '空值表示不启用代理');
+  assert.equal(parsePushProxy('not a url'), null);
 });
 
 test('observing does not wait for a slow push service', async t => {

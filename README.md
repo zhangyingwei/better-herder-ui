@@ -77,6 +77,7 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 | `BETTER_HERDR_TLS_KEY` | `.better-herdr/tls/server.key` | HTTPS 服务器私钥路径 |
 | `BETTER_HERDR_VAPID_SUBJECT` | `mailto:better-herdr@example.com` | Web Push VAPID 联系地址；必须是 `mailto:` 或 `https:` URL。Apple 会拒绝 `@localhost` 地址，生产环境应配置真实可联系地址 |
 | `BETTER_HERDR_PUSH_HOSTS` | 空 | 追加允许的 Web Push 提供商域名（逗号分隔）；默认只允许 FCM、Mozilla、Apple、Windows 和 Samsung 的推送主机 |
+| `BETTER_HERDR_PUSH_PROXY` | 空 | 推送发送专用的 HTTP 代理（如 `http://127.0.0.1:6152`），走 CONNECT 隧道；不设置时回退到 `HTTPS_PROXY`。只影响推送，其他出站请求不受影响。设置页「通知 → 推送代理」保存的值优先于此变量，并在进程内立即生效 |
 
 默认监听 `0.0.0.0:4310`。未配置证书时，本机可访问 `http://127.0.0.1:4310/`，其他设备通过 `http://<本机 IP>:4310/` 访问；配置证书后使用 `https://<本机 IP>:4310/`，旧的 HTTP 地址不再提供服务。只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以 `.better-herdr/settings.json` 为准。
 

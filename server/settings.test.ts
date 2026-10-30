@@ -27,6 +27,29 @@ test('settings start empty, persist atomically with 0600 and reload', async t =>
   assert.deepEqual(cleared.settings.browserOrigins, []);
 });
 
+test('the push proxy persists and unreadable values are dropped', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bh-settings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'settings.json');
+
+  const store = new SettingsStore(path);
+  await store.load();
+  await store.update({ pushProxy: 'http://127.0.0.1:6152' });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { pushProxy: 'http://127.0.0.1:6152' });
+
+  const reloaded = new SettingsStore(path);
+  await reloaded.load();
+  assert.deepEqual(reloaded.settings, { pushProxy: 'http://127.0.0.1:6152' });
+
+  // A proxy the server cannot parse would silently disable delivery; drop it so
+  // the environment default applies instead.
+  const broken = join(root, 'broken.json');
+  await writeFile(broken, JSON.stringify({ pushProxy: 'socks5://127.0.0.1:6153' }));
+  const brokenStore = new SettingsStore(broken);
+  await brokenStore.load();
+  assert.deepEqual(brokenStore.settings, {}, '不可用的代理不会被读进配置');
+});
+
 test('corrupt or unexpected settings fall back to launch defaults', async t => {
   const root = await mkdtemp(join(tmpdir(), 'bh-settings-'));
   t.after(() => rm(root, { recursive: true, force: true }));

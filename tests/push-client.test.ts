@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, sameApplicationServerKey, sendTestNotification, urlBase64ToUint8Array } from '../src/push-client.js';
+import {
+  badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, registerOnDemand,
+  registrationFailureMessage, sameApplicationServerKey, sendTestNotification, urlBase64ToUint8Array,
+  waitForActiveRegistration,
+} from '../src/push-client.js';
 
 test('urlBase64ToUint8Array accepts URL-safe base64 with or without padding', () => {
   assert.deepEqual([...urlBase64ToUint8Array('AQIDBA')], [1, 2, 3, 4]);
@@ -84,6 +88,60 @@ test('enabling after a VAPID rotation retires the old subscription before subscr
     'server-subscribe',
   ]);
   assert.equal(state.subscribed, true);
+});
+
+test('enabling registers the worker when the page has none yet', async () => {
+  const registration = { active: {} } as unknown as ServiceWorkerRegistration;
+  const calls: string[] = [];
+  const container = {
+    getRegistration: async () => null,
+    register: async (url: string, options: RegistrationOptions) => { calls.push(`${url}@${options.scope}`); return registration; },
+  } as unknown as ServiceWorkerContainer;
+
+  const result = await registerOnDemand({ production: true, container });
+
+  assert.equal(result, registration, '按需注册返回新的注册对象');
+  assert.deepEqual(calls, ['/sw.js@/'], '在根作用域注册工作台 worker');
+});
+
+test('a certificate failure is reported as a certificate problem, not "not ready"', async () => {
+  const container = {
+    getRegistration: async () => null,
+    register: async () => { throw new Error('Failed to register a ServiceWorker for scope: An SSL certificate error occurred when fetching the script.'); },
+  } as unknown as ServiceWorkerContainer;
+
+  await assert.rejects(registerOnDemand({ production: true, container }), /HTTPS 证书/, '证书错误要指向根证书而不是让用户反复刷新');
+  assert.match(registrationFailureMessage(new Error('SecurityError: certificate error')), /HTTPS 证书/, '证书类错误被识别');
+  assert.match(registrationFailureMessage(new Error('其他失败')), /尚未就绪/, '其他失败保持原有提示');
+});
+
+test('dev builds never leave a worker behind', async () => {
+  let registered = false;
+  const container = {
+    getRegistration: async () => null,
+    register: async () => { registered = true; throw new Error('should not register'); },
+  } as unknown as ServiceWorkerContainer;
+
+  await assert.rejects(registerOnDemand({ production: false, container }), /尚未就绪/, '开发构建保持原有提示');
+  assert.equal(registered, false, '开发构建不注册 worker，避免缓存壳与 HMR 冲突');
+});
+
+test('waiting for an active worker gives up instead of hanging', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const target = { active: null } as unknown as ServiceWorkerRegistration;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { serviceWorker: { ready: new Promise<ServiceWorkerRegistration>(() => {}) } },
+  });
+  try {
+    const started = Date.now();
+    const result = await waitForActiveRegistration(target, 10);
+    assert.equal(result, target, '超时后用手上的注册对象继续');
+    assert.equal(Date.now() - started < 1000, true, '必须在超时后立即返回');
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
 });
 
 test('the settings test notification uses the authenticated POST route', async () => {

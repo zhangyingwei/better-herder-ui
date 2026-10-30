@@ -145,6 +145,30 @@ button.settings-row:disabled .settings-row-copy { opacity: .5; }
 button.settings-card-action:hover:not(:disabled) { background: #fafaf7; }
 button.settings-card-action:active:not(:disabled) { background: #f2f2ee; }
 
+/* A test result belongs to the card, not to a section footer: it keeps the row
+   padding and the divider so it reads as the card's last line. */
+.settings-push-result {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 9px 14px 11px;
+  border-top: .5px solid rgba(60,60,67,.12);
+  color: #8c8c83;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settings-push-result-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #edf2ec;
+  color: #3f7254;
+}
+
 .settings-row-action {
   display: grid;
   flex: none;
@@ -227,6 +251,10 @@ button.settings-card-action:active:not(:disabled) { background: #f2f2ee; }
 .settings-add-button { flex: none; min-height: 30px; padding: 0 12px; border-radius: 7px; color: #3f7254; font-size: 12px; font-weight: 500; }
 .settings-add-button:hover:not(:disabled) { background: #edf2ee; }
 .settings-add-button:active:not(:disabled) { background: #e3ebe5; }
+/* The proxy row follows a notice box, so it needs the gap a second card would get. */
+.settings-push-proxy { margin-top: 8px; }
+.settings-push-proxy-hint { margin-top: 6px; }
+.settings-add-label { flex: none; padding-right: 2px; color: #262622; font-size: 13px; }
 
 .settings-loading { margin: 0; padding: 12px 14px; color: #9a9a90; font-size: 12px; }
 .settings-load-error {
@@ -313,6 +341,7 @@ button.settings-card-action:active:not(:disabled) { background: #f2f2ee; }
   /* Explanations become a group footer, the way iOS Settings places them. */
   .settings-section-body { order: 2; }
   .settings-hint { order: 3; margin: 8px 2px 0; font-size: 13px; line-height: 1.55; }
+  .settings-push-result { padding: 10px 16px 12px; border-top-color: rgba(60,60,67,.18); font-size: 13px; }
 
   .settings-card { border: 0; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px rgba(60,60,67,.1); }
   .settings-row { gap: 12px; min-height: 48px; padding: 0 16px; font-size: 15px; }
@@ -356,6 +385,7 @@ button.settings-card-action:active:not(:disabled) { background: #f2f2ee; }
   .settings-add-row { padding: 4px 6px 4px 16px; }
   .modal .settings-add-row input { height: 46px; font-size: 16px; }
   .settings-add-button { min-height: 38px; padding: 0 14px; font-size: 15px; }
+  .settings-add-label { font-size: 15px; }
 
   .settings-refresh { height: 36px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
   .settings-loading { padding: 12px 2px; font-size: 13px; }

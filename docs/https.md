@@ -56,6 +56,20 @@ sudo security add-trusted-cert -d -r trustRoot \
   .better-herdr/tls/ca.crt
 ```
 
+**Windows**
+
+1. 把 `ca.crt` 传到电脑，双击打开，点「安装证书」。
+2. 存储位置选「本地计算机」，下一步选「将所有的证书都放入下列存储」→「受信任的根证书颁发机构」。
+3. 完成后**完全退出 Chrome**（含后台进程）再重新打开；Chrome 在 Windows 上读系统证书库，但已在运行的实例不会热加载新证书。
+
+也可以用管理员 PowerShell 安装：
+
+```powershell
+Import-Certificate -FilePath .\ca.crt -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+访问地址必须是证书 SAN 里的那三个 IP 之一（见上文「访问地址」）。如果 Windows 用的是别的网卡地址（例如换了 Wi-Fi 网段），即使装了根证书也会报证书错误——要么改用 SAN 内的地址，要么把这个 IP 加进 `server.ext` 后重签服务器证书。
+
 安装后访问 HTTPS 不应出现证书警告。只有系统完全信任该 CA，浏览器才会把页面视为安全上下文（`window.isSecureContext === true`）。
 
 ## 解锁的浏览器能力
@@ -70,6 +84,8 @@ HTTPS 不只是加密传输。工作台的以下能力依赖安全上下文：
 iPhone/iPad 的 Web Push 还要求把工作台添加到主屏幕，并从主屏幕启动；Safari 标签页里不会出现通知权限。通知权限是逐台设备、逐次用户手势授权的。
 
 CA 未开启「完全信任」时，Safari 可以通过「继续访问」打开页面，但主屏图标抓取走独立进程、没有交互机会，会失败并显示灰色占位图标。遇到主屏图标空白，先检查「证书信任设置」里的完全信任开关，而不是反复清理缓存。
+
+Chrome 在证书不被信任时会允许「继续前往」，页面照常打开，`window.isSecureContext` 也是 `true`，但**注册 Service Worker 会被拒绝**（控制台报 `An SSL certificate error occurred when fetching the script.`）。结果是工作台能聊天、却开不了通知——设置页会提示「浏览器没有信任工作台的 HTTPS 证书，通知服务无法注册」。这不是通知功能的问题，按上面的步骤装根证书即可，不需要重装浏览器或清缓存。
 
 ## 续期服务器证书
 

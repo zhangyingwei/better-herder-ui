@@ -46,6 +46,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   output = new Map<string, string>();
   onStart?: (params: Record<string, unknown>) => void | Promise<void>;
   onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+  onSendText?: (params: Record<string, unknown>) => void | Promise<void>;
   private serial = 0;
   constructor(readonly native: NativeSnapshot) { super(); }
   callsFor(method: string) { return this.calls.filter(call => call.method === method); }
@@ -87,7 +88,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         result = { agent: { pane_id: pane.pane_id } }; break;
       }
       case 'agent.prompt': result = this.onPrompt ? await this.onPrompt(params) : { ok: true }; break;
-      case 'pane.send_text': result = { ok: true }; break;
+      case 'pane.send_text': await this.onSendText?.(params); result = { ok: true }; break;
       case 'agent.send_keys': {
         const pane = this.native.panes.find(pane => pane.pane_id === params.target);
         assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
@@ -201,9 +202,17 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
 });
 
 test('browser preview settings validate, persist and survive restart', async t => {
+  // The environment would otherwise decide pushProxyEnv and make this assertion host-dependent.
+  const savedEnv = { proxy: process.env.BETTER_HERDR_PUSH_PROXY, https: process.env.HTTPS_PROXY, lower: process.env.https_proxy };
+  delete process.env.BETTER_HERDR_PUSH_PROXY; delete process.env.HTTPS_PROXY; delete process.env.https_proxy;
+  t.after(() => {
+    if (savedEnv.proxy !== undefined) process.env.BETTER_HERDR_PUSH_PROXY = savedEnv.proxy;
+    if (savedEnv.https !== undefined) process.env.HTTPS_PROXY = savedEnv.https;
+    if (savedEnv.lower !== undefined) process.env.https_proxy = savedEnv.lower;
+  });
   const f = await setup(t);
   assert.equal((await f.server.app.inject({ url: '/api/settings' })).statusCode, 401);
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
 
   assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com/path'] })).statusCode, 400);
   assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['http://127.0.0.1:4310'] })).statusCode, 400);
@@ -211,20 +220,62 @@ test('browser preview settings validate, persist and survive restart', async t =
 
   const saved = await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com'] });
   assert.equal(saved.statusCode, 200);
-  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project' });
+  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
   assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'] });
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
 
   // The preview scope saves independently; a partial update never clears the other section.
   assert.equal((await f.call('PATCH', '/api/settings', { previewScope: 'everything' })).statusCode, 400);
   const scoped = await f.call('PATCH', '/api/settings', { previewScope: 'roots' });
-  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots' });
+  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
   assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'], previewScope: 'roots' });
   const originsOnly = await f.call('PATCH', '/api/settings', { browserOrigins: [] });
-  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots' });
+  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
 
   await f.restart();
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
+});
+
+test('the push proxy saves to settings and applies to delivery without a restart', async t => {
+  const savedEnv = { proxy: process.env.BETTER_HERDR_PUSH_PROXY, https: process.env.HTTPS_PROXY, lower: process.env.https_proxy };
+  delete process.env.BETTER_HERDR_PUSH_PROXY; delete process.env.HTTPS_PROXY; delete process.env.https_proxy;
+  t.after(() => {
+    if (savedEnv.proxy !== undefined) process.env.BETTER_HERDR_PUSH_PROXY = savedEnv.proxy;
+    if (savedEnv.https !== undefined) process.env.HTTPS_PROXY = savedEnv.https;
+    if (savedEnv.lower !== undefined) process.env.https_proxy = savedEnv.lower;
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'bh-push-proxy-route-'));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  const push = await PushService.create({ dataDir: dir, send: async () => undefined });
+  const f = await setup(t, false, undefined, { push });
+
+  assert.equal((await f.call('PATCH', '/api/settings', { pushProxy: 'socks5://127.0.0.1:6153' })).statusCode, 400, 'SOCKS 没有实现，明确拒绝');
+  assert.equal((await f.call('PATCH', '/api/settings', { pushProxy: 'http://user:pass@127.0.0.1:6152' })).statusCode, 400, '代理凭据只能走环境变量');
+  assert.equal((await f.call('PATCH', '/api/settings', { pushProxy: 'not a url' })).statusCode, 400);
+
+  const saved = await f.call('PATCH', '/api/settings', { pushProxy: 'http://127.0.0.1:6152' });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().pushProxy, 'http://127.0.0.1:6152');
+  assert.equal(push.proxyConfig?.host, '127.0.0.1', '保存后立即生效，不等重启');
+  assert.equal(push.proxyConfig?.port, 6152);
+  assert.equal(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).pushProxy, 'http://127.0.0.1:6152');
+
+  // An empty value clears the saved proxy and falls back to the environment.
+  const cleared = await f.call('PATCH', '/api/settings', { pushProxy: '   ' });
+  assert.equal(cleared.json().pushProxy, '');
+  assert.equal(push.proxyConfig, null);
+  assert.equal(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).pushProxy, undefined);
+});
+
+test('the proxy check reports an unreachable proxy instead of pretending it works', async t => {
+  const f = await setup(t);
+  const saved = await f.call('PATCH', '/api/settings', { pushProxy: 'http://127.0.0.1:1' });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const check = await f.call('POST', '/api/push/proxy/test', {});
+  assert.equal(check.statusCode, 200, check.body);
+  assert.equal(check.json().ok, false, '连不上的代理必须报失败');
+  assert.equal(check.json().mode, 'proxy');
+  assert.equal(typeof check.json().error, 'string');
 });
 
 test('WebSocket requires an authorized origin and single-use ticket; shutdown never stops Herdr Agents', { timeout: 5000 }, async t => {
@@ -669,6 +720,60 @@ test('blocked Agents expose their terminal question and accept only whitelisted 
   assert.equal(answered.statusCode, 200, answered.body);
   assert.equal(f.herdr.callsFor('pane.send_text').at(-1)?.params.text, '使用第二种方案');
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+});
+
+test('a typed custom answer focuses the custom row without pressing Enter first', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  const marked = t.mock.method(f.server.source, 'markInputAnswered');
+  // Real Claude Code layout: "Type something." is an inline text field, not a row Enter opens.
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n  3. Type something.\n  4. Chat about this\n');
+  const answered = await f.call('POST', `/api/agents/${A1}/input`, { text: '自定义方案', answered: 0 });
+  assert.equal(answered.statusCode, 200, answered.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'down'], ['ctrl+k', 'ctrl+u'], ['enter']], 'an Enter on the empty custom row would decline the question');
+  assert.equal(f.herdr.callsFor('pane.send_text').at(-1)?.params.text, '自定义方案');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments), [[A1, 'ask', 0]]);
+});
+
+test('a typed custom answer in a multi-select question commits through Submit', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  const marked = t.mock.method(f.server.source, 'markInputAnswered');
+  f.herdr.output.set(A1, 'Pick some\n❯ 1. [ ] A\n  2. [ ] B\n  3. [ ] Type something\n     Submit\n  4. Chat about this\n');
+  // Typing replaces the placeholder; the cursor stays on the custom row, which is now checked.
+  f.herdr.onSendText = () => { f.herdr.output.set(A1, 'Pick some\n  1. [ ] A\n  2. [ ] B\n❯ 3. [✔] 自定义多选\n     Submit\n  4. Chat about this\n'); };
+  const answered = await f.call('POST', `/api/agents/${A1}/input`, { text: '自定义多选', answered: 0 });
+  assert.equal(answered.statusCode, 200, answered.body);
+  assert.equal(f.herdr.callsFor('pane.send_text').at(-1)?.params.text, '自定义多选');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'down'], ['ctrl+k', 'ctrl+u'], ['down', 'enter']], 'typing already checks the custom row; Enter there would uncheck it');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments), [[A1, 'ask', 0]]);
+});
+
+test('a typed answer is refused when the terminal menu has no custom row', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  const marked = t.mock.method(f.server.source, 'markInputAnswered');
+  // Preview questions render a cursor but no custom row; a blind Enter would answer row 1.
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Fast\n  2. Safe\n');
+  const answered = await f.call('POST', `/api/agents/${A1}/input`, { text: '自定义方案', answered: 0 });
+  assert.equal(answered.statusCode, 409, answered.body);
+  assert.equal(f.herdr.callsFor('pane.send_text').length, 0, 'nothing may be typed into a menu the panel cannot fill');
+  assert.equal(marked.mock.calls.length, 0);
 });
 
 test('a working Agent with a native question accepts a navigated option', async t => {
@@ -1310,7 +1415,7 @@ test('the push test route reports how many devices were targeted', async t => {
   assert.equal((await f.call('POST', '/api/push/subscribe', record)).statusCode, 200);
   const result = await f.call('POST', '/api/push/test', {});
   assert.equal(result.statusCode, 200, result.body);
-  assert.deepEqual(result.json(), { ok: true, devices: 1 });
+  assert.deepEqual(result.json(), { ok: true, devices: 1, failed: 0, error: '' });
   assert.equal(sent.length, 1);
   assert.match(sent[0], /测试通知/);
 });

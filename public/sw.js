@@ -255,9 +255,10 @@ self.addEventListener('push', event => {
     const payload = readPushPayload(event.data);
 
     // A visible tab already shows the live workbench; a system notification
-    // would duplicate the same news while the user is looking at it.
+    // would duplicate the same news while the user is looking at it. The local
+    // test button sends `force` because the person is looking for the result.
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (windows.some(client => client.visibilityState === 'visible')) return;
+    if (!payload.force && windows.some(client => client.visibilityState === 'visible')) return;
 
     const title = typeof payload.title === 'string' && payload.title ? payload.title : 'Better Herdr';
     const body = typeof payload.body === 'string' ? payload.body : '';

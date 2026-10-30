@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
-import type { NoticeInput } from '../notifications';
 import {
   disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, readPushState,
   sendTestNotification, syncPushSubscription, type PushKeyResponse, type PushState,
@@ -13,10 +12,18 @@ function isStandaloneNow(): boolean {
   return (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
+type SettingsSnapshot = { pushProxy: string; pushProxyEnv: string };
+type ProxyCheck = { ok: boolean; mode: 'proxy' | 'direct'; target: string; error?: string };
+
 /** Per-device notification permission and the VAPID subscription behind it. */
-export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeInput) => void }) {
+export function NotificationSettings() {
   const [state, setState] = useState<PushState | null>(null);
   const [server, setServer] = useState<PushKeyResponse | null>(null);
+  const [proxy, setProxy] = useState<SettingsSnapshot | null>(null);
+  const [proxyDraft, setProxyDraft] = useState('');
+  const [proxyBusy, setProxyBusy] = useState(false);
+  const [proxyError, setProxyError] = useState('');
+  const [proxyResult, setProxyResult] = useState('');
   /** null means unknown (not subscribed, or still checking). */
   const [keyMatches, setKeyMatches] = useState<boolean | null>(null);
   const [keyChecking, setKeyChecking] = useState(false);
@@ -24,6 +31,7 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
   const [syncFailed, setSyncFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState('');
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -42,16 +50,22 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
     setKeyCheckFailed(false);
     setSyncFailed(false);
     setLoadError('');
+    setProxyError('');
+    setProxyResult('');
     Promise.all([
       readPushState(),
       // The browser may still hold a subscription while the server has lost its
       // VAPID key; surface that instead of claiming notifications are working.
       api<PushKeyResponse>('/api/push/key').catch(() => null),
+      // Sharing one load keeps the push card from appearing after the switch.
+      api<SettingsSnapshot>('/api/settings').catch(() => null),
     ])
-      .then(([next, key]) => {
+      .then(([next, key, saved]) => {
         if (cancelled) return;
         setState(next);
         setServer(key);
+        setProxy(saved);
+        if (saved) setProxyDraft(saved.pushProxy);
         if (!next.subscribed || !key?.available || !key.publicKey) return;
         // A subscribed device is not "on" until the key and server record are
         // verified. Keep the row in a checking state instead of flashing success.
@@ -80,7 +94,7 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
   }, [reload]);
 
   async function enable() {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setTestResult('');
     try {
       const next = await enablePush(api);
       setState(next);
@@ -88,14 +102,13 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
       setKeyChecking(false);
       setKeyCheckFailed(false);
       setSyncFailed(false);
-      onNotify?.({ tone: 'success', message: '通知已开启，Agent 等待或完成时会提醒你' });
     } catch (caught) {
       setError(userErrorText(caught));
     } finally { setBusy(false); }
   }
 
   async function disable() {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setTestResult('');
     try {
       const next = await disablePush(api);
       setState(next);
@@ -103,23 +116,48 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
       setKeyChecking(false);
       setKeyCheckFailed(false);
       setSyncFailed(false);
-      onNotify?.({ tone: 'info', message: '通知已关闭' });
     } catch (caught) {
       setError(userErrorText(caught));
     } finally { setBusy(false); }
   }
 
   async function testNotification() {
-    setTesting(true); setError('');
+    setTesting(true); setError(''); setTestResult('');
     try {
       const result = await sendTestNotification(api);
-      onNotify?.({
-        tone: result.devices > 0 ? 'success' : 'info',
-        message: result.devices > 0 ? `已向 ${result.devices} 台设备发送测试通知` : '没有已开启通知的设备',
-      });
+      if (result.devices === 0) { setTestResult('没有已开启通知的设备'); return; }
+      // The delivery happens on another device, so the row states the outcome itself.
+      const reached = result.devices - (result.failed ?? 0);
+      if (result.failed) {
+        setError(`测试通知未送达 ${result.failed} 台设备：${result.error || '连接推送服务失败'}。服务器若无法直连该推送服务，请配置 BETTER_HERDR_PUSH_PROXY 后重启工作台。`);
+      } else if (reached > 0) {
+        setTestResult(`已向 ${reached} 台设备发送测试通知`);
+      }
     } catch (caught) {
       setError(userErrorText(caught));
     } finally { setTesting(false); }
+  }
+
+  /**
+   * Saving applies the proxy in-process, then proves it can reach the push
+   * service. The probe is a separate request so a blocked network is reported
+   * as "saved but unreachable" instead of turning the save into a failure.
+   */
+  async function saveProxy() {
+    if (!proxy || proxyBusy) return;
+    setProxyBusy(true); setProxyError(''); setProxyResult('');
+    try {
+      const saved = await api<SettingsSnapshot>('/api/settings', { method: 'PATCH', body: JSON.stringify({ pushProxy: proxyDraft.trim() }) });
+      setProxy(saved);
+      setProxyDraft(saved.pushProxy);
+      const check = await api<ProxyCheck>('/api/push/proxy/test', { method: 'POST', body: '{}' });
+      setProxyResult(check.ok
+        ? (check.mode === 'proxy' ? '已保存，代理连接推送服务正常' : '已保存，当前直连推送服务正常')
+        : '');
+      if (!check.ok) setProxyError(`已保存，但连接 ${check.target} 失败：${check.error || '未知原因'}`);
+    } catch (caught) {
+      setProxyError(userErrorText(caught));
+    } finally { setProxyBusy(false); }
   }
 
   const canTest = Boolean(state?.subscribed) && Boolean(server?.available) && !needsInstall && !keyChecking && !keyCheckFailed && keyMatches !== false && !syncFailed;
@@ -183,7 +221,35 @@ export function NotificationSettings({ onNotify }: { onNotify?: (input: NoticeIn
                             {canTest && !busy && <button type="button" className="settings-row settings-card-action" disabled={testing} onClick={() => void testNotification()}>
                               {testing ? '正在发送…' : '发送测试通知'}
                             </button>}
+                            {testResult && <p className="settings-push-result" role="status">
+                              <span className="settings-push-result-icon" aria-hidden="true">
+                                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
+                              </span>
+                              <span>{testResult}</span>
+                            </p>}
                           </div>}
+    {/* The proxy is a server-wide setting: the browser only edits it. */}
+    {proxy && <div className="settings-card settings-add-row settings-push-proxy">
+      <span className="settings-add-label">推送代理</span>
+      <input
+        type="text"
+        inputMode="url"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        aria-label="推送代理地址"
+        placeholder="http://127.0.0.1:6152"
+        value={proxyDraft}
+        disabled={proxyBusy}
+        onChange={event => { setProxyDraft(event.target.value); setProxyError(''); setProxyResult(''); }}
+      />
+      <button type="button" className="settings-add-button" disabled={proxyBusy} onClick={() => void saveProxy()}>{proxyBusy ? '检查中…' : '保存'}</button>
+    </div>}
+    {proxy && <p className="settings-hint settings-push-proxy-hint">
+      留空则使用服务器环境变量{proxy.pushProxyEnv ? `（当前 ${proxy.pushProxyEnv}）` : '（未设置）'}；带用户名密码的代理请配置环境变量。
+    </p>}
+    {proxyResult && <p className="settings-hint" role="status">{proxyResult}</p>}
+    {proxyError && <p className="inline-error" role="alert">{proxyError}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </>;
 }
