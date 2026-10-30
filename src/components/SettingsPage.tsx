@@ -7,9 +7,10 @@ import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
 import { WakeLockSettings } from './WakeLockSettings';
 import { InputSettings } from './InputSettings';
+import { TextSizeSettings } from './TextSizeSettings';
 import './settings.css';
 
-type IconName = 'globe' | 'file' | 'bell' | 'window' | 'link' | 'refresh' | 'check' | 'close';
+type IconName = 'globe' | 'file' | 'bell' | 'window' | 'link' | 'type' | 'refresh' | 'check' | 'close';
 
 function SettingsGlyph({ name, size = 16 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -18,6 +19,7 @@ function SettingsGlyph({ name, size = 16 }: { name: IconName; size?: number }) {
     bell: <><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
     window: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 8h18" /></>,
     link: <><path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1-1" /></>,
+    type: <><path d="M4 7V4h16v3" /><path d="M12 4v16" /><path d="M8.5 20h7" /></>,
     refresh: <><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></>,
     check: <path d="m5 12 4 4L19 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
@@ -45,6 +47,14 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
   const [active, setActive] = useState('browser');
 
   const panes = [
+    {
+      id: 'appearance', label: '外观', icon: 'type' as const, title: '外观',
+      sections: [{
+        id: 'appearance', title: '文字大小',
+        hint: '分别调整对话与工作台的文字大小，修改后立即生效。',
+        body: <TextSizeSettings />,
+      }],
+    },
     {
       id: 'browser', label: '浏览器', icon: 'globe' as const, title: '浏览器预览',
       sections: [{

@@ -70,7 +70,7 @@
 
 .startup-label {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale));
   line-height: 1.6;
   letter-spacing: .02em;
   color: #99998d;
@@ -124,5 +124,5 @@
 
   .startup-wave i { width: 2.5px; }
 
-  .startup-label { font-size: 13px; }
+  .startup-label { font-size: calc(13px * var(--ui-text-scale)); }
 }

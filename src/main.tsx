@@ -3,7 +3,11 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { PwaPrompts } from './components/PwaPrompts';
 import { Wordmark } from './components/Wordmark';
+import { applyStoredTextSizes } from './text-size';
 import './styles.css';
+
+// Apply before the first paint so a stored text size never flashes the default.
+applyStoredTextSizes();
 class AppBoundary extends React.Component<{ children: React.ReactNode }, { error: boolean }> {
   state = { error: false };
   static getDerivedStateFromError() { return { error: true }; }
