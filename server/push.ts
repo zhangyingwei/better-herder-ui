@@ -7,7 +7,7 @@ import type { Socket } from 'node:net';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import webpush from 'web-push';
-import type { Agent, Snapshot } from '../shared/types.js';
+import type { Agent, Message, Snapshot } from '../shared/types.js';
 
 /** The subset of PushSubscription a browser sends through `subscription.toJSON()`. */
 export interface PushSubscriptionRecord {
@@ -18,7 +18,8 @@ export interface PushSubscriptionRecord {
 
 /** The notification payload is a contract with public/sw.js; extra fields only add noise. */
 export interface PushPayload {
-  title: 'Better Herdr';
+  /** The Agent's name, so a glance already says which conversation spoke. */
+  title: string;
   body: string;
   tag: string;
   agentId: string;
@@ -76,7 +77,10 @@ export interface PushServiceOptions {
 interface VapidKeys { publicKey: string; privateKey: string }
 interface StoredPushSubscription extends PushSubscriptionRecord { updatedAt: number; revision: number }
 interface AgentSequences { attention: number; completed: number }
-interface PushNotification { agent: Agent; kind: 'attention' | 'done' }
+interface PushNotification { agent: Agent; kind: 'attention' | 'done'; preview: string }
+
+/** A phone notification shows a few lines; the rest belongs in the workbench. */
+const maxPreviewChars = 120;
 
 const vapidFileName = 'push-vapid.json';
 const subscriptionsFileName = 'push-subscriptions.json';
@@ -119,6 +123,27 @@ export function pushHostAllowed(hostname: string, extra?: string): boolean {
 
 function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The newest reply's opening text is what makes a notification worth reading.
+ * Tool and thinking blocks read as noise, so only assistant text blocks count.
+ */
+function replyPreview(messages: Message[], agentId: string): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.agentId !== agentId || message.role !== 'assistant') continue;
+    const text = message.blocks
+      .map(block => block.type === 'text' ? block.text : '')
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) continue;
+    // Count code points so a surrogate pair is never cut in half.
+    const characters = Array.from(text);
+    return characters.length > maxPreviewChars ? `${characters.slice(0, maxPreviewChars).join('').trimEnd()}…` : text;
+  }
+  return '';
 }
 
 /** Base64url, uncompressed P-256 point and a real curve check before a slot is used. */
@@ -671,8 +696,10 @@ export class PushService {
     const devices = this.subscriptions.length;
     if (devices === 0) return { devices: 0, failed: 0, error: '' };
     const { failed, error } = await this.deliver({
-      title: 'Better Herdr',
-      body: '测试通知 · 推送链路正常',
+      // The OS shows the app name as the source; repeating "Better Herdr" in
+      // the title would read as the same line twice.
+      title: '推送测试',
+      body: '推送链路正常，点开回到工作台',
       tag: `test:${Date.now()}`,
       agentId: '',
       panelId: '',
@@ -700,8 +727,8 @@ export class PushService {
       if (!before) continue;
       // Attention wins when both counters advanced in the same snapshot, and the
       // else-if makes sure one snapshot produces at most one notification.
-      if (current.attention > before.attention) notifications.push({ agent, kind: 'attention' });
-      else if (current.completed > before.completed) notifications.push({ agent, kind: 'done' });
+      if (current.attention > before.attention) notifications.push({ agent, kind: 'attention', preview: replyPreview(value.messages, agent.id) });
+      else if (current.completed > before.completed) notifications.push({ agent, kind: 'done', preview: replyPreview(value.messages, agent.id) });
     }
     // Update before sending: a snapshot arriving during delivery must not see the
     // old counters and send the same notification twice.
@@ -710,11 +737,14 @@ export class PushService {
   }
 
   private async deliverNotifications(notifications: PushNotification[]): Promise<void> {
-    for (const { agent, kind } of notifications) {
+    for (const { agent, kind, preview } of notifications) {
       const attention = kind === 'attention';
+      const status = attention ? '等待你的处理' : '已完成';
       await this.deliver({
-        title: 'Better Herdr',
-        body: attention ? `${agent.name} 等待你的处理` : `${agent.name} 已完成`,
+        title: `${agent.name} · ${status}`,
+        // A reply without text still deserves a usable body; the status alone
+        // keeps the notification from looking like a broken push.
+        body: preview || (attention ? '需要你的确认或回答' : '回复已完成，点开查看'),
         tag: `${attention ? 'attention' : 'done'}:${agent.id}`,
         agentId: agent.id,
         panelId: agent.panelId,

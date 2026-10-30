@@ -1504,7 +1504,7 @@ test('the push test route reports how many devices were targeted', async t => {
   assert.equal(result.statusCode, 200, result.body);
   assert.deepEqual(result.json(), { ok: true, devices: 1, failed: 0, error: '' });
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /测试通知/);
+  assert.match(sent[0], /推送测试/);
 });
 
 test('push routes explain a disabled service in Chinese', async t => {

@@ -40,7 +40,7 @@
   - 单次发送 10 秒绝对超时，超时会销毁底层请求；通知队列最多 32 条，一个无响应的推送服务不会永久堵住后续通知，超时也不会删除订阅。
   - 只接受常见浏览器推送主机（FCM、Mozilla、Apple、Windows、Samsung）和 `BETTER_HERDR_PUSH_HOSTS` 追加的域名；拒绝 userinfo、非 443 端口、非 HTTPS 和畸形的 p256dh/auth 密钥。
   - 404/410 的失效订阅自动移除；其他发送失败保留订阅，等待恢复。清理按订阅记录的 revision 判断，投递期间重新订阅不会被旧响应删除。
-  - payload 只包含 Agent 名称、tag、agentId、panelId 和站内深链，不包含消息正文。
+  - payload 的标题是「Agent 名称 · 等待你的处理/已完成」，正文是最近一条助手回复的文本前 120 个字符（工具、思考块和换行会被折叠）；没有可读正文时退回状态提示。
   - VAPID subject 默认使用 `mailto:better-herdr@example.com`。Apple 会拒绝 `@localhost` 地址并返回 `403 BadJwtToken`；生产环境应通过 `BETTER_HERDR_VAPID_SUBJECT` 配置真实可联系地址。发送失败时日志会带上推送主机名和推送服务返回的原因。
   - 网络直连推送服务失败时（典型是 `fcm.googleapis.com` 在部分网络被阻断，而 `web.push.apple.com` 正常），在设置页「通知 → 推送代理」填入 `http://127.0.0.1:6152` 保存即可：值写入 `settings.json`（0600），并在进程内立即生效，不需要重启。没有保存过时回落到 `BETTER_HERDR_PUSH_PROXY`，再回落到 `HTTPS_PROXY`。
   - 代理只用于推送发送，走 HTTP CONNECT 隧道，其他出站请求不受影响。只支持 HTTP 代理（SOCKS 需要额外依赖）；带用户名密码的代理请用环境变量，不走设置页也不落盘。保存后会立即探测 `fcm.googleapis.com:443`，失败会写明原因（拒绝连接、超时等）。
@@ -162,5 +162,5 @@ npm run build
 - Passkey/WebAuthn 登录尚未接入；目前仍使用访问令牌。
 - View Transitions 未全局启用；现有 Motion 动效已经覆盖主要切换，后续应先用 Safari Web Inspector 做性能剖面，再决定是否引入。
 - iOS 启动图未单独生成，首次启动可能短暂白屏；不影响功能。
-- 通知内容默认不带消息正文；如果以后需要“显示摘要”，应做成显式设置并提示锁屏泄露风险。
+- 通知正文会显示最近一条回复的前 120 个字符，锁屏时可能被旁人看到；对内容敏感的场景应关闭系统通知或使用不展示预览的锁屏设置。
 - 旧标签页的静态资源缓存最多保留两个历史版本；跨过两次以上更新仍未刷新的页面，遇到按需加载的旧 chunk 时仍可能失败。

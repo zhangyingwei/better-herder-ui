@@ -11,7 +11,7 @@ import {
   allowedPushHosts, parsePushProxy, parsePushSubscription, pushHostAllowed, PushService, sendPushRequest,
   type PushPayload, type PushRequestDetails, type PushRequestFactory, type PushSend, type PushSubscriptionRecord,
 } from './push.js';
-import type { Agent, Snapshot } from '../shared/types.js';
+import type { Agent, Message, Snapshot } from '../shared/types.js';
 
 // The examples below use a placeholder provider host; the parser only accepts
 // known browser push services plus explicitly configured suffixes.
@@ -50,12 +50,16 @@ function agent(overrides: Partial<Agent> & { id: string }): Agent {
   return { panelId: 'panel-1', parentAgentId: null, kind: 'claude', name: overrides.id, status: 'idle', model: '', reasoning: '', ...overrides };
 }
 
-function snapshot(agents: Agent[]): Snapshot {
+function snapshot(agents: Agent[], messages: Message[] = []): Snapshot {
   return {
-    projects: [], panels: [], agents, messages: [], runs: [], pending: [], capabilities: [],
+    projects: [], panels: [], agents, messages, runs: [], pending: [], capabilities: [],
     ui: { collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {} },
     runtime: { name: 'Herdr', version: 'fixture', status: 'ready', detail: '' }, seq: 0,
   };
+}
+
+function message(id: string, agentId: string, role: Message['role'], blocks: Message['blocks']): Message {
+  return { id, panelId: 'panel-1', agentId, role, blocks, createdAt: '2026-10-30T00:00:00.000Z' };
 }
 
 function recorder() {
@@ -367,8 +371,8 @@ test('observe establishes a silent baseline, then sends once per sequence increa
   await service.flush();
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].payload, {
-    title: 'Better Herdr',
-    body: '重构 等待你的处理',
+    title: '重构 · 等待你的处理',
+    body: '需要你的确认或回答',
     tag: 'attention:agent-1',
     agentId: 'agent-1',
     panelId: 'panel-9',
@@ -384,8 +388,8 @@ test('observe establishes a silent baseline, then sends once per sequence increa
   await service.flush();
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1].payload, {
-    title: 'Better Herdr',
-    body: '重构 已完成',
+    title: '重构 · 已完成',
+    body: '回复已完成，点开查看',
     tag: 'done:agent-1',
     agentId: 'agent-1',
     panelId: 'panel-9',
@@ -399,6 +403,40 @@ test('observe establishes a silent baseline, then sends once per sequence increa
   service.observe(snapshot([{ ...watch, attentionSeq: 5, completedSeq: 3 }]));
   await service.flush();
   assert.equal(sent.length, 3, 'the suppressed completion must not surface later');
+});
+
+test('the notification shows the Agent name and the start of its newest reply', async t => {
+  const dir = await temp(t);
+  const { sent, send } = recorder();
+  const service = await PushService.create({ dataDir: dir, send });
+  await service.add(subscription('device'));
+  const watch = agent({ id: 'agent-1', name: '重构', attentionSeq: 1, completedSeq: 1 });
+  const history = [
+    message('old', 'agent-1', 'assistant', [{ type: 'text', text: '上一条回复' }]),
+    message('other-agent', 'agent-2', 'assistant', [{ type: 'text', text: '别的会话的回复' }]),
+    message('prompt', 'agent-1', 'user', [{ type: 'text', text: '用户的问题' }]),
+    message('newest', 'agent-1', 'assistant', [
+      { type: 'tool', name: 'Bash', target: 'npm test' },
+      { type: 'text', text: '  已修复\n\n  全部测试通过。  ' },
+    ]),
+  ];
+
+  service.observe(snapshot([watch], history));
+  await service.flush();
+
+  service.observe(snapshot([{ ...watch, completedSeq: 2 }], history));
+  await service.flush();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.title, '重构 · 已完成');
+  assert.equal(sent[0].payload.body, '已修复 全部测试通过。', 'only the newest assistant text reaches the body');
+
+  // A reply longer than a notification banner is cut at a readable length.
+  const long = '甲'.repeat(200);
+  const extended = [...history, message('long', 'agent-1', 'assistant', [{ type: 'text', text: long }])];
+  service.observe(snapshot([{ ...watch, attentionSeq: 2 }], extended));
+  await service.flush();
+  assert.equal(sent[1].payload.body, `${'甲'.repeat(120)}…`, 'the preview keeps the opening 120 characters');
+  assert.equal(sent[1].payload.title, '重构 · 等待你的处理', 'attention keeps its status in the title');
 });
 
 test('the payload URL encodes the Agent ID and child Agents never notify', async t => {
@@ -515,7 +553,8 @@ test('sendTest notifies every stored device without changing the Agent baseline'
 
   assert.deepEqual(await service.sendTest(), { devices: 2, failed: 0, error: '' });
   assert.equal(sent.length, 2);
-  assert.equal(sent[0].payload.body, '测试通知 · 推送链路正常');
+  assert.equal(sent[0].payload.title, '推送测试');
+  assert.equal(sent[0].payload.body, '推送链路正常，点开回到工作台');
   assert.match(sent[0].payload.tag, /^test:/);
   assert.equal(sent[0].payload.agentId, '');
   assert.equal(sent[0].payload.url, '/');
