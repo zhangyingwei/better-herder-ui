@@ -95,6 +95,17 @@
 .cv-thinking[open] summary::after { transform: rotate(90deg); }
 .cv-thinking > .cv-markdown { padding: 12px 0 0 24px; max-height: 300px; overflow: auto; font-size: 12px; }
 .cv-thinking svg { width: 14px; height: 14px; }
+/* One phone-sized row for a stretch of work; the full trace expands in place. */
+.cv-activity { min-width: 0; color: var(--cv-muted); font-size: 12px; }
+.cv-activity > summary { display: flex; align-items: center; gap: 7px; min-height: 44px; cursor: pointer; list-style: none; }
+.cv-activity > summary::-webkit-details-marker { display: none; }
+.cv-activity > summary > svg { width: 14px; height: 14px; }
+.cv-activity-lead { flex: none; font-weight: 500; color: #6c6c65; }
+.cv-activity-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9a9a92; }
+.cv-activity-chevron { margin-left: auto; color: #ababa2; transition: transform .15s; }
+.cv-activity[open] .cv-activity-chevron { transform: rotate(90deg); }
+.cv-activity-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 6px 21px; }
+.cv-activity-body > .cv-file-card { max-width: 100%; }
 .cv-tool { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: #777771; }
 .cv-tool strong { flex: none; font-size: 12px; font-weight: 500; color: #53534e; }
 .cv-tool code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/1.6 var(--cv-mono); }
@@ -262,6 +273,7 @@
 .cv-command-confirm-run:disabled { opacity: .55; }
 .cv-composer-hint { max-width: 780px; margin: 6px auto 0; min-height: 15px; text-align: center; font-size: 10px; line-height: 1.5; color: #999992; }
 .cv-composer-hint .is-offline { color: #9a7228; font-size: 11px; font-weight: 500; }
+.cv-composer-hint .is-error { color: #a15f5f; font-size: 11px; font-weight: 500; }
 .cv-composer-error { max-width: 780px; margin: 8px auto 0; }
 .cv-context-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; max-height: 100px; overflow: auto; }
 .cv-context-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; background: #f5f5f1; border: 1px solid #e8e8e1; border-radius: 6px; padding: 3px 4px 3px 7px; font: 10px/1.5 var(--cv-mono); color: #6e6e66; }
@@ -411,7 +423,7 @@
   .cv-thinking summary::after { transition: none; }
 }
 @media (max-width: 959px) {
-  .cv-composer-hint .is-offline { font-size: 11.5px; }
+  .cv-composer-hint .is-offline, .cv-composer-hint .is-error { font-size: 11.5px; }
   .cv-icon-button, .cv-send { width: 44px; height: 44px; }
   .cv-context-chip button { width: 44px; height: 44px; }
   .cv-attachment { width: 76px; height: 76px; }

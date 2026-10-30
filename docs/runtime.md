@@ -28,4 +28,6 @@ Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.json
 
 `Preferences` 只将布局、选中的 Tab、工具面板等偏好保存为 JSON。草稿保留在内存，保存偏好时明确剔除。生产路径不使用 SQLite，不保存消息、Agent、Run、会话列表或事件副本。旧数据库已封存，不参与读取。
 
+「当前看哪个会话 / 哪个 Agent / 右栏开没开」由每个客户端自己决定：服务端那份 `activePanelId`、`panels[id].activeAgentId` 与右栏字段只作为默认值保存，客户端收到远端 `ui` 事件时不会覆盖本机选择。右栏的展开状态、标签、宽度和选中文件按设备记在 localStorage（`better-herdr:tool-ui`，最多 80 个会话）；浏览器 URL、视口和缩放仍共享，因为它们描述的是服务端那一台浏览器。
+
 文件接口仍执行允许根目录、真实路径、符号链接和大小验证。Herdr 元数据可展示工作区身份；这不会扩大文件接口的根目录权限。

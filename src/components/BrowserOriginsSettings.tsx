@@ -1,13 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
-import type { NoticeInput } from '../notifications';
 import './settings.css';
 
 type Settings = { browserOrigins: string[] };
 
 /** Extra origins the interactive project browser may open. Localhost is always allowed. */
-export function BrowserOriginsSettings({ onNotify }: { onNotify?: (input: NoticeInput) => void }) {
+export function BrowserOriginsSettings() {
   const [origins, setOrigins] = useState<string[] | null>(null);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,7 +30,6 @@ export function BrowserOriginsSettings({ onNotify }: { onNotify?: (input: Notice
     try {
       const result = await api<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify({ browserOrigins: next }) });
       setOrigins(result.browserOrigins);
-      onNotify?.({ tone: 'success', message: '浏览器预览允许地址已更新' });
       return true;
     } catch (caught) {
       setError(userErrorText(caught));

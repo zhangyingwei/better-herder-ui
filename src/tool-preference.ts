@@ -1,0 +1,69 @@
+import type { PanelUi, ToolTab } from '../shared/types';
+import { DEFAULT_PANEL_UI } from '../shared/types';
+
+/**
+ * The tool rail belongs to the view, not to the workbench.
+ *
+ * Which tab is open, how wide the rail is and which file it shows are decisions
+ * this device made; another device (or a second window) doing something else
+ * must not retarget them. The server keeps the same fields as the default for a
+ * device that has never seen the panel, and the live browser's URL, viewport and
+ * zoom stay shared because they describe one server-side page.
+ */
+export interface ToolUiView {
+  toolOpen: boolean;
+  toolTab: ToolTab;
+  toolWidth: number;
+  selectedFile: string;
+}
+
+export const TOOL_UI_KEY = 'better-herdr:tool-ui';
+/** Tab ids outlive their tab, so the stored map is bounded instead of growing forever. */
+const maxPanels = 80;
+const toolTabs: ToolTab[] = ['browser', 'files', 'subagents'];
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+
+function resolveStorage(candidate?: StorageLike): StorageLike | undefined {
+  if (candidate) return candidate;
+  try { return typeof localStorage === 'undefined' ? undefined : localStorage; } catch { return undefined; }
+}
+
+/** Pick the fields a view owns and make every one of them safe to render. */
+export function toolUiView(input: Partial<PanelUi>): ToolUiView {
+  const open = input.toolOpen;
+  const tab = input.toolTab;
+  const width = input.toolWidth;
+  const file = input.selectedFile;
+  return {
+    toolOpen: typeof open === 'boolean' ? open : DEFAULT_PANEL_UI.toolOpen,
+    toolTab: toolTabs.includes(tab as ToolTab) ? tab as ToolTab : DEFAULT_PANEL_UI.toolTab,
+    toolWidth: typeof width === 'number' && Number.isFinite(width) ? Math.min(720, Math.max(280, width)) : DEFAULT_PANEL_UI.toolWidth,
+    selectedFile: typeof file === 'string' ? file.slice(0, 4096) : DEFAULT_PANEL_UI.selectedFile,
+  };
+}
+
+/** A damaged entry is dropped, not repaired into a wrong-looking rail. */
+export function loadToolUi(target?: StorageLike): Record<string, ToolUiView> {
+  const store = resolveStorage(target);
+  let raw: unknown;
+  try { raw = JSON.parse(store?.getItem(TOOL_UI_KEY) ?? 'null'); } catch { return {}; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries: Record<string, ToolUiView> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || !value || typeof value !== 'object') continue;
+    const candidate = value as Partial<ToolUiView>;
+    if (typeof candidate.toolOpen !== 'boolean' || typeof candidate.toolWidth !== 'number') continue;
+    if (!toolTabs.includes(candidate.toolTab as ToolTab)) continue;
+    entries[id] = toolUiView(candidate);
+  }
+  return entries;
+}
+
+export function saveToolUi(entries: Record<string, ToolUiView>, target?: StorageLike): void {
+  const store = resolveStorage(target);
+  const keys = Object.keys(entries);
+  const kept = keys.slice(Math.max(0, keys.length - maxPanels));
+  const value = Object.fromEntries(kept.map(key => [key, entries[key]]));
+  try { store?.setItem(TOOL_UI_KEY, JSON.stringify(value)); } catch { /* A blocked store only costs the next reload this preference. */ }
+}

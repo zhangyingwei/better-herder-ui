@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { useIsMobile } from '../modal';
 import type { AgentCapability } from '../../shared/types';
-import type { NoticeInput } from '../notifications';
 import { BrowserOriginsSettings } from './BrowserOriginsSettings';
 import { PreviewScopeSettings } from './PreviewScopeSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
 import { WakeLockSettings } from './WakeLockSettings';
+import { InputSettings } from './InputSettings';
 import './settings.css';
 
 type IconName = 'globe' | 'file' | 'bell' | 'window' | 'link' | 'refresh' | 'check' | 'close';
@@ -26,12 +26,13 @@ function SettingsGlyph({ name, size = 16 }: { name: IconName; size?: number }) {
 }
 
 type Props = {
-  onNotify: (input: NoticeInput) => void;
   connected: boolean;
   capabilities: AgentCapability[];
   runningCount: number;
   refreshing: boolean;
   onRefresh: () => void;
+  keepKeyboardOpen: boolean;
+  onKeepKeyboardChange: (value: boolean) => void;
 };
 
 /**
@@ -39,7 +40,7 @@ type Props = {
  * the desktop (System Settings) and one grouped list on phones (iOS Settings).
  * Section copy lives here so every pane keeps the same title/hint rhythm.
  */
-export function SettingsPage({ onNotify, connected, capabilities, runningCount, refreshing, onRefresh }: Props) {
+export function SettingsPage({ connected, capabilities, runningCount, refreshing, onRefresh, keepKeyboardOpen, onKeepKeyboardChange }: Props) {
   const mobile = useIsMobile();
   const [active, setActive] = useState('browser');
 
@@ -49,7 +50,7 @@ export function SettingsPage({ onNotify, connected, capabilities, runningCount, 
       sections: [{
         id: 'browser', title: '浏览器预览',
         hint: '右栏是独立的远程浏览器，只能打开本机地址和下方列出的网站。页面脚本、表单和 WebSocket 都会真实执行，跳转或加载的其他域名也要分别添加。只添加你信任的完整 origin。',
-        body: <BrowserOriginsSettings onNotify={onNotify} />,
+        body: <BrowserOriginsSettings />,
       }],
     },
     {
@@ -57,7 +58,7 @@ export function SettingsPage({ onNotify, connected, capabilities, runningCount, 
       sections: [{
         id: 'files', title: '文件预览',
         hint: '控制对话中点击文件路径时的预览范围，修改后立即生效。',
-        body: <PreviewScopeSettings onNotify={onNotify} />,
+        body: <PreviewScopeSettings />,
       }],
     },
     {
@@ -65,7 +66,7 @@ export function SettingsPage({ onNotify, connected, capabilities, runningCount, 
       sections: [{
         id: 'notifications', title: '通知',
         hint: 'Agent 等待你回答或任务完成时，即使工作台在后台也能收到提醒。通知只包含 Agent 名称，不包含消息正文。',
-        body: <NotificationSettings onNotify={onNotify} />,
+        body: <NotificationSettings />,
       }],
     },
     {
@@ -81,6 +82,11 @@ export function SettingsPage({ onNotify, connected, capabilities, runningCount, 
           hint: '观看长任务时保持屏幕常亮。只在工作台可见时生效，锁屏或切到后台会自动释放。',
           body: <WakeLockSettings />,
         },
+        ...(mobile ? [{
+          id: 'input', title: '输入',
+          hint: '这个偏好只保存在当前设备，不会同步到桌面或其他手机。',
+          body: <InputSettings keepKeyboardOpen={keepKeyboardOpen} onChange={onKeepKeyboardChange} />,
+        }] : []),
       ],
     },
     {

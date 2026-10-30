@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import type { PreviewScope } from '../../shared/types';
-import type { NoticeInput } from '../notifications';
 import './settings.css';
 
 type Settings = { previewScope: PreviewScope };
@@ -14,7 +13,7 @@ const OPTIONS: { value: PreviewScope; label: string; hint: string }[] = [
 ];
 
 /** How far clicking a file path may reach outside the current project. */
-export function PreviewScopeSettings({ onNotify }: { onNotify?: (input: NoticeInput) => void }) {
+export function PreviewScopeSettings() {
   const [scope, setScope] = useState<PreviewScope | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -38,7 +37,6 @@ export function PreviewScopeSettings({ onNotify }: { onNotify?: (input: NoticeIn
     try {
       const result = await api<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify({ previewScope: next }) });
       setScope(result.previewScope);
-      onNotify?.({ tone: next === 'any' ? 'info' : 'success', message: next === 'any' ? '已允许预览任意文件，请注意访问安全' : '文件预览范围已更新' });
     } catch (caught) {
       setError(userErrorText(caught));
     } finally { setBusy(false); }

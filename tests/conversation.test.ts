@@ -26,10 +26,10 @@ if (existsSync(filename)) {
 function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
-    messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true,
+    messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
     pending: [], onPendingSend: async () => {}, onPendingDiscard: async () => {},
-    onConfigure: () => {}, onOpenFile: () => {}, searchFiles: async () => [], listProjectFiles: async () => [],
+    onConfigure: async () => {}, onOpenFile: () => {}, searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
 }
@@ -450,7 +450,7 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
       const qa = window.qa = { opened: [], sent: 0, entrances: {}, measurements: {}, update(patch) { Object.assign(state, patch); render(); }, append(message) { qa.update({ messages: [...state.messages, message] }); } };
       Object.assign(state, {
         onDraft: draft => qa.update({ draft }), onSend: async () => { qa.sent++; qa.update({ draft: { text: '', contexts: [] } }); },
-        onStop: async () => {}, onRetry: async () => {}, onConfigure: () => {}, onOpenFile: path => qa.opened.push(path),
+        onStop: async () => {}, onRetry: async () => {}, onConfigure: async () => {}, onOpenFile: path => qa.opened.push(path),
         searchFiles: async () => [], onDismissSuggestions: () => {},
       });
       document.addEventListener('animationstart', event => {

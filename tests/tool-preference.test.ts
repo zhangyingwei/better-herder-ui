@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { TOOL_UI_KEY, loadToolUi, saveToolUi, toolUiView } from '../src/tool-preference.js';
+import { DEFAULT_PANEL_UI } from '../shared/types.js';
+
+function storage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+}
+
+const closed = { toolOpen: false, toolTab: 'browser' as const, toolWidth: 420, selectedFile: '' };
+
+test('only the fields a view owns are taken from the panel state', () => {
+  const view = toolUiView({ ...DEFAULT_PANEL_UI, toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt', browserUrl: 'https://x.test/', viewport: '800x600', zoom: 150 });
+  assert.deepEqual(view, { toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt' }, 'browser url, viewport and zoom stay shared');
+});
+
+test('every picked field falls back to a renderable value', () => {
+  assert.deepEqual(toolUiView({}), closed, 'an empty panel state opens closed on the browser tab');
+  assert.equal(toolUiView({ toolWidth: 5000 }).toolWidth, 720, 'width is clamped to the handle range');
+  assert.equal(toolUiView({ toolWidth: 10 }).toolWidth, 280);
+  assert.equal(toolUiView({ toolWidth: Number.NaN }).toolWidth, 420, 'a non-number width falls back to the default');
+  assert.equal(toolUiView({ toolTab: 'nope' as never }).toolTab, 'browser', 'an unknown tab falls back to the browser');
+});
+
+test('a view remembers its rail across reloads', () => {
+  const store = storage();
+  saveToolUi({ 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, selectedFile: 'README.md' } }, store);
+  assert.deepEqual(loadToolUi(store), { 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, selectedFile: 'README.md' } });
+});
+
+test('damaged or unreadable storage costs the preference, never the app', () => {
+  assert.deepEqual(loadToolUi(storage({ [TOOL_UI_KEY]: 'not json' })), {}, 'unreadable json is ignored');
+  assert.deepEqual(loadToolUi(storage({ [TOOL_UI_KEY]: '[]' })), {}, 'an array is not a panel map');
+  const mixed = JSON.stringify({
+    good: { toolOpen: true, toolTab: 'files', toolWidth: 500, selectedFile: 'x' },
+    badTab: { toolOpen: true, toolTab: 'terminal', toolWidth: 500, selectedFile: '' },
+    noOpen: { toolTab: 'files', toolWidth: 500, selectedFile: '' },
+    noWidth: { toolOpen: false, toolTab: 'files', selectedFile: '' },
+    nullish: null,
+  });
+  assert.deepEqual(Object.keys(loadToolUi(storage({ [TOOL_UI_KEY]: mixed }))), ['good'], 'only complete entries survive');
+  const throwing = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } };
+  assert.deepEqual(loadToolUi(throwing), {});
+  assert.doesNotThrow(() => saveToolUi({ a: closed }, throwing));
+});
+
+test('the stored map stops growing once a device has seen many panels', () => {
+  const store = storage();
+  const entries: Record<string, ReturnType<typeof toolUiView>> = {};
+  for (let index = 0; index < 120; index += 1) entries[`p${index}`] = { ...closed, selectedFile: `${index}.txt` };
+  saveToolUi(entries, store);
+  const loaded = loadToolUi(store);
+  assert.equal(Object.keys(loaded).length, 80, 'only the newest 80 panels are kept');
+  assert.equal(loaded.p0, undefined, 'the oldest entry is dropped');
+  assert.equal(loaded.p119?.selectedFile, '119.txt', 'the newest entry survives');
+});

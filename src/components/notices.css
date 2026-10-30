@@ -49,13 +49,9 @@
   height: 26px;
   margin-top: 1px;
   border-radius: 50%;
-  background: var(--notice-info-soft);
-  color: var(--notice-info);
+  background: var(--notice-error-soft);
+  color: var(--notice-error);
 }
-
-.notice-card.is-success .notice-icon { background: var(--notice-success-soft); color: var(--notice-success); }
-.notice-card.is-progress .notice-icon { background: var(--notice-progress-soft); color: var(--notice-progress); }
-.notice-card.is-error .notice-icon { background: var(--notice-error-soft); color: var(--notice-error); }
 
 .notice-message {
   flex: 1;
@@ -85,6 +81,7 @@
 .notice-close:active { transform: scale(.94); }
 
 .notice-spinner {
+  display: block;
   width: 13px;
   height: 13px;
   border: 1.5px solid currentColor;

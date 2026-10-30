@@ -8,6 +8,8 @@ import { userErrorText } from './error-copy';
 import { KIND_LABELS } from './agent-kind';
 import { createRequestId } from './id';
 import { applyEvent } from './state';
+import { resolveAgentId, resolvePanelId } from './selection';
+import { loadToolUi, saveToolUi, toolUiView, type ToolUiView } from './tool-preference';
 import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { childrenOf } from './subagents';
@@ -22,8 +24,10 @@ import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './pus
 import { shareText } from './share';
 import { ProjectPicker } from './components/ProjectPicker';
 import { rememberRecentProject } from './recent-projects';
+import { loadKeepKeyboard, saveKeepKeyboard } from './input-preference';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
+import { AgentSwitcher } from './components/AgentSwitcher';
 import { AttentionBanner } from './components/AttentionBanner';
 import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
@@ -46,10 +50,14 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.plus}</svg>;
 }
+const IOS_PAGE_PUSH = { duration: .42, ease: [.32, .72, 0, 1] as [number, number, number, number] };
+const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
+
 function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useScrimDismiss(onClose);
   const dragControls = useDragControls();
+  const reducedMotion = useReducedMotion();
   // A dialog only mounts while it is open, so it always owns a history entry.
   useHistoryDismiss(true, onClose);
   // Presentation follows the viewport, so no call site can forget the phone layout.
@@ -98,9 +106,13 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
       ? <button type="button" className="modal-nav-action is-leading" onClick={onClose}>取消</button>
       : !alert && <button type="button" className="modal-nav-action is-trailing" onClick={onClose}>完成</button>
     : <button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button>;
-  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={{ type: 'spring', stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 }} className={modalClassNames({ mobile, wide, alert, picker, settings })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2>{headerAction}</header>{children}</motion.div></motion.div>;
+  // Full-screen phone pages read as a navigation push, not a card or sheet:
+  // a fixed 420ms decelerating slide. Draggable sheets keep the interruptible spring.
+  const pageTransition = mobile && wide && !alert
+    ? (reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH)
+    : { type: 'spring' as const, stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 };
+  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={pageTransition} className={modalClassNames({ mobile, wide, alert, picker, settings })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2>{headerAction}</header>{children}</motion.div></motion.div>;
 }
-const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
 
 export default function App() {
   const [state, setState] = useState<Snapshot>();
@@ -111,7 +123,7 @@ export default function App() {
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
   const [bootError, setBootError] = useState('');
-  const { notices, notify, dismiss, resolve: resolveNotice } = useNotices();
+  const { notices, reportError, dismiss } = useNotices();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [swipedPanel, setSwipedPanel] = useState('');
   // Mobile keyboards change only the visual viewport; follow it so the header stays pinned.
@@ -150,10 +162,21 @@ export default function App() {
   }, []);
   const [createOpen, setCreateOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [agentLaunching, setAgentLaunching] = useState<Agent['kind'] | null>(null);
+  const [agentError, setAgentError] = useState('');
+  const [copiedProject, setCopiedProject] = useState('');
+  const [draftSyncError, setDraftSyncError] = useState('');
+  const copiedTimer = useRef<number | undefined>(undefined);
   const [preview, setPreview] = useState<{ project: Project; path: string; line?: number }>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
+  // This view's own selection. It is sent to the server as the default for the next
+  // window, but a remote change never moves it (see selection.ts).
+  const [localPanelId, setLocalPanelId] = useState('');
+  const [localAgents, setLocalAgents] = useState<Record<string, string>>({});
+  // The rail (open, tab, width, file) is per device and survives a reload.
+  const [localToolUi, setLocalToolUi] = useState<Record<string, ToolUiView>>(loadToolUi);
   // The menu is portalled out of the sidebar, so it anchors to the button's viewport rect.
   // It opens downward unless the button is close to the bottom edge, then flips up.
   const [menuAnchor, setMenuAnchor] = useState<{ top?: number; bottom?: number; right: number }>();
@@ -162,6 +185,8 @@ export default function App() {
   const [closingAgent, setClosingAgent] = useState<Agent>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [keepKeyboardOpen, setKeepKeyboardOpen] = useState(loadKeepKeyboard);
+  function changeKeepKeyboard(next: boolean) { setKeepKeyboardOpen(next); saveKeepKeyboard(next); }
   const [mobile, setMobile] = useState(window.innerWidth < 960);
   const bootRetry = useRef(false);
   const stateRef = useRef(state); stateRef.current = state;
@@ -181,6 +206,8 @@ export default function App() {
   const closingTools = useRef(false);
   const reducedMotion = useReducedMotion();
   const drawerTransition = reducedMotion ? { duration: 0 } : IOS_DRAWER_SPRING;
+  // A full-screen panel is navigation, so it uses the same push curve as wide dialogs.
+  const pageTransition = reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH;
   const sidebarX = useMotionValue(-window.innerWidth);
   const toolsX = useMotionValue(window.innerWidth);
   const sidebarScrimOpacity = useTransform(sidebarX, x => {
@@ -268,10 +295,10 @@ export default function App() {
       socket.onopen = () => {
         if (disposed) return;
         setConnected(true);
-        if (everConnected) void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: draftsRef.current }) }).then(() => resolveNotice('draft-sync')).catch(() => notify({ tone: 'error', key: 'draft-sync', message: '草稿同步失败，请稍后重试' }));
+        if (everConnected) void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: draftsRef.current }) }).then(() => setDraftSyncError('')).catch(() => setDraftSyncError('草稿同步失败，请稍后重试'));
         everConnected = true;
       };
-      socket.onmessage = event => { try { const change = JSON.parse(event.data) as StateEvent; setState(s => s ? applyEvent(s, change) : s); } catch { notify({ tone: 'error', message: '实时事件读取失败，请刷新页面' }); } };
+      socket.onmessage = event => { try { const change = JSON.parse(event.data) as StateEvent; setState(s => s ? applyEvent(s, change) : s); } catch { reportError('实时事件读取失败，请刷新页面'); } };
       socket.onclose = () => { if (!disposed) { setConnected(false); timer = setTimeout(connect, 1500); } };
       socket.onerror = () => socket?.close();
     }
@@ -284,9 +311,33 @@ export default function App() {
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSidebarOpen(false); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   });
-  const panel = state?.panels.find(p => p.id === state.ui.activePanelId) ?? state?.panels[0];
+  // The shared ui state is the default a new view opens at, not a cursor that drags
+  // this view around when a phone or a notification picks another conversation.
+  const panelId = state ? resolvePanelId(state.panels, localPanelId, state.ui.activePanelId) : '';
+  const panel = state?.panels.find(p => p.id === panelId) ?? state?.panels[0];
   const project = state?.projects.find(p => p.id === panel?.projectId);
-  const panelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
+  // The rail is this view's own too: a panel opens with the default rail here, and
+  // only this device's own remembered choice changes it. The live browser's
+  // url/viewport/zoom stay shared because they describe one server-side page.
+  const sharedPanelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
+  const panelUi = { ...sharedPanelUi, ...(panel ? localToolUi[panel.id] : undefined) };
+  useEffect(() => {
+    if (!panel) return;
+    // A device that has never seen this panel starts from the default rail, not from
+    // whatever another device left open on the server.
+    setLocalToolUi(previous => previous[panel.id] ? previous : { ...previous, [panel.id]: toolUiView(DEFAULT_PANEL_UI) });
+  }, [panel?.id]);
+  useEffect(() => { saveToolUi(localToolUi); }, [localToolUi]);
+  // The first snapshot seeds this view; after that its selection is its own.
+  const seededPanel = useRef(false);
+  useEffect(() => {
+    if (!state || seededPanel.current) return;
+    // Herdr may still be loading: wait for a snapshot that actually has a panel.
+    const seed = resolvePanelId(state.panels, '', state.ui.activePanelId);
+    if (!seed) return;
+    seededPanel.current = true;
+    setLocalPanelId(seed);
+  }, [state]);
   useEffect(() => {
     if (!mobile || sidebarDragging) return;
     const width = sidebarRef.current?.offsetWidth ?? sidebarWidth.current;
@@ -298,12 +349,17 @@ export default function App() {
     if (!mobile || !panelUi.toolOpen) return;
     const width = window.innerWidth;
     toolsX.set(width);
-    const controls = animate(toolsX, 0, drawerTransition);
+    const controls = animate(toolsX, 0, pageTransition);
     return () => controls.stop();
   }, [mobile, panelUi.toolOpen, reducedMotion]);
   useEffect(() => { if (!sidebarOpen) setSwipedPanel(''); }, [sidebarOpen]);
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
-  const agent = peers.find(a => a.id === panelUi.activeAgentId) ?? peers[0];
+  // A panel visited here keeps its own Agent tab, seeded from the shared value once.
+  useEffect(() => {
+    if (!panel || !peers.length) return;
+    setLocalAgents(previous => previous[panel.id] ? previous : { ...previous, [panel.id]: resolveAgentId(peers, undefined, panelUi.activeAgentId) });
+  }, [panel?.id, peers.length, panelUi.activeAgentId]);
+  const agent = peers.find(a => a.id === resolveAgentId(peers, localAgents[panel?.id ?? ''], panelUi.activeAgentId)) ?? peers[0];
   // The header stack follows the active Agent, so it also follows the selected tab.
   const subagents = childrenOf(state?.agents ?? [], agent?.id);
   const completionSeen = state?.ui.completionSeen ?? {};
@@ -354,40 +410,40 @@ export default function App() {
   const detectedCapability = state?.capabilities.find(c => c.kind === agent?.kind);
   const capability = agent?.inputReady === false ? { ...(detectedCapability ?? { kind: agent.kind, name: agent.name, models: [], reasoning: [], commands: [], supportsSubagents: false }), available: false, reason: agent.readOnlyReason } : detectedCapability;
   const herdrConnected = connected && state?.runtime.status === 'ready';
-  // The offline bar is persistent state; only the recovery is worth an announcement.
-  const wasDisconnected = useRef(false);
-  useEffect(() => {
-    if (!state) return;
-    if (state.runtime.status !== 'ready') { wasDisconnected.current = true; return; }
-    if (!wasDisconnected.current) return;
-    wasDisconnected.current = false;
-    notify({ tone: 'success', message: 'Herdr 已重新连接' });
-  }, [state?.runtime.status, notify]);
   const running = state?.runs.filter(r => ['running', 'queued'].includes(r.status) && state.agents.some(a => a.id === r.agentId && !a.parentAgentId)) ?? [];
   // On phones the tools panel is a right-hand drawer driven by toolsX; desktop keeps its rail entrance.
   const toolsMotion = { initial: { opacity: 0, x: 24 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 32 }, transition: { duration: .2 } };
   useEffect(() => {
-    if (!createOpen && panel && !state?.messages.some(m => m.panelId === panel.id)) {
+    if (!createOpen && keepKeyboardOpen && panel && !state?.messages.some(m => m.panelId === panel.id)) {
       const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息"]')?.focus({ preventScroll: true }));
       return () => cancelAnimationFrame(frame);
     }
-  }, [panel?.id, createOpen]);
+  }, [panel?.id, createOpen, keepKeyboardOpen]);
   async function updateUi(patch: Partial<UiState>) {
     setState(s => s ? { ...s, ui: { ...s.ui, ...patch, panels: { ...s.ui.panels, ...patch.panels }, drafts: { ...s.ui.drafts, ...patch.drafts }, lastPanels: { ...s.ui.lastPanels, ...patch.lastPanels }, completionSeen: { ...s.ui.completionSeen, ...patch.completionSeen }, attentionSeen: { ...s.ui.attentionSeen, ...patch.attentionSeen } } } : s);
-    try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); }
+    try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch { /* Local state already shows the change; the next edit retries the save. */ }
   }
-  function patchPanelUi(patch: Partial<PanelUi>) { if (panel) void updateUi({ panels: { [panel.id]: { ...panelUi, ...patch } } }); }
+  function patchPanelUi(patch: Partial<PanelUi>) {
+    if (!panel) return;
+    // The rail moves here first. The shared copy of these fields is kept in step for
+    // older tabs still running the previous build, but this view never reads it back.
+    setLocalToolUi(previous => ({ ...previous, [panel.id]: toolUiView({ ...panelUi, ...patch }) }));
+    void updateUi({ panels: { [panel.id]: { ...sharedPanelUi, ...patch } } });
+  }
+  // The Agent tab switch is this view's own move before it reaches the shared default.
+  function chooseAgent(id: string) { if (!panel) return; setLocalAgents(previous => ({ ...previous, [panel.id]: id })); patchPanelUi({ activeAgentId: id }); }
   function closeTools() {
     if (!panelUi.toolOpen) return;
     if (!mobile) { patchPanelUi({ toolOpen: false }); return; }
     if (closingTools.current) return;
     closingTools.current = true;
-    void animate(toolsX, window.innerWidth, drawerTransition).finished.then(() => {
+    void animate(toolsX, window.innerWidth, pageTransition).finished.then(() => {
       patchPanelUi({ toolOpen: false });
       closingTools.current = false;
     }).catch(() => { closingTools.current = false; });
   }
-  async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
+  // The view moves first; the server copy only matters to the next window that opens.
+  async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
   // One patch moves the workspace, selects the Agent and clears its wait mark together.
   function jumpToAgent(target: Agent): boolean {
     const current = stateRef.current;
@@ -406,6 +462,8 @@ export default function App() {
     setClosingPanel(undefined);
     setClosingAgent(undefined);
     setSettingsOpen(false);
+    setLocalPanelId(targetPanel.id);
+    setLocalAgents(previous => ({ ...previous, [targetPanel.id]: target.id }));
     void updateUi({
       activePanelId: targetPanel.id,
       lastPanels: { [targetPanel.projectId]: targetPanel.id },
@@ -472,7 +530,7 @@ export default function App() {
     sendIds.current.delete(key);
     setDrafts(previous => ({ ...previous, [key]: next }));
     clearTimeout(draftTimers.current.get(key));
-    draftTimers.current.set(key, setTimeout(() => { draftTimers.current.delete(key); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [key]: next } }) }).then(() => resolveNotice('draft-sync')).catch(e => { if (shouldReportDraftSyncError(e, navigator.onLine)) notify({ tone: 'error', key: 'draft-sync', message: `草稿未同步：${userErrorText(e)}` }); else resolveNotice('draft-sync'); }); }, 250));
+    draftTimers.current.set(key, setTimeout(() => { draftTimers.current.delete(key); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [key]: next } }) }).then(() => setDraftSyncError('')).catch(e => { setDraftSyncError(shouldReportDraftSyncError(e, navigator.onLine) ? `草稿未同步：${userErrorText(e)}` : ''); }); }, 250));
   }
   async function submitDraft(target: string, draft: Draft, requestId: string, confirm: boolean): Promise<void> {
     // A sent message leaves the composer the instant you send it: the round-trip must not hold the
@@ -505,13 +563,12 @@ export default function App() {
     try {
       await submitDraft(target, draft, requestId, confirm);
       sendIds.current.delete(target);
-      resolveNotice(`offline-send:${target}`);
     } catch (error) {
       if (isNetworkError(error) && (draft.text.trim() || draft.contexts.length)) {
-        // Keep the same requestId so a reconnect can retry idempotently.
+        // Keep the same requestId so a reconnect can retry idempotently. The composer's
+        // status line and the offline bar already say the message is waiting.
         offlineSends.current.set(target, { draft, requestId });
         setOfflineQueueState(target, true);
-        notify({ tone: 'info', key: `offline-send:${target}`, message: '网络已断开，草稿已保留；恢复后会自动发送' });
       }
       throw error;
     }
@@ -568,7 +625,9 @@ export default function App() {
   async function createProject(path: string) {
     setBusy(true); setError('');
     try {
-      const opened = await api<{ project: Project }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
+      const opened = await api<{ project: Project; panel?: Panel }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
+      // Landing in the project is the point of the action, so this view follows the new panel.
+      if (opened.panel) setLocalPanelId(opened.panel.id);
       rememberRecentProject(opened.project.name, opened.project.path);
       setCreateOpen(false); setSidebarOpen(false);
     }
@@ -576,39 +635,64 @@ export default function App() {
   }
   async function addAgent(kind: Agent['kind'], config: { model?: string; reasoning?: string } = {}) {
     if (!panel) return;
-    const label = state?.capabilities.find(c => c.kind === kind)?.name ?? kind;
     setBusy(true);
-    notify({ tone: 'progress', key: 'agent-launch', message: `正在启动 ${label}…` });
-    try { await api(`/api/panels/${panel.id}/agents`, { method: 'POST', body: JSON.stringify({ kind, ...config }) }); setAgentPickerOpen(false); notify({ tone: 'success', key: 'agent-launch', message: `${label} 已在新标签页启动` }); }
-    catch (e) { notify({ tone: 'error', key: 'agent-launch', message: userErrorText(e) }); } finally { setBusy(false); }
+    setAgentError('');
+    setAgentLaunching(kind);
+    try {
+      // The new tab appears selected as soon as the server answers; that is the confirmation.
+      const created = await api<Agent>(`/api/panels/${panel.id}/agents`, { method: 'POST', body: JSON.stringify({ kind, ...config }) });
+      setLocalAgents(previous => ({ ...previous, [panel.id]: created.id }));
+      setAgentPickerOpen(false);
+    } catch (e) {
+      // The picker is still on screen, so the failure belongs beside the option that caused it.
+      setAgentError(userErrorText(e));
+    } finally { setAgentLaunching(null); setBusy(false); }
   }
-  async function newPanel(projectId: string) { setMenuProject(''); try { await api(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' }); setSidebarOpen(false); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } }
-  async function shareProject(target: Project) {
+  async function newPanel(projectId: string) {
     setMenuProject('');
     try {
-      const outcome = await shareText({ title: target.name, text: target.path });
-      if (outcome !== 'unavailable') return;
-    } catch { /* A non-cancelled share failure falls back to the clipboard. */ }
+      const created = await api<Panel>(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' });
+      setLocalPanelId(created.id);
+      setSidebarOpen(false);
+    } catch (e) { reportError(userErrorText(e)); }
+  }
+  async function shareProject(target: Project) {
+    const outcome = await shareText({ title: target.name, text: target.path }).catch(() => 'unavailable' as const);
+    if (outcome === 'shared' || outcome === 'cancelled') { setMenuProject(''); return; }
+    // Web Share is unavailable on this device, so fall back to copying the path and
+    // confirm on the menu row itself instead of raising a banner.
+    await copyProjectPath(target);
+  }
+  async function copyProjectPath(target: Project) {
     try {
       await navigator.clipboard.writeText(target.path);
-      notify({ tone: 'success', message: '项目路径已复制' });
-    } catch {
-      notify({ tone: 'error', message: '无法分享项目路径' });
-    }
+      setCopiedProject(target.id);
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => {
+        setCopiedProject('');
+        setMenuProject(current => current === target.id ? '' : current);
+      }, 1400);
+    } catch { reportError('无法复制路径，请在项目表单中查看'); }
   }
   async function closeProject(force: boolean) {
     setBusy(true);
-    try { await api(`/api/projects/${closingProject}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingProject(''); notify({ tone: 'success', message: '项目已关闭，文件已保留。' }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } finally { setBusy(false); }
+    try { await api(`/api/projects/${closingProject}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingProject(''); } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
   async function closePanel(force: boolean) {
     if (!closingPanel) return;
     setBusy(true);
-    try { await api(`/api/panels/${closingPanel.id}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingPanel(undefined); notify({ tone: 'success', message: '会话已关闭。' }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } finally { setBusy(false); }
+    try { await api(`/api/panels/${closingPanel.id}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingPanel(undefined); } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
   async function closeAgent() {
     if (!closingAgent) return;
     setBusy(true);
-    try { await api(`/api/agents/${closingAgent.id}`, { method: 'DELETE', body: JSON.stringify({ force: true }) }); setClosingAgent(undefined); notify({ tone: 'success', message: 'Agent 标签页已关闭。' }); } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); } finally { setBusy(false); }
+    const panelId = closingAgent.panelId;
+    try {
+      await api(`/api/agents/${closingAgent.id}`, { method: 'DELETE', body: JSON.stringify({ force: true }) });
+      // Dropping the view's choice lets the server's neighbour take over on the next render.
+      setLocalAgents(previous => { const next = { ...previous }; delete next[panelId]; return next; });
+      setClosingAgent(undefined);
+    } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
   async function refreshCapabilities() {
     if (refreshing) return;
@@ -617,8 +701,8 @@ export default function App() {
       await api('/api/runtime/refresh', { method: 'POST', body: '{}' });
       const snapshot = await api<Snapshot>('/api/state');
       setState(snapshot);
-      notify({ tone: 'success', message: '已重新检测可用的 Agent' });
-    } catch (e) { notify({ tone: 'error', message: userErrorText(e) }); }
+      // The connection list below already shows the fresh result.
+    } catch (e) { reportError(userErrorText(e)); }
     finally { setRefreshing(false); }
   }
   const openFile = useCallback((input: string) => {
@@ -630,19 +714,16 @@ export default function App() {
     if (suffix) path = path.slice(0, suffix.index);
     if (path.startsWith(project.path + '/')) path = path.slice(project.path.length + 1);
     // Absolute paths are forwarded to the server, which decides by the preview scope setting.
-    if (path.split('/').includes('..')) { notify({ tone: 'error', message: '文件路径不能包含 ..' }); return; }
+    // A path with `..` is rejected silently: these links are generated by us, so this only
+    // guards against a malformed one and has nowhere useful to report it.
+    if (path.split('/').includes('..')) return;
     setPreview({ project, path: path.replace(/^\.\//, ''), line });
   }, [project]);
   async function loadEarlier(agentId: string) {
     const before = stateRef.current?.agents.find(item => item.id === agentId)?.history?.cursor;
     if (!before) return;
-    let page: { messages: Message[]; cursor: number; hasMore: boolean };
-    try {
-      page = await api(`/api/agents/${encodeURIComponent(agentId)}/history?before=${before}`);
-    } catch (error) {
-      notify({ tone: 'error', message: userErrorText(error) });
-      throw error;
-    }
+    // On failure the conversation shows an inline "加载失败，点击重试" above the first message.
+    const page = await api<{ messages: Message[]; cursor: number; hasMore: boolean }>(`/api/agents/${encodeURIComponent(agentId)}/history?before=${before}`);
     setState(current => {
       if (!current) return current;
       const seen = new Set(current.messages.map(message => message.id));
@@ -720,8 +801,8 @@ export default function App() {
           const collapsed = state.ui.collapsed.includes(p.id);
           const projectRunning = running.some(r => panels.some(t => t.id === r.panelId));
           const projectUnread = countProjectUnread(state.agents, state.panels, p.id, completionSeen);
-          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => { if (menuProject === p.id) { setMenuProject(''); return; } const rect = event.currentTarget.getBoundingClientRect(); const right = window.innerWidth - rect.right; const room = window.innerHeight - rect.bottom; setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right }); setMenuProject(p.id); }}><Glyph name="more" size={15} /></button></div>
-          {menuProject === p.id && createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}><div className="action-sheet-group"><span className="action-sheet-title">{p.name}</span><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => { navigator.clipboard.writeText(p.path).then(() => notify({ tone: 'success', message: '项目路径已复制' }), () => notify({ tone: 'error', message: '无法复制路径，请在项目表单中查看' })); setMenuProject(''); }}>复制路径</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>, document.body)}
+          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => { if (menuProject === p.id) { setMenuProject(''); return; } const rect = event.currentTarget.getBoundingClientRect(); const right = window.innerWidth - rect.right; const room = window.innerHeight - rect.bottom; setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right }); setCopiedProject(''); setMenuProject(p.id); }}><Glyph name="more" size={15} /></button></div>
+          {menuProject === p.id && createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}><div className="action-sheet-group"><span className="action-sheet-title">{p.name}</span><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => void copyProjectPath(p)}>{copiedProject === p.id ? '已复制' : '复制路径'}</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>, document.body)}
           <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
         })}
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
@@ -729,19 +810,19 @@ export default function App() {
       <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
     </motion.aside>
     <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => setAgentPickerOpen(true)}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
         <section className="conversation-column" aria-label="Agent 对话" inert={mobile && (sidebarOpen || panelUi.toolOpen)}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
-          {peers.length > 1 && <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => {
+          {peers.length > 1 && (mobile ? <AgentSwitcher key={panel?.id} agents={peers} activeId={agent?.id ?? ''} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => chooseAgent(id)} onCloseAgent={item => setClosingAgent(item)} /> : <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => {
             const unread = isUnread(a, completionSeen);
             const attention = needsAttention(a, attentionSeen);
             const label = [STATUS_TEXT[a.status], unread ? '未读' : '', attention ? '等待你的回答' : ''].filter(Boolean).join('，');
-            return <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${label}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${label}`} className="agent-tab-switch" onClick={() => patchPanelUi({ activeAgentId: a.id })}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span>{attention && <i className="attention-dot" aria-hidden="true" />}{unread && <i className="unread-dot" aria-hidden="true" />}<span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>;
-          })}</div>}
-          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => { void api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(e => notify({ tone: 'error', message: userErrorText(e) })); }} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+            return <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${label}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${label}`} className="agent-tab-switch" onClick={() => chooseAgent(a.id)}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span>{attention && <i className="attention-dot" aria-hidden="true" />}{unread && <i className="unread-dot" aria-hidden="true" />}<span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>;
+          })}</div>)}
+          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project?.name}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} onChoose={kind => void addAgent(kind)} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<div className="tools-notice" role="status">正在打开工具面板…</div>}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
@@ -749,12 +830,12 @@ export default function App() {
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && toolsVisible && panel ? panelUi.toolWidth : 0} onDismiss={dismiss} />
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
-    {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中打开新标签页，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} onChoose={kind => void addAgent(kind)} /></Modal>}
+    {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} onChoose={kind => void addAgent(kind)} /></Modal>}
     {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<p role="status">正在打开文件…</p>}><FileViewer project={preview.project} path={preview.path} line={preview.line} onOpenFile={openFile} /></Suspense></Modal>}
     {closingProject && <Modal key="close-project" alert title="关闭项目" onClose={() => setClosingProject('')}><p>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</p>{running.some(r => state?.panels.some(p => p.id === r.panelId && p.projectId === closingProject)) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingProject('')}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true)}>{busy ? '关闭中…' : '关闭项目'}</button></div></Modal>}
     {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
-    {closingAgent && <Modal key="close-agent" alert title="关闭 Agent 标签页" onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : '关闭标签页'}</button></div></Modal>}
-    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage onNotify={notify} connected={connected} capabilities={state?.capabilities ?? []} runningCount={running.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} /></Modal>}
+    {closingAgent && <Modal key="close-agent" alert title={mobile ? '关闭 Agent' : '关闭 Agent 标签页'} onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : mobile ? '关闭 Agent' : '关闭标签页'}</button></div></Modal>}
+    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage connected={connected} capabilities={state?.capabilities ?? []} runningCount={running.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} keepKeyboardOpen={keepKeyboardOpen} onKeepKeyboardChange={changeKeepKeyboard} /></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
 }
@@ -786,9 +867,11 @@ function SessionRow({ panel, selected, running, unread, attention, canClose, mob
   </div>;
 }
 
-function AgentChoices({ capabilities, busy, onChoose }: { capabilities: AgentCapability[]; busy: boolean; onChoose: (kind: Agent['kind']) => void }) {
+function AgentChoices({ capabilities, busy, launching, error, onChoose }: {
+  capabilities: AgentCapability[]; busy: boolean; launching?: Agent['kind'] | null; error?: string; onChoose: (kind: Agent['kind']) => void;
+}) {
   // Model and effort are chosen after launch, from the composer's picker.
   return <div className="agent-choices">{capabilities.map(cap => <div className="agent-choice-row" key={cap.kind}>
-    <button disabled={!cap.available || busy} title={cap.reason} onClick={() => onChoose(cap.kind)}><span className={`agent-choice-mark ${cap.kind}`}><AgentMark kind={cap.kind} size={20} /></span><span><strong>{cap.name}</strong><small>{cap.available ? '启动新标签页' : cap.reason || '当前不可用'}</small></span><span>→</span></button>
-  </div>)}{!capabilities.length && <p className="field-hint">没有可用的 Agent。可在「设置 → 连接状态」重新检测。</p>}</div>;
+    <button disabled={!cap.available || busy} data-launching={launching === cap.kind || undefined} title={cap.reason} onClick={() => onChoose(cap.kind)}><span className={`agent-choice-mark ${cap.kind}`}><AgentMark kind={cap.kind} size={20} /></span><span><strong>{cap.name}</strong><small>{launching === cap.kind ? '正在启动…' : cap.available ? '启动新对话' : cap.reason || '当前不可用'}</small></span><span>{launching === cap.kind ? <span className="notice-spinner" role="status" aria-label={`正在启动 ${cap.name}`} /> : '→'}</span></button>
+  </div>)}{error && <p className="inline-error" role="alert">{error}</p>}{!capabilities.length && <p className="field-hint">没有可用的 Agent。可在「设置 → 连接状态」重新检测。</p>}</div>;
 }

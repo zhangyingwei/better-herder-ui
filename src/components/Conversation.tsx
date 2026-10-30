@@ -13,6 +13,8 @@ import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { useScrimDismiss } from '../scrim';
 import { useHistoryDismiss } from '../use-history-dismiss';
+import { useIsMobile } from '../modal';
+import { activitySummary, foldProcessRows, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
 import './conversation.css';
@@ -25,6 +27,9 @@ export interface ConversationProps {
   draft: { text: string; contexts: string[] };
   connected: boolean;
   offlineQueued?: boolean;
+  /** The server could not save the draft, so a refresh would lose it. */
+  draftSyncError?: string;
+  keepKeyboardOpen: boolean;
   onDraft: (draft: { text: string; contexts: string[] }) => void;
   onSend: (confirm?: boolean) => Promise<void>;
   onUploadFile: (file: File) => Promise<string>;
@@ -34,7 +39,7 @@ export interface ConversationProps {
   pending: PendingMessage[];
   onPendingSend: (id: string) => Promise<void>;
   onPendingDiscard: (id: string) => Promise<void>;
-  onConfigure: (patch: { model?: string; reasoning?: string }) => void;
+  onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
   onOpenFile: (path: string) => void;
   searchFiles: (query: string) => Promise<FileEntry[]>;
   listProjectFiles: (path: string) => Promise<FileEntry[]>;
@@ -63,6 +68,14 @@ export function getCommandSuggestions(commands: AgentCapability['commands'], que
 }
 
 const isActive = (status: Status) => status === 'running' || status === 'queued';
+
+/** Only a finished run with real timestamps gets a duration in the folded row. */
+function runDurationSeconds(run?: Run): number | undefined {
+  if (!run?.endedAt) return undefined;
+  const started = Date.parse(run.startedAt);
+  const ended = Date.parse(run.endedAt);
+  return Number.isFinite(started) && Number.isFinite(ended) && ended > started ? (ended - started) / 1000 : undefined;
+}
 const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0].id === 'herdr';
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -158,6 +171,26 @@ function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 
   </details>;
 }
 
+/**
+ * A phone-sized summary of one stretch of work: real duration and counts, with
+ * the original thinking, tools and file cards one tap away. Nothing is invented
+ * when the native record has no timestamps or output.
+ */
+function Activity({ blocks, durationSeconds, onOpenFile }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile'] }) {
+  const summary = activitySummary(blocks.map(item => item.block), durationSeconds);
+  return <details className="cv-activity">
+    <summary>
+      <Icon name="spark" />
+      <span className="cv-activity-lead">{summary.lead}</span>
+      <span className="cv-activity-detail">{summary.detail}</span>
+      <Icon name="chevron" className="cv-activity-chevron" />
+    </summary>
+    <div className="cv-activity-body">
+      {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} />)}
+    </div>
+  </details>;
+}
+
 function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean; onOpenFile: ConversationProps['onOpenFile'] }) {
   switch (block.type) {
     case 'text': return user ? <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div> : <Markdown text={block.text} onOpenFile={onOpenFile} />;
@@ -189,18 +222,50 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
-const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount }: { message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void }) {
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount, durationSeconds, mobile }: { message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean }) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
+  // Phones fold the trace so the answer stays above the fold; desktop keeps the full log.
+  const items = useMemo(() => groupConversationBlocks(
+    message.blocks,
+    mobile && message.role === 'assistant' && message.presentation !== 'terminal',
+  ), [message.blocks, mobile, message.role, message.presentation]);
   return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agentName} 的消息`}>
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
-    {message.blocks.map((block, index) => message.presentation === 'terminal' && block.type === 'text' ? <pre className="cv-terminal-output" key={index}><FileText text={block.text} onOpenFile={onOpenFile} /></pre> : <Block key={index} block={block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
+    {items.map(item => item.kind === 'activity'
+      ? <Activity key={item.key} blocks={item.blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} />
+      : message.presentation === 'terminal' && item.block.type === 'text'
+        ? <pre className="cv-terminal-output" key={item.index}><FileText text={item.block.text} onOpenFile={onOpenFile} /></pre>
+        : <Block key={item.index} block={item.block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}
   </article>;
 });
+
+/**
+ * A whole turn can arrive as one assistant message per tool call. On phones
+ * those messages collapse into one summary row while keeping every real block.
+ */
+function ProcessGroup({ messages, agentName, onOpenFile, streamingMessageId, onMount, durationSeconds }: {
+  messages: Message[]; agentName: string; onOpenFile: ConversationProps['onOpenFile'];
+  streamingMessageId: string | undefined; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number;
+}) {
+  const blocks = useMemo(() => {
+    let index = 0;
+    return messages.flatMap(message => message.blocks.map(block => ({ block, index: index++ })));
+  }, [messages]);
+  const streaming = messages.some(message => message.id === streamingMessageId);
+  const attach = useCallback((node: HTMLElement | null) => {
+    for (const message of messages) onMount(message.id, node);
+  }, [messages, onMount]);
+  return <article ref={attach} data-message-id={messages[0].id} className={`cv-message cv-message-assistant${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
+    if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
+  }} aria-label={`${agentName} 的消息`}>
+    <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} />
+  </article>;
+}
 
 function RunCard({ run, connected, busy, pending, error, onAction }: {
   run: Run; connected: boolean; busy: boolean; pending?: 'stop' | 'retry'; error?: string;
@@ -223,7 +288,7 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -243,7 +308,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -256,6 +321,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, o
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [sendError, setSendError] = useState('');
+  const [configApplyError, setConfigApplyError] = useState('');
   const [focused, setFocused] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const [caret, setCaret] = useState(draft.text.length);
@@ -639,6 +705,18 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, o
       submittedRef.current = fingerprint;
       setSubmitted(true);
       clearAttachments();
+      if (mobileLayout) {
+        if (keepKeyboardOpen) {
+          // Pointer-down already keeps the field focused on the send path; this
+          // covers Enter, dictation and any focus change before the request ends.
+          requestAnimationFrame(() => {
+            const input = textareaRef.current;
+            if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+          });
+        } else {
+          textareaRef.current?.blur();
+        }
+      }
     } catch (error) {
       // A failed send keeps the draft (App puts it back), so say so where the text came back.
       setSendError(`发送失败：${errorText(error)} 草稿已保留。`);
@@ -853,8 +931,12 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, o
             {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}><Icon name={option.icon} /><span><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}
           </div>}
         </div>
-        {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={onConfigure} />}
-        <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend}><Icon name="send" /></button>
+        {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={patch => { setConfigApplyError(''); void onConfigure(patch).catch(error => setConfigApplyError(userErrorText(error))); }} />}
+        <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend} onPointerDown={event => {
+          // iOS dismisses the keyboard when a button takes focus. Keep it on the
+          // textarea so the next message can be typed without tapping again.
+          if (mobileLayout && keepKeyboardOpen) event.preventDefault();
+        }}><Icon name="send" /></button>
       </div>
       {addMenu === 'menu' && mobileLayout && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
         <div className="cv-action-sheet" role="menu" aria-label="添加附件" ref={sheetRef}>
@@ -866,9 +948,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, o
         </div>
       </div>}
     </form>
-    {(sendError || configError) && <p className="cv-composer-error" role="alert">{sendError || configError}</p>}
+    {(sendError || configApplyError || configError) && <p className="cv-composer-error" role="alert">{sendError || configApplyError || configError}</p>}
     <div className="cv-composer-hint" id={hintId}>
-      <span role="status" className={!connected ? 'is-offline' : undefined}>{offlineQueued ? '网络恢复后会自动发送这条消息。' : !connected ? '连接已断开，草稿会保留。' : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
+      <span role="status" className={!connected ? 'is-offline' : draftSyncError ? 'is-error' : undefined}>{offlineQueued ? '网络恢复后会自动发送这条消息。' : !connected ? '连接已断开，草稿会保留。' : draftSyncError ? draftSyncError : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
     </div>
   </div>;
 }
@@ -919,7 +1001,8 @@ const ownSnippet = (message?: Message) => {
 type RailTick = { index: number; id: string; top: number; snippet: string };
 
 function ConversationContent(props: ConversationProps) {
-  const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
+  const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions, keepKeyboardOpen } = props;
+  const mobile = useIsMobile();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -995,8 +1078,11 @@ function ConversationContent(props: ConversationProps) {
           // Batches and virtual measurements settle for a moment before moving the view once.
           if (pending > 0 && performance.now() - stableAt > 300) {
             const scroller = scrollRef.current;
-            if (virtualizedRef.current) virtualizerRef.current?.scrollToIndex(pending, { align: 'start' });
-            else if (scroller) {
+            if (virtualizedRef.current) {
+              const messageId = listRef.current[pending]?.id;
+              const row = rowsRef.current.findIndex(item => item.messages.some(message => message.id === messageId));
+              if (row >= 0) virtualizerRef.current?.scrollToIndex(row, { align: 'start' });
+            } else if (scroller) {
               const element = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchorId)}"]`);
               if (element) scroller.scrollTop = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
             }
@@ -1029,6 +1115,24 @@ function ConversationContent(props: ConversationProps) {
   }, [ownMessages]);
   const empty = ownMessages.length === 0 && displayRuns.length === 0 && !activeRun;
   const virtualized = ownMessages.length > 100;
+  const runById = useMemo(() => new Map(runs.map(run => [run.id, run])), [runs]);
+  // Native assistant messages often carry no runId; the run is anchored to the
+  // user message that started the turn. Attribute it forward for the duration.
+  const runByUserMessage = useMemo(() => {
+    const map = new Map<string, Run>();
+    for (const run of runs) if (run.userMessageId) map.set(run.userMessageId, run);
+    return map;
+  }, [runs]);
+  const turnRunByMessage = useMemo(() => {
+    const map = new Map<string, Run>();
+    let currentUserMessage = '';
+    for (const message of ownMessages) {
+      if (message.role === 'user') currentUserMessage = message.id;
+      const run = currentUserMessage ? runByUserMessage.get(currentUserMessage) : undefined;
+      if (run) map.set(message.id, run);
+    }
+    return map;
+  }, [ownMessages, runByUserMessage]);
   const rows = useMemo(() => {
     const lastMessageForRun = new Map<string, string>();
     const messageIds = new Set(ownMessages.map(message => message.id));
@@ -1040,10 +1144,18 @@ function ConversationContent(props: ConversationProps) {
       if (anchor) runsAfterMessage.set(anchor, [...(runsAfterMessage.get(anchor) ?? []), run]);
       else unplacedRuns.push(run);
     }
-    const result: { key: string; message?: Message; runs: Run[] }[] = ownMessages.map(message => ({ key: `message:${message.id}`, message, runs: runsAfterMessage.get(message.id) ?? [] }));
-    for (const run of unplacedRuns) result.push({ key: `run:${run.id}`, runs: [run] });
-    return result;
-  }, [ownMessages, displayRuns]);
+    const result: ConversationRow[] = ownMessages.map(message => ({ key: `message:${message.id}`, messages: [message], runs: runsAfterMessage.get(message.id) ?? [] }));
+    for (const run of unplacedRuns) result.push({ key: `run:${run.id}`, messages: [], runs: [run] });
+    return foldProcessRows(result, mobile);
+  }, [ownMessages, displayRuns, mobile]);
+  const rowsRef = useRef(rows); rowsRef.current = rows;
+  const rowDuration = (row: ConversationRow) => {
+    for (const message of row.messages) {
+      const value = runDurationSeconds(message.runId ? runById.get(message.runId) : turnRunByMessage.get(message.id));
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  };
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: virtualized ? rows.length : 0,
@@ -1084,8 +1196,8 @@ function ConversationContent(props: ConversationProps) {
     let center: number | null = null;
     if (virtualized) {
       for (const item of virtualizer.getVirtualItems()) {
-        const message = rows[item.index]?.message;
-        if (!message || message.role !== 'user') continue;
+        const message = rows[item.index]?.messages.find(message => message.role === 'user');
+        if (!message) continue;
         const at = ownMessages.indexOf(message);
         if (at < 0) continue;
         const itemTop = box.top + item.start - scroller.scrollTop;
@@ -1096,7 +1208,7 @@ function ConversationContent(props: ConversationProps) {
         // Nothing of mine is rendered near the top edge: the one above is further up than the window.
         let firstVisible = ownMessages.length;
         for (const item of virtualizer.getVirtualItems()) {
-          const message = rows[item.index]?.message;
+          const message = rows[item.index]?.messages.find(message => message.role === 'user');
           if (!message || item.end <= scroller.scrollTop) continue;
           const at = ownMessages.indexOf(message);
           if (at >= 0 && at < firstVisible) firstVisible = at;
@@ -1124,7 +1236,7 @@ function ConversationContent(props: ConversationProps) {
     const scroller = scrollRef.current;
     if (!scroller) return 0;
     if (virtualized) {
-      const row = rows.findIndex(item => item.message?.id === id);
+      const row = rows.findIndex(item => item.messages.some(message => message.id === id));
       return row < 0 ? 0 : virtualizer.getOffsetForIndex(row, 'start')?.[0] ?? 0;
     }
     const article = scroller.querySelector<HTMLElement>(`article[data-message-id="${CSS.escape(id)}"]`);
@@ -1326,7 +1438,7 @@ function ConversationContent(props: ConversationProps) {
     if (!scroller || !message) return;
     following.current = false;
     if (virtualized) {
-      const row = rows.findIndex(item => item.message?.id === message.id);
+      const row = rows.findIndex(item => item.messages.some(item => item.id === message.id));
       if (row >= 0) glideTo(virtualizer.getOffsetForIndex(row, 'start')?.[0] ?? scroller.scrollTop, behavior => virtualizer.scrollToIndex(row, { align: 'start', behavior }));
     } else {
       const element = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
@@ -1352,6 +1464,9 @@ function ConversationContent(props: ConversationProps) {
     { title: '检查改动', description: '找出问题与验证办法', text: '请检查当前改动，指出可能的问题和验证办法。' },
     { title: '实现功能', description: '从一个明确目标开始', text: '请帮我实现一个功能，先确认需求与最小实现方案。' },
   ];
+  const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
+    ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} />;
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
     {agent.history?.hasMore && earlier !== 'idle' && <div className="cv-earlier-wrap">{earlier === 'loading' ? <div className="cv-earlier cv-earlier-status" role="status"><span className="cv-spinner" />正在加载更早的消息…</div> : <button type="button" className="cv-earlier" onClick={() => void loadEarlier()}>加载失败，点击重试</button>}</div>}
@@ -1383,12 +1498,12 @@ function ConversationContent(props: ConversationProps) {
           </div>}
         </div> : virtualized ? virtualizer.getVirtualItems().map(item => {
           const row = rows[item.index];
-          return <div key={item.key} className="cv-virtual-row" data-index={item.index} data-message-id={row.message?.id} ref={virtualizer.measureElement} style={{ transform: `translateY(${item.start}px)` }}>
-            {row.message && <MessageView message={row.message} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
+          return <div key={item.key} className="cv-virtual-row" data-index={item.index} data-message-id={row.messages[0]?.id} ref={virtualizer.measureElement} style={{ transform: `translateY(${item.start}px)` }}>
+            {renderRowMessages(row)}
             {row.runs.map(renderRun)}
           </div>;
         }) : rows.map(row => <Fragment key={row.key}>
-          {row.message && <MessageView message={row.message} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.message.id === streamingMessageId} onMount={mountMessage} />}
+          {renderRowMessages(row)}
           {row.runs.map(renderRun)}
         </Fragment>)}
       </div>
