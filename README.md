@@ -41,6 +41,14 @@ npm run build:binary
 ./release/better-herdr --help
 ```
 
+需要发布多个平台时运行：
+
+```sh
+npm run build:binary:all
+```
+
+会在 `release/` 下生成 `better-herdr-darwin-arm64`、`better-herdr-darwin-x64`、`better-herdr-linux-x64`、`better-herdr-linux-arm64`、两个 `-musl` 变体和两个 Windows `.exe`。Bun 没有 32 位运行时，因此不提供 ia32/x86 32 位产物。Windows 版本仍需要 Herdr 提供命名管道，并通过 `BETTER_HERDR_SOCKET` 指向 `\\.\pipe\...`。
+
 默认访问 `http://127.0.0.1:4310/`。如果 `~/.better-herdr/tls/server.crt` 和 `server.key` 同时存在，服务会自动改用 HTTPS；当前环境已配置证书，请使用 `https://<本机 IP>:4310/` 访问。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 
 ## 使用

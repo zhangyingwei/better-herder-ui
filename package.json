@@ -8,6 +8,7 @@
     "dev:web": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && node scripts/build-server.mjs",
     "build:binary": "npm run build && node scripts/build-binary.mjs",
+    "build:binary:all": "npm run build && node scripts/build-binary.mjs --all",
     "start": "node build/server.mjs",
     "start:dev": "tsx server/main.ts",
     "test": "node --import tsx --test server/*.test.ts tests/*.test.ts",
