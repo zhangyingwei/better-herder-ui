@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useDragControls, useMotionValue, useReducedMotion, useTransform, type PanInfo } from 'motion/react';
-import type { Agent, AgentCapability, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
+import type { Agent, AgentCapability, FileChange, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import { api, getAccessToken, listAgentCommands, setAccessToken, setCsrf } from './api';
 import { userErrorText } from './error-copy';
@@ -13,11 +13,11 @@ import { loadToolUi, saveToolUi, toolUiView, type ToolUiView } from './tool-pref
 import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { childrenOf } from './subagents';
-import { shouldCloseDrawer } from './edge-gestures';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
-import { useSidebarCloseDrag } from './use-sidebar-close-drag';
 import { useHistoryDismiss } from './use-history-dismiss';
+import { closeDrawer, openDrawer } from './drawer-store';
+import { MobileDrawer } from './components/MobileDrawer';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
@@ -50,8 +50,10 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.plus}</svg>;
 }
+// 主干分支保持安静，工作分支才需要在顶栏和侧栏里被一眼看到。
+const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'development']);
+const isWorkBranch = (branch: string) => Boolean(branch) && !quietBranches.has(branch);
 const IOS_PAGE_PUSH = { duration: .42, ease: [.32, .72, 0, 1] as [number, number, number, number] };
-const IOS_DRAWER_SPRING = { type: 'spring' as const, stiffness: 380, damping: 42 };
 
 function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -124,7 +126,6 @@ export default function App() {
   const [error, setError] = useState('');
   const [bootError, setBootError] = useState('');
   const { notices, reportError, dismiss } = useNotices();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [swipedPanel, setSwipedPanel] = useState('');
   // Mobile keyboards change only the visual viewport; follow it so the header stays pinned.
   useEffect(() => {
@@ -167,7 +168,7 @@ export default function App() {
   const [copiedProject, setCopiedProject] = useState('');
   const [draftSyncError, setDraftSyncError] = useState('');
   const copiedTimer = useRef<number | undefined>(undefined);
-  const [preview, setPreview] = useState<{ project: Project; path: string; line?: number }>();
+  const [preview, setPreview] = useState<{ project: Project; path: string; line?: number; change?: FileChange }>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
@@ -199,25 +200,12 @@ export default function App() {
   const retryingOffline = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const rightRef = useRef<HTMLElement>(null);
-  const sidebarRef = useRef<HTMLElement>(null);
   const sidebarHeaderRef = useRef<HTMLDivElement>(null);
-  const sidebarWidth = useRef(Math.min(window.innerWidth - 48, 360));
-  const [sidebarDragging, setSidebarDragging] = useState(false);
   const closingTools = useRef(false);
   const reducedMotion = useReducedMotion();
-  const drawerTransition = reducedMotion ? { duration: 0 } : IOS_DRAWER_SPRING;
   // A full-screen panel is navigation, so it uses the same push curve as wide dialogs.
   const pageTransition = reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH;
-  const sidebarX = useMotionValue(-window.innerWidth);
   const toolsX = useMotionValue(window.innerWidth);
-  const sidebarScrimOpacity = useTransform(sidebarX, x => {
-    const width = sidebarWidth.current || 1;
-    return Math.max(0, Math.min(1, 1 + x / Math.max(width, 1)));
-  });
-  // The drawer keeps sliding for a moment after it closes; the scrim fades with
-  // it and must keep swallowing taps until it is actually gone, or the tail of
-  // the close animation lets taps through to the conversation.
-  const sidebarScrimPointer = useTransform(sidebarScrimOpacity, value => value > 0.002 ? 'auto' : 'none');
   useEffect(() => { const m = matchMedia('(max-width: 959px)'); const resize = () => setMobile(m.matches); m.addEventListener('change', resize); return () => m.removeEventListener('change', resize); }, []);
   // A brief drop should not flash a bar; a sustained one should be unmistakable.
   useEffect(() => {
@@ -308,7 +296,7 @@ export default function App() {
     void connect(); return () => { disposed = true; clearTimeout(timer); socket?.close(); window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
   }, [authenticated]);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSidebarOpen(false); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); closeDrawer(); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   });
   // The shared ui state is the default a new view opens at, not a cursor that drags
@@ -339,20 +327,12 @@ export default function App() {
     setLocalPanelId(seed);
   }, [state]);
   useEffect(() => {
-    if (!mobile || sidebarDragging) return;
-    const width = sidebarRef.current?.offsetWidth ?? sidebarWidth.current;
-    sidebarWidth.current = width;
-    const controls = animate(sidebarX, sidebarOpen ? 0 : -width, drawerTransition);
-    return () => controls.stop();
-  }, [mobile, sidebarOpen, sidebarDragging, reducedMotion]);
-  useEffect(() => {
     if (!mobile || !panelUi.toolOpen) return;
     const width = window.innerWidth;
     toolsX.set(width);
     const controls = animate(toolsX, 0, pageTransition);
     return () => controls.stop();
   }, [mobile, panelUi.toolOpen, reducedMotion]);
-  useEffect(() => { if (!sidebarOpen) setSwipedPanel(''); }, [sidebarOpen]);
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
   // A panel visited here keeps its own Agent tab, seeded from the shared value once.
   useEffect(() => {
@@ -443,7 +423,7 @@ export default function App() {
     }).catch(() => { closingTools.current = false; });
   }
   // The view moves first; the server copy only matters to the next window that opens.
-  async function selectPanel(next: Panel) { setSidebarOpen(false); setSwipedPanel(''); setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
+  async function selectPanel(next: Panel) { closeDrawer(); setSwipedPanel(''); setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
   // One patch moves the workspace, selects the Agent and clears its wait mark together.
   function jumpToAgent(target: Agent): boolean {
     const current = stateRef.current;
@@ -452,7 +432,7 @@ export default function App() {
     if (!targetPanel) return false;
     // A notification is an explicit request to look at this conversation, so
     // remove anything that would otherwise cover it.
-    setSidebarOpen(false);
+    closeDrawer();
     setSwipedPanel('');
     setCreateOpen(false);
     setAgentPickerOpen(false);
@@ -629,7 +609,7 @@ export default function App() {
       // Landing in the project is the point of the action, so this view follows the new panel.
       if (opened.panel) setLocalPanelId(opened.panel.id);
       rememberRecentProject(opened.project.name, opened.project.path);
-      setCreateOpen(false); setSidebarOpen(false);
+      setCreateOpen(false); closeDrawer();
     }
     catch (e) { setError(userErrorText(e)); } finally { setBusy(false); }
   }
@@ -653,7 +633,7 @@ export default function App() {
     try {
       const created = await api<Panel>(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' });
       setLocalPanelId(created.id);
-      setSidebarOpen(false);
+      closeDrawer();
     } catch (e) { reportError(userErrorText(e)); }
   }
   async function shareProject(target: Project) {
@@ -705,19 +685,20 @@ export default function App() {
     } catch (e) { reportError(userErrorText(e)); }
     finally { setRefreshing(false); }
   }
-  const openFile = useCallback((input: string) => {
+  const openFile = useCallback((input: string, change?: FileChange) => {
     if (!project) return;
     let path = input.replace(/^file:\/\//, '');
     try { path = decodeURIComponent(path); } catch { /* Keep literal file names. */ }
     const suffix = path.match(/(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+)?|#line=(\d+))$/i);
-    const line = suffix ? Number(suffix[1] || suffix[2] || suffix[3]) : undefined;
+    const changeLine = change?.located !== false ? change?.hunks.find(hunk => hunk.newStart > 0)?.newStart : undefined;
+    const line = suffix ? Number(suffix[1] || suffix[2] || suffix[3]) : changeLine;
     if (suffix) path = path.slice(0, suffix.index);
     if (path.startsWith(project.path + '/')) path = path.slice(project.path.length + 1);
     // Absolute paths are forwarded to the server, which decides by the preview scope setting.
     // A path with `..` is rejected silently: these links are generated by us, so this only
     // guards against a malformed one and has nowhere useful to report it.
     if (path.split('/').includes('..')) return;
-    setPreview({ project, path: path.replace(/^\.\//, ''), line });
+    setPreview({ project, path: path.replace(/^\.\//, ''), line, ...(change ? { change } : {}) });
   }, [project]);
   async function loadEarlier(agentId: string) {
     const before = stateRef.current?.agents.find(item => item.id === agentId)?.history?.cursor;
@@ -742,34 +723,29 @@ export default function App() {
     const end = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); patchPanelUi({ toolWidth: next }); };
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
   }
+  // Dialogs own focus and the tab loop themselves; the phone drawer does the same
+  // for itself in MobileDrawer. This only covers the tools rail.
   useEffect(() => {
-    if (!mobile || createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
-    const overlay = panelUi.toolOpen ? rightRef.current : sidebarOpen ? document.querySelector<HTMLElement>('.sidebar') : null;
+    if (!mobile || !panelUi.toolOpen || createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
+    const overlay = rightRef.current;
     if (!overlay) return;
     const previous = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => overlay.querySelector<HTMLElement>('button:not(:disabled)')?.focus());
     return () => { cancelAnimationFrame(frame); if (previous?.isConnected) previous.focus(); };
-  }, [mobile, panelUi.toolOpen, sidebarOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
+  }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
   useEffect(() => {
     const trap = (event: KeyboardEvent) => {
       if (createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
-      const overlay = mobile ? (panelUi.toolOpen ? rightRef.current : sidebarOpen ? document.querySelector<HTMLElement>('.sidebar') : null) : null;
+      const overlay = mobile && panelUi.toolOpen ? rightRef.current : null;
       if (!overlay || event.key !== 'Tab') return;
       const items = [...overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,[tabindex="0"]')]; const first = items[0], last = items.at(-1);
       if (!overlay.contains(document.activeElement) || (!event.shiftKey && document.activeElement === last)) { event.preventDefault(); first?.focus(); } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
-  }, [mobile, panelUi.toolOpen, sidebarOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
+  }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
   const toolsVisible = panelUi.toolOpen;
   const overlayOpen = Boolean(createOpen || closingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
-  useSidebarCloseDrag({
-    target: sidebarHeaderRef,
-    enabled: mobile && sidebarOpen && !panelUi.toolOpen && !overlayOpen,
-    onStart: () => { sidebarX.set(0); setSidebarDragging(true); },
-    onMove: offset => { const width = sidebarWidth.current; sidebarX.set(-Math.min(width, Math.max(0, offset))); },
-    onEnd: (offset, velocity) => { const width = sidebarWidth.current; setSidebarDragging(false); setSidebarOpen(!shouldCloseDrawer(offset, width, velocity)); },
-    onCancel: () => { setSidebarDragging(false); setSidebarOpen(true); },
-  });
+  const modalOpen = Boolean(createOpen || closingProject || settingsOpen || agentPickerOpen || preview);
   // System back closes the topmost overlay instead of leaving the app. These
   // run before the early returns so the hook order stays stable while loading.
   useHistoryDismiss(Boolean(menuProject), () => setMenuProject(''));
@@ -780,16 +756,14 @@ export default function App() {
     window.addEventListener('resize', dismiss);
     return () => window.removeEventListener('resize', dismiss);
   }, [menuProject]);
-  useHistoryDismiss(mobile && sidebarOpen, () => setSidebarOpen(false));
   useHistoryDismiss(Boolean(panelUi.toolOpen), closeTools);
   if (loading) return <Startup />;
   if (!authenticated && bootError) return <div className="startup"><div className="login-card boot-reconnect"><Wordmark /><h1>正在重新连接</h1><p>{bootError}</p><button className="primary-button" disabled={busy} onClick={() => { setBusy(true); setBootError(''); void load().catch(handleBootFailure).finally(() => setBusy(false)); }}>{busy ? '重试中…' : '立即重试'}</button><button className="secondary-button" onClick={() => { setAccessToken(''); setBootError(''); setError(''); }}>使用其他令牌</button></div></div>;
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
   return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className="workbench">
-    {mobile && !panelUi.toolOpen && <motion.button className="drawer-scrim" style={{ opacity: sidebarScrimOpacity, pointerEvents: sidebarScrimPointer }} aria-label="关闭项目导航" aria-hidden={sidebarOpen ? undefined : true} tabIndex={sidebarOpen ? 0 : -1} onClick={() => setSidebarOpen(false)} />}
-    <motion.aside ref={sidebarRef} style={mobile ? { x: sidebarX } : undefined} className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="项目与会话" inert={mobile && (!sidebarOpen || panelUi.toolOpen)} aria-hidden={mobile && (!sidebarOpen || panelUi.toolOpen) || undefined} role={mobile && sidebarOpen ? 'dialog' : undefined} aria-modal={mobile && sidebarOpen || undefined}>
+    <MobileDrawer mobile={mobile} toolOpen={panelUi.toolOpen} overlayOpen={overlayOpen} modalOpen={modalOpen} headerRef={sidebarHeaderRef} onClosed={() => setSwipedPanel(previous => previous ? '' : previous)}>
       <div className="sidebar-drag-zone" ref={sidebarHeaderRef}>
-        <div className="brand-line"><Wordmark /><button className="sidebar-close mobile-only" aria-label="完成，关闭项目导航" onClick={() => setSidebarOpen(false)}>完成</button></div>
+        <div className="brand-line"><Wordmark /><button className="sidebar-close mobile-only" aria-label="完成，关闭项目导航" onClick={() => closeDrawer()}>完成</button></div>
         <div className="sidebar-grabber mobile-only" aria-hidden="true" />
         <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
       </div>
@@ -808,13 +782,13 @@ export default function App() {
         {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
       </nav>
       <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
-    </motion.aside>
+    </MobileDrawer>
     <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && (sidebarOpen || panelUi.toolOpen)}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(''); setSidebarOpen(true); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="branch-label"><Glyph name="branch" size={11} />{panel.branch || '未关联 Git 分支'}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={mobile && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(previous => previous ? '' : previous); openDrawer(); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
-        <section className="conversation-column" aria-label="Agent 对话" inert={mobile && (sidebarOpen || panelUi.toolOpen)}>
+        <section className="conversation-column" aria-label="Agent 对话" inert={mobile && panelUi.toolOpen}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {peers.length > 1 && (mobile ? <AgentSwitcher key={panel?.id} agents={peers} activeId={agent?.id ?? ''} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => chooseAgent(id)} onCloseAgent={item => setClosingAgent(item)} /> : <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => {
             const unread = isUnread(a, completionSeen);
@@ -831,7 +805,7 @@ export default function App() {
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} onChoose={kind => void addAgent(kind)} /></Modal>}
-    {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<p role="status">正在打开文件…</p>}><FileViewer project={preview.project} path={preview.path} line={preview.line} onOpenFile={openFile} /></Suspense></Modal>}
+    {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<p role="status">正在打开文件…</p>}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} /></Suspense></Modal>}
     {closingProject && <Modal key="close-project" alert title="关闭项目" onClose={() => setClosingProject('')}><p>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</p>{running.some(r => state?.panels.some(p => p.id === r.panelId && p.projectId === closingProject)) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingProject('')}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true)}>{busy ? '关闭中…' : '关闭项目'}</button></div></Modal>}
     {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
     {closingAgent && <Modal key="close-agent" alert title={mobile ? '关闭 Agent' : '关闭 Agent 标签页'} onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : mobile ? '关闭 Agent' : '关闭标签页'}</button></div></Modal>}
@@ -855,12 +829,19 @@ function SessionRow({ panel, selected, running, unread, attention, canClose, mob
     {canClose && <div className="panel-swipe-action"><button type="button" aria-label={`关闭 ${panel.title}`} onClick={onClose} onFocus={() => { if (!open) onOpenChange(true); }}>关闭</button></div>}
     <motion.div className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => { draggedAt.current = Date.now(); onOpenChange(info.offset.x < -36 || info.velocity.x < -420); }}>
       <button className={`panel-row ${selected ? 'selected' : ''}`} aria-current={selected ? 'page' : undefined} onClick={() => { if (Date.now() - draggedAt.current < 220) return; if (mobile && open) { onOpenChange(false); return; } onSelect(); }}>
-        <span className={`panel-state ${running ? 'spinning' : ''}`}>{!running && <Glyph name="check" size={9} />}</span>
-        <span className="panel-name">{panel.title}</span>
-        {attention && <i className="attention-dot" role="img" aria-label="等待你的回答" />}
-        {unread === 1 && <i className="unread-dot" role="img" aria-label="有已完成未读" />}
-        {unread > 1 && <span className="unread-count" role="img" aria-label={`${unread} 个已完成未读`}>{unread}</span>}
-        <span className={running ? 'running-label' : 'panel-time'}>{running ? '进行中' : time}</span>
+        <span className={`panel-state ${running ? 'spinning' : ''}`} role="img" aria-label={running ? '进行中' : '已完成'}>{!running && <Glyph name="check" size={9} />}</span>
+        <span className="panel-text">
+          <span className="panel-title-line">
+            <span className="panel-name">{panel.title}</span>
+            {attention && <i className="attention-dot" role="img" aria-label="等待你的回答" />}
+            {unread === 1 && <i className="unread-dot" role="img" aria-label="有已完成未读" />}
+            {unread > 1 && <span className="unread-count" role="img" aria-label={`${unread} 个已完成未读`}>{unread}</span>}
+          </span>
+          <span className="panel-meta">
+            {isWorkBranch(panel.branch) && <span className="panel-branch" title={`Git 分支：${panel.branch}`}><Glyph name="branch" size={10} />{panel.branch}</span>}
+            <span className="panel-time">{time}</span>
+          </span>
+        </span>
       </button>
       {canClose && <button type="button" className="panel-close" aria-label={`关闭 ${panel.title}`} title="关闭会话" onClick={onClose}><Glyph name="close" size={12} /></button>}
     </motion.div>

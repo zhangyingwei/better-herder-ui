@@ -10,7 +10,6 @@ const MAX_SEARCH_RESULTS = 100;
 const MAX_SCANNED_ENTRIES = 10_000;
 const MAX_SEARCH_DIRECTORIES = 512;
 const MAX_SEARCH_DEPTH = 8;
-const IGNORED_NAMES = new Set(['node_modules', 'vendor', 'dist', 'build', 'coverage', '__pycache__']);
 
 export class FileServiceError extends Error {
   constructor(message: string, public readonly statusCode: number) {
@@ -52,16 +51,6 @@ function isWithin(root: string, target: string): boolean {
   return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`));
 }
 
-function ignored(name: string): boolean {
-  return name.startsWith('.') || IGNORED_NAMES.has(name);
-}
-
-function assertVisible(path: string): void {
-  if (path.split(/[\\/]/).filter(part => part && part !== '.').some(ignored)) {
-    throw new FileServiceError('不允许访问隐藏、依赖或构建路径', 403);
-  }
-}
-
 function projectRelative(root: string, path: string): string {
   return relative(root, path).split(sep).join('/');
 }
@@ -84,11 +73,8 @@ async function targetWithin(root: string, path: string): Promise<string> {
   if (isAbsolute(path) || win32.isAbsolute(path) || path.split('/').includes('..')) {
     throw new FileServiceError('文件路径必须位于项目目录内', 403);
   }
-  assertVisible(path);
   const target = await realpath(resolve(root, path));
   if (!isWithin(root, target)) throw new FileServiceError('文件路径必须位于项目目录内', 403);
-  // Apply the same policy to link targets so an alias cannot expose .env or .git.
-  assertVisible(projectRelative(root, target));
   return target;
 }
 
@@ -104,8 +90,7 @@ function isAbsoluteInput(path: string): boolean {
 
 /**
  * Resolve a preview path. Relative paths stay inside the project. Absolute paths are only
- * accepted when the preview scope widens the boundary, and "roots" still applies the hidden
- * and dependency directory policy.
+ * accepted when the preview scope widens the boundary.
  */
 async function resolveTarget(root: string, path: string, access?: FileAccess): Promise<{ target: string; display: string }> {
   if (typeof path !== 'string') throw new FileServiceError('文件相对路径无效', 400);
@@ -122,7 +107,6 @@ async function resolveTarget(root: string, path: string, access?: FileAccess): P
       let allowed: string;
       try { allowed = await realpath(input); } catch { continue; }
       if (!isWithin(allowed, target)) continue;
-      assertVisible(projectRelative(allowed, target));
       return { target, display: target };
     }
     throw new FileServiceError('文件路径不在允许访问的目录内', 403);
@@ -191,7 +175,6 @@ export async function listFiles(root: string, path = ''): Promise<FileEntry[]> {
     const entries: FileEntry[] = [];
     const directory = await opendir(target);
     for await (const item of directory) {
-      if (ignored(item.name)) continue;
       const entry = await describe(canonicalRoot, path ? `${path}/${item.name}` : item.name);
       if (entry) entries.push(entry);
     }
@@ -375,7 +358,6 @@ export async function searchFiles(root: string, query: string): Promise<FileEntr
       }
       for await (const item of directory) {
         if (++scanned > MAX_SCANNED_ENTRIES) return sortEntries(entries);
-        if (ignored(item.name)) continue;
         const path = current.path ? `${current.path}/${item.name}` : item.name;
         if (!item.isDirectory() && !item.isSymbolicLink() && !path.toLowerCase().includes(needle)) continue;
         const entry = await describe(canonicalRoot, path);

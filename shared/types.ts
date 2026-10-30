@@ -14,7 +14,14 @@ export interface InteractionOption { label: string; description?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
 export type PendingInput = { text?: string; questions?: InteractionQuestion[]; callId?: string; answered?: number[] };
-export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
+/** One unified-diff hunk; `lines` keep their `+`, `-` or space prefix. */
+export interface DiffHunk { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
+/**
+ * The change an edit tool call made, attached to its file card. `located` is false when the
+ * hunk came from old/new text alone, so the line numbers do not point into the real file.
+ */
+export interface FileChange { hunks: DiffHunk[]; added: number; removed: number; located?: boolean; created?: boolean; replacedAll?: boolean; truncated?: boolean }
+export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean; change?: FileChange } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
 /** `delivery` marks a prompt the workbench has shown before its native transcript copy lands. */
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'error'; deliveryError?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }

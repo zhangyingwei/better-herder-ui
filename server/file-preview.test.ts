@@ -177,7 +177,7 @@ test('text is capped at 2 MiB; media accepts exactly 25 MiB and rejects larger f
   }
 });
 
-test('both preview APIs preserve boundaries, hidden-path policy and sanitized errors', async t => {
+test('both preview APIs preserve boundaries and sanitized errors', async t => {
   const { base, root, outside } = await fixture(t);
   await writeFile(join(root, 'safe.png'), png);
   await writeFile(join(root, '.env'), 'private');
@@ -189,7 +189,10 @@ test('both preview APIs preserve boundaries, hidden-path policy and sanitized er
   await writeFile(join(root, 'node_modules', 'secret.txt'), 'private');
   for (const read of [api().getFilePreview, api().readProjectAsset]) {
     assert.equal((await read(root, './alias.png')).path, 'alias.png');
-    for (const path of ['../outside/secret.png', join(outside, 'secret.png'), 'escape.png', 'external/secret.png', '.env', 'hidden.txt', 'node_modules/secret.txt', 'C:/secret.png']) {
+    for (const path of ['.env', 'hidden.txt', 'node_modules/secret.txt']) {
+      assert.equal((await read(root, path)).path, path);
+    }
+    for (const path of ['../outside/secret.png', join(outside, 'secret.png'), 'escape.png', 'external/secret.png', 'C:/secret.png']) {
       await rejectsSafely(() => read(root, path), 403, base, outside);
     }
     for (const path of ['bad\0path', '..\\outside\\secret.png', null as unknown as string]) {

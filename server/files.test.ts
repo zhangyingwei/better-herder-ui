@@ -44,10 +44,10 @@ test('external previews follow the configured scope', async t => {
   // Bypassing the allowlist needs the explicit "any" scope.
   assert.equal((await readProjectFile(canonicalRoot, external, { scope: 'any', allowedRoots: [] })).content, 'outside secret');
 
-  // "roots" still hides dotfiles and dependency directories; "any" does not.
+  // Hidden files are readable within the "roots" boundary.
   const hidden = join(outside, '.hidden.txt');
   await writeFile(hidden, 'hidden secret');
-  await rejectsSafely(() => readProjectFile(canonicalRoot, hidden, { scope: 'roots', allowedRoots: [base] }), 403, base);
+  assert.equal((await readProjectFile(canonicalRoot, hidden, { scope: 'roots', allowedRoots: [base] })).content, 'hidden secret');
   assert.equal((await readProjectFile(canonicalRoot, hidden, { scope: 'any', allowedRoots: [] })).content, 'hidden secret');
 
   // Relative paths never escape the project, whichever scope is selected.
@@ -132,7 +132,7 @@ test('lists only immediate children with relative paths and directories first', 
   assert.equal((await listFiles(root, 'src'))[0].path, 'src/nested.ts');
 });
 
-test('hides hidden, dependency and generated directories and files', async t => {
+test('lists and searches hidden, dependency and generated paths', async t => {
   const { root } = await fixture(t);
   for (const name of ['.git', '.ssh', 'node_modules', 'dist', 'coverage']) {
     await mkdir(join(root, name));
@@ -140,8 +140,14 @@ test('hides hidden, dependency and generated directories and files', async t => 
   }
   await writeFile(join(root, '.env'), 'TOKEN=private');
   await writeFile(join(root, 'safe.txt'), 'safe');
-  assert.deepEqual((await listFiles(root)).map(e => e.path), ['safe.txt']);
-  assert.deepEqual((await searchFiles(root, 'secret')), []);
+  const paths = (await listFiles(root)).map(e => e.path);
+  for (const name of ['.env', '.git', '.ssh', 'coverage', 'dist', 'node_modules', 'safe.txt']) {
+    assert.ok(paths.includes(name), `lists ${name}`);
+  }
+  assert.equal(paths.length, 7);
+  assert.deepEqual((await searchFiles(root, 'secret')).map(e => e.path).sort(), [
+    '.git/secret.txt', '.ssh/secret.txt', 'coverage/secret.txt', 'dist/secret.txt', 'node_modules/secret.txt',
+  ]);
 });
 
 test('all file APIs reject parent traversal and absolute paths', async t => {
@@ -177,17 +183,20 @@ test('lists and reads an internal file symlink while hiding external and broken 
   await rejectsSafely(() => readProjectFile(root, 'escape-dir/secret.txt'), 403, base, outside);
 });
 
-test('prevents sensitive paths from being reopened through symlink aliases', async t => {
-  const { root } = await fixture(t);
+test('allows dot-path symlink aliases while keeping them inside the project', async t => {
+  const { base, root, outside } = await fixture(t);
   await mkdir(join(root, '.ssh'));
   await writeFile(join(root, '.ssh', 'key'), 'PRIVATE');
   await symlink(join(root, '.ssh', 'key'), join(root, 'alias.txt'));
   await symlink(join(root, '.ssh'), join(root, 'alias-dir'), 'dir');
-  assert.deepEqual(await listFiles(root), []);
+  assert.deepEqual((await listFiles(root)).map(e => e.path), ['.ssh', 'alias-dir', 'alias.txt']);
   for (const path of ['.ssh/key', 'alias.txt', 'alias-dir/key']) {
-    await rejectsSafely(() => readProjectFile(root, path), 403, root);
+    assert.equal((await readProjectFile(root, path)).content, 'PRIVATE');
   }
-  await rejectsSafely(() => listFiles(root, 'alias-dir'), 403, root);
+  assert.equal((await listFiles(root, 'alias-dir')).length, 1);
+  // An alias that leaves the project is still rejected.
+  await symlink(join(outside, 'secret.txt'), join(root, 'escape.txt'));
+  await rejectsSafely(() => readProjectFile(root, 'escape.txt'), 403, base, outside);
 });
 
 test('returns UTF-8 text, byte size and language with a relative path', async t => {
@@ -287,7 +296,7 @@ test('a lazy directory listing does not silently truncate immediate children', a
   assert.equal((await listFiles(root)).length, 1_100);
 });
 
-test('special files are hidden and rejected before attempting a blocking read', { timeout: 2_000 }, async t => {
+test('special files are skipped and rejected before attempting a blocking read', { timeout: 2_000 }, async t => {
   if (process.platform === 'win32') return t.skip('POSIX named pipe fixture');
   const { root } = await fixture(t);
   execFileSync('mkfifo', [join(root, 'named-pipe')]);
@@ -307,13 +316,13 @@ test('unreadable files return a sanitized permission error', async t => {
   } finally { await chmod(path, 0o600); }
 });
 
-test('search includes safe file symlinks and never includes sensitive aliases', async t => {
+test('search includes safe file symlinks and dot-file aliases', async t => {
   const { root } = await fixture(t);
   await writeFile(join(root, 'safe.txt'), 'safe');
   await writeFile(join(root, '.env'), 'private');
   await symlink(join(root, 'safe.txt'), join(root, 'match.txt'));
   await symlink(join(root, '.env'), join(root, 'match-secret.txt'));
-  assert.deepEqual((await searchFiles(root, 'match')).map(e => e.path), ['match.txt']);
+  assert.deepEqual((await searchFiles(root, 'match')).map(e => e.path), ['match-secret.txt', 'match.txt']);
 });
 
 test('invalid runtime HTTP input shapes fail with client errors', async t => {

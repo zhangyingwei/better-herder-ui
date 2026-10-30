@@ -1315,12 +1315,18 @@ test('native project preview and binary assets retain authentication, size and p
   assert.equal(asset.statusCode, 200, asset.body); assert.deepEqual(asset.rawPayload, png);
   assert.match(String(asset.headers['content-type']), /^image\/png/);
   assert.match(String(asset.headers['content-security-policy']), /sandbox/);
-  for (const path of ['../two/hello.txt', join(f.root, 'two', 'hello.txt'), '.private.txt', 'outside.txt']) {
+  for (const path of ['../two/hello.txt', join(f.root, 'two', 'hello.txt'), 'outside.txt']) {
     for (const route of ['preview', 'asset']) {
       const denied = await f.call('GET', `/api/projects/${W1}/${route}?path=${encodeURIComponent(path)}`);
       assert.equal(denied.statusCode, 403, denied.body); assert.doesNotMatch(denied.body, /hello two|PRIVATE FIXTURE/);
     }
   }
+  const privatePreview = await f.call('GET', `/api/projects/${W1}/preview?path=.private.txt`);
+  assert.equal(privatePreview.statusCode, 200, privatePreview.body);
+  assert.equal(privatePreview.json().content, 'PRIVATE FIXTURE');
+  const privateAsset = await f.call('GET', `/api/projects/${W1}/asset?path=.private.txt`);
+  assert.equal(privateAsset.statusCode, 200, privateAsset.body);
+  assert.deepEqual(privateAsset.rawPayload, Buffer.from('PRIVATE FIXTURE'));
   assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt`)).statusCode, 413);
   assert.equal((await f.call('GET', '/api/projects/not-native/preview?path=hello.txt')).statusCode, 404);
   noNativeMutation(f.herdr);

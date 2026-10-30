@@ -214,7 +214,7 @@
 .cv-composer { transition: border-color .18s ease, box-shadow .18s ease; }
 .cv-composer:focus-within { border-color: #c9c9c1; }
 .cv-composer:focus-within { box-shadow: 0 2px 16px #0000000a; }
-.cv-textarea { display: block; width: 100%; min-height: 46px; max-height: 170px; padding: 0; resize: none; border: 0; outline: none; background: transparent; color: var(--cv-ink); font: calc(14px * var(--cv-text-scale))/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; scrollbar-width: thin; }
+.cv-textarea { display: block; width: 100%; min-height: 46px; max-height: 170px; padding: 0; resize: none; border: 0; outline: none; background: transparent; color: var(--cv-ink); font: calc(14px * var(--cv-text-scale))/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; scrollbar-width: thin; overscroll-behavior: contain; }
 .cv-textarea:focus-visible { outline: none; }
 .cv-textarea::placeholder { color: #a3a39b; opacity: 1; transition: color .18s ease; }
 .cv-composer-tools { display: flex; align-items: center; gap: 4px; margin-top: 5px; min-width: 0; }
