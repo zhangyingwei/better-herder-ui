@@ -108,6 +108,20 @@ test('runs show errors and retry controls, while active runs offer stop', () => 
   assert.match(render({ runs: [{ ...run, status: 'running', error: undefined }] }), /停止/);
 });
 
+test('a prompt keeps its delivery status beside the bubble, never inside it', () => {
+  const message = { id: 'pending:one', panelId: 'p', agentId: 'a', role: 'user' as const, createdAt: '', blocks: [{ type: 'text' as const, text: 'hello' }], delivery: 'sending' as const, pendingId: 'one' };
+  const sending = render({ messages: [message] });
+  assert.match(sending, /cv-message cv-message-user/);
+  assert.match(sending, /cv-message-has-status/);
+  assert.match(sending, /class="cv-send-spinner" role="status" aria-label="发送中"/);
+  assert.doesNotMatch(sending, /cv-message-delivery|发送中…/);
+  const failed = render({ messages: [{ ...message, delivery: 'error' as const, deliveryError: 'fixture failure' }] });
+  assert.match(failed, /cv-send-failed/);
+  assert.match(failed, /aria-label="发送失败，点击重新发送"/);
+  assert.match(failed, /title="fixture failure"/);
+  assert.doesNotMatch(render({ messages: [{ ...message, delivery: undefined }] }), /cv-send-status|cv-message-has-status/);
+});
+
 test('a busy Agent still allows sending and shows queued messages', () => {
   const agent = { ...props().agent, status: 'running' as const };
   const html = render({ agent, draft: { text: 'next', contexts: [] } });
@@ -289,10 +303,12 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify(props())};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], discards: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
+        onPendingSend: async id => { qa.retries.push(id); },
+        onPendingDiscard: async id => { qa.discards.push(id); },
         onUploadFile: async file => { qa.uploaded = file.name; return '/project/.herdr-attachments/' + file.name; },
         listCommands: async () => commands,
         listProjectFiles: async path => { qa.calls.push(path); return path === ''
@@ -378,6 +394,36 @@ test('phones use an iOS action sheet and a full page picker instead of popovers'
   } finally { await app.close(); }
 });
 
+test('a phone shows the sent bubble at once and retries from an action sheet', { timeout: 30000 }, async () => {
+  const app = await openComposer(390, 844);
+  try {
+    const message = { id: 'pending:phone', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', pendingId: 'phone', delivery: 'sending', blocks: [{ type: 'text', text: '马上就到' }] };
+    await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify([message])} })`);
+    const bubble = app.page.locator('article[data-message-id="pending:phone"]');
+    await bubble.waitFor();
+    assert.equal(await bubble.evaluate(element => element.classList.contains('cv-message-sent')), true, 'the bubble springs up from the composer on a phone');
+    assert.equal(await bubble.locator('.cv-send-spinner').count(), 1);
+    assert.doesNotMatch(await bubble.innerText(), /发送中/, 'the status never enters the bubble text');
+    await bubble.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    const sendingBox = await bubble.boundingBox();
+    await bubble.evaluate(element => { element.dataset.qaKeep = '1'; });
+    await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify([{ ...message, delivery: 'error', deliveryError: '网络中断' }])} })`);
+    await bubble.locator('.cv-send-failed').waitFor();
+    assert.equal(await bubble.evaluate(element => element.dataset.qaKeep), '1', 'the failed state lands on the same bubble');
+    assert.deepEqual(await bubble.boundingBox(), sendingBox, 'the bubble keeps its geometry while the status changes');
+
+    await bubble.locator('.cv-send-failed').click();
+    const sheet = app.page.locator('.cv-action-sheet');
+    await sheet.waitFor();
+    assert.deepEqual(await sheet.locator('.cv-action-group button').allInnerTexts(), ['重新发送', '删除']);
+    await sheet.getByRole('menuitem', { name: '重新发送' }).click();
+    await app.page.waitForFunction('window.qa.retries.length === 1');
+    assert.deepEqual(await app.page.evaluate('window.qa.retries'), ['phone']);
+    assert.equal(await app.page.locator('.cv-sheet-layer').count(), 0);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
 test('slash commands load into the composer and destructive ones ask first', { timeout: 30000 }, async () => {
   const commands: SlashCommand[] = [
     { name: 'compact', description: '压缩上下文', source: 'builtin', forms: [{ match: 'bare', interaction: 'none' }], visibility: 'offered' },
@@ -447,9 +493,10 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
       import { Conversation } from './src/components/Conversation';
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify(props())};
-      const qa = window.qa = { opened: [], sent: 0, entrances: {}, measurements: {}, update(patch) { Object.assign(state, patch); render(); }, append(message) { qa.update({ messages: [...state.messages, message] }); } };
+      const qa = window.qa = { opened: [], sent: 0, entrances: {}, measurements: {}, retries: [], discards: [], update(patch) { Object.assign(state, patch); render(); }, append(message) { qa.update({ messages: [...state.messages, message] }); }, replace(id, patch) { qa.update({ messages: state.messages.map(message => message.id === id ? { ...message, ...patch } : message) }); } };
       Object.assign(state, {
         onDraft: draft => qa.update({ draft }), onSend: async () => { qa.sent++; qa.update({ draft: { text: '', contexts: [] } }); },
+        onPendingSend: async id => { qa.retries.push(id); }, onPendingDiscard: async id => { qa.discards.push(id); },
         onStop: async () => {}, onRetry: async () => {}, onConfigure: async () => {}, onOpenFile: path => qa.opened.push(path),
         searchFiles: async () => [], onDismissSuggestions: () => {},
       });
@@ -509,6 +556,32 @@ test('native file callbacks, one-time entrance, scroll intent, IME and reduced m
     assert.equal(await relay.evaluate(element => element.classList.contains('cv-message-enter')), false, 'a desktop appends your message without an entrance animation');
     assert.equal(await relay.evaluate(element => element.classList.contains('cv-message-sent')), false, 'the phone spring stays off the desktop');
     assert.equal(await page.locator('.cv-queue').count(), 0, 'a send that goes straight through never flashes a queue card');
+    await page.evaluate(`window.qa.append({ id: 'pending-echo', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', pendingId: 'echo', delivery: 'sending', blocks: [{ type: 'text', text: 'hello' }] })`);
+    const pendingEcho = page.locator('article[data-message-id="pending-echo"]');
+    await pendingEcho.waitFor();
+    assert.equal(await pendingEcho.locator('.cv-send-spinner').count(), 1);
+    assert.doesNotMatch(await pendingEcho.innerText(), /发送中/, 'the status sits outside the bubble text');
+    const sentBox = await pendingEcho.boundingBox();
+    await pendingEcho.evaluate(element => { element.dataset.qaKeep = '1'; });
+    await page.evaluate(`window.qa.replace('pending-echo', { delivery: undefined })`);
+    await pendingEcho.locator('.cv-send-status').waitFor({ state: 'detached' });
+    assert.equal(await pendingEcho.evaluate(element => element.dataset.qaKeep), '1', 'the transcript upgrade happens in place, without a remount');
+    assert.deepEqual(await pendingEcho.boundingBox(), sentBox, 'clearing the status leaves the bubble geometry untouched');
+
+    await page.evaluate(`window.qa.replace('pending-echo', { delivery: 'error', deliveryError: '网络中断' })`);
+    const failed = pendingEcho.locator('.cv-send-failed');
+    await failed.waitFor();
+    await failed.click();
+    const sendMenu = page.locator('.cv-send-menu');
+    await sendMenu.waitFor();
+    assert.deepEqual(await sendMenu.getByRole('menuitem').allInnerTexts(), ['重新发送', '删除']);
+    await sendMenu.getByRole('menuitem', { name: '重新发送' }).click();
+    await page.waitForFunction('window.qa.retries.length === 1');
+    assert.deepEqual(await page.evaluate('window.qa.retries'), ['echo']);
+    await failed.click();
+    await sendMenu.getByRole('menuitem', { name: '删除' }).click();
+    await page.waitForFunction('window.qa.discards.length === 1');
+    assert.deepEqual(await page.evaluate('window.qa.discards'), ['echo']);
     await page.evaluate(`window.qa.update({ pending: [{ id: 'pending-hello', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'queued', createdAt: '' }] })`);
     await page.waitForFunction(`document.querySelectorAll('.cv-queue-item').length === 1`);
     assert.equal(await page.locator('.cv-queue').evaluate(element => getComputedStyle(element).animationName), 'cv-queue-in', 'a message the Agent has not taken yet is the only thing the queue shows');

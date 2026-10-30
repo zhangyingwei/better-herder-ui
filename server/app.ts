@@ -16,7 +16,7 @@ import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig,
 import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
-import type { AgentCapability, AgentKind, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
+import type { AgentCapability, AgentKind, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
@@ -120,6 +120,13 @@ export async function createApp(options: AppOptions) {
   const stoppingRuns = new Map<string, { result: Promise<unknown>; expires: number }>();
   // Messages typed while an Agent is busy wait here; the next idle turn sends the head.
   const pending = new Map<string, PendingMessage[]>();
+  /**
+   * A prompt typed in the workbench is shown as a user message as soon as it is handed
+   * to the Agent, not when its native transcript copy appears. Once that row lands it is
+   * hidden in favour of this bubble, so the message never shows twice and never remounts.
+   */
+  const provisional = new Map<string, { message: Message; item: PendingMessage; claimed?: string; claimedAt?: number }>();
+  const provisionalId = (pendingId: string) => `pending:${pendingId}`;
   // Model switches and prompts share one ordered channel per Agent: both type into the same TUI.
   const agentLocks = new Map<string, Promise<unknown>>();
   function withAgentLock<T>(agentId: string, task: () => Promise<T>): Promise<T> {
@@ -155,7 +162,11 @@ export async function createApp(options: AppOptions) {
     }
     for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.send(data);
   }
-  const snapshot = () => ({ ...source.snapshot(), pending: allPending(), seq: eventSeq });
+  const visible = (value: Snapshot) => {
+    reconcileProvisional(value);
+    return applyProvisional(value);
+  };
+  const snapshot = () => ({ ...visible(source.snapshot()), pending: allPending(), seq: eventSeq });
   const promptText = (item: PendingMessage) => item.text + (item.contexts.length ? `\n\n项目内参考文件：\n${item.contexts.map(path => `- ${path}`).join('\n')}` : '');
   const screenText = (read: any) => String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
   async function readAgentScreen(targetId: string, from: 'recent_unwrapped' | 'visible' = 'recent_unwrapped') {
@@ -185,8 +196,97 @@ export async function createApp(options: AppOptions) {
       await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
     }
   }
+  const messageText = (message: Message) => message.blocks.map(block => block.type === 'text' ? block.text : '').filter(Boolean).join('\n');
+  /** Slash commands land in the transcript as a command chip, not as user text. */
+  function typedCommand(text: string) {
+    const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+    return match ? { name: `/${match[1]}`, args: (match[2] ?? '').trim() } : null;
+  }
+  /**
+   * Match each visible prompt to the transcript row that recorded it. The transcript is
+   * the authority, but it arrives a poll later; claiming keeps the bubble's stable id
+   * while hiding the row that would otherwise duplicate it.
+   */
+  function reconcileProvisional(value: Snapshot) {
+    if (!provisional.size) return;
+    const claimed = new Set([...provisional.values()].map(entry => entry.claimed).filter((id): id is string => !!id));
+    for (const [id, entry] of provisional) {
+      if (!value.agents.some(agent => agent.id === entry.item.agentId)) { provisional.delete(id); continue; }
+      if (entry.claimed) {
+        // Long after the hand-off the transcript row can take over unattended; keeping
+        // every prompt in memory would grow without bound on a long-running server.
+        if (Date.now() - (entry.claimedAt ?? Date.now()) > 10 * 60_000 && value.messages.some(message => message.id === entry.claimed)) provisional.delete(id);
+        continue;
+      }
+      const command = typedCommand(entry.item.text), after = Date.parse(entry.message.createdAt) - 2000;
+      const match = value.messages.find(message => {
+        if (message.agentId !== entry.item.agentId || message.role !== 'user' || claimed.has(message.id)) return false;
+        if (message.createdAt && Date.parse(message.createdAt) < after) return false;
+        if (command) return message.blocks.some(block => block.type === 'command' && block.name === command.name && (block.args ?? '').trim() === command.args);
+        const body = messageText(message);
+        // Agents may wrap the prompt; anything much longer is a different message.
+        return body.startsWith(entry.item.text) || (body.includes(entry.item.text) && body.length <= entry.item.text.length + 2048);
+      });
+      if (match) {
+        entry.claimed = match.id; entry.claimedAt = Date.now(); claimed.add(match.id);
+        // The command chip is richer than the text the composer showed for a moment.
+        if (command) entry.message.blocks = match.blocks;
+      }
+    }
+  }
+  /** Render the claimed transcript rows as the bubbles the workbench already showed. */
+  function applyProvisional(value: Snapshot): Snapshot {
+    if (!provisional.size) return value;
+    const hidden = new Set([...provisional.values()].map(entry => entry.claimed).filter((id): id is string => !!id));
+    const messages = value.messages.filter(message => !hidden.has(message.id));
+    // A copy, not the live record: previousSnapshot holds the array, and mutating a
+    // shared message object later would make the diff miss the delivery change.
+    for (const entry of provisional.values()) messages.push({ ...entry.message });
+    messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
+    // Run cards anchor to the transcript's user row; point them at the visible bubble instead.
+    const alias = new Map([...provisional.entries()].flatMap(([id, entry]) => entry.claimed ? [[entry.claimed, id] as const] : []));
+    const runs = alias.size ? value.runs.map(run => alias.has(run.userMessageId) ? { ...run, userMessageId: alias.get(run.userMessageId)! } : run) : value.runs;
+    return { ...value, messages, runs };
+  }
+  function publishView() { publish(source.snapshot()); }
+  function showProvisional(item: PendingMessage) {
+    const id = provisionalId(item.id), existing = provisional.get(id);
+    if (existing) {
+      existing.message.delivery = 'sending';
+      delete existing.message.deliveryError;
+    } else {
+      provisional.set(id, {
+        item,
+        message: {
+          id, panelId: item.panelId, agentId: item.agentId, role: 'user',
+          blocks: [{ type: 'text', text: item.text }], contexts: item.contexts,
+          // Shown when the prompt reaches the Agent, so a queued message lands at the end.
+          createdAt: new Date().toISOString(), delivery: 'sending', pendingId: item.id,
+        },
+      });
+    }
+    publishView();
+  }
+  function markProvisionalSent(item: PendingMessage) {
+    const entry = provisional.get(provisionalId(item.id));
+    if (!entry) return;
+    entry.message.delivery = undefined;
+    delete entry.message.deliveryError;
+    publishView();
+  }
+  function markProvisionalError(item: PendingMessage, error: unknown) {
+    const entry = provisional.get(provisionalId(item.id));
+    if (!entry) return;
+    entry.message.delivery = 'error';
+    entry.message.deliveryError = error instanceof Error ? error.message : '发送失败';
+    publishView();
+  }
+  function dropProvisional(item: PendingMessage) {
+    if (provisional.delete(provisionalId(item.id))) publishView();
+  }
   async function deliver(target: { id: string; kind?: string }, item: PendingMessage) {
     item.state = 'sending'; delete item.error; publishPending();
+    showProvisional(item);
     try {
       await withAgentLock(target.id, async () => {
         // A change requested in the composer owns the prompt surface until it is applied.
@@ -198,6 +298,7 @@ export async function createApp(options: AppOptions) {
       // startup-banner suppression must stop even when Herdr omits agent_session.
       source.markPrompted(target.id);
       item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
+      markProvisionalSent(item);
     } catch (error) {
       item.state = 'error'; item.error = error instanceof Error ? error.message : '发送失败'; publishPending();
       throw error;
@@ -311,7 +412,7 @@ export async function createApp(options: AppOptions) {
         if (config && config.state !== 'error') continue;
         const item = list.find(entry => entry.state === 'queued');
         if (!item) continue;
-        try { await deliver(target, item); } catch { /* the row keeps the error */ }
+        try { await deliver(target, item); } catch (error) { markProvisionalError(item, error); }
         break;
       }
     } finally { draining = false; }
@@ -678,7 +779,7 @@ export async function createApp(options: AppOptions) {
       const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
       publishPending();
       await drainPending();
-      if (item.state === 'error') { removePending(target.id, item.id); fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502); }
+      if (item.state === 'error') { dropProvisional(item); removePending(target.id, item.id); fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502); }
       return { ok: true, pendingId: item.id, queued: item.state === 'queued' };
     })();
     submissions.set(requestId, { hash: digest, result, expires: Date.now() + 300000 }); return result;
@@ -691,7 +792,7 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'sent') return { ok: true };
     try { await deliver(target, item); }
-    catch (error) { fail(`消息未发送：${error instanceof Error ? error.message : '请重试'}`, 502); }
+    catch (error) { markProvisionalError(item, error); fail(`消息未发送：${error instanceof Error ? error.message : '请重试'}`, 502); }
     await source.refreshFresh(); return { ok: true };
   });
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/discard', async request => {
@@ -700,6 +801,7 @@ export async function createApp(options: AppOptions) {
     const index = list.findIndex(entry => entry.id === request.params.pendingId);
     if (index < 0) fail('消息不在队列中', 404);
     if (list[index].state === 'sending') fail('消息正在发送', 409);
+    dropProvisional(list[index]);
     sentAt.delete(list[index].id); list.splice(index, 1);
     if (list.length) pending.set(target.id, list); else pending.delete(target.id);
     publishPending(); return { ok: true };
@@ -1079,6 +1181,7 @@ export async function createApp(options: AppOptions) {
     emit(JSON.stringify({ ...event, seq }), seq);
   }
   const publish = (value: Snapshot) => {
+    value = visible(value);
     if (JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
       const seq = ++eventSeq;
       emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);

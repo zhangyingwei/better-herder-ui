@@ -12,7 +12,7 @@ import { WebSocket } from 'ws';
 import { createApp, type AppOptions } from './app.js';
 import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
-import type { AgentCapability, SlashCommand, Snapshot } from '../shared/types.js';
+import type { AgentCapability, Message, SlashCommand, Snapshot } from '../shared/types.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
 process.env.BETTER_HERDR_PUSH_HOSTS = 'push.example.com';
@@ -512,9 +512,10 @@ test('a Codex Agent without agent_session shows its terminal once the workbench 
   assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '你好' });
   const state = await f.call('GET', '/api/state');
   const messages = state.json<Snapshot>().messages;
-  assert.equal(messages.length, 1);
-  assert.equal(messages[0].presentation, 'terminal');
-  assert.match(JSON.stringify(messages[0].blocks), /收到/);
+  const terminal = messages.find(message => message.presentation === 'terminal');
+  assert.ok(terminal, 'the terminal transcript replaces the unreadable native log');
+  assert.match(JSON.stringify(terminal.blocks), /收到/);
+  assert.equal(messages.filter(message => message.role === 'user').length, 1, 'the prompt itself is still visible');
 });
 
 test('agent command catalogs are project-scoped and slash sends are guarded', async t => {
@@ -1064,19 +1065,90 @@ test('concurrent and repeated stop requests for the same run send native ctrl+c 
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['ctrl+c'] }]);
 });
 
-test('native prompts are idempotent by request ID, validate context files and never append local messages', async t => {
+test('native prompts are idempotent by request ID, validate context files and stay in memory only', async t => {
   const f = await setup(t), payload = { content: 'FIXTURE PROMPT', contexts: ['hello.txt'], requestId: 'native-request' };
   const replies = await Promise.all([f.call('POST', `/api/agents/${A1}/messages`, payload), f.call('POST', `/api/agents/${A1}/messages`, payload)]);
   for (const response of replies) { assert.equal(response.statusCode, 200, response.body); const body = response.json(); assert.equal(body.ok, true); assert.equal(body.queued, false); assert.equal(typeof body.pendingId, 'string'); }
   const prompts = f.herdr.callsFor('agent.prompt'); assert.equal(prompts.length, 1);
   assert.deepEqual(prompts[0], { method: 'agent.prompt', params: { target: A1, text: 'FIXTURE PROMPT\n\n项目内参考文件：\n- hello.txt' }, timeoutMs: 10000 });
-  assert.deepEqual(f.server.snapshot().messages, []);
+  const shown = f.server.snapshot().messages;
+  assert.equal(shown.length, 1, 'the prompt is visible from the workbench before its transcript copy lands');
+  assert.equal(shown[0].role, 'user');
+  assert.deepEqual(shown[0].blocks, [{ type: 'text', text: 'FIXTURE PROMPT' }]);
+  assert.deepEqual(shown[0].contexts, ['hello.txt']);
+  assert.equal(typeof shown[0].pendingId, 'string', 'the bubble points back at the queued send');
+  assert.equal(shown[0].delivery, undefined, 'a delivered prompt is no longer marked as sending');
   assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, { ...payload, content: 'changed' })).statusCode, 409);
   assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, { content: 'bad context', requestId: 'bad-context', contexts: ['../two/hello.txt'] })).statusCode, 403);
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
   assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
+});
+
+test('a prompt appears before the Agent has taken it and the transcript replaces it in place', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const ticket = (await f.call('POST', '/api/events-ticket', {})).json().ticket as string;
+  const peer = f.socket(`ws://127.0.0.1:${address.port}/api/events?ticket=${ticket}&since=${f.server.snapshot().seq}`, origin);
+  const frames: { type: string; entity?: string; record?: Message }[] = [];
+  peer.on('message', data => frames.push(JSON.parse(String(data))));
+  await once(peer, 'open');
+
+  let release!: () => void;
+  f.herdr.onPrompt = () => new Promise<void>(resolve => { release = resolve; });
+  const sending = f.call('POST', `/api/agents/${A1}/messages`, { content: '发送中的消息', requestId: 'early-1' });
+  await waitUntil(() => f.server.snapshot().messages.some(message => message.agentId === A1 && message.delivery === 'sending'), 'the prompt to appear while the Agent is still taking it');
+  const bubble = f.server.snapshot().messages.find(message => message.agentId === A1)!;
+  assert.equal(bubble.role, 'user');
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && frame.record?.id === bubble.id), 'the bubble to reach clients before the HTTP response');
+  release();
+  const response = await sending; assert.equal(response.statusCode, 200, response.body);
+  assert.equal(f.server.snapshot().messages.find(message => message.id === bubble.id)?.delivery, undefined);
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && frame.record?.id === bubble.id && frame.record.delivery === undefined), 'the sending marker to clear for connected clients');
+
+  transcript = [{ id: 'native-user-landed', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: '发送中的消息' }], createdAt: new Date().toISOString() }];
+  const pane = f.herdr.native.panes[0];
+  pane.agent_status = 'working'; pane.revision = (pane.revision ?? 0) + 1;
+  await f.server.source.refreshFresh();
+  const messages = f.server.snapshot().messages.filter(message => message.agentId === A1);
+  assert.deepEqual(messages.map(message => message.id), [bubble.id], 'the native row is hidden behind the bubble instead of duplicating it');
+  assert.equal(f.server.snapshot().runs.find(run => run.agentId === A1)?.userMessageId, bubble.id, 'the run stays anchored to the visible bubble');
+  peer.terminate();
+});
+
+test('a busy Agent keeps the queued card until the prompt is handed over, then shows the bubble', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: '排队消息', requestId: 'queue-bubble' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(queued.json().queued, true);
+  assert.deepEqual(f.server.snapshot().messages, [], 'a queued message stays on its card, not in the transcript');
+  const pendingId = queued.json().pendingId;
+
+  const steered = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/send`, {});
+  assert.equal(steered.statusCode, 200, steered.body);
+  const shown = f.server.snapshot().messages;
+  assert.deepEqual(shown.map(message => [message.role, message.delivery]), [['user', undefined]]);
+  assert.deepEqual(shown[0].blocks, [{ type: 'text', text: '排队消息' }]);
+});
+
+test('a failed queued send marks its bubble and discarding the card removes it', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: '失败消息', requestId: 'fail-bubble' });
+  const pendingId = queued.json().pendingId;
+  f.herdr.onPrompt = () => { throw new Error('fixture prompt failure'); };
+  const steered = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/send`, {});
+  assert.equal(steered.statusCode, 502, steered.body);
+  assert.deepEqual(f.server.snapshot().messages.map(message => [message.delivery, message.deliveryError]), [['error', 'fixture prompt failure']]);
+
+  const discarded = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/discard`, {});
+  assert.equal(discarded.statusCode, 200, discarded.body);
+  assert.deepEqual(f.server.snapshot().messages, []);
 });
 
 test('uncertain prompt submission is never automatically resent, including duplicate requests and retry endpoints', async t => {
@@ -1093,6 +1165,21 @@ test('uncertain prompt submission is never automatically resent, including dupli
   assert.equal((await f.call('POST', '/api/runs/unknown/retry', { requestId: 'retry-request' })).statusCode, 409);
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
   assert.deepEqual(f.server.snapshot().messages, []);
+});
+
+test('a slash command bubble becomes the transcript chip instead of repeating it', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/compact', requestId: 'command-echo' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const bubble = f.server.snapshot().messages.find(message => message.agentId === A1)!;
+  assert.deepEqual(bubble.blocks, [{ type: 'text', text: '/compact' }]);
+
+  transcript = [{ id: 'native-command', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'command', name: '/compact', args: '' }], createdAt: new Date().toISOString() }];
+  await f.server.source.refreshFresh();
+  const messages = f.server.snapshot().messages.filter(message => message.agentId === A1);
+  assert.deepEqual(messages.map(message => message.id), [bubble.id], 'the chip replaces the text bubble in place');
+  assert.deepEqual(messages[0].blocks, [{ type: 'command', name: '/compact', args: '' }]);
 });
 
 test('busy Agents queue messages, send on idle, and can be steered or discarded', async t => {

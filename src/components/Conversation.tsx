@@ -222,14 +222,39 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
-const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount, durationSeconds, mobile }: { message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean }) {
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onDiscardDelivery }: {
+  message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
+  onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
+}) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
   // Phones fold the trace so the answer stays above the fold; desktop keeps the full log.
   const items = useMemo(() => groupConversationBlocks(
     message.blocks,
     mobile && message.role === 'assistant' && message.presentation !== 'terminal',
   ), [message.blocks, mobile, message.role, message.presentation]);
-  return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
+  // Delivery status sits beside the bubble, never inside it, so the bubble never changes height.
+  const delivery = message.role === 'user' ? message.delivery : undefined;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'discard' | null>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const outside = (event: Event) => { if (!statusRef.current?.contains(event.target as Node)) setMenuOpen(false); };
+    const escape = (event: Event) => { if ((event as globalThis.KeyboardEvent).key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [menuOpen]);
+  // A retry that succeeds turns into a spinner and an upserted error removes the menu anyway.
+  useEffect(() => { if (delivery !== 'error') setMenuOpen(false); }, [delivery]);
+  async function runDeliveryAction(action: 'retry' | 'discard') {
+    if (!message.pendingId || deliveryBusy) return;
+    setDeliveryBusy(action);
+    try { await (action === 'retry' ? onRetryDelivery(message) : onDiscardDelivery(message)); }
+    catch { /* The server records the failure on this message. */ }
+    finally { setDeliveryBusy(null); setMenuOpen(false); }
+  }
+  return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${delivery ? ' cv-message-has-status' : ''}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agentName} 的消息`}>
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
@@ -241,6 +266,19 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}
+    {delivery && <div className="cv-send-status" ref={statusRef}>
+      {delivery === 'sending'
+        ? <span className="cv-send-spinner" role="status" aria-label="发送中"><span className="cv-spinner" /></span>
+        : <>
+          <button type="button" className="cv-send-failed" aria-label="发送失败，点击重新发送" title={message.deliveryError || '发送失败'} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
+            {deliveryBusy === 'retry' ? <span className="cv-spinner" /> : '!'}
+          </button>
+          {menuOpen && !mobile && <div className="cv-send-menu" role="menu" aria-label="发送失败">
+            <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>
+            <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
+          </div>}
+        </>}
+    </div>}
   </article>;
 });
 
@@ -798,10 +836,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       return next.size === list.length ? list : [...next].sort((a, b) => a - b);
     });
   }, [pendingCallId, serverAnswered]);
-  // Only messages that actually still need you belong in the queue: one the Agent has not taken
-  // yet, or one that failed. A send that goes straight through never flashes a queue card — it
-  // simply becomes your message in the transcript, the way it does in iMessage or Codex.
-  const waiting = pending.filter(item => item.state === 'queued' || item.state === 'error' || (item.state === 'sending' && queueAction?.id === item.id));
+  // Only messages the Agent has not taken yet belong in the queue. A send that goes straight
+  // through becomes your message immediately; a failed one is retried beside its own bubble.
+  const waiting = pending.filter(item => item.state === 'queued' || (item.state === 'sending' && queueAction?.id === item.id));
   // The queue card lingers for a beat after it empties, so it can fade out instead of vanishing.
   const queueLive = waiting.length > 0;
   const [queueSettled, setQueueSettled] = useState(true);
@@ -1036,6 +1073,19 @@ function ConversationContent(props: ConversationProps) {
   const loadingEarlier = useRef(false);
   const [pendingActions, setPendingActions] = useState<Record<string, 'stop' | 'retry'>>({});
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  // A failed send is retried from beside its bubble; phones confirm through an action sheet.
+  const [sendMenu, setSendMenu] = useState<Message | null>(null);
+  const dismissSendSheet = useScrimDismiss(() => setSendMenu(null));
+  // Functions in a ref keep MessageView memoized; the props themselves are rebuilt each render.
+  const deliveryActions = useRef({ send: props.onPendingSend, discard: props.onPendingDiscard });
+  deliveryActions.current = { send: props.onPendingSend, discard: props.onPendingDiscard };
+  const openSendMenu = useCallback((message: Message) => setSendMenu(message), []);
+  const retryDelivery = useCallback(async (message: Message) => {
+    if (message.pendingId) await deliveryActions.current.send(message.pendingId);
+  }, []);
+  const discardDelivery = useCallback(async (message: Message) => {
+    if (message.pendingId) await deliveryActions.current.discard(message.pendingId);
+  }, []);
   const ownMessages = useMemo(() => messages.filter(message => message.agentId === agent.id), [messages, agent.id]);
   firstMessageId.current = ownMessages[0]?.id;
   listRef.current = ownMessages;
@@ -1466,7 +1516,7 @@ function ConversationContent(props: ConversationProps) {
   ];
   const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
     ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
-    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} />;
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onDiscardDelivery={discardDelivery} />;
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
     {agent.history?.hasMore && earlier !== 'idle' && <div className="cv-earlier-wrap">{earlier === 'loading' ? <div className="cv-earlier cv-earlier-status" role="status"><span className="cv-spinner" />正在加载更早的消息…</div> : <button type="button" className="cv-earlier" onClick={() => void loadEarlier()}>加载失败，点击重试</button>}</div>}
@@ -1535,6 +1585,16 @@ function ConversationContent(props: ConversationProps) {
       </nav>}
     </div>
     </div>
+    {mobile && sendMenu && <div className="cv-sheet-layer" role="presentation" {...dismissSendSheet}>
+      <div className="cv-action-sheet" role="menu" aria-label="发送失败">
+        <p className="cv-action-sheet-title">发送失败</p>
+        <div className="cv-action-group">
+          <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>
+          <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
+        </div>
+        <button type="button" className="cv-action-cancel" onClick={() => setSendMenu(null)}>取消</button>
+      </div>
+    </div>}
     <Composer {...props} inputRef={inputRef} activeRun={activeRun} />
   </section>;
 }
