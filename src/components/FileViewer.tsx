@@ -50,11 +50,22 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
   const [mediaError, setMediaError] = useState('');
   const [zoom, setZoom] = useState(0);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+  const [imageDragging, setImageDragging] = useState(false);
   const imagePinch = useRef<{ distance: number; zoom: number } | null>(null);
+  const imageDrag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const imageStage = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  // Wheel events arrive faster than React renders, so they read the latest zoom from here.
+  const zoomRef = useRef(0);
   // The point on the image held under the fingers (or the stage centre for the buttons).
   const pinchFocus = useRef<{ nx: number; ny: number; x: number; y: number } | null>(null);
+  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+  function fitPercent(stage: HTMLElement) {
+    const style = getComputedStyle(stage);
+    const fitWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const fitHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return imageSize.width && imageSize.height && fitWidth > 0 && fitHeight > 0 ? Math.min(fitWidth / imageSize.width, fitHeight / imageSize.height) * 100 : 100;
+  }
   function anchorTo(x: number, y: number) {
     const rect = imageRef.current?.getBoundingClientRect();
     pinchFocus.current = rect && rect.width && rect.height ? { nx: (x - rect.left) / rect.width, ny: (y - rect.top) / rect.height, x, y } : null;
@@ -81,12 +92,8 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
     const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     if (!distance) return;
     const stage = event.currentTarget;
-    const style = getComputedStyle(stage);
-    const fitWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const fitHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const fit = imageSize.width && imageSize.height && fitWidth > 0 && fitHeight > 0 ? Math.min(fitWidth / imageSize.width, fitHeight / imageSize.height) * 100 : 100;
     anchorTo((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
-    imagePinch.current = { distance, zoom: zoom || fit };
+    imagePinch.current = { distance, zoom: zoom || fitPercent(stage) };
   }
   function moveImagePinch(event: React.TouchEvent<HTMLDivElement>) {
     const pinch = imagePinch.current;
@@ -100,6 +107,49 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
   }
   function endImagePinch(event: React.TouchEvent<HTMLDivElement>) {
     if (event.touches.length < 2) imagePinch.current = null;
+  }
+  // Desktop: the wheel zooms around the pointer, and the buttons still work. Touch is untouched.
+  useEffect(() => {
+    const stage = imageStage.current;
+    if (!stage) return;
+    function onWheel(event: WheelEvent) {
+      const image = imageRef.current;
+      const rect = image?.getBoundingClientRect();
+      if (!stage || !image || !rect?.width || !rect.height) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1);
+      const fit = fitPercent(stage);
+      const current = zoomRef.current || fit;
+      const min = Math.min(25, Math.round(fit));
+      const next = Math.min(400, Math.max(min, Math.round(current * Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0018)))));
+      if (next === Math.round(current)) return;
+      anchorTo(event.clientX, event.clientY);
+      zoomRef.current = next;
+      setZoom(next);
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [imageSize.width, imageSize.height]);
+  // Desktop: drag the zoomed image to pan it. Touch keeps native scrolling.
+  function startImageDrag(event: React.PointerEvent<HTMLDivElement>) {
+    const stage = event.currentTarget;
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !zoomRef.current) return;
+    if (stage.scrollWidth <= stage.clientWidth + 1 && stage.scrollHeight <= stage.clientHeight + 1) return;
+    imageDrag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+    stage.setPointerCapture(event.pointerId);
+    setImageDragging(true);
+  }
+  function moveImageDrag(event: React.PointerEvent<HTMLDivElement>) {
+    const start = imageDrag.current;
+    if (!start || event.pointerId !== start.id) return;
+    event.preventDefault();
+    event.currentTarget.scrollLeft = start.left - (event.clientX - start.x);
+    event.currentTarget.scrollTop = start.top - (event.clientY - start.y);
+  }
+  function endImageDrag(event: React.PointerEvent<HTMLDivElement>) {
+    if (imageDrag.current?.id !== event.pointerId) return;
+    imageDrag.current = null;
+    setImageDragging(false);
   }
   useEffect(() => {
     if (!path) return;
@@ -165,7 +215,7 @@ function Viewer({ project, path, line, onOpenFile, compact = false }: FileViewer
                 },
               }}>{preview.content || ''}</ReactMarkdown></div>}
               {preview.kind === 'html' && !source && <StaticHtml content={preview.content || ''} />}
-              {preview.kind === 'image' && state.url && <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>}
+              {preview.kind === 'image' && state.url && <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}${imageDragging ? ' is-dragging' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放、拖动与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch} onPointerDown={startImageDrag} onPointerMove={moveImageDrag} onPointerUp={endImageDrag} onPointerCancel={endImageDrag}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>}
               {preview.kind === 'pdf' && state.url && <Suspense fallback={<div className="file-viewer-notice" role="status">正在加载 PDF 阅读器…</div>}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}
               {preview.kind === 'audio' && state.url && <div className="file-viewer-media"><span className="file-viewer-media-label">音频预览</span><audio src={state.url} controls preload="metadata" onError={() => setMediaError('浏览器无法播放此音频格式或文件已损坏。')} /></div>}
               {preview.kind === 'video' && state.url && <div className="file-viewer-media"><video src={state.url} controls playsInline preload="metadata" onError={() => setMediaError('浏览器无法播放此视频格式或文件已损坏。')} /></div>}

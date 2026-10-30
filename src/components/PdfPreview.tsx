@@ -18,8 +18,13 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
   const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
   const pinch = useRef<{ distance: number; zoom: number; next: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
+  // Wheel events arrive faster than React renders, so they read the latest zoom from here.
+  const zoomRef = useRef(1);
   const base = useRef({ width: 0, height: 0, zoom: 1 });
+  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -140,13 +145,66 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
     if (Math.abs(next - zoom) > 0.01) setZoom(next);
   }
 
+  // Desktop: the wheel zooms around the pointer. The page is re-rendered once the wheel settles.
+  useEffect(() => {
+    const stage = host.current;
+    if (!stage) return;
+    let timer = 0;
+    function onWheel(event: WheelEvent) {
+      const surface = canvas.current;
+      if (!surface || !stage || !base.current.width) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1);
+      const current = zoomRef.current;
+      const next = Math.min(4, Math.max(1, current * Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0018))));
+      if (Math.abs(next - current) < 0.001) return;
+      zoomRef.current = next;
+      const rect = surface.getBoundingClientRect();
+      const nx = rect.width ? (event.clientX - rect.left) / rect.width : 0.5;
+      const ny = rect.height ? (event.clientY - rect.top) / rect.height : 0.5;
+      surface.style.width = `${Math.round(base.current.width * next / base.current.zoom)}px`;
+      surface.style.height = `${Math.round(base.current.height * next / base.current.zoom)}px`;
+      // Keep the point under the pointer fixed while the canvas grows or shrinks.
+      const scaled = surface.getBoundingClientRect();
+      stage.scrollLeft += scaled.left + nx * scaled.width - event.clientX;
+      stage.scrollTop += scaled.top + ny * scaled.height - event.clientY;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setZoom(Math.round(zoomRef.current * 100) / 100), 140);
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => { window.clearTimeout(timer); stage.removeEventListener('wheel', onWheel); };
+  }, []);
+
+  // Desktop: drag the page to pan it. Touch keeps native scrolling.
+  function startDrag(event: React.PointerEvent<HTMLDivElement>) {
+    const stage = event.currentTarget;
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if ((event.target as Element).closest('button, a, input')) return;
+    if (stage.scrollWidth <= stage.clientWidth + 1 && stage.scrollHeight <= stage.clientHeight + 1) return;
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+    stage.setPointerCapture(event.pointerId);
+    setDragging(true);
+  }
+  function moveDrag(event: React.PointerEvent<HTMLDivElement>) {
+    const start = drag.current;
+    if (!start || event.pointerId !== start.id) return;
+    event.preventDefault();
+    event.currentTarget.scrollLeft = start.left - (event.clientX - start.x);
+    event.currentTarget.scrollTop = start.top - (event.clientY - start.y);
+  }
+  function endDrag(event: React.PointerEvent<HTMLDivElement>) {
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+  }
+
   return <div className="file-viewer-pdf" aria-label={`${title} · PDF 预览`} aria-busy={busy}>
     <div className="file-viewer-pdf-controls">
       <button type="button" className="file-viewer-button" aria-label="PDF 上一页" disabled={!document || busy || page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button>
       <span aria-live="polite">{document ? `${page} / ${document.numPages} 页` : '读取 PDF…'}</span>
       <button type="button" className="file-viewer-button" aria-label="PDF 下一页" disabled={!document || busy || page >= document.numPages} onClick={() => setPage(value => value + 1)}>下一页</button>
     </div>
-    <div className="file-viewer-pdf-stage" ref={host} tabIndex={0} aria-label="PDF 页面，可滚动" onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={endPinch} onTouchCancel={endPinch}>
+    <div className={`file-viewer-pdf-stage${dragging ? ' is-dragging' : ''}`} ref={host} tabIndex={0} aria-label="PDF 页面，可缩放、拖动与滚动" onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={endPinch} onTouchCancel={endPinch} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
       {error ? <div className="file-viewer-notice is-error" role="alert"><strong>无法预览 PDF</strong><span>{error}</span><button type="button" className="file-viewer-button" onClick={onRetry}>重试</button></div>
         : busy && <div className="file-viewer-pdf-loading" role="status"><span className="file-viewer-spinner" aria-hidden="true" />{document ? '正在渲染页面…' : '正在读取 PDF…'}</div>}
       <canvas ref={canvas} role="img" aria-label={`${title}，第 ${page} 页`} style={{ visibility: error || busy ? 'hidden' : 'visible' }} />
