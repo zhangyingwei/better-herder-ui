@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentCapability, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
@@ -9,8 +9,8 @@ import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type TranscriptInput } from './transcripts.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
-export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
-export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
+export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
+export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
@@ -59,6 +59,11 @@ function dedupeTitles(panels: Panel[]) {
   return panels;
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const absolutePath = (value: string | undefined) => value && isAbsolute(value) ? resolve(value) : '';
+/** The pane's start directory; stable while its foreground process works elsewhere. */
+const paneRootPath = (pane: HerdrPane) => absolutePath(pane.cwd) || absolutePath(pane.foreground_cwd);
+/** Where the pane's foreground process works; an Agent may have moved into another checkout. */
+const paneWorkingPath = (pane: HerdrPane) => absolutePath(pane.foreground_cwd) || absolutePath(pane.cwd);
 export class HerdrService extends EventEmitter {
   private native?: NativeSnapshot;
   private timer?: ReturnType<typeof setInterval>;
@@ -139,6 +144,27 @@ export class HerdrService extends EventEmitter {
     const cached = this.branches.get(path); if (cached && cached.expires > Date.now()) return cached.value;
     let value = ''; try { value = (await exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 1500 })).stdout.trim(); } catch { /* Non-Git workspace. */ }
     this.branches.set(path, { value, expires: Date.now() + 30000 }); return value;
+  }
+  /** Herdr records a workspace's checkout; pane cwds are not a stable substitute. */
+  private workspacePath(workspace: NativeSnapshot['workspaces'][number], panes: HerdrPane[], tabs: NativeSnapshot['tabs']) {
+    const checkout = absolutePath(workspace.worktree?.checkout_path);
+    if (checkout) return checkout;
+    // Fall back to the first tab's root pane. Focus and secondary panes must not move the project root.
+    const tab = [...tabs].sort((a, b) => a.number - b.number)[0];
+    const root = tab && panes.find(pane => pane.tab_id === tab.tab_id);
+    return (root && paneRootPath(root)) || panes.map(paneRootPath).find(Boolean) || '';
+  }
+  /** A panel follows the checkout its own Agent works in; a workspace-wide value would leak one panel's worktree switch into every tab. */
+  private async branchFor(panes: HerdrPane[], fallback: string, activeAgentId?: string) {
+    const active = activeAgentId ? panes.find(pane => pane.pane_id === activeAgentId) : undefined;
+    const candidates = [active, panes.find(pane => pane.focused), panes[0]]
+      .filter((pane): pane is HerdrPane => Boolean(pane)).map(paneWorkingPath);
+    candidates.push(fallback);
+    for (const path of new Set(candidates.filter(Boolean))) {
+      const value = await this.branch(path);
+      if (value) return value;
+    }
+    return '';
   }
   /** Drop cached terminal text so the next refresh reads the screen after an interactive answer. */
   forgetTerminal(agentId: string) { this.fallback.delete(agentId); this.blockedReads.delete(agentId); }
@@ -254,14 +280,13 @@ export class HerdrService extends EventEmitter {
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
       const projects: Project[] = native.workspaces.map(w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
-        const paths = [...new Set(panes.map(p => p.cwd || p.foreground_cwd).filter((v): v is string => !!v))];
-        paths.sort((a, b) => Number(basename(b) === w.label) - Number(basename(a) === w.label) || a.length - b.length);
-        return { id: w.workspace_id, name: w.label, path: paths[0] ?? '', createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000' };
+        return { id: w.workspace_id, name: w.label, path: this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id)), createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000' };
       });
       const labels = await this.paneLabels();
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
-        const path = projects.find(p => p.id === tab.workspace_id)?.path;
-        return { id: tab.tab_id, projectId: tab.workspace_id, title: panelTitle(tab, native.panes.filter(pane => pane.tab_id === tab.tab_id), labels), branch: path ? await this.branch(path) : '', createdAt: this.seen(tab.tab_id), updatedAt: this.seen(tab.tab_id) };
+        const panes = native.panes.filter(pane => pane.tab_id === tab.tab_id);
+        const project = projects.find(p => p.id === tab.workspace_id);
+        return { id: tab.tab_id, projectId: tab.workspace_id, title: panelTitle(tab, panes, labels), branch: await this.branchFor(panes, project?.path ?? '', this.preferences.ui.panels[tab.tab_id]?.activeAgentId), createdAt: this.seen(tab.tab_id), updatedAt: this.seen(tab.tab_id) };
       })));
       const agents: Agent[] = [], messages: Message[] = [], runs: Run[] = [];
       const actualPanes = native.panes.map(pane => ({ ...pane, ...native.agents.find(a => a.pane_id === pane.pane_id) }));

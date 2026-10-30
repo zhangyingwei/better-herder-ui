@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import type { AgentCapability, Message, Snapshot } from '../shared/types.js';
+import { DEFAULT_PANEL_UI, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
 import { HerdrService, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
@@ -36,6 +37,8 @@ function pane(cwd: string, id = 'native-workspace:tab-7:pane-19', kind = 'codex'
     focused: false, cwd, agent: kind, agent_status: 'idle', interactive_ready: true, revision: 1,
     agent_session: { agent: kind, kind: 'id', source: 'native-session-metadata', value: `${id}:session` } };
 }
+
+function git(cwd: string, ...args: string[]) { execFileSync('git', ['-C', cwd, ...args], { stdio: 'ignore' }); }
 
 function transcript(agentId: string, panelId: string, suffix = ''): Message[] {
   return [
@@ -978,4 +981,53 @@ test('a reused pane id does not inherit the previous transition', async t => {
   f.api.native = nativeSnapshot([{ ...initial, agent_status: 'done', revision: 2 }]);
   await f.service.refresh();
   assert.ok(f.service.snapshot().agents[0].completedSeq! > first, 'a closed pane and its replacement are different events');
+});
+
+test('each panel follows its own checkout branch while the project root stays put', async t => {
+  const f = await fixture(t);
+  const worktree = join(f.root, 'worktree');
+  await mkdir(worktree, { recursive: true });
+  git(f.cwd, 'init', '-q', '-b', 'main');
+  git(worktree, 'init', '-q', '-b', 'feature');
+  const main = { ...pane(f.cwd, 'repo:t1:p1'), tab_id: 'repo:t1' };
+  const feature = { ...pane(worktree, 'repo:t2:p1'), tab_id: 'repo:t2' };
+  f.api.native = nativeSnapshot([main, feature]);
+  f.api.native.workspaces = f.api.native.workspaces.map(workspace => ({ ...workspace, label: 'repo',
+    worktree: { checkout_path: f.cwd, is_linked_worktree: false, repo_key: join(f.cwd, '.git'), repo_name: 'repo', repo_root: f.cwd } }));
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.projects[0].path, f.cwd, 'the workspace checkout pins the project root');
+  assert.deepEqual(snapshot.panels.map(panel => [panel.id, panel.branch]), [['repo:t1', 'main'], ['repo:t2', 'feature']],
+    'each panel reads the branch of its own pane');
+});
+
+test('a panel prefers the selected Agent checkout over its pane start directory', async t => {
+  const f = await fixture(t);
+  const worktree = join(f.root, 'feature');
+  await mkdir(worktree, { recursive: true });
+  git(f.cwd, 'init', '-q', '-b', 'main');
+  git(worktree, 'init', '-q', '-b', 'feature');
+  const start = { ...pane(f.cwd, 'repo:t1:p1'), tab_id: 'repo:t1' };
+  const moved = { ...pane(f.cwd, 'repo:t1:p2'), tab_id: 'repo:t1', foreground_cwd: worktree };
+  f.api.native = nativeSnapshot([start, moved]);
+  f.api.native.workspaces = f.api.native.workspaces.map(workspace => ({ ...workspace, label: 'repo',
+    worktree: { checkout_path: f.cwd, is_linked_worktree: false, repo_key: join(f.cwd, '.git'), repo_name: 'repo', repo_root: f.cwd } }));
+  await f.preferences.update({ panels: { 'repo:t1': { ...DEFAULT_PANEL_UI, activeAgentId: moved.pane_id } } });
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.panels.length, 1, 'both panes stay in one panel');
+  assert.equal(snapshot.panels[0].branch, 'feature', 'the selected Agent checkout owns the branch');
+  assert.equal(snapshot.projects[0].path, f.cwd, 'an Agent moving checkouts does not move the project root');
+});
+
+test('a secondary pane in a shorter directory does not move the project root', async t => {
+  const f = await fixture(t);
+  const short = join(f.root, 'a');
+  await mkdir(short, { recursive: true });
+  const first = { ...pane(f.cwd, 'repo:t1:p1'), tab_id: 'repo:t1' };
+  const second = { ...pane(short, 'repo:t2:p1'), tab_id: 'repo:t2' };
+  f.api.native = nativeSnapshot([first, second]);
+  f.api.native.workspaces = f.api.native.workspaces.map(workspace => ({ ...workspace, label: 'repo' }));
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().projects[0].path, f.cwd, 'the first tab keeps the workspace root');
 });
