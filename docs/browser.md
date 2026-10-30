@@ -12,6 +12,7 @@
 - 不再挂 `GuardedProxy`，Chromium 直接联网。运行时的 origin 白名单、私网/metadata 地址拦截、工作台端口（4310）拦截都**不生效**；只保留 http/https 协议校验。Basic Auth 可以直接写 `http://user:pass@host`，面板持久化时会去掉密码。
 - 导航失败不再替换画布，Chromium 的错误页就是画布内容；应用只在画布上方显示一条窄提示，保证「高级 / 继续前往 / 重新加载」点得到。
 - 地址栏只接受并保存 http/https，`chrome-error://` 不会写入面板状态。
+- 设置页的「浏览器预览」白名单入口已随直连模式下线：白名单不生效时它只会误导。`browserOrigins` 的存储和 `/api/settings` 字段仍保留，恢复受限模式时把设置入口和 `browserErrorMessage` 的引导文案一起恢复。
 - 浏览器功能全部放开：
   - `alert/confirm/prompt/beforeunload` 由客户端渲染成应用内弹窗，确认后把结果回传页面；
   - `window.open` / `target=_blank` 打开的新页面保留在同一个 context，工具栏出现「窗口」切换器，可切换或关闭；

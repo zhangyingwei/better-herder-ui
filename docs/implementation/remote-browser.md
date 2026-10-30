@@ -2,7 +2,7 @@
 
 右栏「浏览器」不再是截图查看器，而是一个真正的远程浏览器：Chromium 跑在服务端，`throttle` 帧通过 WebSocket 推到客户端 canvas，鼠标、滚轮、键盘、触摸和导航命令回传服务端执行。
 
-> **当前为直连模式（临时）**：`server/app.ts` 以 `passthrough: true` 创建 `BrowserService`。Chromium 不经过 `GuardedProxy` 直接联网，运行时白名单/私网/端口限制不生效；同时使用完整 Chromium 的 `channel: 'chromium'` 新无头模式，以便渲染浏览器自己的错误页和证书警告。恢复限制只需去掉该 flag。详见 [`docs/browser.md`](../browser.md)。
+> **当前为直连模式（临时）**：`server/app.ts` 以 `passthrough: true` 创建 `BrowserService`。Chromium 不经过 `GuardedProxy` 直接联网，运行时白名单/私网/端口限制不生效；同时使用完整 Chromium 的 `channel: 'chromium'` 新无头模式，以便渲染浏览器自己的错误页和证书警告。恢复限制只需去掉该 flag。设置页的「浏览器预览」白名单入口已下线，见 [`docs/browser.md`](../browser.md)。
 
 ## 目标
 

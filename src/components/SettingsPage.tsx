@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useIsMobile } from '../modal';
 import type { AgentCapability } from '../../shared/types';
-import { BrowserOriginsSettings } from './BrowserOriginsSettings';
 import { PreviewScopeSettings } from './PreviewScopeSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
@@ -44,7 +43,7 @@ type Props = {
  */
 export function SettingsPage({ connected, capabilities, runningCount, refreshing, onRefresh, keepKeyboardOpen, onKeepKeyboardChange }: Props) {
   const mobile = useIsMobile();
-  const [active, setActive] = useState('browser');
+  const [active, setActive] = useState('appearance');
 
   const panes = [
     {
@@ -53,14 +52,6 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
         id: 'appearance', title: '文字大小',
         hint: '分别调整对话与工作台的文字大小，修改后立即生效。',
         body: <TextSizeSettings />,
-      }],
-    },
-    {
-      id: 'browser', label: '浏览器', icon: 'globe' as const, title: '浏览器预览',
-      sections: [{
-        id: 'browser', title: '浏览器预览',
-        hint: '右栏是独立的远程浏览器，只能打开本机地址和下方列出的网站。页面脚本、表单和 WebSocket 都会真实执行，跳转或加载的其他域名也要分别添加。只添加你信任的完整 origin。',
-        body: <BrowserOriginsSettings />,
       }],
     },
     {

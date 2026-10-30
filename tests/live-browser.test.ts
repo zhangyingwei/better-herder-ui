@@ -234,11 +234,3 @@ test('the live browser opens a socket, forwards input and follows server navigat
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
-
-test('policy failures point at the browser allowlist', () => {
-  const explain = compiled.exports.browserErrorMessage;
-  assert.match(explain('目标地址被网络策略拦截，或代理连接失败。'), /设置 → 浏览器预览/);
-  assert.match(explain('项目预览只支持本机地址或已在设置中允许的网站'), /跳转后的地址/);
-  assert.equal(explain('页面已崩溃，请重新打开。'), '页面已崩溃，请重新打开。');
-  assert.equal(explain('这个地址不允许用于项目预览'), '这个地址不允许用于项目预览');
-});

@@ -51,11 +51,6 @@ export function normalizeWheel(delta: number, deltaMode: number, viewportHeight:
   return delta;
 }
 
-/** Policy failures are actionable: name the setting and the redirect trap. */
-export function browserErrorMessage(message: string): string {
-  if (!/已在设置中允许的网站|网络策略|安全策略|代理连接失败|ERR_TUNNEL|ERR_PROXY/i.test(message)) return message;
-  return `${message} 如果这是外部网站，请在「设置 → 浏览器预览」中添加完整 origin；跳转后的地址也需要单独添加。`;
-}
 export function mapPointer(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, viewport: BrowserViewport) {
   if (!rect.width || !rect.height) return { x: 0, y: 0 };
   return {
@@ -301,10 +296,10 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
         if (message.title !== undefined) setTitle(message.title);
         if (message.canGoBack !== undefined) setCanGoBack(message.canGoBack);
         if (message.canGoForward !== undefined) setCanGoForward(message.canGoForward);
-        if (message.status === 'error') { setStatus('error'); if (message.message) setError(browserErrorMessage(message.message)); }
+        if (message.status === 'error') { setStatus('error'); if (message.message) setError(message.message); }
         else { setStatus(message.status); if (message.status === 'loading' || message.status === 'idle') setError(''); }
       }
-      if (message.type === 'error') { setStatus('error'); setError(browserErrorMessage(message.message)); }
+      if (message.type === 'error') { setStatus('error'); setError(message.message); }
     };
 
     const connect = async () => {
