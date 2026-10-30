@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
-import type { Agent, Message, MessageBlock, Project, Run } from '../../shared/types';
+import type { Agent, FileChange, Message, MessageBlock, Project, Run } from '../../shared/types';
 import { KIND_LABELS } from '../agent-kind';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { ToolIcon } from './ToolIcon';
 import './tools.css';
+
+type OpenFile = (path: string, change?: FileChange) => void;
 
 function ReadOnly() { return <span className="tools-readonly"><ToolIcon name="lock" size={11} />只读</span>; }
 
@@ -17,7 +19,7 @@ export function SubagentDetail({ agent, project, messages, runs, onOpenFile }: {
   project: Project;
   messages: Message[];
   runs: Run[];
-  onOpenFile: (path: string) => void;
+  onOpenFile: OpenFile;
 }) {
   const thread = messages.filter(message => message.agentId === agent.id && message.panelId === agent.panelId);
   const activity = runs.filter(run => run.agentId === agent.id && run.panelId === agent.panelId);
@@ -29,7 +31,7 @@ export function SubagentDetail({ agent, project, messages, runs, onOpenFile }: {
   </div>;
 }
 
-function SubagentThread({ project, messages, runs, live, onOpenFile }: { project: Project; messages: Message[]; runs: Run[]; live: boolean; onOpenFile: (path: string) => void }) {
+function SubagentThread({ project, messages, runs, live, onOpenFile }: { project: Project; messages: Message[]; runs: Run[]; live: boolean; onOpenFile: OpenFile }) {
   const host = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => { if (follow.current && host.current) host.current.scrollTop = host.current.scrollHeight; }, [messages, runs]);
@@ -49,12 +51,14 @@ function SubagentThread({ project, messages, runs, live, onOpenFile }: { project
 }
 
 /** Tool calls are progress noise; group consecutive ones behind a closed disclosure. */
-function messageContents(blocks: MessageBlock[], project: Project, onOpenFile: (path: string) => void) {
+function messageContents(blocks: MessageBlock[], project: Project, onOpenFile: OpenFile) {
   const nodes: ReactNode[] = [];
+  const changes = new Map<string, FileChange>();
+  for (const block of blocks) if (block.type === 'file' && block.change) changes.set(block.path, block.change);
   let tools: Extract<MessageBlock, { type: 'tool' }>[] = [];
   const flush = () => {
     if (!tools.length) return;
-    nodes.push(<ToolGroup key={`tools-${nodes.length}`} blocks={tools} project={project} onOpenFile={onOpenFile} />);
+    nodes.push(<ToolGroup key={`tools-${nodes.length}`} blocks={tools} project={project} changes={changes} onOpenFile={onOpenFile} />);
     tools = [];
   };
   blocks.forEach((block, index) => {
@@ -66,7 +70,7 @@ function messageContents(blocks: MessageBlock[], project: Project, onOpenFile: (
     }
     if (block.type === 'tool') { tools.push(block); return; }
     flush();
-    nodes.push(<MessageContent key={`block-${index}`} project={project} block={block} onOpenFile={onOpenFile} />);
+    nodes.push(<MessageContent key={`block-${index}`} project={project} block={block} changes={changes} onOpenFile={onOpenFile} />);
   });
   flush();
   return nodes;
@@ -95,7 +99,7 @@ function ToolLine({ block }: { block: Extract<MessageBlock, { type: 'tool' }> })
   </details>;
 }
 
-function ToolGroup({ blocks, project, onOpenFile }: { blocks: Extract<MessageBlock, { type: 'tool' }>[]; project: Project; onOpenFile: (path: string) => void }) {
+function ToolGroup({ blocks, project, changes, onOpenFile }: { blocks: Extract<MessageBlock, { type: 'tool' }>[]; project: Project; changes: Map<string, FileChange>; onOpenFile: OpenFile }) {
   const status = toolStatusKind(blocks.flatMap(block => block.status ? [block.status] : []));
   const names = [...new Set(blocks.map(block => block.name))].join(' · ');
   return <details className="tools-tool-group">
@@ -107,11 +111,11 @@ function ToolGroup({ blocks, project, onOpenFile }: { blocks: Extract<MessageBlo
       {status && <span className={`tools-tool-group-status is-${status}`}><span className={`tools-status-dot is-${status}`} />{STATUS_TEXT[status]}</span>}
       <ToolIcon name="chevron" size={12} className="tools-tool-group-caret" />
     </summary>
-    <div className="tools-tool-group-body">{blocks.map((block, index) => <MessageContent key={`${block.id ?? 'tool'}-${index}`} project={project} block={block} onOpenFile={onOpenFile} />)}</div>
+    <div className="tools-tool-group-body">{blocks.map((block, index) => <MessageContent key={`${block.id ?? 'tool'}-${index}`} project={project} block={block} changes={changes} onOpenFile={onOpenFile} />)}</div>
   </details>;
 }
 
-function MessageContent({ project, block, onOpenFile }: { project: Project; block: MessageBlock; onOpenFile: (path: string) => void }) {
+function MessageContent({ project, block, changes, onOpenFile }: { project: Project; block: MessageBlock; changes?: Map<string, FileChange>; onOpenFile: OpenFile }) {
   if (block.type === 'text') return <div className="tools-markdown"><ReactMarkdown skipHtml rehypePlugins={[[rehypeSanitize, fileMarkdownSchema]]} urlTransform={url => resolveFileLink(url, project) || /^https?:\/\//i.test(url) ? url : ''} components={{ a: ({ children, href }) => {
     const path = href ? resolveFileLink(href, project) : null;
     return path ? <button type="button" className="tools-file-link" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(href!, project)!)}>{children}</button> : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
@@ -120,8 +124,8 @@ function MessageContent({ project, block, onOpenFile }: { project: Project; bloc
   if (block.type === 'interaction') return <div className="tools-tool-call"><ToolIcon name="tool" size={13} /><span><strong>询问</strong><code>{block.questions.map(question => question.question).join(' · ')}</code></span>{block.answered !== false && <small>已回答</small>}</div>;
   if (block.type === 'tool') {
     const path = block.target && /^(?:file:\/\/|\/|\.\.?\/|[^\s/]+\/|[^\s/]+\.[a-z\d]+(?::\d+(?::\d+)?)?$)/i.test(block.target) ? resolveFileLink(block.target, project) : null;
-    return <div className="tools-tool-call"><ToolIcon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!)}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{statusLabel(block.status)}</small>}</div>;
+    return <div className="tools-tool-call"><ToolIcon name="tool" size={13} /><span><strong>{block.name}</strong>{block.target && (path ? <button type="button" className="tools-tool-path" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(block.target, project)!, changes?.get(block.target))}><code>{block.target}</code></button> : <code>{block.target}</code>)}</span>{block.status && <small>{statusLabel(block.status)}</small>}</div>;
   }
   if (block.type !== 'file') return null;
-  return <button type="button" className="tools-file-card" onClick={() => onOpenFile(block.path)} title={`打开 ${block.path}`}><ToolIcon name="file" size={17} /><span>{block.path}<small>{block.applied ? '已应用 · 点击只读查看' : '点击只读查看'}</small></span>{(block.added != null || block.removed != null) && <span className="tools-file-changes">{block.added != null && <span className="is-added">+{block.added}</span>}{block.removed != null && <span className="is-removed">−{block.removed}</span>}</span>}</button>;
+  return <button type="button" className="tools-file-card" onClick={() => onOpenFile(block.path, block.change)} title={`打开 ${block.path}`}><ToolIcon name="file" size={17} /><span>{block.path}<small>{block.applied ? '已应用 · 点击只读查看' : '点击只读查看'}</small></span>{(block.added != null || block.removed != null) && <span className="tools-file-changes">{block.added != null && <span className="is-added">+{block.added}</span>}{block.removed != null && <span className="is-removed">−{block.removed}</span>}</span>}</button>;
 }

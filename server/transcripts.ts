@@ -2,7 +2,8 @@ import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Agent, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
+import type { Agent, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
+import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from './diff.js';
 
 export interface TranscriptInput {
   kind: string;
@@ -272,9 +273,37 @@ function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
   return block;
 }
 
+interface PendingTool { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[]; input: Wire; name: string; patch: string }
+
+/**
+ * The change behind a file card, in order of fidelity: the CLI's own structured patch,
+ * then a patch from the tool result or input, then the old/new text the call carried.
+ * A result for another file (a multi-file patch) is never applied to this card.
+ */
+function fileChange(found: PendingTool, meta: Wire, path: string): FileChange | undefined {
+  const target = text(meta.filePath);
+  const sameFile = !target || normalisedTarget(target) === normalisedTarget(path) || target.endsWith(`/${path}`) || path.endsWith(`/${target}`);
+  const flags: Partial<FileChange> = {
+    ...(meta.type === 'create' ? { created: true } : {}),
+    ...(meta.replaceAll === true ? { replacedAll: true } : {}),
+  };
+  const native = sameFile ? normalizeHunks(meta.structuredPatch) : undefined;
+  if (native) return capChange({ hunks: native, added: 0, removed: 0, located: true, ...flags });
+  const patch = text(meta.patch) || text(meta.diff);
+  const unified = patch ? changeFromUnified(patch) : undefined;
+  if (unified) return capChange({ ...unified, ...flags });
+  if (/(?:^|\.)apply_patch$/i.test(found.name)) {
+    const applied = changeFromApplyPatch(found.patch, path);
+    if (applied) return capChange({ ...applied, ...flags });
+  }
+  const input = changeFromTool(found.name, found.input);
+  return input ? capChange({ ...input, ...flags }) : undefined;
+}
+const normalisedTarget = (value: string): string => value.replace(/\\/g, '/').replace(/^\.\//, '');
+
 function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
   const messages = new Map<string, Message>();
-  const tools = new Map<string, { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[] }>();
+  const tools = new Map<string, PendingTool>();
   const interactions = new Map<string, Extract<MessageBlock, { type: 'interaction' }>>();
   function message(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
     if (!blocks.length) return;
@@ -296,15 +325,21 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     const block: Extract<MessageBlock, { type: 'tool' }> = { type: 'tool', id, name: toolName, target, status: 'running' };
     const owner = message(row, 'assistant', nativeId, [block])!;
     const merged = owner.blocks.find(b => b.type === 'tool' && b.id === id) as typeof block;
+    const editing = /^(write|edit|multiedit)$/i.test(toolName) || /(?:^|\.)apply_patch$/.test(toolName);
     const files = /^(write|edit|multiedit)$/i.test(toolName) && target ? [target]
       : /(?:^|\.)apply_patch$/.test(toolName) ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim()) : [];
-    tools.set(id, { block: merged, message: owner, files });
+    // Only editing tools keep their input: diffs are built from it when the result has no native patch.
+    tools.set(id, { block: merged, message: owner, files, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '' });
   }
-  function result(callId: unknown, error: boolean, applied = true) {
+  function result(callId: unknown, error: boolean, applied = true, meta: Wire = {}) {
     const found = tools.get(text(callId));
     if (!found) return;
     found.block.status = error ? 'error' : 'done';
-    if (!error && applied) for (const path of found.files) mergeBlock(found.message, { type: 'file', path, applied: true });
+    if (error || !applied) return;
+    for (const path of found.files) {
+      const change = fileChange(found, meta, path);
+      mergeBlock(found.message, { type: 'file', path, applied: true, ...(change ? { change, added: change.added, removed: change.removed } : {}) });
+    }
   }
   /** A question UI is answered exactly when its tool_result arrives; that is what ends the blocked wait. */
   function interaction(row: RecordLine, nativeId: unknown, callId: unknown, args: unknown): boolean {
@@ -329,7 +364,7 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
         if (text(block.name) === 'AskUserQuestion' && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
         tool(row, nativeId, block.id, block.name, block.input || block.arguments);
       }
-      if (block.type === 'tool_result') { result(block.tool_use_id, block.is_error === true); answered(block.tool_use_id); }
+      if (block.type === 'tool_result') { result(block.tool_use_id, block.is_error === true, true, object(row.data.toolUseResult ?? row.data.tool_use_result)); answered(block.tool_use_id); }
     }
   }
   /** A command typed by the user is visible; the picker's own /model and /effort stay out of the flow. */
@@ -474,7 +509,9 @@ function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript 
         out.message(row, 'assistant', payload.id || data.uuid, blocks);
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         recognized++;
-        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, payload.arguments || payload.input, text(payload.input));
+        // `custom_tool_call` carries the patch as raw input; `function_call` wraps it in JSON arguments.
+        const callArgs = argumentsOf(payload.arguments || payload.input);
+        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, payload.arguments || payload.input, text(payload.input) || text(callArgs.input));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         recognized++;
         const output = text(payload.output), metadata = argumentsOf(payload.output);
@@ -541,7 +578,7 @@ function pi(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
       if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
     }
     if (payload.role === 'user' || payload.role === 'assistant') out.content(row, payload.role, row.data.id, payload.content);
-    if (payload.role === 'toolResult') out.result(payload.toolCallId, payload.isError === true);
+    if (payload.role === 'toolResult') out.result(payload.toolCallId, payload.isError === true, true, object(payload.details));
   }
   if (unknown && !recognized) fail('无法识别 Pi 原生会话日志格式');
   return { messages: out.messages(), model, reasoning };

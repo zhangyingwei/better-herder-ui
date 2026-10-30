@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, FileChange, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
@@ -40,7 +40,7 @@ export interface ConversationProps {
   onPendingSend: (id: string) => Promise<void>;
   onPendingDiscard: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, change?: FileChange) => void;
   searchFiles: (query: string) => Promise<FileEntry[]>;
   listProjectFiles: (path: string) => Promise<FileEntry[]>;
   listCommands?: (agentId: string) => Promise<SlashCommand[]>;
@@ -102,8 +102,8 @@ function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down
   return <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
 
-function FileLink({ reference, children, onOpenFile }: { reference: string; children: ReactNode; onOpenFile: ConversationProps['onOpenFile'] }) {
-  return <button type="button" className="cv-file-link" title={`打开 ${reference}`} onClick={() => onOpenFile(reference)}>{children}</button>;
+function FileLink({ reference, change, children, onOpenFile }: { reference: string; change?: FileChange; children: ReactNode; onOpenFile: ConversationProps['onOpenFile'] }) {
+  return <button type="button" className="cv-file-link" title={`打开 ${reference}`} onClick={() => onOpenFile(reference, change)}>{children}</button>;
 }
 
 function FileText({ text, onOpenFile }: { text: string; onOpenFile: ConversationProps['onOpenFile'] }) {
@@ -178,7 +178,7 @@ function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 
  */
 // Memoized like MessageView: any unrelated workbench render (opening the phone
 // drawer, a state event elsewhere) must not re-parse the Markdown inside a group.
-const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile'] }) {
+const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile, changes }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile']; changes?: Map<string, FileChange> }) {
   const summary = activitySummary(blocks.map(item => item.block), durationSeconds);
   return <details className="cv-activity">
     <summary>
@@ -188,21 +188,23 @@ const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile }:
       <Icon name="chevron" className="cv-activity-chevron" />
     </summary>
     <div className="cv-activity-body">
-      {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} />)}
+      {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} changes={changes} />)}
     </div>
   </details>;
 });
 
-function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean; onOpenFile: ConversationProps['onOpenFile'] }) {
+function Block({ block, user, changes, onOpenFile }: { block: MessageBlock; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile'] }) {
   switch (block.type) {
     case 'text': return user ? <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div> : <Markdown text={block.text} onOpenFile={onOpenFile} />;
     case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
     case 'tool': {
       const commandWithArguments = /shell|bash|exec|terminal|command/i.test(block.name) && /\s/u.test(block.target.trim());
       const reference = commandWithArguments ? null : parseFileReference(block.target);
+      // The tool row and its file card open the same edit, so both carry the change.
+      const change = changes?.get(block.target);
       return <div className="cv-tool">
       <Icon name="tool" /><strong>{block.name}</strong><code title={block.target}>{reference
-        ? <FileLink reference={reference.reference} onOpenFile={onOpenFile}>{block.target}</FileLink> : block.target}</code>
+        ? <FileLink reference={reference.reference} change={change} onOpenFile={onOpenFile}>{block.target}</FileLink> : block.target}</code>
       {block.status && <span className="cv-tool-status">{statusLabel(block.status)}</span>}
     </div>;
     }
@@ -213,7 +215,7 @@ function Block({ block, user, onOpenFile }: { block: MessageBlock; user: boolean
       </div>)}
     </div> : null;
     case 'command': return <div className="cv-command-chip"><Icon name="tool" /><code title={`${block.name}${block.args ? ` ${block.args}` : ''}`}>{block.name}{block.args ? ` ${block.args}` : ''}</code><span>命令</span></div>;
-    case 'file': return <button type="button" className="cv-file-card" onClick={() => onOpenFile(block.path)} title={block.path}>
+    case 'file': return <button type="button" className="cv-file-card" onClick={() => onOpenFile(block.path, block.change)} title={block.path}>
       <Icon name="file" /><span className="cv-file-path">{block.path}</span><span className="cv-file-stats">
         {block.added !== undefined && <span className="cv-added">+{block.added}</span>}
         {block.removed !== undefined && <span className="cv-removed">−{block.removed}</span>}
@@ -234,6 +236,12 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
     message.blocks,
     mobile && message.role === 'assistant' && message.presentation !== 'terminal',
   ), [message.blocks, mobile, message.role, message.presentation]);
+  // A tool row and its file card name the same path; one change serves both entry points.
+  const changes = useMemo(() => {
+    const map = new Map<string, FileChange>();
+    for (const block of message.blocks) if (block.type === 'file' && block.change) map.set(block.path, block.change);
+    return map;
+  }, [message.blocks]);
   // Delivery status sits beside the bubble, never inside it, so the bubble never changes height.
   const delivery = message.role === 'user' ? message.delivery : undefined;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -261,10 +269,10 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agentName} 的消息`}>
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
     {items.map(item => item.kind === 'activity'
-      ? <Activity key={item.key} blocks={item.blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} />
+      ? <Activity key={item.key} blocks={item.blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} changes={changes} />
       : message.presentation === 'terminal' && item.block.type === 'text'
         ? <pre className="cv-terminal-output" key={item.index}><FileText text={item.block.text} onOpenFile={onOpenFile} /></pre>
-        : <Block key={item.index} block={item.block} user={message.role === 'user'} onOpenFile={onOpenFile} />)}
+        : <Block key={item.index} block={item.block} user={message.role === 'user'} onOpenFile={onOpenFile} changes={changes} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}
@@ -296,6 +304,11 @@ const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFil
     let index = 0;
     return messages.flatMap(message => message.blocks.map(block => ({ block, index: index++ })));
   }, [messages]);
+  const changes = useMemo(() => {
+    const map = new Map<string, FileChange>();
+    for (const item of blocks) if (item.block.type === 'file' && item.block.change) map.set(item.block.path, item.block.change);
+    return map;
+  }, [blocks]);
   const streaming = messages.some(message => message.id === streamingMessageId);
   const attach = useCallback((node: HTMLElement | null) => {
     for (const message of messages) onMount(message.id, node);
@@ -303,7 +316,7 @@ const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFil
   return <article ref={attach} data-message-id={messages[0].id} className={`cv-message cv-message-assistant${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={`${agentName} 的消息`}>
-    <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} />
+    <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} changes={changes} />
   </article>;
 });
 

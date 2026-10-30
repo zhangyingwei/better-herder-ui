@@ -89,8 +89,37 @@ test('Claude merges native assistant IDs, text, thinking, completed tools and ap
   assert.deepEqual(await f.read(f.input), result);
 });
 
-test('Claude question tool calls become interactions answered only by their tool result', async t => {
+test('Claude edit results carry the native structured patch on the file card', async t => {
   const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'edit-1', name: 'Edit', input: { file_path: 'src/a.ts', old_string: 'old', new_string: 'new' } }] } }),
+    f.claude('user', { uuid: 'r1', toolUseResult: {
+      filePath: 'src/a.ts', oldString: 'old', newString: 'new', originalFile: 'old', replaceAll: false, userModified: false,
+      structuredPatch: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: ['-old', '+new'] }],
+    }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'edit-1' }] } }),
+  ]);
+  const card = (await f.read(f.input)).messages[0].blocks.find(block => block.type === 'file');
+  assert.ok(card && card.type === 'file', 'the applied file keeps a card');
+  assert.deepEqual(card.change, {
+    hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: ['-old', '+new'] }],
+    added: 1, removed: 1, located: true,
+  });
+  assert.deepEqual([card.added, card.removed], [1, 1]);
+});
+
+test('a tool result without a native patch falls back to the edit input', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'edit-1', name: 'Edit', input: { file_path: 'src/a.ts', old_string: 'old', new_string: 'new' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'edit-1' }] } }),
+  ]);
+  const card = (await f.read(f.input)).messages[0].blocks.find(block => block.type === 'file');
+  assert.ok(card && card.type === 'file');
+  assert.equal(card.change?.located, undefined, 'the excerpt has no real file positions');
+  assert.deepEqual(card.change?.hunks[0].lines, ['-old', '+new']);
+});
+
+test('Claude question tool calls become interactions answered only by their tool result', async t => {  const f = await fixture(t);
   const input = { questions: [{ header: 'Route', question: 'Pick a path', multiSelect: false, options: [{ label: 'Fast', description: 'Shortest' }, { label: 'Safe' }] }] };
   const expected = [{ header: 'Route', question: 'Pick a path', options: [{ label: 'Fast', description: 'Shortest' }, { label: 'Safe' }] }];
   const rows = [
@@ -303,6 +332,10 @@ test('Codex tool call results produce applied file blocks only from explicit suc
   const result = await f.read({ ...f.input, kind: 'codex' });
   assert.equal(result.source, 'native');
   assert.ok(result.messages[0].blocks.some(b => b.type === 'file' && b.path === 'src/a.ts' && b.applied));
+  const card = result.messages[0].blocks.find(b => b.type === 'file');
+  assert.ok(card && card.type === 'file');
+  assert.deepEqual(card.change?.hunks[0].lines, ['-old', '+new']);
+  assert.deepEqual([card.added, card.removed], [1, 1]);
 });
 
 test('Codex rejects cwd/session mismatch and ambiguous filenames instead of selecting latest', async t => {
@@ -352,6 +385,19 @@ test('Pi exact path validates the header and projects only the active parentId b
     { type: 'tool', id: 'write-1', name: 'write', target: 'a.ts', status: 'done' }, { type: 'file', path: 'a.ts', applied: true },
   ]);
   assert.ok(!JSON.stringify(result).includes('ABANDONED_BRANCH'));
+});
+
+test('Pi edit results use the patch in their details when present', async t => {
+  const f = await fixture(t);
+  const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: TIME, message });
+  await jsonl(f.piPath, [f.piHeader,
+    entry('assistant', null, { role: 'assistant', content: [{ type: 'toolCall', id: 'edit-1', name: 'edit', arguments: { path: 'a.ts', edits: [{ oldText: 'x', newText: 'y' }] } }] }),
+    entry('tool', 'assistant', { role: 'toolResult', toolCallId: 'edit-1', toolName: 'edit', content: [{ type: 'text', text: 'ok' }], details: { patch: '@@ -2,1 +2,1 @@\n-x\n+y\n' }, isError: false }),
+  ]);
+  const card = (await f.read({ ...f.input, kind: 'pi', session: { kind: 'path', value: f.piPath } })).messages[0].blocks.find(block => block.type === 'file');
+  assert.ok(card && card.type === 'file');
+  assert.equal(card.change?.located, true);
+  assert.deepEqual(card.change?.hunks[0], { oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-x', '+y'] });
 });
 
 test('Pi ID lookup is exact and supports current documented session headers', async t => {
