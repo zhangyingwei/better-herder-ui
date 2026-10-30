@@ -40,9 +40,9 @@
 .cv-command-chip code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .cv-command-chip > span { flex: none; color: #a0a098; font-size: 10px; }
 .cv-user-text { white-space: pre-wrap; }
-/* A new message rises into place. One curve for content, one for chrome; never both at once. */
-.cv-message-enter { animation: conversation-enter .38s cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 100%; }
-.cv-message-user.cv-message-enter { transform-origin: 100% 100%; }
+/* A new message rises into place. One curve for content, one for chrome; never both at once.
+   No scaling: a message that grows as it arrives reads as the layout jumping. */
+.cv-message-enter { animation: conversation-enter .38s cubic-bezier(.22, 1, .36, 1) both; }
 /* Your message is appended instantly on a desktop; a phone lets it spring up from the composer,
    anchored at the bottom-right where the send button lives. No copy travels across the screen. */
 @keyframes cv-bubble-send {
@@ -52,9 +52,9 @@
 }
 .cv-message-sent { transform-origin: 100% 100%; animation: cv-bubble-send .34s cubic-bezier(.22, 1, .36, 1) both; }
 @keyframes conversation-enter {
-  0% { opacity: 0; transform: translateY(20px) scale(.95); }
-  60% { opacity: 1; transform: translateY(-1.5px) scale(1.006); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+  0% { opacity: 0; transform: translateY(20px); }
+  60% { opacity: 1; transform: translateY(-1.5px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 .cv-message-streaming > .cv-markdown:last-of-type > :last-child::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 5px; vertical-align: -.1em; border-radius: 1px; background: #858b80; animation: conversation-cursor 1.15s ease-in-out infinite; }
 @keyframes conversation-cursor { 0%, 100% { opacity: .25; } 50% { opacity: .85; } }
