@@ -309,7 +309,7 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
         onPendingSend: async id => { qa.retries.push(id); },
         onPendingDiscard: async id => { qa.discards.push(id); },
-        onUploadFile: async file => { qa.uploaded = file.name; return '/project/.herdr-attachments/' + file.name; },
+        onUploadFile: async file => { qa.uploaded = file.name; return '.herdr-attachments/' + file.name; },
         listCommands: async () => commands,
         listProjectFiles: async path => { qa.calls.push(path); return path === ''
           ? [{ name: 'src', path: 'src', type: 'directory', size: 0 }, { name: 'README.md', path: 'README.md', type: 'file', size: 12 }]
@@ -354,7 +354,7 @@ test('the add menu browses project directories and picked files become context',
   } finally { await app.close(); }
 });
 
-test('the add menu uploads any file and mentions the saved path', { timeout: 30000 }, async () => {
+test('the add menu uploads any file without putting its path into the message', { timeout: 30000 }, async () => {
   const app = await openComposer();
   try {
     await app.page.getByRole('button', { name: '添加附件' }).click();
@@ -363,7 +363,26 @@ test('the add menu uploads any file and mentions the saved path', { timeout: 300
     await app.page.waitForFunction(`window.qa.uploaded === 'notes.md'`);
     await app.page.locator('.cv-attachment.is-file').waitFor();
     assert.match(await app.page.locator('.cv-attachment.is-file').innerText(), /notes\.md/);
-    assert.match(await app.page.locator('textarea').inputValue(), /@\/project\/\.herdr-attachments\/notes\.md/);
+    // The path reaches the Agent as a context file; the composer only shows the chip.
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['.herdr-attachments/notes.md']);
+    assert.equal(await app.page.locator('textarea').inputValue(), '');
+    assert.equal(await app.page.locator('.cv-context-chip').count(), 0, 'the chip already stands for the path');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('removing an attachment drops its context and never edits the typed text', { timeout: 30000 }, async () => {
+  const app = await openComposer();
+  try {
+    await app.page.locator('textarea').fill('看一下这张图');
+    await app.page.getByRole('button', { name: '添加附件' }).click();
+    await app.page.getByRole('menuitem', { name: /上传图片/ }).click();
+    await app.page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') });
+    await app.page.waitForFunction(`window.qa.draft.contexts.length === 1`);
+    assert.equal(await app.page.locator('textarea').inputValue(), '看一下这张图');
+    await app.page.getByRole('button', { name: '移除 shot.png' }).click();
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), []);
+    assert.equal(await app.page.locator('textarea').inputValue(), '看一下这张图');
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
@@ -390,6 +409,14 @@ test('phones use an iOS action sheet and a full page picker instead of popovers'
     await picker.getByRole('button', { name: '添加 (1)', exact: true }).click();
     assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['src/main.ts']);
     assert.equal(await app.page.locator('.cv-sheet-layer').count(), 0);
+
+    // A phone upload follows the same contract: the thumbnail stands in, the text stays untouched.
+    await app.page.getByRole('button', { name: '添加附件' }).click();
+    await sheet.getByRole('menuitem', { name: '上传图片' }).click();
+    await app.page.locator('input[type=file][accept="image/*"]:not([capture])').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') });
+    await app.page.locator('.cv-attachment').waitFor();
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['src/main.ts', '.herdr-attachments/shot.png']);
+    assert.equal(await app.page.locator('textarea').inputValue(), '');
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });

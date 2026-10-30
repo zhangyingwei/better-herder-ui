@@ -34,12 +34,19 @@ try {
 
   await shot('desktop-1180', { width: 1180, height: 760 });
   await shot('desktop-980', { width: 980, height: 760 });
-  await shot('phone-sidebar', { width: 390, height: 844 }, {
+  await shot('phone-list', { width: 390, height: 844 }, {
     mobile: true,
     beforeShot: async page => {
-      await page.locator('.topbar .mobile-only').click();
-      await page.locator('.sidebar.is-open').waitFor();
+      await page.locator('.mobile-list-page').waitFor();
       await page.waitForTimeout(400);
+    },
+  });
+  await shot('phone-conversation', { width: 390, height: 844 }, {
+    mobile: true,
+    beforeShot: async page => {
+      await page.locator('.mobile-list-page .panel-row').first().click();
+      await page.locator('.workbench.is-conversation').waitFor();
+      await page.waitForTimeout(500);
     },
   });
   console.log('shots:', outDir);

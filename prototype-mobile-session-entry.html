@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机端会话入口 · 四个方案原型</title>
+<style>
+  :root{
+    color-scheme:light;
+    --ink:#262622;
+    --muted:#8c8c83;
+    --faint:#a3a398;
+    --line:#e8e8e3;
+    --line-soft:#efefe9;
+    --accent:#3f7254;
+    --accent-soft:#e6efe8;
+    --surface:#f5f5f2;
+    --sidebar:#f6f6f3;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(900px 500px at 15% -10%, #fbfbf7 0%, rgba(251,251,247,0) 60%),
+      radial-gradient(700px 420px at 90% 0%, #f4f6f0 0%, rgba(244,246,240,0) 55%),
+      #efefe9;
+    color:var(--ink);
+    font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+    overflow-x:hidden;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  button:focus-visible{outline:2px solid #6995ca;outline-offset:2px}
+  .symbols{position:absolute;width:0;height:0;overflow:hidden}
+  .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* ---------- page ---------- */
+  .page-head{width:auto;max-width:1280px;margin:0 auto;padding:44px 0 8px}
+  .page-kicker{font:10px var(--mono);letter-spacing:.15em;color:var(--muted);margin-bottom:12px}
+  .page-head h1{font-size:32px;line-height:1.22;letter-spacing:-1px;margin:0 0 10px;font-weight:600}
+  .page-head p{font-size:13px;line-height:1.85;color:#73736a;margin:0;max-width:720px}
+  .page-head p strong{color:#4d4d45;font-weight:600}
+
+  .stage{display:grid;grid-template-columns:repeat(4,328px);gap:22px;justify-content:center;padding:30px 0 42px}
+  .option{width:328px;flex:none}
+  .option-head{display:flex;align-items:center;gap:9px;margin-bottom:6px;min-height:26px}
+  .option-badge{width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font:600 12px var(--mono);flex:none}
+  .option-badge.is-pick{background:var(--accent)}
+  .option-head h2{font-size:15px;margin:0;font-weight:600;letter-spacing:-.25px}
+  .pick-tag{font-size:9.5px;line-height:1;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:4px 7px;font-weight:600;letter-spacing:.02em}
+  .option-desc{font-size:12px;line-height:1.7;color:#6d6d63;margin:0 0 14px;min-height:62px}
+  .option-hint{font-size:11px;line-height:1.65;color:#8c8c83;margin:11px 0 0}
+  .option-hint strong{color:var(--accent);font-weight:600}
+
+  /* ---------- phone shell ---------- */
+  .phone-scale{position:relative;width:328px;height:691px;flex:none}
+  .phone{
+    position:absolute;top:0;left:0;width:410px;height:864px;padding:10px;border-radius:58px;
+    background:linear-gradient(145deg,#31312d 0%,#10100f 52%,#1c1c19 100%);
+    box-shadow:0 28px 70px rgba(35,35,24,.24),0 6px 18px rgba(35,35,24,.12),inset 0 0 0 1px rgba(255,255,255,.08);
+    transform:scale(.8);transform-origin:top left;
+  }
+  .screen{
+    position:relative;width:390px;height:844px;border-radius:48px;overflow:hidden;background:#fff;
+    display:flex;flex-direction:column;touch-action:pan-y;
+  }
+  .statusbar{height:47px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 27px 0 31px;position:relative;font:600 13px var(--sans);color:#222;background:#fff}
+  .island{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:112px;height:29px;border-radius:16px;background:#0d0d0c}
+  .status-right{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600}
+  .battery{display:inline-block;width:22px;height:11px;border:1.4px solid #222;border-radius:3.5px;position:relative}
+  .battery::after{content:"";position:absolute;right:-3.5px;top:3px;width:2px;height:5px;border-radius:1px;background:#222}
+  .battery::before{content:"";position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:14px;border-radius:2px;background:#222}
+
+  .topbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line-soft);background:rgba(255,255,255,.96)}
+  .icon-btn{width:40px;height:44px;border-radius:9px;display:grid;place-items:center;color:#8c8c83;background:none;border:0;padding:0;transition:background .12s}
+  .icon-btn:active{background:#f0f0eb}
+  .title-group{flex:1;min-width:0}
+  .title-group h1{font-size:14px;line-height:1.35;margin:0;font-weight:600;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .branch{display:flex;align-items:center;gap:4px;font-size:10.5px;color:#a1a197;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .branch .icon{width:11px;height:11px}
+  .subagents{display:flex;padding-left:7px;flex:none}
+  .sub-avatar{width:26px;height:26px;border-radius:50%;background:#e8efe8;border:2px solid #fff;display:grid;place-items:center;font-size:10px;color:var(--accent);position:relative;margin-left:-7px;flex:none}
+  .sub-avatar:first-child{margin-left:0}
+  .sub-avatar i{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;background:var(--accent);border:1.5px solid #fff}
+  .sub-avatar:nth-child(2) i{background:#c9a44e}
+
+  /* ---------- transcript ---------- */
+  .transcript{flex:1;min-height:0;overflow-y:auto;padding:18px 18px 6px;display:flex;flex-direction:column;gap:13px;background:#fff;scrollbar-width:none}
+  .transcript::-webkit-scrollbar{display:none}
+  .msg.user{display:flex;justify-content:flex-end}
+  .bubble{max-width:84%;background:#f3f5f1;border:1px solid #e6ebe4;border-radius:18px 18px 6px 18px;padding:10px 13px;font-size:13.5px;line-height:1.65;color:#2e2e29}
+  .msg.assistant{max-width:94%;font-size:13.5px;line-height:1.75;color:#33332d}
+  .assistant-name{font-size:9.5px;font-weight:600;letter-spacing:.1em;color:#9b9b90;margin-bottom:5px;text-transform:uppercase}
+  .msg.assistant p{margin:0}
+  .activity{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#8f8f84;margin-top:-2px}
+  .pulse{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:pulse 1.6s ease-in-out infinite}
+  .activity-time{color:#b0b0a6}
+  .activity .chev{color:#c0c0b6;display:grid;place-items:center;margin-left:1px}
+  .activity .chev .icon{width:12px;height:12px}
+  .tool-line{display:flex;align-items:center;gap:7px;font-size:12px;color:#5d5d54;padding:1px 0}
+  .tool-line .tool-type{color:#8c8c83;display:grid;place-items:center}
+  .tool-line .tool-type .icon{width:15px;height:15px}
+  .tool-line strong{font-weight:600;color:#33332d}
+  .tool-line a{color:#3c688f;text-decoration:none;border-bottom:1px solid #cbd8e4}
+  .tool-state{margin-left:auto;font-size:11px;color:#9a9a90;white-space:nowrap}
+  .file-card{display:flex;align-items:center;gap:10px;border:1px solid #e5e5dc;border-radius:12px;padding:10px 12px;background:#fcfcf9}
+  .file-icon{width:30px;height:30px;border-radius:8px;background:#eef2ec;display:grid;place-items:center;color:#5e8169;flex:none}
+  .file-icon .icon{width:16px;height:16px}
+  .file-card strong{display:block;font-size:12px;font-weight:600}
+  .file-card small{display:block;font-size:10.5px;color:#9b9b90;margin-top:2px}
+  .applied{margin-left:auto;font-size:10.5px;color:var(--accent);background:#e9f0ea;border-radius:5px;padding:3px 6px;white-space:nowrap}
+
+  /* ---------- composer ---------- */
+  .composer-area{flex:none;padding:8px 14px 26px;background:linear-gradient(180deg,rgba(255,255,255,0),#fff 24%)}
+  .recent-pill{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;margin:0 0 8px;border-radius:18px;border:1px solid #e2e2d9;background:#fdfdfa;color:#55554c;font-size:12.5px;box-shadow:0 2px 8px rgba(40,40,30,.04);transition:background .12s}
+  .recent-pill:active{background:#f4f4ee}
+  .recent-pill .icon{width:15px;height:15px;color:#7b8f7f}
+  .recent-pill .chev{margin-left:2px;color:#a9a99f;display:grid;place-items:center}
+  .recent-pill .chev .icon{width:12px;height:12px;color:#a9a99f}
+  .composer{border:1px solid #e5e5dc;border-radius:18px;background:#fff;padding:12px 12px 10px;box-shadow:0 1px 2px rgba(40,40,30,.03)}
+  .composer-placeholder{font-size:14px;line-height:1.5;color:#b0b0a6;padding:2px 2px 18px}
+  .composer-placeholder .at,.composer-placeholder .slash{color:#8a9d8e}
+  .composer-tools{display:flex;align-items:center;gap:5px}
+  .session-tool{display:flex;align-items:center;gap:4px;height:40px;padding:0 7px;border:0;background:none;color:#66665f;font-size:12px;border-radius:8px;flex:none}
+  .session-tool:active{background:#f0f0eb}
+  .session-tool .icon{width:17px;height:17px}
+  .tool-divider{width:1px;height:20px;background:#e7e7df;margin:0 2px;flex:none}
+  .round-tool{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#6f6f66;background:none;border:0;flex:none}
+  .round-tool:active{background:#f2f2ed}
+  .model-chip{display:flex;align-items:center;gap:5px;min-width:0;flex:1;height:40px;padding:0 5px;font-size:12px;color:#5f5f56;background:none;border:0;border-radius:8px}
+  .model-chip .icon{width:16px;height:16px;color:#7c8f80;flex:none}
+  .model-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .model-chip .model-sep{color:#c2c2b9;flex:none}
+  .model-chip .model-level{color:#96968d;font-weight:400;flex:none}
+  .model-chip .chev{width:11px;height:11px;color:#b1b1a8;margin-left:1px;flex:none}
+  .send{width:40px;height:40px;border-radius:50%;background:#e8e8e2;color:#fff;display:grid;place-items:center;border:0;flex:none}
+  .send .icon{width:19px;height:19px;stroke-width:2}
+  .composer-hint{text-align:center;font-size:10.5px;color:#a3a398;padding-top:7px}
+
+  .home-indicator{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:rgba(0,0,0,.72);z-index:60;pointer-events:none}
+
+  /* ---------- drawer ---------- */
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.26);opacity:0;pointer-events:none;transition:opacity .42s cubic-bezier(.32,.72,0,1);z-index:30}
+  .scrim.is-open{opacity:1;pointer-events:auto}
+  .drawer{
+    position:absolute;top:0;left:0;bottom:0;width:342px;z-index:31;display:flex;flex-direction:column;
+    background:rgba(246,246,243,.97);-webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%);
+    border-right:.5px solid rgba(90,90,80,.14);box-shadow:0 0 32px rgba(0,0,0,.1);
+    transform:translate3d(-100%,0,0);transition:transform .42s cubic-bezier(.32,.72,0,1);pointer-events:none;
+  }
+  .drawer.is-open{transform:translate3d(0,0,0);pointer-events:auto}
+  .drawer-nav{flex:none;height:91px;padding:47px 6px 0 14px;display:flex;align-items:center;justify-content:space-between;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+  .drawer-wordmark{font-size:14px;font-weight:600;letter-spacing:-.3px;color:#262622}
+  .drawer-wordmark i{color:#60876e;font-style:normal;padding-left:2px}
+  .drawer-done{height:44px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--accent);font-size:16px;font-weight:600;letter-spacing:-.2px}
+  .drawer-done:active{background:rgba(120,120,128,.12)}
+  .drawer-heading{flex:none;padding:0 14px 12px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+  .drawer-heading h2{margin:0;font-size:28px;line-height:1.18;font-weight:650;letter-spacing:-.5px;color:#262622}
+  .drawer-heading p{margin:4px 0 0;font-size:13px;line-height:1.4;color:#8c8c83}
+  .new-project{flex:none;height:46px;margin:0 14px 14px;padding:0 12px;display:flex;align-items:center;gap:10px;border:0;border-radius:10px;background:#fff;color:#262622;font-size:15px;font-weight:500;text-align:left;box-shadow:0 .5px 1px rgba(0,0,0,.04)}
+  .new-project:active{background:#f2f2ee}
+  .plus-square{width:24px;height:24px;border-radius:7px;background:#e6efe8;color:var(--accent);display:grid;place-items:center;flex:none}
+  .plus-square .icon{width:15px;height:15px}
+
+  .project-list{flex:1;min-height:0;overflow-y:auto;padding:0 12px 8px;display:flex;flex-direction:column;gap:9px;scrollbar-width:none;overscroll-behavior:contain}
+  .project-list::-webkit-scrollbar{display:none}
+  .project-card{background:#fff;border-radius:12px;padding:2px 0 4px;box-shadow:0 .5px 1px rgba(0,0,0,.03);overflow:hidden;flex:none}
+  .project-head{display:flex;align-items:center;gap:6px;height:44px;padding:0 6px 0 10px}
+  .project-head .chev{width:12px;height:12px;color:#8f8f83;display:grid;place-items:center;flex:none}
+  .project-head .chev .icon{width:12px;height:12px}
+  .project-head .folder{color:#8f8f83;display:grid;place-items:center;flex:none}
+  .project-head .folder .icon{width:15px;height:15px}
+  .project-head strong{font-size:14px;font-weight:600;letter-spacing:-.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .proj-count{margin-left:auto;font:11px var(--mono);color:#aaa99f;flex:none}
+  .running-dot{width:6px;height:6px;border-radius:50%;background:#72977b;flex:none}
+  .more{width:30px;height:44px;border:0;background:none;color:#9b9b90;display:grid;place-items:center;flex:none;border-radius:7px}
+  .more:active{background:#f2f2ed}
+  .more .icon{width:15px;height:15px}
+
+  .session-row{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:0 10px;border:0;border-top:.5px solid #f0f0ea;background:none;text-align:left;font-size:13.5px;color:#606058;touch-action:pan-y;-webkit-touch-callout:none}
+  .session-row:active{background:#f2f2ed}
+  .session-row.selected{background:#e8f0e8;color:#252520}
+  .session-row.selected:active{background:#e0e9e0}
+  .session-state{width:16px;height:16px;border-radius:50%;border:1.5px solid #c9c9bd;display:grid;place-items:center;color:#a3a398;flex:none}
+  .session-state .icon{width:9px;height:9px;stroke-width:2}
+  .session-state.running{border-color:#c7d8cb;border-top-color:#5e886c;animation:spin 1s linear infinite}
+  .session-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .session-meta{font-size:11px;color:#a3a398;white-space:nowrap;flex:none}
+  .session-row.selected .session-meta{color:#5d8167}
+
+  .drawer-footer{flex:none;padding:8px 12px 20px;border-top:.5px solid rgba(90,90,80,.1);background:rgba(246,246,243,.92)}
+  .new-session-btn{width:100%;height:46px;border:0;border-radius:12px;background:#33352e;color:#fff;font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
+  .new-session-btn:active{background:#4d5145}
+  .new-session-btn .icon{width:16px;height:16px}
+  .connection{width:100%;height:36px;display:flex;align-items:center;gap:7px;padding:0 4px;border:0;background:none;color:#97978d;font-size:11px;text-align:left}
+  .connection i{width:6px;height:6px;border-radius:50%;background:#70917a;flex:none}
+  .connection span{margin-left:auto;color:#aaa99e;display:grid;place-items:center}
+  .connection span .icon{width:13px;height:13px}
+
+  /* ---------- bottom sheet ---------- */
+  .sheet-scrim{position:absolute;inset:0;background:rgba(0,0,0,.26);opacity:0;pointer-events:none;transition:opacity .22s ease;z-index:40}
+  .sheet-scrim.is-open{opacity:1;pointer-events:auto}
+  .sheet{
+    position:absolute;left:8px;right:8px;bottom:0;height:52%;z-index:41;display:flex;flex-direction:column;
+    background:#fdfdf8;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px rgba(30,30,20,.16);
+    transform:translate3d(0,100%,0);transition:transform .32s cubic-bezier(.32,.72,0,1);
+    padding:6px 12px 24px;touch-action:none;
+  }
+  .sheet.is-open{transform:translate3d(0,0,0)}
+  .grab{width:36px;height:5px;border-radius:3px;background:#d8d8d0;margin:2px auto 6px;flex:none;touch-action:none}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;flex:none;touch-action:none;user-select:none;-webkit-user-select:none}
+  .sheet-head h3{margin:0;font-size:16px;font-weight:600;letter-spacing:-.2px}
+  .sheet-head button{height:40px;padding:0 6px;border:0;background:none;color:var(--accent);font-size:16px;font-weight:600}
+  .sheet-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding:2px 0 8px;touch-action:pan-y;scrollbar-width:none}
+  .sheet-list::-webkit-scrollbar{display:none}
+  .sheet-row{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 10px;border:0;border-radius:12px;background:#fff;text-align:left;font-size:14px;color:#33332d;box-shadow:0 .5px 1px rgba(0,0,0,.03);flex:none}
+  .sheet-row:active{background:#f2f2ee}
+  .sheet-row.selected{background:#e8f0e8}
+  .sheet-row.selected:active{background:#e0e9e0}
+  .sheet-avatar{width:30px;height:30px;border-radius:50%;background:#eef2ec;color:#4f755c;display:grid;place-items:center;font-size:12px;flex:none}
+  .sheet-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sheet-state{font-size:11px;color:#9b9b90;white-space:nowrap;flex:none}
+  .sheet-state.running{color:#5d8167;display:flex;align-items:center;gap:5px}
+  .sheet-state.running i{width:6px;height:6px;border-radius:50%;background:#72977b}
+  .sheet-new{flex:none;height:48px;border:0;border-radius:12px;background:#33352e;color:#fff;font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:6px;margin-top:4px}
+  .sheet-new:active{background:#4d5145}
+  .sheet-new .icon{width:16px;height:16px}
+  .sheet-all{flex:none;height:46px;border:0;border-radius:12px;background:#fff;color:#55554c;font-size:14px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;margin-top:6px;box-shadow:0 .5px 1px rgba(0,0,0,.03)}
+  .sheet-all:active{background:#f2f2ee}
+  .sheet-all .chev{display:grid;place-items:center;color:#b0b0a6}
+  .sheet-all .chev .icon{width:14px;height:14px}
+
+  /* ---------- D: list-first navigation stack ---------- */
+  .screen.is-stack .statusbar{background:#f6f6f3;transition:background .42s cubic-bezier(.32,.72,0,1)}
+  .screen.is-stack.is-conversation .statusbar{background:#fff}
+  .stack{position:relative;flex:1;min-height:0;overflow:hidden;background:#f6f6f3}
+  .list-page{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;background:#f6f6f3;transform:translate3d(0,0,0);transition:transform .42s cubic-bezier(.32,.72,0,1)}
+  .stack.is-conversation .list-page{transform:translate3d(-28%,0,0)}
+  .list-dim{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.08);opacity:0;pointer-events:none;transition:opacity .42s cubic-bezier(.32,.72,0,1)}
+  .stack.is-conversation .list-dim{opacity:1}
+  .conv-page{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;background:#fff;transform:translate3d(100%,0,0);transition:transform .42s cubic-bezier(.32,.72,0,1);box-shadow:-10px 0 32px rgba(0,0,0,.08)}
+  .stack.is-conversation .conv-page{transform:translate3d(0,0,0)}
+  .list-nav{flex:none;height:44px;display:flex;align-items:center;justify-content:space-between;padding:8px 12px 0 16px}
+  .list-wordmark{font-size:14px;font-weight:600;letter-spacing:-.3px;color:#262622}
+  .list-wordmark i{color:#60876e;font-style:normal;padding-left:2px}
+  .list-settings{width:40px;height:40px;border:0;background:none;color:#8c8c83;display:grid;place-items:center;border-radius:8px}
+  .list-settings:active{background:rgba(120,120,128,.12)}
+  .list-settings .icon{width:18px;height:18px}
+  .list-heading{flex:none;padding:2px 16px 14px}
+  .list-heading h1{margin:0;font-size:34px;line-height:1.12;font-weight:650;letter-spacing:-.7px;color:#262622}
+  .list-heading p{margin:5px 0 0;font-size:13px;line-height:1.4;color:#8c8c83}
+  .list-scroll{flex:1;min-height:0;overflow-y:auto;padding:0 14px 10px;display:flex;flex-direction:column;gap:10px;scrollbar-width:none;overscroll-behavior:contain}
+  .list-scroll::-webkit-scrollbar{display:none}
+  .list-scroll .new-project{margin:0 0 2px;flex:none}
+  .list-scroll .project-card{flex:none}
+  .list-footer{flex:none;padding:6px 14px 22px;border-top:.5px solid rgba(90,90,80,.1);background:rgba(246,246,243,.94);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%)}
+  .project-head .project-new{color:#3f7254}
+
+  /* ---------- prototype cue / toast ---------- */
+  .edge-cue{position:absolute;left:0;top:50%;transform:translateY(-50%);width:22px;height:110px;z-index:20;pointer-events:none;display:flex;align-items:center;justify-content:center;background:linear-gradient(90deg,rgba(63,114,84,.15),rgba(63,114,84,0));border-radius:0 11px 11px 0;color:var(--accent);opacity:.6;transition:opacity .2s}
+  .edge-cue .icon{width:12px;height:12px}
+  .screen.drawer-open .edge-cue{opacity:0}
+  .proto-toast{position:absolute;left:50%;bottom:112px;transform:translate(-50%,8px);background:rgba(38,38,34,.93);color:#fff;font-size:12px;line-height:1;padding:9px 14px;border-radius:999px;z-index:55;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;white-space:nowrap}
+  .proto-toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* ---------- compare ---------- */
+  .compare{width:100%;max-width:1280px;margin:4px auto 64px}
+  .compare h2{font-size:18px;font-weight:600;letter-spacing:-.4px;margin:0 0 12px}
+  .table-scroll{overflow-x:auto;border-radius:14px;-webkit-overflow-scrolling:touch}
+  .compare table{width:100%;min-width:760px;border-collapse:collapse;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px rgba(35,35,24,.06);font-size:12px}
+  .compare th,.compare td{padding:11px 14px;text-align:left;border-bottom:1px solid #ecece5;vertical-align:top;line-height:1.6}
+  .compare thead th{font-weight:600;color:#55554c;background:#f8f8f4;white-space:nowrap}
+  .compare tbody tr:last-child td{border-bottom:0}
+  .compare td:first-child{color:#8c8c83;white-space:nowrap}
+  .compare .pick{color:var(--accent);font-weight:600}
+  .compare-note{font-size:12px;line-height:1.85;color:#8c8c83;margin:14px 2px 0;max-width:980px}
+  .compare-note strong{color:var(--accent);font-weight:600}
+
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes pulse{50%{opacity:.35}}
+
+  @media (max-width:1420px){
+    .stage{grid-template-columns:repeat(2,328px)}
+  }
+  @media (max-width:740px){
+    .page-head{padding:30px 0 4px}
+    .page-head h1{font-size:26px}
+    .stage{grid-template-columns:328px;padding:20px 0 30px}
+    .compare{margin-bottom:40px}
+  }
+  @media (max-width:380px){
+    .stage{grid-template-columns:279px}
+    .option{width:279px}
+    .phone-scale{width:279px;height:588px}
+    .phone{transform:scale(.68)}
+  }
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+
+<header class="page-head">
+  <div class="page-kicker">BETTER HERDR · MOBILE PROTOTYPE</div>
+  <h1>会话入口，放到拇指能碰到的地方</h1>
+  <p>四个可操作原型，都在 390 × 844 的手机框里。D 首屏是列表，点会话推入对话页；A 从左缘右滑打开抽屉；B 点「最近会话」；C 只把会话入口下沉到输入区。手机端目前的新建会话藏在项目 <strong>⋯</strong> 菜单里；D 直接显示每个项目标题右侧的 +，A / B 把它拉到了抽屉 / sheet 底部。</p>
+</header>
+
+<main class="stage" id="stage"></main>
+
+<section class="compare">
+  <h2>怎么选</h2>
+  <div class="table-scroll">
+  <table>
+    <thead><tr><th>维度</th><th>D · 列表首屏</th><th>A · 左缘 + 底部新建</th><th>B · 底部最近会话</th><th>C · 只下沉入口</th></tr></thead>
+    <tbody>
+      <tr><td>入口可达性</td><td class="pick">首屏就是列表，无入口</td><td class="pick">高 · 左缘任意高度</td><td class="pick">高 · 输入区上方</td><td class="pick">高 · 工具行</td></tr>
+      <tr><td>列表可达性</td><td class="pick">最高 · 整页列表</td><td>中 · 当前会话滚进视野</td><td class="pick">高 · 最近会话在底部</td><td>中 · 仍在抽屉上半部</td></tr>
+      <tr><td>新建会话</td><td class="pick">项目标题 +（一拍，目标明确）</td><td class="pick">抽屉底部固定（一拍）</td><td class="pick">sheet 底部固定（一拍）</td><td>项目 ⋯ 菜单里（两跳）</td></tr>
+      <tr><td>导航习惯</td><td class="pick">iOS 邮件 / 信息式 push / pop</td><td>抽屉</td><td>底部 sheet</td><td>抽屉</td></tr>
+      <tr><td>新增界面</td><td>一个列表页（复用侧栏内容）</td><td class="pick">无 · 零新增导航面</td><td>胶囊 + 半屏 sheet</td><td>一个工具行按钮</td></tr>
+      <tr><td>主要风险</td><td>信息架构改动最大；冷启动先到列表；左缘返回需真机验证</td><td>左缘手势需真机验证</td><td>多一套导航；与抽屉并存</td><td>列表和新建仍然偏高</td></tr>
+      <tr><td>改动量</td><td>大</td><td>中</td><td>中大</td><td>小</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="compare-note">D 最像原生 App，也最彻底地解决汉堡按钮；代价是手机端信息架构要改、冷启动先到列表。A 是 D 的缩小版；如果 D 成立，A / B / C 基本可以退役。先重点试 D 的返回手感。</p>
+</section>
+
+<svg class="symbols" aria-hidden="true">
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M15 4.5v15"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="6" r="2.2"/><circle cx="6.5" cy="18" r="2.2"/><circle cx="17.5" cy="8" r="2.2"/><path d="M6.5 8.2v7.6M8.7 6h4.3a4.5 4.5 0 0 1 4.5 4.5v0"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h2.8l2 2.5h7.2A2.5 2.5 0 0 1 20.5 10v6a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 16z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5c.4 4.2 2.3 6.1 6.5 6.5-4.2.4-6.1 2.3-6.5 6.5-.4-4.2-2.3-6.1-6.5-6.5 4.2-.4 6.1-2.3 6.5-6.5Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6.5 3.5h7l4.5 4.5v12.5h-11.5z"/><path d="M13.5 3.5v4.5H18"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7"/></symbol>
+</svg>
+
+<script>
+  const OPTIONS = [
+    {
+      mode: 'stack',
+      badge: 'D',
+      pick: true,
+      tag: '新方向',
+      title: '列表首屏 + 导航栈',
+      desc: '首屏就是项目 / 会话列表；点会话推入对话页，每个项目标题右侧的 + 新建会话，左缘右滑返回。最像 iOS 邮件 / 信息，汉堡按钮彻底消失。',
+      hint: '<strong>试试：</strong>点任意会话进入对话页；点项目标题右侧的 + 新建会话；从对话页左缘向右拖返回；也可以点左上角返回箭头。'
+    },
+    {
+      mode: 'edge',
+      badge: 'A',
+      pick: false,
+      title: '左缘右滑 + 底部新建',
+      desc: '入口变成左缘右滑，抽屉本身不换；底部固定一个「新建会话」。手机端现在新建会话藏在项目 ⋯ 菜单里，这一下把它拉到拇指区。',
+      hint: '<strong>试试：</strong>从左边缘向右拖（鼠标 / 触控板也可以），或点左上角菜单。拖到一半松手看看回弹。'
+    },
+    {
+      mode: 'sheet',
+      badge: 'B',
+      pick: false,
+      title: '底部最近会话',
+      desc: '输入区上方一个「最近会话」入口，点开半屏 sheet；最近会话、新建、全部项目都在下半屏。',
+      hint: '<strong>试试：</strong>点「最近会话」，再点一行切换；点「全部项目」会打开完整抽屉。'
+    },
+    {
+      mode: 'downshift',
+      badge: 'C',
+      pick: false,
+      title: '只把入口下沉',
+      desc: '只在输入区工具行加一个「会话」按钮，仍然打开现有抽屉。改动最小，但列表上半部仍偏高，新建会话还藏在项目 ⋯ 菜单里。',
+      hint: '<strong>试试：</strong>点输入区左侧的「会话」，对比一下抽屉里会话行的高度。注意模型名会被挤窄，这是这个方案的真实成本。'
+    }
+  ];
+
+  const stage = document.getElementById('stage');
+  stage.innerHTML = OPTIONS.map(optionHTML).join('');
+
+  function optionHTML(o) {
+    return `<section class="option" data-mode="${o.mode}">
+      <div class="option-head">
+        <span class="option-badge${o.pick ? ' is-pick' : ''}">${o.badge}</span>
+        <h2>${o.title}</h2>
+        ${o.tag ? `<span class="pick-tag">${o.tag}</span>` : ''}
+      </div>
+      <p class="option-desc">${o.desc}</p>
+      <div class="phone-scale"><div class="phone"><div class="screen${o.mode === 'stack' ? ' is-stack' : ''}">${phoneHTML(o.mode)}</div></div></div>
+      <p class="option-hint">${o.hint}</p>
+    </section>`;
+  }
+
+  function icon(name, cls = '') {
+    return `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  }
+
+  function statusbarHTML() {
+    return `<div class="statusbar">
+      <span>9:41</span>
+      <div class="island"></div>
+      <span class="status-right">5G <i class="battery"></i></span>
+    </div>`;
+  }
+
+  function phoneHTML(mode) {
+    if (mode === 'stack') return stackPhoneHTML();
+    return `${statusbarHTML()}
+      ${topbarHTML(false)}
+      <div class="transcript">${transcriptHTML()}</div>
+      ${composerHTML(mode)}
+      ${mode === 'edge' ? `<div class="edge-cue" aria-hidden="true">${icon('chev-right')}</div>` : ''}
+      ${drawerHTML(mode === 'edge')}
+      ${mode === 'sheet' ? sheetHTML() : ''}
+      <div class="home-indicator"></div>`;
+  }
+
+  /**
+   * D: the list is the root screen; the conversation is a pushed page. Both stay
+   * mounted, so drafts, scroll and streaming survive a pop.
+   */
+  function stackPhoneHTML() {
+    return `${statusbarHTML()}
+      <div class="stack" data-stack>
+        <section class="list-page">
+          <div class="list-nav">
+            <span class="list-wordmark">better herdr <i>•</i></span>
+            <button class="list-settings" data-toast="设置（原型）" aria-label="设置">${icon('gear')}</button>
+          </div>
+          <div class="list-heading"><h1>项目</h1><p>3 个项目 · 7 个会话 · 1 个进行中</p></div>
+          <div class="list-scroll">
+            <button class="new-project" data-toast="新建项目（原型）"><span class="plus-square">${icon('plus')}</span>新建项目</button>
+            ${projectCard('vibe-coding-system', 1, false, [{ name: 'herdr 基础项目', meta: '13:12' }], true)}
+            ${projectCard('weeco-test-20261027', 1, false, [{ name: '微信小程序创意', meta: '14:26' }], true)}
+            ${projectCard('better-herder-ui', 5, true, [
+              { name: 'herder-web-ui 插件', meta: '09:35' },
+              { name: 'crypto.randomUUID 发送失败', meta: '13:13' },
+              { name: '端文件预览弹窗', meta: '13:11' },
+              { name: '侧边栏手机端优化', meta: '进行中', selected: true, running: true },
+              { name: '面板 5', meta: '13:11' }
+            ], true)}
+          </div>
+          <div class="list-footer">
+            <button class="connection" data-toast="设置（原型）"><i></i> Herdr 已连接 <span>${icon('chev-right')}</span></button>
+          </div>
+          <div class="list-dim" data-list-dim></div>
+        </section>
+        <section class="conv-page">
+          ${topbarHTML(true)}
+          <div class="transcript">${transcriptHTML()}</div>
+          ${composerHTML('stack')}
+        </section>
+      </div>
+      <div class="home-indicator"></div>`;
+  }
+
+  function composerHTML(mode) {
+    return `<div class="composer-area">
+      ${mode === 'sheet' ? `<button class="recent-pill" data-sheet-open aria-haspopup="dialog">${icon('menu')}<span>最近会话</span><span class="chev">${icon('chev-down')}</span></button>` : ''}
+      <div class="composer">
+        <div class="composer-placeholder">向 Claude 发送消息，<span class="at">@</span> 添加文件，<span class="slash">/</span> 查看命令</div>
+        <div class="composer-tools">
+          ${mode === 'downshift' ? `<button class="session-tool" data-drawer-open aria-label="打开项目导航">${icon('menu')}<span>会话</span></button><span class="tool-divider"></span>` : ''}
+          <button class="round-tool" aria-label="添加附件">${icon('plus')}</button>
+          <button class="model-chip">${icon('spark')}<span>DeepSeek V4.1 Flash</span><span class="model-sep">·</span><span class="model-level">high</span>${icon('chev-right', 'chev')}</button>
+          <button class="send" aria-label="发送消息">${icon('send')}</button>
+        </div>
+      </div>
+      <div class="composer-hint">正在处理，新消息会排队，可随时发送。</div>
+    </div>`;
+  }
+
+  function topbarHTML(back = false) {
+    return `<header class="topbar">
+      <button class="icon-btn menu-btn" ${back ? 'data-stack-back aria-label="返回项目列表"' : 'data-drawer-open aria-label="打开项目导航"'}>${icon(back ? 'back' : 'menu')}</button>
+      <div class="title-group">
+        <h1>侧边栏手机端优化</h1>
+        <span class="branch">${icon('branch')} fix/sidebar-mobile-entry</span>
+      </div>
+      <div class="subagents" aria-label="子代理">
+        <span class="sub-avatar">调<i></i></span>
+        <span class="sub-avatar">盘<i></i></span>
+      </div>
+      <button class="icon-btn" aria-label="添加 Agent">${icon('plus')}</button>
+      <button class="icon-btn" aria-label="打开工具面板">${icon('panel')}</button>
+    </header>`;
+  }
+
+  function transcriptHTML() {
+    return `<div class="msg user"><div class="bubble">手机上点左上角太费劲了，能不能从边上划出来？</div></div>
+      <div class="msg assistant"><div class="assistant-name">Claude</div><p>可以。左缘右滑打开抽屉，抽屉底部再放一个「新建会话」，三个动作就都在拇指区了。</p></div>
+      <div class="activity"><span class="pulse"></span><span>思考过程</span><span class="activity-time">6s</span><span class="chev">${icon('chev-right')}</span></div>
+      <div class="tool-line"><span class="tool-type">${icon('code')}</span><strong>Edit</strong><a>src/App.tsx</a><span class="tool-state">已完成</span></div>
+      <div class="file-card"><span class="file-icon">${icon('file')}</span><div><strong>src/App.tsx</strong><small>session drawer · 12 行变更</small></div><span class="applied">已应用</span></div>`;
+  }
+
+  function drawerHTML(showNew) {
+    return `<div class="scrim" data-scrim></div>
+      <aside class="drawer" data-drawer aria-hidden="true" aria-label="项目与会话">
+        <div class="drawer-nav">
+          <span class="drawer-wordmark">better herdr <i>•</i></span>
+          <button class="drawer-done" data-drawer-close>完成</button>
+        </div>
+        <div class="drawer-heading"><h2>项目</h2><p>3 个项目 · 7 个会话 · 1 个进行中</p></div>
+        <button class="new-project"><span class="plus-square">${icon('plus')}</span>新建项目</button>
+        <nav class="project-list">
+          ${projectCard('vibe-coding-system', 1, false, [{ name: 'herdr 基础项目', meta: '13:12' }])}
+          ${projectCard('weeco-test-20261027', 1, false, [{ name: '微信小程序创意', meta: '14:26' }])}
+          ${projectCard('better-herder-ui', 5, true, [
+            { name: 'herder-web-ui 插件', meta: '09:35' },
+            { name: 'crypto.randomUUID 发送失败', meta: '13:13' },
+            { name: '端文件预览弹窗', meta: '13:11' },
+            { name: '侧边栏手机端优化', meta: '进行中', selected: true, running: true },
+            { name: '面板 5', meta: '13:11' }
+          ])}
+        </nav>
+        <div class="drawer-footer">
+          ${showNew ? `<button class="new-session-btn" data-new-session>${icon('plus')} 新建会话</button>` : ''}
+          <button class="connection"><i></i> Herdr 已连接 <span>${icon('chev-right')}</span></button>
+        </div>
+      </aside>`;
+  }
+
+  function projectCard(name, count, running, sessions, showNew = false) {
+    return `<section class="project-card">
+      <div class="project-head">
+        <span class="chev">${icon('chev-down')}</span>
+        <span class="folder">${icon('folder')}</span>
+        <strong>${name}</strong>
+        ${running ? '<i class="running-dot"></i>' : ''}
+        <span class="proj-count">${count}</span>
+        ${showNew ? `<button class="more project-new" data-stack-new aria-label="在 ${name} 新建会话">${icon('plus')}</button>` : ''}
+        <button class="more" aria-label="${name} 项目操作">${icon('more')}</button>
+      </div>
+      ${sessions.map(s => `<button class="session-row${s.selected ? ' selected' : ''}" data-title="${s.name}">
+        <span class="session-state${s.running ? ' running' : ''}">${s.running ? '' : icon('check')}</span>
+        <span class="session-name">${s.name}</span>
+        <span class="session-meta">${s.meta}</span>
+      </button>`).join('')}
+    </section>`;
+  }
+
+  function sheetHTML() {
+    return `<div class="sheet-scrim" data-sheet-scrim></div>
+      <section class="sheet" data-sheet aria-hidden="true" role="dialog" aria-label="最近会话">
+        <div class="grab" data-sheet-grab></div>
+        <div class="sheet-head"><h3>最近会话</h3><button data-sheet-close>完成</button></div>
+        <div class="sheet-list">
+          ${sheetRow('侧边栏手机端优化', '侧', '进行中', true, true)}
+          ${sheetRow('面板 5', '面', '已完成', false, false)}
+          ${sheetRow('端文件预览弹窗', '端', '13:11', false, false)}
+          ${sheetRow('crypto.randomUUID 发送失败', 'c', '13:13', false, false)}
+        </div>
+        <button class="sheet-new" data-new-session>${icon('plus')} 新建会话</button>
+        <button class="sheet-all" data-sheet-all>全部项目 <span class="chev">${icon('chev-right')}</span></button>
+      </section>`;
+  }
+
+  function sheetRow(name, mark, state, selected, running) {
+    return `<button class="sheet-row${selected ? ' selected' : ''}" data-title="${name}">
+      <span class="sheet-avatar">${mark}</span>
+      <span class="sheet-name">${name}</span>
+      <span class="sheet-state${running ? ' running' : ''}">${running ? '<i></i>' : ''}${state}</span>
+    </button>`;
+  }
+
+  document.querySelectorAll('.option').forEach(setupOption);
+
+  function setupOption(option) {
+    const mode = option.dataset.mode;
+    if (mode === 'stack') { setupStack(option); return; }
+    const screen = option.querySelector('.screen');
+    const drawer = option.querySelector('[data-drawer]');
+    const scrim = option.querySelector('[data-scrim]');
+    const sheet = option.querySelector('[data-sheet]');
+    const sheetScrim = option.querySelector('[data-sheet-scrim]');
+    const titleEl = option.querySelector('.title-group h1');
+    const drawerWidth = 342;
+    const scaleOf = () => {
+      const rect = screen.getBoundingClientRect();
+      return screen.offsetWidth ? rect.width / screen.offsetWidth : 1;
+    };
+    let drawerOpen = false;
+    let sheetOpen = false;
+    let suppressClick = false;
+
+    function setDrawer(open) {
+      drawerOpen = open;
+      drawer.style.transition = '';
+      drawer.style.transform = '';
+      scrim.style.transition = '';
+      scrim.style.opacity = '';
+      scrim.style.pointerEvents = '';
+      drawer.classList.toggle('is-open', open);
+      scrim.classList.toggle('is-open', open);
+      screen.classList.toggle('drawer-open', open);
+      drawer.setAttribute('aria-hidden', String(!open));
+    }
+    function openDrawer() {
+      if (drawerOpen) return;
+      closeSheet();
+      setDrawer(true);
+    }
+    function closeDrawer() {
+      if (!drawerOpen) return;
+      setDrawer(false);
+    }
+    function openSheet() {
+      if (!sheet || sheetOpen) return;
+      closeDrawer();
+      sheetOpen = true;
+      sheet.classList.add('is-open');
+      sheetScrim.classList.add('is-open');
+      sheet.setAttribute('aria-hidden', 'false');
+    }
+    function closeSheet() {
+      if (!sheet || !sheetOpen) return;
+      sheetOpen = false;
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+      sheetScrim.style.opacity = '';
+      sheet.classList.remove('is-open');
+      sheetScrim.classList.remove('is-open');
+      sheet.setAttribute('aria-hidden', 'true');
+    }
+
+    // A: open the drawer by dragging in from the left edge.
+    if (mode === 'edge') {
+      let tracking = false, dragging = false;
+      let startX = 0, startY = 0, lastX = 0, lastT = 0, offset = 0, velocity = 0;
+
+      screen.addEventListener('pointerdown', event => {
+        if (drawerOpen || event.button !== 0) return;
+        const rect = screen.getBoundingClientRect();
+        if (event.clientX - rect.left > 24 * scaleOf()) return;
+        tracking = true;
+        dragging = false;
+        startX = event.clientX;
+        startY = event.clientY;
+        lastX = event.clientX;
+        lastT = performance.now();
+        offset = 0;
+        velocity = 0;
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+      });
+
+      function onMove(event) {
+        if (!tracking) return;
+        const dx = event.clientX - startX;
+        const dy = event.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+          dragging = true;
+          suppressClick = true;
+          drawer.style.transition = 'none';
+          scrim.style.transition = 'none';
+        }
+        offset = Math.max(0, Math.min(drawerWidth, dx / scaleOf()));
+        drawer.style.transform = `translate3d(${offset - drawerWidth}px, 0, 0)`;
+        scrim.style.opacity = String(Math.min(1, offset / drawerWidth));
+        scrim.style.pointerEvents = 'none';
+        const now = performance.now();
+        velocity = (event.clientX - lastX) / scaleOf() / Math.max(1, now - lastT);
+        lastX = event.clientX;
+        lastT = now;
+        if (event.cancelable) event.preventDefault();
+      }
+
+      function onEnd() {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        if (!tracking) return;
+        tracking = false;
+        if (!dragging) return;
+        dragging = false;
+        const shouldOpen = offset > drawerWidth * 0.32 || velocity > 0.45;
+        setDrawer(shouldOpen);
+        window.setTimeout(() => { suppressClick = false; }, 0);
+      }
+    }
+
+    // Any variant: drag the drawer header left to close it, matching the app.
+    let closeTracking = false, closeDragging = false;
+    let closeStartX = 0, closeStartY = 0, closeLastX = 0, closeLastT = 0, closeOffset = 0, closeVelocity = 0;
+    drawer.querySelectorAll('.drawer-nav, .drawer-heading').forEach(zone => {
+      zone.addEventListener('pointerdown', event => {
+        if (!drawerOpen || event.button !== 0) return;
+        closeTracking = true;
+        closeDragging = false;
+        closeStartX = event.clientX;
+        closeStartY = event.clientY;
+        closeLastX = event.clientX;
+        closeLastT = performance.now();
+        closeOffset = 0;
+        closeVelocity = 0;
+        window.addEventListener('pointermove', onCloseMove, { passive: false });
+        window.addEventListener('pointerup', onCloseEnd);
+        window.addEventListener('pointercancel', onCloseEnd);
+      });
+    });
+
+    function onCloseMove(event) {
+      if (!closeTracking) return;
+      const dx = event.clientX - closeStartX;
+      const dy = event.clientY - closeStartY;
+      if (!closeDragging) {
+        if (dx > -8 || Math.abs(dx) < Math.abs(dy)) return;
+        closeDragging = true;
+        suppressClick = true;
+        drawer.style.transition = 'none';
+        scrim.style.transition = 'none';
+      }
+      closeOffset = Math.max(-drawerWidth, Math.min(0, dx / scaleOf()));
+      drawer.style.transform = `translate3d(${closeOffset}px, 0, 0)`;
+      scrim.style.opacity = String(Math.max(0, 1 + closeOffset / drawerWidth));
+      scrim.style.pointerEvents = 'none';
+      const now = performance.now();
+      closeVelocity = (event.clientX - closeLastX) / scaleOf() / Math.max(1, now - closeLastT);
+      closeLastX = event.clientX;
+      closeLastT = now;
+      if (event.cancelable) event.preventDefault();
+    }
+
+    function onCloseEnd() {
+      window.removeEventListener('pointermove', onCloseMove);
+      window.removeEventListener('pointerup', onCloseEnd);
+      window.removeEventListener('pointercancel', onCloseEnd);
+      if (!closeTracking) return;
+      closeTracking = false;
+      if (!closeDragging) return;
+      closeDragging = false;
+      const shouldClose = closeOffset < -drawerWidth * 0.32 || closeVelocity < -0.45;
+      setDrawer(!shouldClose);
+      window.setTimeout(() => { suppressClick = false; }, 0);
+    }
+
+    // B: drag the sheet down to close it.
+    if (sheet) {
+      let sheetTracking = false, sheetDragging = false;
+      let sheetStartY = 0, sheetLastY = 0, sheetLastT = 0, sheetOffset = 0, sheetVelocity = 0;
+      const zones = sheet.querySelectorAll('[data-sheet-grab], .sheet-head');
+      zones.forEach(zone => {
+        zone.addEventListener('pointerdown', event => {
+          if (!sheetOpen || event.button !== 0) return;
+          sheetTracking = true;
+          sheetDragging = false;
+          sheetStartY = event.clientY;
+          sheetLastY = event.clientY;
+          sheetLastT = performance.now();
+          sheetOffset = 0;
+          sheetVelocity = 0;
+          window.addEventListener('pointermove', onSheetMove, { passive: false });
+          window.addEventListener('pointerup', onSheetEnd);
+          window.addEventListener('pointercancel', onSheetEnd);
+        });
+      });
+
+      function onSheetMove(event) {
+        if (!sheetTracking) return;
+        const dy = event.clientY - sheetStartY;
+        if (!sheetDragging) {
+          if (dy < 6) return;
+          sheetDragging = true;
+          sheet.style.transition = 'none';
+          sheetScrim.style.transition = 'none';
+        }
+        sheetOffset = Math.max(0, dy / scaleOf());
+        sheet.style.transform = `translate3d(0, ${sheetOffset}px, 0)`;
+        sheetScrim.style.opacity = String(Math.max(0, 1 - sheetOffset / 420));
+        const now = performance.now();
+        sheetVelocity = (event.clientY - sheetLastY) / scaleOf() / Math.max(1, now - sheetLastT);
+        sheetLastY = event.clientY;
+        sheetLastT = now;
+        if (event.cancelable) event.preventDefault();
+      }
+
+      function onSheetEnd() {
+        window.removeEventListener('pointermove', onSheetMove);
+        window.removeEventListener('pointerup', onSheetEnd);
+        window.removeEventListener('pointercancel', onSheetEnd);
+        if (!sheetTracking) return;
+        sheetTracking = false;
+        if (!sheetDragging) return;
+        sheetDragging = false;
+        if (sheetOffset > 90 || sheetVelocity > 0.6) closeSheet();
+        else {
+          sheet.style.transition = '';
+          sheet.style.transform = '';
+          sheetScrim.style.opacity = '';
+        }
+      }
+    }
+
+    // Stop a button under the finger from firing after a drag.
+    screen.addEventListener('click', event => {
+      if (!suppressClick) return;
+      event.preventDefault();
+      event.stopPropagation();
+      suppressClick = false;
+    }, true);
+
+    option.querySelectorAll('[data-drawer-open]').forEach(el => el.addEventListener('click', event => { event.preventDefault(); openDrawer(); }));
+    option.querySelectorAll('[data-drawer-close]').forEach(el => el.addEventListener('click', event => { event.preventDefault(); closeDrawer(); }));
+    scrim.addEventListener('click', closeDrawer);
+    option.querySelectorAll('[data-sheet-open]').forEach(el => el.addEventListener('click', event => { event.preventDefault(); openSheet(); }));
+    option.querySelectorAll('[data-sheet-close]').forEach(el => el.addEventListener('click', event => { event.preventDefault(); closeSheet(); }));
+    if (sheetScrim) sheetScrim.addEventListener('click', closeSheet);
+    option.querySelectorAll('[data-sheet-all]').forEach(el => el.addEventListener('click', () => {
+      closeSheet();
+      window.setTimeout(openDrawer, 120);
+    }));
+
+    option.querySelectorAll('.session-row').forEach(row => row.addEventListener('click', () => {
+      option.querySelectorAll('.session-row').forEach(item => item.classList.remove('selected'));
+      row.classList.add('selected');
+      if (row.dataset.title) titleEl.textContent = row.dataset.title;
+      closeDrawer();
+    }));
+
+    option.querySelectorAll('.sheet-row').forEach(row => row.addEventListener('click', () => {
+      option.querySelectorAll('.sheet-row').forEach(item => item.classList.remove('selected'));
+      row.classList.add('selected');
+      if (row.dataset.title) titleEl.textContent = row.dataset.title;
+      closeSheet();
+    }));
+
+    option.querySelectorAll('[data-new-session]').forEach(el => el.addEventListener('click', () => {
+      closeDrawer();
+      closeSheet();
+      titleEl.textContent = '新会话';
+      showToast(screen, '已新建会话（原型）');
+    }));
+
+    screen.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      closeSheet();
+      closeDrawer();
+    });
+  }
+
+  function showToast(screen, text) {
+    const el = document.createElement('div');
+    el.className = 'proto-toast';
+    el.textContent = text;
+    screen.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+    window.setTimeout(() => {
+      el.classList.remove('show');
+      window.setTimeout(() => el.remove(), 220);
+    }, 1500);
+  }
+
+  /** D: list page is the root; the conversation page is pushed on top of it. */
+  function setupStack(option) {
+    const screen = option.querySelector('.screen');
+    const stack = option.querySelector('[data-stack]');
+    const listPage = option.querySelector('.list-page');
+    const convPage = option.querySelector('.conv-page');
+    const dim = option.querySelector('[data-list-dim]');
+    const titleEl = option.querySelector('.conv-page .title-group h1');
+    const scaleOf = () => {
+      const rect = screen.getBoundingClientRect();
+      return screen.offsetWidth ? rect.width / screen.offsetWidth : 1;
+    };
+    let open = false;
+    let suppressClick = false;
+
+    function setOpen(next) {
+      open = next;
+      stack.classList.toggle('is-conversation', next);
+      screen.classList.toggle('is-conversation', next);
+    }
+    function openConversation(title) {
+      if (title) titleEl.textContent = title;
+      setOpen(true);
+    }
+    function closeConversation() {
+      if (open) setOpen(false);
+    }
+
+    option.querySelectorAll('[data-stack-back]').forEach(el => el.addEventListener('click', event => {
+      event.preventDefault();
+      closeConversation();
+    }));
+
+    option.querySelectorAll('.session-row').forEach(row => row.addEventListener('click', () => {
+      option.querySelectorAll('.session-row').forEach(item => item.classList.remove('selected'));
+      row.classList.add('selected');
+      openConversation(row.dataset.title);
+    }));
+
+    option.querySelectorAll('[data-stack-new]').forEach(el => el.addEventListener('click', event => {
+      event.preventDefault();
+      openConversation('新会话');
+      showToast(screen, '已新建会话（原型）');
+    }));
+
+    option.querySelectorAll('[data-toast]').forEach(el => el.addEventListener('click', event => {
+      event.preventDefault();
+      showToast(screen, el.dataset.toast);
+    }));
+
+    // Edge-back: drag right from the left edge, 1:1 with the finger.
+    let tracking = false, dragging = false;
+    let startX = 0, startY = 0, lastX = 0, lastT = 0, offset = 0, velocity = 0;
+
+    screen.addEventListener('pointerdown', event => {
+      if (!open || event.button !== 0) return;
+      const rect = screen.getBoundingClientRect();
+      if (event.clientX - rect.left > 24 * scaleOf()) return;
+      tracking = true;
+      dragging = false;
+      startX = event.clientX;
+      startY = event.clientY;
+      lastX = event.clientX;
+      lastT = performance.now();
+      offset = 0;
+      velocity = 0;
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    });
+
+    function onMove(event) {
+      if (!tracking) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (!dragging) {
+        if (dx < 8 || dx < Math.abs(dy)) return;
+        dragging = true;
+        suppressClick = true;
+        listPage.style.transition = 'none';
+        convPage.style.transition = 'none';
+        dim.style.transition = 'none';
+      }
+      const width = screen.offsetWidth || 390;
+      offset = Math.max(0, Math.min(width, dx / scaleOf()));
+      const progress = offset / width;
+      convPage.style.transform = `translate3d(${offset}px, 0, 0)`;
+      listPage.style.transform = `translate3d(${-28 + 28 * progress}%, 0, 0)`;
+      dim.style.opacity = String(1 - progress);
+      const now = performance.now();
+      velocity = (event.clientX - lastX) / scaleOf() / Math.max(1, now - lastT);
+      lastX = event.clientX;
+      lastT = now;
+      if (event.cancelable) event.preventDefault();
+    }
+
+    function onEnd() {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (!tracking) return;
+      tracking = false;
+      if (!dragging) return;
+      dragging = false;
+      const width = screen.offsetWidth || 390;
+      const shouldClose = offset > width * 0.32 || velocity > 0.45;
+      listPage.style.transition = '';
+      listPage.style.transform = '';
+      convPage.style.transition = '';
+      convPage.style.transform = '';
+      dim.style.transition = '';
+      dim.style.opacity = '';
+      setOpen(!shouldClose);
+      window.setTimeout(() => { suppressClick = false; }, 0);
+    }
+
+    // Stop a button under the finger from firing after a drag.
+    screen.addEventListener('click', event => {
+      if (!suppressClick) return;
+      event.preventDefault();
+      event.stopPropagation();
+      suppressClick = false;
+    }, true);
+
+    screen.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeConversation();
+    });
+  }
+</script>
+</body>
+</html>

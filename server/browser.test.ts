@@ -357,7 +357,7 @@ test('target=_blank links open a switchable window', { timeout: 60_000 }, async 
     await waitFor(() => session()?.pages.size === 2, 'popup kept open', 10_000);
     await waitFor(() => session()?.pages.get(session()?.activeId)?.page.url() === `${base}/second`, 'popup active', 10_000);
     assert.equal(page.context().pages().length, 2, 'the popup stays open');
-    assert.ok(events.some(event => event.type === 'pages' && event.pages.length === 2), 'the client sees both windows');
+    await waitFor(() => events.some(event => event.type === 'pages' && event.pages.length === 2), 'client sees both windows', 10_000);
     const popupId = [...session().pages.keys()].find((id: string) => id !== 'main');
     assert.ok(popupId, 'the popup has a window id');
     client.send(JSON.stringify({ type: 'page', action: 'switch', id: 'main' }));

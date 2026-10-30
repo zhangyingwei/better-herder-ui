@@ -976,6 +976,12 @@ test('picked images and files land beside the project while forged images and na
   assert.ok(path.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), path);
   assert.match(path, /-shot\.png$/, 'the stored extension follows the signature, not the claim');
   assert.deepEqual(await readFile(path), Buffer.from(png, 'base64'));
+  // The composer only ever holds the project-relative path: context validation refuses absolute ones.
+  const relativePath = saved.json().relativePath as string;
+  assert.equal(relativePath, path.slice(join(f.root, 'one').length + 1));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '看看这张图', requestId: 'upload-context', contexts: [relativePath] });
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.match(String(f.herdr.callsFor('agent.prompt').at(-1)?.params.text), /项目内参考文件：\n- \.herdr-attachments\/.*-shot\.png$/);
 
   const notes = Buffer.from('# 说明\n', 'utf8');
   const picked = await f.call('POST', `/api/agents/${A1}/attachments`, { name: '发布 说明.md', content_type: 'text/markdown', data_base64: notes.toString('base64') });

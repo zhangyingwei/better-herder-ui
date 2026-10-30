@@ -43,8 +43,10 @@ if (typeof window !== 'undefined') {
 /**
  * Gives an open overlay one history entry, so the system back gesture closes it
  * instead of leaving the app. Closing it any other way pops that entry again.
+ * `cleanupDelayMs` lets a screen finish its own exit transition before the
+ * history navigation runs; otherwise Safari can animate the back twice.
  */
-export function useHistoryDismiss(active: boolean, onDismiss: () => void): void {
+export function useHistoryDismiss(active: boolean, onDismiss: () => void, cleanupDelayMs = 0): void {
   const tokenRef = useRef('');
   if (!tokenRef.current) tokenRef.current = createRequestId();
   // The listener is installed once per open; keep it calling the newest callback.
@@ -78,7 +80,7 @@ export function useHistoryDismiss(active: boolean, onDismiss: () => void): void 
         cleanupTimer.current = undefined;
         if (typeof window === 'undefined') return;
         if (overlayToken(window.history.state) === token) window.history.back();
-      }, 0);
+      }, cleanupDelayMs);
     };
   }, [active]);
 }

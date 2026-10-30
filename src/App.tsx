@@ -16,8 +16,8 @@ import { childrenOf } from './subagents';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
 import { useHistoryDismiss } from './use-history-dismiss';
-import { closeDrawer, openDrawer } from './drawer-store';
-import { MobileDrawer } from './components/MobileDrawer';
+import { initialMobilePane, projectIsExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
+import { usePaneBackDrag } from './use-pane-back-drag';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
@@ -42,6 +42,7 @@ const emptyDraft: Draft = { text: '', contexts: [] };
 function Glyph({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />, close: <path d="m6 6 12 12M18 6 6 18" />, menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+    back: <path d="m15 6-6 6 6 6" />,
     folder: <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z" />, chevron: <path d="m9 6 6 6-6 6" />,
     panel: <><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M15 3v18" /></>, branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7a8 8 0 0 1-8 8H6" /></>,
     more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>, check: <path d="m5 12 4 4L19 6" />, arrow: <path d="M7 17 17 7M7 7h10v10" />,
@@ -53,7 +54,13 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
 // 主干分支保持安静，工作分支才需要在顶栏和侧栏里被一眼看到。
 const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'development']);
 const isWorkBranch = (branch: string) => Boolean(branch) && !quietBranches.has(branch);
+/** Show the project path relative to the home directory, the way a repo list does. */
+const displayProjectPath = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
 const IOS_PAGE_PUSH = { duration: .42, ease: [.32, .72, 0, 1] as [number, number, number, number] };
+/** Keep the phone navigation stack and the CSS push transition on the same curve. */
+const PANE_EASE = 'cubic-bezier(.32,.72,0,1)';
+/** The pane transition is 420ms; keep inline cleanup and history cleanup after it. */
+const PANE_SETTLE_MS = 460;
 
 function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -189,6 +196,12 @@ export default function App() {
   const [keepKeyboardOpen, setKeepKeyboardOpen] = useState(loadKeepKeyboard);
   function changeKeepKeyboard(next: boolean) { setKeepKeyboardOpen(next); saveKeepKeyboard(next); }
   const [mobile, setMobile] = useState(window.innerWidth < 960);
+  // Phones are a two-page navigation stack: the project list is home, the
+  // conversation is pushed on top. Desktop keeps the two-pane workbench.
+  const [mobilePane, setMobilePane] = useState<MobilePane>(() => initialMobilePane(typeof window === 'undefined' ? '' : location.search));
+  // Which project card is open on the phone list. `undefined` follows the
+  // active project; `null` means every project is collapsed.
+  const [mobileOpenProject, setMobileOpenProject] = useState<string | null | undefined>(undefined);
   const bootRetry = useRef(false);
   const stateRef = useRef(state); stateRef.current = state;
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -199,8 +212,12 @@ export default function App() {
   const [offlineQueued, setOfflineQueued] = useState<string[]>([]);
   const retryingOffline = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
+  const listPageRef = useRef<HTMLElement>(null);
+  const listDimRef = useRef<HTMLDivElement>(null);
+  const paneSettleTimer = useRef<number | undefined>(undefined);
+  const paneOpenRef = useRef(false);
+  const paneClosingRef = useRef(false);
   const rightRef = useRef<HTMLElement>(null);
-  const sidebarHeaderRef = useRef<HTMLDivElement>(null);
   const closingTools = useRef(false);
   const reducedMotion = useReducedMotion();
   // A full-screen panel is navigation, so it uses the same push curve as wide dialogs.
@@ -296,7 +313,7 @@ export default function App() {
     void connect(); return () => { disposed = true; clearTimeout(timer); socket?.close(); window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
   }, [authenticated]);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); closeDrawer(); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   });
   // The shared ui state is the default a new view opens at, not a cursor that drags
@@ -423,7 +440,7 @@ export default function App() {
     }).catch(() => { closingTools.current = false; });
   }
   // The view moves first; the server copy only matters to the next window that opens.
-  async function selectPanel(next: Panel) { closeDrawer(); setSwipedPanel(''); setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
+  async function selectPanel(next: Panel) { setSwipedPanel(''); if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); } setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
   // One patch moves the workspace, selects the Agent and clears its wait mark together.
   function jumpToAgent(target: Agent): boolean {
     const current = stateRef.current;
@@ -432,7 +449,7 @@ export default function App() {
     if (!targetPanel) return false;
     // A notification is an explicit request to look at this conversation, so
     // remove anything that would otherwise cover it.
-    closeDrawer();
+    if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
     setSwipedPanel('');
     setCreateOpen(false);
     setAgentPickerOpen(false);
@@ -591,7 +608,7 @@ export default function App() {
       clearInterval(timer);
     };
   }, [authenticated, connected]);
-  /** Store a pasted or picked attachment beside the project; the prompt mentions its path. */
+  /** Store a pasted or picked attachment beside the project; the draft references it as a context path. */
   async function uploadFile(target: string, file: File) {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -599,17 +616,20 @@ export default function App() {
       reader.onerror = () => reject(reader.error ?? new Error('无法读取文件'));
       reader.readAsDataURL(file);
     });
-    const result = await api<{ path: string }>(`/api/agents/${target}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, content_type: file.type, data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }) });
-    return result.path;
+    const result = await api<{ path: string; relativePath: string }>(`/api/agents/${target}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, content_type: file.type, data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }) });
+    return result.relativePath;
   }
   async function createProject(path: string) {
     setBusy(true); setError('');
     try {
       const opened = await api<{ project: Project; panel?: Panel }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
       // Landing in the project is the point of the action, so this view follows the new panel.
-      if (opened.panel) setLocalPanelId(opened.panel.id);
+      if (opened.panel) {
+        setLocalPanelId(opened.panel.id);
+        if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
+      }
       rememberRecentProject(opened.project.name, opened.project.path);
-      setCreateOpen(false); closeDrawer();
+      setCreateOpen(false);
     }
     catch (e) { setError(userErrorText(e)); } finally { setBusy(false); }
   }
@@ -633,7 +653,8 @@ export default function App() {
     try {
       const created = await api<Panel>(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' });
       setLocalPanelId(created.id);
-      closeDrawer();
+      setSwipedPanel('');
+      if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
     } catch (e) { reportError(userErrorText(e)); }
   }
   async function shareProject(target: Project) {
@@ -656,7 +677,7 @@ export default function App() {
   }
   async function closeProject(force: boolean) {
     setBusy(true);
-    try { await api(`/api/projects/${closingProject}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingProject(''); } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
+    try { await api(`/api/projects/${closingProject}`, { method: 'DELETE', body: JSON.stringify({ force }) }); if (mobile && mobileOpenProject === closingProject) setMobileOpenProject(undefined); setClosingProject(''); } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
   async function closePanel(force: boolean) {
     if (!closingPanel) return;
@@ -723,8 +744,7 @@ export default function App() {
     const end = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); patchPanelUi({ toolWidth: next }); };
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
   }
-  // Dialogs own focus and the tab loop themselves; the phone drawer does the same
-  // for itself in MobileDrawer. This only covers the tools rail.
+  // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen || createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
     const overlay = rightRef.current;
@@ -745,10 +765,59 @@ export default function App() {
   }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
   const toolsVisible = panelUi.toolOpen;
   const overlayOpen = Boolean(createOpen || closingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
-  const modalOpen = Boolean(createOpen || closingProject || settingsOpen || agentPickerOpen || preview);
+  const conversationOpen = mobile && mobilePane === 'conversation';
+  paneOpenRef.current = conversationOpen;
+  function blurActiveElement() {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+  // A drag writes inline transforms; any exit that is not a drag settle must
+  // clear them first, or a quick back press would show the frozen offset.
+  function clearPaneDrag() {
+    window.clearTimeout(paneSettleTimer.current);
+    paneClosingRef.current = false;
+    for (const element of [mainRef.current, listPageRef.current, listDimRef.current]) {
+      if (!element) continue;
+      element.style.transition = '';
+      element.style.transform = '';
+      element.style.opacity = '';
+    }
+  }
+  // Leaving the conversation also drops the composer's focus so iOS puts the
+  // keyboard away before the list page is revealed.
+  function leaveConversation() {
+    // A drag close already owns the transition; do not clear its inline
+    // transforms while the class is still on the conversation page.
+    if (paneOpenRef.current) { paneSettle(false); return; }
+    if (paneClosingRef.current) { setMobilePane('list'); return; }
+    clearPaneDrag();
+    blurActiveElement();
+    setMobilePane('list');
+  }
+  // Safari and Android already animate the system back navigation. Snap the
+  // internal stack instead of running a second exit animation underneath it.
+  function closeConversationFromHistory() {
+    const main = mainRef.current, list = listPageRef.current, dim = listDimRef.current;
+    window.clearTimeout(paneSettleTimer.current);
+    paneOpenRef.current = false;
+    paneClosingRef.current = false;
+    if (main) { main.style.transition = 'none'; main.style.transform = 'translate3d(100%, 0, 0)'; }
+    if (list) { list.style.transition = 'none'; list.style.transform = 'translate3d(0, 0, 0)'; }
+    if (dim) { dim.style.transition = 'none'; dim.style.opacity = '0'; }
+    blurActiveElement();
+    setMobilePane('list');
+    // Drop the inline closed state only after React has switched the classes.
+    // Opening another conversation cancels this through clearPaneDrag().
+    paneSettleTimer.current = window.setTimeout(() => {
+      paneSettleTimer.current = undefined;
+      clearPaneDrag();
+    }, PANE_SETTLE_MS);
+  }
   // System back closes the topmost overlay instead of leaving the app. These
   // run before the early returns so the hook order stays stable while loading.
   useHistoryDismiss(Boolean(menuProject), () => setMenuProject(''));
+  // The conversation page owns one entry below any overlay, so system back
+  // closes sheets first and then returns to the project list.
+  useHistoryDismiss(conversationOpen, closeConversationFromHistory, PANE_SETTLE_MS + 20);
   // The portalled menu is anchored to a viewport rect; a resize would leave it detached.
   useEffect(() => {
     if (!menuProject) return;
@@ -757,34 +826,152 @@ export default function App() {
     return () => window.removeEventListener('resize', dismiss);
   }, [menuProject]);
   useHistoryDismiss(Boolean(panelUi.toolOpen), closeTools);
+  // The phone conversation page and the list below it stay mounted. The edge
+  // drag writes inline transforms on the main thread; release hands the same
+  // curve back to CSS, exactly like the old drawer's close gesture.
+  function paneStart() {
+    window.clearTimeout(paneSettleTimer.current);
+    paneClosingRef.current = false;
+    const main = mainRef.current, list = listPageRef.current, dim = listDimRef.current;
+    if (!main || !list) return;
+    main.style.transition = 'none';
+    list.style.transition = 'none';
+    if (dim) dim.style.transition = 'none';
+  }
+  function paneMove(offset: number) {
+    const main = mainRef.current, list = listPageRef.current, dim = listDimRef.current;
+    if (!main || !list) return;
+    const width = main.offsetWidth || window.innerWidth || 1;
+    const progress = Math.min(1, Math.max(0, offset / width));
+    main.style.transform = `translate3d(${offset}px, 0, 0)`;
+    list.style.transform = `translate3d(${-28 + 28 * progress}%, 0, 0)`;
+    if (dim) dim.style.opacity = String(1 - progress);
+  }
+  function paneSettle(open: boolean) {
+    // A late cancel/end can arrive after the pane already closed. Never let it
+    // write the open transform over the list, and never reverse a close midway.
+    if (open && (paneClosingRef.current || !paneOpenRef.current)) return;
+    if (!open) { paneOpenRef.current = false; paneClosingRef.current = true; }
+    const main = mainRef.current, list = listPageRef.current, dim = listDimRef.current;
+    if (!main || !list) return;
+    const width = main.offsetWidth || window.innerWidth || 1;
+    main.style.transition = `transform .42s ${PANE_EASE}`;
+    list.style.transition = `transform .42s ${PANE_EASE}`;
+    main.style.transform = open ? 'translate3d(0, 0, 0)' : `translate3d(${width}px, 0, 0)`;
+    list.style.transform = open ? 'translate3d(-28%, 0, 0)' : 'translate3d(0, 0, 0)';
+    if (dim) {
+      dim.style.transition = `opacity .42s ${PANE_EASE}`;
+      dim.style.opacity = open ? '1' : '0';
+    }
+    window.clearTimeout(paneSettleTimer.current);
+    paneSettleTimer.current = window.setTimeout(() => {
+      paneClosingRef.current = false;
+      for (const element of [main, list, dim]) {
+        if (!element) continue;
+        element.style.transition = '';
+        element.style.transform = '';
+        element.style.opacity = '';
+      }
+    }, PANE_SETTLE_MS);
+    if (!open) {
+      blurActiveElement();
+      setMobilePane('list');
+    }
+  }
+  usePaneBackDrag({
+    target: mainRef,
+    enabled: conversationOpen && usesEdgeBackGesture() && !panelUi.toolOpen && !overlayOpen,
+    edge: 24,
+    onStart: paneStart,
+    onMove: paneMove,
+    onEnd: (offset, velocity) => paneSettle(!shouldPopPane(offset, mainRef.current?.offsetWidth ?? window.innerWidth, velocity)),
+    onCancel: () => paneSettle(true),
+  });
+  function openProjectMenu(projectId: string, trigger: HTMLElement) {
+    if (menuProject === projectId) { setMenuProject(''); return; }
+    const rect = trigger.getBoundingClientRect();
+    const right = window.innerWidth - rect.right;
+    const room = window.innerHeight - rect.bottom;
+    setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right });
+    setCopiedProject('');
+    setMenuProject(projectId);
+  }
+  const connectionStatus = (
+    <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
+  );
   if (loading) return <Startup />;
   if (!authenticated && bootError) return <div className="startup"><div className="login-card boot-reconnect"><Wordmark /><h1>正在重新连接</h1><p>{bootError}</p><button className="primary-button" disabled={busy} onClick={() => { setBusy(true); setBootError(''); void load().catch(handleBootFailure).finally(() => setBusy(false)); }}>{busy ? '重试中…' : '立即重试'}</button><button className="secondary-button" onClick={() => { setAccessToken(''); setBootError(''); setError(''); }}>使用其他令牌</button></div></div>;
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
-  return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className="workbench">
-    <MobileDrawer mobile={mobile} toolOpen={panelUi.toolOpen} overlayOpen={overlayOpen} modalOpen={modalOpen} headerRef={sidebarHeaderRef} onClosed={() => setSwipedPanel(previous => previous ? '' : previous)}>
-      <div className="sidebar-drag-zone" ref={sidebarHeaderRef}>
-        <div className="brand-line"><Wordmark /><button className="sidebar-close mobile-only" aria-label="完成，关闭项目导航" onClick={() => closeDrawer()}>完成</button></div>
-        <div className="sidebar-grabber mobile-only" aria-hidden="true" />
-        <div className="sidebar-mobile-heading mobile-only"><h1>项目</h1><p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 ? ` · ${running.length} 个进行中` : ''}</p></div>
-      </div>
-      <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>
-      <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}</div>
+  return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className={`workbench${conversationOpen ? ' is-conversation' : ''}`}>
+    <aside ref={listPageRef} className={`sidebar${mobile ? ' mobile-list-page' : ''}`} aria-label="项目与会话" inert={mobile && mobilePane === 'conversation'} aria-hidden={mobile && mobilePane === 'conversation' ? true : undefined}>
+      {mobile
+        ? <div className="list-heading">
+            <div className="list-title-row">
+              <h1>项目</h1>
+              <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>
+            </div>
+            <p>{state?.projects.length ?? 0} 个项目 · {state?.panels.length ?? 0} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}</p>
+          </div>
+        : <div className="brand-line"><Wordmark /></div>}
+      {!mobile && <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>}
+      {!mobile && <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}</div>}
       <nav className="project-list" aria-label="项目列表">
         {state?.projects.map(p => {
           const panels = state.panels.filter(t => t.projectId === p.id);
           const collapsed = state.ui.collapsed.includes(p.id);
+          // Phones show one project at a time: the active one opens by default,
+          // and tapping another project closes the previous card.
+          const expanded = mobile ? projectIsExpanded(mobileOpenProject, p.id, project?.id) : !collapsed;
           const projectRunning = running.some(r => panels.some(t => t.id === r.panelId));
           const projectUnread = countProjectUnread(state.agents, state.panels, p.id, completionSeen);
-          return <section className="project-group" key={p.id}><div className="project-heading"><button className="project-toggle" aria-expanded={!collapsed} onClick={() => void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] })}><span className={`chevron ${collapsed ? '' : 'expanded'}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /><span className="project-name">{p.name}</span>{projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}{projectRunning && <i className="project-running" aria-label="有任务进行中" />}<span className="project-count">{panels.length}</span></button><button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button><button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => { if (menuProject === p.id) { setMenuProject(''); return; } const rect = event.currentTarget.getBoundingClientRect(); const right = window.innerWidth - rect.right; const room = window.innerHeight - rect.bottom; setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right }); setCopiedProject(''); setMenuProject(p.id); }}><Glyph name="more" size={15} /></button></div>
-          {menuProject === p.id && createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}><div className="action-sheet-group"><span className="action-sheet-title">{p.name}</span><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => void copyProjectPath(p)}>{copiedProject === p.id ? '已复制' : '复制路径'}</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>, document.body)}
-          <AnimatePresence initial={false}>{!collapsed && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={panel?.id === pnl.id} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}</motion.div>}</AnimatePresence></section>;
+          return <section className="project-group" key={p.id}>
+            <div className="project-heading">
+              <button className="project-toggle" aria-expanded={expanded} onClick={() => {
+                if (mobile) {
+                  setMenuProject('');
+                  setSwipedPanel('');
+                  setMobileOpenProject(expanded ? null : p.id);
+                  return;
+                }
+                void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] });
+              }}>
+                {mobile
+                  ? <span className="project-tile" aria-hidden="true"><Glyph name="folder" size={18} /></span>
+                  : <><span className={`chevron ${expanded ? 'expanded' : ''}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /></>}
+                <span className="project-text">
+                  <span className="project-title-line">
+                    <span className="project-name">{p.name}</span>
+                    {projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}
+                    {projectRunning && <i className="project-running" aria-label="有任务进行中" />}
+                  </span>
+                  {mobile && <span className="project-subline"><span className="project-path">{displayProjectPath(p.path)}</span><span className="project-count">{panels.length} 个会话</span></span>}
+                </span>
+                {!mobile && <span className="project-count">{panels.length}</span>}
+                {mobile && <span className={`project-chevron ${expanded ? 'is-open' : ''}`} aria-hidden="true"><Glyph name="chevron" size={12} /></span>}
+              </button>
+              {!mobile && <>
+                <button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button>
+                <button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={15} /></button>
+              </>}
+            </div>
+            {menuProject === p.id && createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${p.name} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}><div className="action-sheet-group"><span className="action-sheet-title">{p.name}</span><button role="menuitem" onClick={() => void newPanel(p.id)}>新建会话</button><button role="menuitem" onClick={() => void shareProject(p)}>分享项目路径</button><button role="menuitem" onClick={() => void copyProjectPath(p)}>{copiedProject === p.id ? '已复制' : '复制路径'}</button><button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setClosingProject(p.id); }}>关闭项目{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button></div><button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button></div></>, document.body)}
+            <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>{panels.map(pnl => <SessionRow key={pnl.id} panel={pnl} selected={sessionRowIsCurrent(mobile, panel?.id === pnl.id)} running={running.some(r => r.panelId === pnl.id)} unread={countUnread(state.agents, pnl.id, completionSeen)} attention={state.agents.some(item => item.panelId === pnl.id && !item.parentAgentId && needsAttention(item, attentionSeen))} canClose={panels.length > 1} mobile={mobile} open={swipedPanel === pnl.id} onOpenChange={open => setSwipedPanel(open ? pnl.id : '')} onSelect={() => void selectPanel(pnl)} onClose={() => setClosingPanel(pnl)} />)}{mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(p.id)}><Glyph name="plus" size={15} />新建会话</button><button type="button" className="project-actions-more" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={15} /></button></div>}</motion.div>}</AnimatePresence>
+          </section>;
         })}
-        {!state?.projects.length && <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>}
+        {!state?.projects.length && (mobile
+          ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="folder" size={26} /></span><strong>还没有项目</strong><p>接入一个本地目录，开始协作。</p><button type="button" className="list-empty-action" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={15} />接入第一个项目</button></div>
+          : <div className="navigation-empty">你的项目会显示在这里。<br />接入一个本地目录，开始协作。</div>)}
       </nav>
-      <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
-    </MobileDrawer>
-    <main className="main-workspace" ref={mainRef}>
-      <header className="topbar" inert={mobile && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="打开项目导航" onClick={() => { setSwipedPanel(previous => previous ? '' : previous); openDrawer(); }}><Glyph name="menu" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      {mobile
+        ? <div className="list-footer">
+            <span className={`connection-line ${herdrConnected ? '' : 'offline'}`}><i aria-hidden="true" />{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span>
+            <button type="button" className="list-settings-link" onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"><Glyph name="gear" size={15} /><span>设置</span></button>
+          </div>
+        : connectionStatus}
+      {mobile && <div ref={listDimRef} className="mobile-list-dim" aria-hidden="true" />}
+    </aside>
+    <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
+      <header className="topbar" inert={mobile && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
@@ -838,7 +1025,7 @@ function SessionRow({ panel, selected, running, unread, attention, canClose, mob
             {unread > 1 && <span className="unread-count" role="img" aria-label={`${unread} 个已完成未读`}>{unread}</span>}
           </span>
           <span className="panel-meta">
-            {isWorkBranch(panel.branch) && <span className="panel-branch" title={`Git 分支：${panel.branch}`}><Glyph name="branch" size={10} />{panel.branch}</span>}
+            {isWorkBranch(panel.branch) && <span className="panel-branch" title={`Git 分支：${panel.branch}`}><Glyph name="branch" size={10} /><span className="panel-branch-name">{panel.branch}</span></span>}
             <span className="panel-time">{time}</span>
           </span>
         </span>

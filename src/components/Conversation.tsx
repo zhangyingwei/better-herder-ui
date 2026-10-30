@@ -32,6 +32,7 @@ export interface ConversationProps {
   keepKeyboardOpen: boolean;
   onDraft: (draft: { text: string; contexts: string[] }) => void;
   onSend: (confirm?: boolean) => Promise<void>;
+  /** Saves the file and resolves to its project-relative path, which the draft references as context. */
   onUploadFile: (file: File) => Promise<string>;
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
@@ -399,11 +400,10 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const [confirmCommand, setConfirmCommand] = useState<{ name: string; text: string } | null>(null);
   const [menuRoom, setMenuRoom] = useState<number | null>(null);
   const [queueAction, setQueueAction] = useState<{ id: string; action: 'send' | 'discard' } | null>(null);
-  // Uploaded files are stored where the Agent can read them; the message carries their @path.
+  // Uploaded files live where the Agent can read them; the draft carries their
+  // project-relative path as a context file, never as visible prompt text.
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const attachmentSeq = useRef(0);
-  /** Mentions this composer inserted, by attachment id, so later uploads cannot reverse pick order. */
-  const placedMentions = useRef<{ id: number; mention: string }[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -462,6 +462,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
   const optionCount = token?.kind === 'file' ? files.length : commands.length;
   const uploading = attachments.some(item => item.status === 'uploading');
+  // A thumbnail chip already stands for its path, so the plain path chip would duplicate it.
+  const attachmentPaths = attachments.flatMap(item => item.path ? [item.path] : []);
+  const visibleContexts = draft.contexts.filter(path => !attachmentPaths.includes(path));
   const canSend = caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
   const pickerOpen = addMenu === 'project';
   const pickerSegments = picker.path ? picker.path.split('/') : [];
@@ -489,22 +492,12 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       setAttachments(current => [...current, { id, name: file.name || '文件', image, previewUrl, status: 'uploading' }]);
       void onUploadFile(file).then(path => {
         if (!mounted.current) return;
-        // The prompt is text-only: an @path mention is what makes the Agent read the file.
-        const mention = `@${path} `;
+        // A chip removed mid-upload must not leave behind a reference the user cannot see.
+        if (!attachmentsRef.current.some(item => item.id === id)) return;
+        // The prompt channel is text-only: the path rides along as a context file, so
+        // sending appends it while the composer shows only the thumbnail.
         const current = draftRef.current;
-        if (!current.text.includes(mention)) {
-          // Keep pick order even when a later upload finishes first: place it before a
-          // later-picked mention, or after the last earlier one still in the text.
-          const commandLength = /^\/\S+\s*/.exec(current.text)?.[0].length ?? 0;
-          const located = placedMentions.current
-            .map(entry => ({ ...entry, at: current.text.indexOf(entry.mention) }))
-            .filter(entry => entry.at >= 0)
-            .sort((a, b) => a.at - b.at);
-          const later = located.find(entry => entry.id > id);
-          const at = later ? later.at : located.length ? located[located.length - 1].at + located[located.length - 1].mention.length : commandLength;
-          placedMentions.current.push({ id, mention });
-          writeDraft({ ...current, text: current.text.slice(0, at) + mention + current.text.slice(at) });
-        }
+        if (!current.contexts.includes(path)) writeDraft({ ...current, contexts: [...current.contexts, path] });
         setAttachments(list => list.map(item => item.id === id ? { ...item, path, status: 'ready' } : item));
       }, error => {
         if (!mounted.current) return;
@@ -518,17 +511,13 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     setAttachments(list => list.filter(entry => entry.id !== item.id));
     if (!item.path) return;
-    const mention = `@${item.path} `;
+    // Only the reference goes; whatever the user typed stays exactly as it is.
     const current = draftRef.current;
-    if (current.text.includes(mention)) {
-      placedMentions.current = placedMentions.current.filter(entry => entry.mention !== mention);
-      writeDraft({ ...current, text: current.text.replace(mention, '') });
-    }
+    if (current.contexts.includes(item.path)) writeDraft({ ...current, contexts: current.contexts.filter(context => context !== item.path) });
   }
 
   function clearAttachments() {
     for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-    placedMentions.current = [];
     setAttachments([]);
   }
 
@@ -963,7 +952,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
             <button type="button" className="cv-picker-add" disabled={!picker.selected.length} onClick={addPickedFiles}>添加</button>
           </div>
         </div>)}
-      {!!draft.contexts.length && <div className="cv-context-chips" aria-label="已添加的文件">{draft.contexts.map((path, index) => <span className="cv-context-chip" key={`${path}-${index}`} title={path}>
+      {!!visibleContexts.length && <div className="cv-context-chips" aria-label="已添加的文件">{visibleContexts.map((path, index) => <span className="cv-context-chip" key={`${path}-${index}`} title={path}>
         <Icon name="file" /><span>{path}</span><button type="button" aria-label={`移除 ${path}`} onClick={() => onDraft({ ...draft, contexts: draft.contexts.filter(context => context !== path) })}><Icon name="close" /></button>
       </span>)}</div>}
       {!!attachments.length && <div className="cv-attachments" aria-label="附件">{attachments.map(item => <div className={`cv-attachment is-${item.status}${item.image ? '' : ' is-file'}`} key={item.id}>

@@ -3,7 +3,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { basename, extname, join, resolve, sep } from 'node:path';
+import { basename, extname, join, relative, resolve, sep } from 'node:path';
 import { HerdrClient } from './herdr-client.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
@@ -1062,7 +1062,9 @@ export async function createApp(options: AppOptions) {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     const path = join(directory, `${stamp}-${randomUUID().slice(0, 8)}-${base}${image ? `.${attachmentExtensions[image]}` : extension}`);
     await writeFile(path, data, { mode: 0o600 });
-    return { ok: true, path };
+    // The composer references the file by its project-relative path so a message
+    // carries it as a context file instead of pasting it into the prompt text.
+    return { ok: true, path, relativePath: relative(owner.path, path) };
   });
   app.post<{ Params: { id: string } }>('/api/runs/:id/stop', async request => {
     const runId = request.params.id;
