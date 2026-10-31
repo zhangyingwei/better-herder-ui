@@ -356,6 +356,37 @@ test('large JSON and static assets compress when the client accepts it', async t
   assert.equal(gone.statusCode, 404, 'a missing worker must not fall back to index.html');
 });
 
+test('development swaps install artwork while production keeps the original', async t => {
+  const staticDir = await realpath(await mkdtemp(join(tmpdir(), 'bh-static-dev-')));
+  t.after(() => rm(staticDir, { recursive: true, force: true }));
+  await mkdir(join(staticDir, 'dev'));
+  await writeFile(join(staticDir, 'index.html'), '<!doctype html><div id="root"></div>');
+  await writeFile(join(staticDir, 'manifest.webmanifest'), '{"name":"Better Herdr"}');
+  await writeFile(join(staticDir, 'dev', 'manifest-dev.webmanifest'), '{"name":"Better Herdr 研发"}');
+  await writeFile(join(staticDir, 'icon-192.png'), 'production-goat');
+  await writeFile(join(staticDir, 'dev', 'icon-192.png'), 'development-goat');
+  await writeFile(join(staticDir, 'favicon.ico'), 'production-favicon');
+  await writeFile(join(staticDir, 'dev', 'favicon.ico'), 'development-favicon');
+
+  const dev = await setup(t, false, undefined, { staticDir, variant: 'development' });
+  const manifest = await dev.server.app.inject({ url: '/manifest.webmanifest' });
+  assert.equal(manifest.statusCode, 200);
+  assert.equal(manifest.body, '{"name":"Better Herdr 研发"}');
+  assert.equal(manifest.headers['cache-control'], 'no-cache', 'the dev manifest must still revalidate');
+  assert.equal((await dev.server.app.inject({ url: '/icon-192.png' })).body, 'development-goat');
+  const ico = await dev.server.app.inject({ url: '/favicon.ico' });
+  assert.equal(ico.body, 'development-favicon');
+  assert.match(String(ico.headers['content-type']), /x-icon/, 'an .ico alias keeps the icon content type');
+
+  // A stale dist without the dev files serves the production artwork instead of
+  // turning the icon request into the HTML shell.
+  await rm(join(staticDir, 'dev', 'icon-192.png'));
+  assert.equal((await dev.server.app.inject({ url: '/icon-192.png' })).body, 'production-goat');
+
+  const prod = await setup(t, false, undefined, { staticDir });
+  assert.equal((await prod.server.app.inject({ url: '/manifest.webmanifest' })).body, '{"name":"Better Herdr"}');
+});
+
 test('event sockets replay only what a client missed instead of resending the snapshot', { timeout: 5000 }, async t => {
   const f = await setup(t);
   await f.server.app.listen({ host: '127.0.0.1', port: 0 });

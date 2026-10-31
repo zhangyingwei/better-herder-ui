@@ -103,3 +103,11 @@ test('an explicit data directory still wins in production mode', async t => {
   const config = resolveRuntimeConfig({ BETTER_HERDR_DATA: 'custom' }, cwd, { production: true, home });
   assert.equal(config.dataDir, join(cwd, 'custom'));
 });
+
+test('production defaults to 5525 while development keeps 4310', async t => {
+  const cwd = await temp(t);
+  const home = await temp(t);
+  assert.equal(resolveRuntimeConfig({}, cwd).port, 4310);
+  assert.equal(resolveRuntimeConfig({}, cwd, { production: true, home }).port, 5525);
+  assert.equal(resolveRuntimeConfig({ PORT: '6001' }, cwd, { production: true, home }).port, 6001);
+});

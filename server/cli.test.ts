@@ -36,3 +36,15 @@ test('printUrl reads the token from an explicit data directory', async t => {
   await printUrl({ BETTER_HERDR_DATA: dataDir, PORT: '4319' }, process.cwd());
   assert.deepEqual(lines, ['http://127.0.0.1:4319/#token=token-123']);
 });
+
+test('printUrl prefers the port recorded by a fallback start', async t => {
+  const dataDir = await temp(t);
+  await writeFile(join(dataDir, 'access-token'), 'token-123\n');
+  await writeFile(join(dataDir, 'port'), '5527\n');
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (line: string) => { lines.push(line); };
+  t.after(() => { console.log = original; });
+  await printUrl({ BETTER_HERDR_DATA: dataDir }, process.cwd());
+  assert.deepEqual(lines, ['http://127.0.0.1:5527/#token=token-123']);
+});

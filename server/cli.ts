@@ -36,6 +36,10 @@ export function usage(): string {
 export async function printUrl(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): Promise<void> {
   const runtime = resolveRuntimeConfig(env, cwd, { production: true });
   const token = (await readFile(join(runtime.dataDir, 'access-token'), 'utf8')).trim();
+  // A production start may have walked past an occupied port; the server
+  // records the port it actually bound so `url` and the running service agree.
+  const recorded = Number((await readFile(join(runtime.dataDir, 'port'), 'utf8').catch(() => '')).trim());
+  const port = Number.isInteger(recorded) && recorded >= 1 && recorded <= 65_535 ? recorded : runtime.port;
   const scheme = runtime.tlsRequested ? 'https' : 'http';
-  console.log(`${scheme}://127.0.0.1:${runtime.port}/#token=${token}`);
+  console.log(`${scheme}://127.0.0.1:${port}/#token=${token}`);
 }

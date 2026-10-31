@@ -49,7 +49,46 @@ npm run build:binary:all
 
 会在 `release/` 下生成 `better-herdr-darwin-arm64`、`better-herdr-darwin-x64`、`better-herdr-linux-x64`、`better-herdr-linux-arm64`、两个 `-musl` 变体和两个 Windows `.exe`。Bun 没有 32 位运行时，因此不提供 ia32/x86 32 位产物。Windows 版本仍需要 Herdr 提供命名管道，并通过 `BETTER_HERDR_SOCKET` 指向 `\\.\pipe\...`。
 
-默认访问 `http://127.0.0.1:4310/`。如果 `~/.better-herdr/tls/server.crt` 和 `server.key` 同时存在，服务会自动改用 HTTPS；当前环境已配置证书，请使用 `https://<本机 IP>:4310/` 访问。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
+macOS 还可以打包成双击即用的应用：
+
+```sh
+npm run build:app
+open "release/Better Herdr.app"
+```
+
+生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。双击启动后会打开默认浏览器；Dock 图标右键可退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。
+
+Windows 可以打包成托盘启动器（从源码打包需要 Go 1.24+）：
+
+```sh
+npm run build:windows
+```
+
+会在 `release/` 下生成 `Better-Herdr-<version>-windows-x64.zip` 和 `-windows-arm64.zip`。解压后双击「Better Herdr.exe」：托盘图标托管同目录的 `better-herdr-server.exe`，首次拿到访问地址后自动打开浏览器，菜单可以重新打开工作台、复制访问地址、打开数据目录和退出；退出托盘会一并停止服务。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖），托盘与 `better-herdr-server.exe` 必须放在同一目录。
+
+一次产出全部发行包（8 个平台/架构的裸二进制、macOS App zip、Windows 两个托盘 zip；需要 macOS 和 Go 1.24+）：
+
+```sh
+npm run build:all
+```
+
+发布到 GitHub Release：
+
+```sh
+npm run release
+```
+
+脚本先确认工作区干净（有未提交改动会拒绝，`--allow-dirty` 可跳过，但包会和 tag 对不上），再运行 `build:all`，按 `package.json` 的版本号创建或更新 `v<version>` Release，上传 `release/` 下全部资产，并生成带平台、大小和 SHA-256 的说明。常用参数：
+
+- `npm run release -- --skip-build`：不重新打包，直接上传 `release/` 里已有的产物；
+- `npm run release -- --draft`：建草稿，确认后再手动发布；
+- `npm run release -- --version 0.2.0` 或 `--tag v0.2.0`：覆盖版本号或 tag；
+- `npm run release -- --notes-file notes.md`：用自己的发布说明；
+- `npm run release -- --dry-run`：只打印将执行的命令和资产清单。
+
+已存在的 Release 只替换资产（`--clobber`），不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版前先提升版本：`npm version patch`（会自动提交并打 tag），再推送。
+
+生产/二进制默认访问 `http://127.0.0.1:5525/`（开发服务固定 4310）。如果 5525 被占用，会依次尝试后续端口；实际端口可以用 `./release/better-herdr url` 查询。如果 `~/.better-herdr/tls/server.crt` 和 `server.key` 同时存在，服务会自动改用 HTTPS；当前环境已配置证书，请使用 `https://<本机 IP>:5525/` 访问。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 
 ## 使用
 
@@ -68,6 +107,7 @@ npm run build:binary:all
 
 - iPhone/iPad 用 Safari 打开，点「分享 → 添加到主屏幕」，再从主屏幕启动。iOS 16.4+ 只有安装后的工作台才能开启 Web Push。
 - Android Chromium 会显示安装提示；桌面浏览器不弹出工作台提示，可从浏览器菜单安装。
+- 开发服务（4310）安装后使用右下角带橙色终端徽章的研发图标，正式服务（5525 起）保持原山羊图标；研发版清单里的名称是「Better Herdr 研发」。已经添加到主屏的旧图标不会自动更新，更换环境后需要先删除旧图标，再重新「添加到主屏幕」。
 - 安装后从设置页「通知」开启提醒。通知只包含 Agent 名称（例如「等待你的处理」或「已完成」），不包含消息正文；点击通知会打开对应项目、会话和 Agent，并关闭挡在会话前的浮层。已开启时可用「发送测试通知」检查所有设备的推送链路。
 - 断网时仍可点发送：草稿保留，网络恢复后自动发出，重试不会产生重复消息；如果期间改过草稿，则取消这一条自动发送，不会把旧文本发出去。
 - 设置页「应用」显示当前是主屏幕应用还是浏览器标签页，并可手动检查更新；更新仍由「重新加载」决定，不会自动打断对话。
@@ -103,9 +143,10 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `PORT` | `4310` | 服务监听端口 |
+| `PORT` | 开发 `4310`；生产/二进制 `5525`，占用时顺延 | 服务监听端口；显式设置时优先，生产模式仍会在冲突时顺延 |
 | `BETTER_HERDR_SOCKET` | `~/.config/herdr/herdr.sock` | Herdr Unix API socket；命名会话可指定其实际 socket |
 | `BETTER_HERDR_DATA` | 开发：启动目录/.better-herdr；生产/二进制：`~/.better-herdr` | 访问令牌、界面偏好、推送密钥、TLS 证书目录；显式设置时优先 |
+| `BETTER_HERDR_PATH` | 空 | 额外的 CLI 搜索目录（按系统 PATH 分隔符分隔），放在 PATH 最前；用于 Claude/Codex/Pi/Herdr 装在非标准位置时覆盖自动发现 |
 | `BETTER_HERDR_ROOTS` | `~/Developer,~/projects,启动目录` | 文件浏览、项目接入与新建文件夹允许根目录，逗号分隔 |
 | `BETTER_HERDR_ORIGINS` | Vite 本机开发来源 | 工作台额外允许的来源 |
 | `BETTER_HERDR_BROWSER_ORIGINS` | 空 | 浏览器预览白名单的首次启动初始值；之后以设置页保存的列表为准 |
@@ -117,7 +158,7 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 
 本文中的 `.better-herdr` 指数据目录：开发默认是启动目录下的 `.better-herdr`，生产/二进制默认是 `~/.better-herdr`；设置 `BETTER_HERDR_DATA` 时以该变量为准。
 
-默认监听 `0.0.0.0:4310`。未配置证书时，本机可访问 `http://127.0.0.1:4310/`，其他设备通过 `http://<本机 IP>:4310/` 访问；配置证书后使用 `https://<本机 IP>:4310/`，旧的 HTTP 地址不再提供服务。只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以数据目录下的 `settings.json` 为准。
+默认监听 `0.0.0.0`：开发服务使用 4310，生产/二进制从 5525 开始，端口被占用时顺延到下一个，直到找到可用端口。未配置证书时，本机可访问 `http://127.0.0.1:<端口>/`，其他设备通过 `http://<本机 IP>:<端口>/` 访问；配置证书后使用 `https://<本机 IP>:<端口>/`，旧的 HTTP 地址不再提供服务。只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以数据目录下的 `settings.json` 为准。
 
 ## 验证
 

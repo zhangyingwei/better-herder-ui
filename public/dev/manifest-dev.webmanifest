@@ -1,0 +1,22 @@
+{
+  "name": "Better Herdr 研发",
+  "short_name": "Herdr 研发",
+  "id": "/",
+  "description": "本地优先的 Agent 工作台（研发环境），集中管理 Claude、Codex 与 Pi 会话，查看运行状态与工具预览。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#f5f5f3",
+  "theme_color": "#f5f5f3",
+  "categories": ["productivity", "developer"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "/dev/icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/dev/icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/dev/icon-maskable-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

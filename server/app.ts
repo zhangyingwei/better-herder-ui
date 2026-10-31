@@ -67,7 +67,23 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService }
+export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
+
+/**
+ * Install-time artwork is the only thing a phone keeps from the page after it is
+ * added to the home screen, so the development server rewrites these fixed URLs
+ * to its own marked-up copies. Everything else, including production, is served
+ * unchanged.
+ */
+const DEV_STATIC_ALIASES: Record<string, string> = {
+  '/manifest.webmanifest': '/dev/manifest-dev.webmanifest',
+  '/icon-192.png': '/dev/icon-192.png',
+  '/icon-512.png': '/dev/icon-512.png',
+  '/icon-maskable-512.png': '/dev/icon-maskable-512.png',
+  '/apple-touch-icon.png': '/dev/apple-touch-icon.png',
+  '/favicon.png': '/dev/favicon.png',
+  '/favicon.ico': '/dev/favicon.ico',
+};
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
   const token = options.token || randomBytes(32).toString('hex');
@@ -1138,7 +1154,11 @@ export async function createApp(options: AppOptions) {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: '接口不存在' });
       if (!['GET', 'HEAD'].includes(request.method)) return reply.code(405).send({ error: '请求方法不支持' });
       const pathname = decodeURIComponent(request.url.split('?')[0]);
-      const path = resolve(root, `.${pathname}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
+      // A stale build without the dev artwork must not turn icons into the HTML
+      // shell, so a missing alias falls back to the production file.
+      const alias = options.variant === 'development' ? DEV_STATIC_ALIASES[pathname] : undefined;
+      const served = alias && await stat(resolve(root, `.${alias}`)).then(facts => facts.isFile(), () => false) ? alias : pathname;
+      const path = resolve(root, `.${served}`); if (path !== root && !path.startsWith(root + sep)) return reply.code(404).send();
       let file = path, facts: Awaited<ReturnType<typeof stat>> | undefined;
       try { facts = await stat(file); if (!facts.isFile()) { file = join(root, 'index.html'); facts = undefined; } }
       catch {
