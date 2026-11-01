@@ -23,6 +23,11 @@ const numericLabel = /^\d+$/;
 const generatedName = /^web-(?:claude|codex|pi)-/;
 // A plain shell reports its working directory as the terminal title; that is not a session name.
 const pathTitle = (value: string) => !/\s/.test(value) && (value.startsWith('~') || /^[A-Za-z]:[\\/]/.test(value) || value.includes('/'));
+/** execFile kills a timed-out child with SIGTERM; that is transient, not "not a Git checkout". */
+function timedOut(error: unknown) {
+  const value = error as { killed?: boolean; signal?: string } | null;
+  return Boolean(value?.killed || value?.signal === 'SIGTERM');
+}
 /** The terminal title carries the session topic once the Agent starts working; spinner prefixes are decoration. */
 function paneTopic(pane: HerdrPane) {
   const title = (pane.terminal_title_stripped || pane.terminal_title || '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+/g, ' ').trim();
@@ -71,7 +76,9 @@ export class HerdrService extends EventEmitter {
   private refreshing?: Promise<void>;
   private closed = false;
   private firstSeen = new Map<string, string>();
-  private branches = new Map<string, { value: string; worktreeCapable: boolean; expires: number }>();
+  private branches = new Map<string, { value: string; expires: number }>();
+  /** Whether `git worktree` runs on a checkout; only probed when Herdr has no metadata. */
+  private worktreeCapability = new Map<string, { capable: boolean; expires: number }>();
   private fallback = new Map<string, { identity: string; revision: number; text: string; at: number }>();
   /** Agents that have returned native messages at least once; a missing session must not blank them later. */
   private nativeSeen = new Set<string>();
@@ -186,23 +193,41 @@ export class HerdrService extends EventEmitter {
     return { messages: page.messages, cursor: entry.cursor, hasMore: entry.hasMore };
   }
   private seen(id: string) { if (!this.firstSeen.has(id)) this.firstSeen.set(id, new Date().toISOString()); return this.firstSeen.get(id)!; }
-  private async probeCheckout(path: string) {
-    const cached = this.branches.get(path); if (cached && cached.expires > Date.now()) return cached;
-    // The direct question is "can Git's worktree subsystem run on this checkout?".
-    // `git worktree list` is read-only and succeeds for normal, empty, linked and
-    // bare repositories; it fails for a plain folder. Branch display is separate.
-    const [branchResult, worktreeResult] = await Promise.allSettled([
-      exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 1500 }),
-      exec('git', ['-C', path, 'worktree', 'list'], { timeout: 1500 }),
-    ]);
-    const entry = {
-      value: branchResult.status === 'fulfilled' ? branchResult.value.stdout.trim() : '',
-      worktreeCapable: worktreeResult.status === 'fulfilled',
-      expires: Date.now() + 30000,
-    };
-    this.branches.set(path, entry); return entry;
+  private async branch(path: string) {
+    if (!path) return '';
+    const cached = this.branches.get(path);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    try {
+      const value = (await exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 3000 })).stdout.trim();
+      this.branches.set(path, { value, expires: Date.now() + 30_000 });
+      return value;
+    } catch (error) {
+      // A timed-out probe says nothing about the checkout, so retry soon instead
+      // of remembering "no branch" for half a minute. A genuine non-Git folder
+      // keeps the longer negative cache to avoid spawning Git on every refresh.
+      this.branches.set(path, { value: '', expires: Date.now() + (timedOut(error) ? 2_000 : 30_000) });
+      return '';
+    }
   }
-  private async branch(path: string) { return (await this.probeCheckout(path)).value; }
+  /**
+   * `git worktree list` is the direct capability question: read-only, and it
+   * succeeds for normal, linked and bare repositories — including from a
+   * subdirectory, because Git discovers the enclosing repository. It fails for
+   * a plain folder. Only asked when Herdr has not attached metadata yet.
+   */
+  private async worktreeCapable(path: string) {
+    if (!path) return false;
+    const cached = this.worktreeCapability.get(path);
+    if (cached && cached.expires > Date.now()) return cached.capable;
+    try {
+      await exec('git', ['-C', path, 'worktree', 'list'], { timeout: 3000 });
+      this.worktreeCapability.set(path, { capable: true, expires: Date.now() + 30_000 });
+      return true;
+    } catch (error) {
+      this.worktreeCapability.set(path, { capable: false, expires: Date.now() + (timedOut(error) ? 2_000 : 30_000) });
+      return false;
+    }
+  }
   /** Herdr records a workspace's checkout; pane cwds are not a stable substitute. */
   private workspacePath(workspace: NativeSnapshot['workspaces'][number], panes: HerdrPane[], tabs: NativeSnapshot['tabs']) {
     const checkout = absolutePath(workspace.worktree?.checkout_path);
@@ -350,9 +375,10 @@ export class HerdrService extends EventEmitter {
           isLinked: Boolean(w.worktree.is_linked_worktree),
         } : undefined;
         // Herdr attaches worktree metadata lazily, only after the first Worktree
-        // action. Probe Git directly so an ordinary checkout still offers it.
-        const checkout = await this.probeCheckout(path);
-        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', supportsWorktree: checkout.worktreeCapable, ...(worktree ? { worktree } : {}) };
+        // action. Probe Git directly so an ordinary checkout still offers it;
+        // metadata already proves the capability, so skip the probe in that case.
+        const supportsWorktree = worktree ? true : await this.worktreeCapable(path);
+        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', supportsWorktree, ...(worktree ? { worktree } : {}) };
       }));
       const labels = await this.paneLabels();
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
