@@ -126,7 +126,7 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
     if (!entries?.some(entry => entry.path === selectedFile)) return;
     const row = group.current?.querySelector<HTMLElement>('[aria-current="true"]');
     if (!row) return;
-    const frame = requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }));
+    const frame = requestAnimationFrame(() => row.scrollIntoView({ block: 'center' }));
     return () => cancelAnimationFrame(frame);
   }, [entries, selectedFile, revealAt]);
   useEffect(() => {
@@ -140,14 +140,18 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
   }, [projectId, path, open, entries, revision]);
   // Tree states stay under their folder so a nested empty directory reads in place.
   const indent = !mobile && depth ? { paddingLeft: 12 + depth * 13 } : undefined;
+  // The guide sits under the folder's chevron, one step per directory level.
+  const folderLeft = (mobile ? 12 : 8) + depth * (mobile ? 16 : 13);
+  const guideLeft = folderLeft + (mobile ? 6 : 5);
   return <div className="tools-directory">
-    {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: (mobile ? 12 : 8) + depth * (mobile ? 16 : 13) }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={13} /><span>{label}</span></button>}
+    {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: folderLeft }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={14} /><span>{label}</span></button>}
+    {label && open && <span className="tools-tree-guide" aria-hidden="true" style={{ left: guideLeft }} />}
     {open && <div role="group" aria-label={label || '项目文件'} ref={group}>
       {error ? <EmptyState style={indent} tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="读取目录失败" detail={error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} />
         : !entries ? <EmptyState style={indent} loading icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="正在读取目录…" />
         : entries.length === 0 ? <EmptyState style={indent} icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="这个目录是空的" detail={mobile ? '这里还没有文件。' : undefined} /> : entries.map(entry => entry.type === 'directory'
         ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={onOpenFile} mobile={mobile} />
-        : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 34 : 21) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={13} /><span>{entry.name}</span></button>)}
+        : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 37 : 24) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={14} /><span>{entry.name}</span></button>)}
     </div>}
   </div>;
 }
@@ -184,7 +188,7 @@ function Files({ project, selectedFile, revealAt, onSelectFile, onOpenFile, mobi
         <div className="tools-tree-scroll">
           {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : search.entries.map(entry => entry.type === 'directory'
             ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} />
-            : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={13} /><span>{entry.name}<small>{entry.path}</small></span></button>)
+            : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={14} /><span>{entry.name}<small>{entry.path}</small></span></button>)
             : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={chooseFile} mobile={mobile} initialOpen />}
         </div>
       </nav>
