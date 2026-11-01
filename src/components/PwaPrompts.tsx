@@ -9,6 +9,20 @@ import {
   shouldShowInstallGuide,
   type TextEntryLike,
 } from '../pwa';
+import { parseAgentDeepLink } from '../deep-link';
+import {
+  PENDING_CLICK_KEY,
+  SHOWN_NOTIFICATIONS_KEY,
+  canInferNotificationTap,
+  deleteNotificationState,
+  disappearedSinceHidden,
+  keptShownNotifications,
+  parsePendingClick,
+  parseShownNotifications,
+  readNotificationState,
+  singleTapTarget,
+  writeNotificationState,
+} from '../notification-resume';
 import './pwa-prompts.css';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -159,12 +173,141 @@ export function PwaPrompts() {
       // The push client owns resubscription; this prompt layer ignores it.
       if (data.type === 'better-herdr:push-resubscribe') return;
       if (data.type !== 'better-herdr:open-agent') return;
+      // A delivered message is the click; its breadcrumb must not fire again.
+      void deleteNotificationState(PENDING_CLICK_KEY);
       window.dispatchEvent(new CustomEvent('better-herdr:open-agent', {
         detail: { agentId: data.agentId, panelId: data.panelId },
       }));
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
+
+  // iOS neither dispatches notificationclick while the app is running nor keeps
+  // the openWindow URL on a cold start. The worker leaves breadcrumbs for both;
+  // this effect turns them into one navigation and forgets consumed records.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let disposed = false;
+    let hidden = document.visibilityState === 'hidden';
+    // Taken when the page goes away: only notifications that existed then (or
+    // arrived while hidden) may be interpreted as a tap on resume.
+    let hiddenTags: Promise<Set<string> | null> = Promise.resolve(null);
+    let hiddenAt = 0;
+
+    const openAgent = (agentId: string) => {
+      if (disposed || !agentId) return;
+      // A `?agent=` link already names the destination; the app consumes it.
+      if (parseAgentDeepLink(location.search)) return;
+      window.dispatchEvent(new CustomEvent('better-herdr:open-agent', { detail: { agentId } }));
+    };
+
+    const forgetShown = async (tag: string) => {
+      if (!tag) return;
+      const records = parseShownNotifications(await readNotificationState(SHOWN_NOTIFICATIONS_KEY));
+      await writeNotificationState(SHOWN_NOTIFICATIONS_KEY, records.filter(record => record.tag !== tag));
+    };
+
+    const takePendingClick = async (): Promise<boolean> => {
+      const pending = parsePendingClick(await readNotificationState(PENDING_CLICK_KEY));
+      if (!pending) return false;
+      await deleteNotificationState(PENDING_CLICK_KEY);
+      await forgetShown(pending.tag);
+      openAgent(pending.agentId);
+      return true;
+    };
+
+    const currentNotificationTags = async (): Promise<Set<string> | null> => {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration();
+        if (!registration || typeof registration.getNotifications !== 'function') return null;
+        const notifications = await registration.getNotifications();
+        return new Set(notifications.map(item => item.tag).filter(Boolean));
+      } catch {
+        return null;
+      }
+    };
+
+    const readRecords = async () => {
+      const records = parseShownNotifications(await readNotificationState(SHOWN_NOTIFICATIONS_KEY));
+      const tags = await currentNotificationTags();
+      return tags ? { records, tags } : null;
+    };
+
+    // A page can start hidden when the app is launched into the background.
+    if (hidden) {
+      hiddenAt = Date.now();
+      hiddenTags = currentNotificationTags();
+    }
+
+    /** A cold start only drops fingerprints; it never navigates on its own. */
+    const pruneShown = async (): Promise<void> => {
+      const state = await readRecords();
+      if (state) await writeNotificationState(SHOWN_NOTIFICATIONS_KEY, keptShownNotifications(state.records, state.tags));
+    };
+
+    const settleShown = async (snapshot: Set<string> | null, since: number): Promise<string | null> => {
+      const state = await readRecords();
+      if (!state) return null;
+      const target = singleTapTarget(disappearedSinceHidden(state.records, state.tags, snapshot, since));
+      // Every record that is gone was either tapped or swiped away. Keeping it
+      // would replay the same jump on the next resume.
+      await writeNotificationState(SHOWN_NOTIFICATIONS_KEY, keptShownNotifications(state.records, state.tags));
+      return target?.agentId ?? null;
+    };
+
+    const inferEnabled = () => canInferNotificationTap(
+      navigator.userAgent,
+      navigator.maxTouchPoints ?? 0,
+      isStandaloneNow(),
+    );
+
+    const onResume = async () => {
+      if (await takePendingClick()) return;
+      if (!inferEnabled()) return;
+      const agentId = await settleShown(await hiddenTags, hiddenAt);
+      if (agentId) openAgent(agentId);
+    };
+
+    // The worker can write the click breadcrumb while this page is still booting.
+    const retries = [0, 300, 800, 1600, 3000, 6000].map(delay => window.setTimeout(() => { void takePendingClick(); }, delay));
+    // A cold start must drop fingerprints of notifications that were already
+    // tapped or cleared before this page existed, or the next resume replays them.
+    const boot = window.setTimeout(() => {
+      void (async () => {
+        if (await takePendingClick()) return;
+        if (inferEnabled()) await pruneShown();
+      })();
+    }, 9000);
+
+    const enterHidden = () => {
+      if (hidden) return;
+      hidden = true;
+      hiddenAt = Date.now();
+      hiddenTags = currentNotificationTags();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') {
+        enterHidden();
+        return;
+      }
+      const resumed = hidden;
+      hidden = false;
+      if (resumed) void onResume();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    // iOS can freeze the page without a visibilitychange in some transitions.
+    window.addEventListener('pageshow', onVisibility);
+    window.addEventListener('pagehide', enterHidden);
+    return () => {
+      disposed = true;
+      for (const timer of retries) window.clearTimeout(timer);
+      window.clearTimeout(boot);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onVisibility);
+      window.removeEventListener('pagehide', enterHidden);
+    };
   }, []);
 
   const dismissInstall = useCallback(() => {

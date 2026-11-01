@@ -66,6 +66,10 @@
 - 通知点击：
   - 已有窗口：`postMessage` 给页面，页面切换到目标项目、会话和 Agent 标签，并关闭设置、文件预览、工具面板等遮挡层。
   - 没有窗口：打开 `/?agent=<id>`，首帧快照中没有目标 Agent 时保留目标，后续快照解析到后直达。
+  - `notificationclick` 会把目标写进 Cache Storage（`herdr-notify-state-v1` 的 `pending-click`），页面启动后 6 秒内分几次读取并消费；iOS 冷启动把 URL 换成 `start_url`、或 `postMessage` 早于页面监听时，仍能到达目标。
+  - iOS Home Screen App 上 `showNotification` 会附带 `navigate`（Safari 18.4+），点通知由系统直接打开深链；其他浏览器忽略该字段，继续走 `notificationclick`。
+  - iOS 在 App 已经在后台时不派发 `notificationclick`（WebKit bug 268797）。SW 会为每条真实通知记录 `tag → Agent`；页面从后台回到前台时对比 `getNotifications()`，只有"恰好一条通知消失"才判定为点开并跳转。清空多条通知不算点开；单条左滑清除后手动打开 App 会被误判为点开（已选择直接跳的取舍，返回即可回列表）。
+  - 测试通知没有 Agent，不写记录，也不参与后台恢复判断。
   - Agent 已关闭或不是顶层 Agent 时回到普通工作台。
 - 通知角标：用等待处理数优先、未读数其次，调用 `navigator.setAppBadge`，不支持时静默跳过。
 

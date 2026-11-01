@@ -235,6 +235,12 @@ test('the service worker owns push, click routing and update messages', () => {
   assert.match(swSource, /addEventListener\('notificationclick'/, 'click handler');
   assert.match(swSource, /includeUncontrolled: true/, 'click handler must find uncontrolled windows');
   assert.match(swSource, /better-herdr:open-agent/, 'click handler must ask the page to open the agent');
+  assert.match(swSource, /herdr-notify-state-v1/, 'notification breadcrumbs survive worker upgrades');
+  assert.match(swSource, /__herdr_notify\/pending-click/, 'a click is remembered while the page boots');
+  assert.match(swSource, /__herdr_notify\/shown/, 'shown notifications are remembered for the iOS resume check');
+  assert.match(swSource, /rememberShownNotification/, 'every real notification leaves a record');
+  assert.match(swSource, /\.navigate = url/, 'iOS taps carry the deep link through the system');
+  assert.match(swSource, /clickedAgentId/, 'the tag is a fallback when notification.data is lost');
   assert.match(swSource, /addEventListener\('pushsubscriptionchange'/, 'resubscribe handler');
   assert.match(swSource, /better-herdr:push-resubscribe/, 'resubscribe handler must delegate to a window');
   assert.match(swSource, /SKIP_WAITING/, 'update message contract');

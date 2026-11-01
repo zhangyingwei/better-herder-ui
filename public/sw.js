@@ -17,6 +17,16 @@ const RETAINED_ASSET_VERSIONS = 2;
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 const OFFLINE_FALLBACK_URLS = ['/', '/index.html'];
 const NOTIFICATION_ICON = '/icon-192.png';
+/*
+ * Notification breadcrumbs are read by the page (see src/notification-resume.ts).
+ * The cache name deliberately avoids CACHE_PREFIX: activate drops every cache
+ * under that prefix, and these records must survive a worker upgrade.
+ */
+const NOTIFY_STATE_CACHE = 'herdr-notify-state-v1';
+const PENDING_CLICK_KEY = '/__herdr_notify/pending-click';
+const SHOWN_NOTIFICATIONS_KEY = '/__herdr_notify/shown';
+const SHOWN_NOTIFICATION_LIMIT = 20;
+const SHOWN_NOTIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** The HTML entry references the hashed JS/CSS; cache them before going offline. */
 async function cacheEntryAssets(cache) {
@@ -250,6 +260,64 @@ function readPushPayload(raw) {
   }
 }
 
+async function readNotificationState(key) {
+  try {
+    const cache = await caches.open(NOTIFY_STATE_CACHE);
+    const response = await cache.match(key);
+    return response ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeNotificationState(key, value) {
+  try {
+    const cache = await caches.open(NOTIFY_STATE_CACHE);
+    await cache.put(key, new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } }));
+  } catch {
+    // A failed breadcrumb only costs the next tap its shortcut.
+  }
+}
+
+/**
+ * iOS gives the page no usable click event while the app is running, so the
+ * page compares what the worker showed with what Notification Center still
+ * lists. Record every real notification (test notifications have no Agent).
+ */
+async function rememberShownNotification(record) {
+  const stored = await readNotificationState(SHOWN_NOTIFICATIONS_KEY);
+  const now = Date.now();
+  const previous = Array.isArray(stored)
+    ? stored.filter(item => item && typeof item.tag === 'string' && typeof item.at === 'number'
+      && item.at <= now && now - item.at <= SHOWN_NOTIFICATION_TTL_MS)
+    : [];
+  const next = previous.filter(item => item.tag !== record.tag).concat(record).slice(-SHOWN_NOTIFICATION_LIMIT);
+  await writeNotificationState(SHOWN_NOTIFICATIONS_KEY, next);
+}
+
+/** Written on click and consumed by the page, which may still be booting. */
+async function rememberPendingClick(record) {
+  await writeNotificationState(PENDING_CLICK_KEY, record);
+}
+
+/**
+ * A cold start may drop `notification.data`; the tag is the second copy of the
+ * Agent id (`attention:<id>` / `done:<id>`).
+ */
+function clickedAgentId(data, tag) {
+  const fromData = data && typeof data.agentId === 'string' ? data.agentId : '';
+  if (fromData) return fromData;
+  const match = typeof tag === 'string' ? /^(?:attention|done):(.+)$/.exec(tag) : null;
+  return match ? match[1] : '';
+}
+
+/** `navigate` is the Safari 18.4+ way to carry the deep link through a tap. */
+function isIosDevice() {
+  const ua = self.navigator && typeof self.navigator.userAgent === 'string' ? self.navigator.userAgent : '';
+  const touch = self.navigator && typeof self.navigator.maxTouchPoints === 'number' ? self.navigator.maxTouchPoints : 0;
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && touch > 1);
+}
+
 self.addEventListener('push', event => {
   event.waitUntil((async () => {
     const payload = readPushPayload(event.data);
@@ -263,17 +331,22 @@ self.addEventListener('push', event => {
     const title = typeof payload.title === 'string' && payload.title ? payload.title : 'Better Herdr';
     const body = typeof payload.body === 'string' ? payload.body : '';
     const tag = typeof payload.tag === 'string' && payload.tag ? payload.tag : 'better-herdr';
-    await self.registration.showNotification(title, {
+    const agentId = typeof payload.agentId === 'string' ? payload.agentId : '';
+    const panelId = typeof payload.panelId === 'string' ? payload.panelId : '';
+    const url = sameOriginUrl(payload.url);
+    const options = {
       body,
       tag,
       icon: NOTIFICATION_ICON,
       badge: NOTIFICATION_ICON,
-      data: {
-        agentId: payload.agentId ?? '',
-        panelId: payload.panelId ?? '',
-        url: typeof payload.url === 'string' && payload.url ? payload.url : '/',
-      },
-    });
+      data: { agentId, panelId, url, tag },
+    };
+    // iOS neither dispatches notificationclick for a running app nor honours
+    // the URL passed to openWindow on a cold start. `navigate` lets the system
+    // carry the destination itself; other engines ignore the unknown member.
+    if (isIosDevice()) options.navigate = url;
+    await self.registration.showNotification(title, options);
+    if (agentId) await rememberShownNotification({ tag, agentId, panelId, url, at: Date.now() });
   })());
 });
 
@@ -282,8 +355,21 @@ self.addEventListener('notificationclick', event => {
   const data = event.notification.data && typeof event.notification.data === 'object'
     ? event.notification.data
     : {};
+  const tag = typeof event.notification.tag === 'string' ? event.notification.tag : '';
+  const agentId = clickedAgentId(data, tag);
 
   event.waitUntil((async () => {
+    // The page may still be booting (iOS launches it at start_url), so the
+    // message can be lost. The breadcrumb is read on the next page start.
+    if (agentId) {
+      await rememberPendingClick({
+        agentId,
+        panelId: typeof data.panelId === 'string' ? data.panelId : '',
+        url: typeof data.url === 'string' ? data.url : '',
+        tag,
+        at: Date.now(),
+      });
+    }
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     // Prefer a focused tab, then any visible tab, then the first one.
     const client = windows.find(item => item.focused)
@@ -294,7 +380,7 @@ self.addEventListener('notificationclick', event => {
       try { await client.focus(); } catch { /* The tab may be closing. */ }
       client.postMessage({
         type: 'better-herdr:open-agent',
-        agentId: data.agentId ?? '',
+        agentId,
         panelId: data.panelId ?? '',
       });
       return;
