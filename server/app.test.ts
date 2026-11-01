@@ -1590,7 +1590,12 @@ test('native project preview and binary assets retain authentication, size and p
   const privateAsset = await f.call('GET', `/api/projects/${W1}/asset?path=.private.txt`);
   assert.equal(privateAsset.statusCode, 200, privateAsset.body);
   assert.deepEqual(privateAsset.rawPayload, Buffer.from('PRIVATE FIXTURE'));
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt`)).statusCode, 413);
+  const huge = await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt`);
+  assert.equal(huge.statusCode, 200, huge.body);
+  assert.equal(huge.json().paged, true);
+  assert.equal(huge.json().size, 2 * 1024 * 1024 + 1);
+  assert.equal(Buffer.byteLength(huge.json().content), 256 * 1024);
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt&offset=${huge.json().nextOffset}`)).statusCode, 200);
   assert.equal((await f.call('GET', '/api/projects/not-native/preview?path=hello.txt')).statusCode, 404);
   noNativeMutation(f.herdr);
 });

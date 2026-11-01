@@ -122,6 +122,9 @@
 .file-viewer-pdf-stage > .file-viewer-notice { position: relative; z-index: 1; min-height: 100%; margin: 0 auto; justify-content: center; }
 .file-viewer-pdf-loading { display: flex; align-items: center; gap: 8px; padding: 12px 0; color: var(--fv-muted); font-size: calc(12px * var(--ui-text-scale)); }
 .file-viewer-meta { display: flex; flex: none; flex-wrap: wrap; gap: 2px 13px; min-height: 29px; padding: 6px 12px; border-top: 1px solid var(--fv-line); color: #939387; font: calc(10px * var(--ui-text-scale))/1.7 var(--fv-mono); overflow-wrap: anywhere; }
+.file-viewer-paged { color: #7d7d73; }
+.file-viewer .file-viewer-more-retry { padding: 0; border: 0; background: none; color: #a15a50; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.file-viewer .file-viewer-more-retry:hover { color: #874238; }
 .file-viewer.is-compact .file-viewer-markdown { padding: 16px 14px 28px; font-size: calc(12px * var(--ui-text-scale)); }
 .file-viewer.is-compact .file-viewer-code .cm-editor { font-size: calc(11px * var(--ui-text-scale)); }
 .file-viewer.is-compact .file-viewer-notice { padding: 28px 18px 34px; }

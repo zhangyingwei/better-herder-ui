@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { Decoration, EditorView, lineNumbers } from '@codemirror/view';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
@@ -12,6 +12,7 @@ import type { DiffHunk, FileChange, FilePreview, Project } from '../../shared/ty
 import { api, apiBlob } from '../api';
 import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
+import { isExternalFilePath } from '../file-tree';
 import { ToolIcon } from './ToolIcon';
 import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 import './file-viewer.css';
@@ -25,6 +26,8 @@ export interface FileViewerProps {
   /** The edit that produced this card, when the preview was opened from a file card. */
   change?: FileChange;
   onOpenFile?: (path: string) => void;
+  /** Show this project-relative file in the tools rail's file tree. */
+  onRevealInTools?: (path: string) => void;
   compact?: boolean;
 }
 
@@ -59,15 +62,23 @@ function errorLabel(error: unknown) {
 export function FileViewer(props: FileViewerProps) {
   const location = props.path.match(/(?:#L|:)(\d+)(?:(?:C|:)\d+)?(?:-L\d+)?$/);
   // Absolute paths belong to the server's preview scope; never rebase them onto the project.
-  const external = /^(?:\/|~\/)/.test(props.path);
+  const external = isExternalFilePath(props.path);
   const source = external ? props.path.replace(/(?:#L\d+(?:C\d+)?(?:-L\d+)?|:\d+(?::\d+)?)$/i, '') : props.path;
   const path = !source ? '' : external ? source : resolveFileLink(source, props.project) ?? props.path;
   return <Viewer key={`${props.project.id}:${path}`} {...props} path={path} line={props.line ?? (location ? Number(location[1]) : undefined)} />;
 }
 
-function Viewer({ project, path, line, change, onOpenFile, compact = false }: FileViewerProps) {
-  const [state, setState] = useState<{ preview?: FilePreview; url?: string; error?: string; loading: boolean }>({ loading: Boolean(path) });
+function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, compact = false }: FileViewerProps) {
+  const [state, setState] = useState<{ preview?: FilePreview; url?: string; error?: string; loading: boolean; loadedBytes?: number }>({ loading: Boolean(path) });
   const [revision, setRevision] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
+  // Guards against overlapping page requests and against a page landing after the file changed.
+  const moreRequest = useRef(false);
+  const autoPages = useRef(0);
+  const previewKey = `${project.id}:${path}:${revision}`;
+  const previewKeyRef = useRef(previewKey);
+  previewKeyRef.current = previewKey;
   const [view, setView] = useState<View>(change ? 'change' : 'preview');
   const [mediaError, setMediaError] = useState('');
   const [zoom, setZoom] = useState(0);
@@ -177,45 +188,86 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
     if (!path) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
+    moreRequest.current = false;
+    autoPages.current = 0;
     setState({ loading: true });
     setMediaError('');
     setZoom(0);
+    setLoadingMore(false);
+    setMoreError('');
     async function load() {
       const query = `path=${encodeURIComponent(path)}`;
       const base = `/api/projects/${encodeURIComponent(project.id)}`;
       const preview = await api<FilePreview>(`${base}/preview?${query}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (['text', 'markdown', 'html'].includes(preview.kind)) {
-        if (typeof preview.content !== 'string') throw new Error(preview.reason || '服务未返回可读取的文本内容。');
-        if (preview.size > 2 * 1024 * 1024 || new TextEncoder().encode(preview.content).byteLength > 2 * 1024 * 1024) throw new Error('文本超过 2 MB，暂不支持预览。');
-      } else if (['image', 'pdf', 'audio', 'video'].includes(preview.kind)) {
+      if (['text', 'markdown', 'html'].includes(preview.kind) && typeof preview.content !== 'string') throw new Error(preview.reason || '服务未返回可读取的文本内容。');
+      if (['image', 'pdf', 'audio', 'video'].includes(preview.kind)) {
         const blob = await apiBlob(`${base}/asset?${query}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: preview.mime }));
       }
-      setState({ preview, url: objectUrl, loading: false });
+      setState({ preview, url: objectUrl, loading: false, loadedBytes: preview.content ? new TextEncoder().encode(preview.content).byteLength : undefined });
     }
     void load().catch(error => { if (!controller.signal.aborted) setState({ loading: false, error: errorLabel(error) }); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [project.id, path, revision]);
 
+  // Pages are fetched on demand; the request key makes a late page for a previous file harmless.
+  async function loadMore() {
+    const offset = state.preview?.nextOffset;
+    if (moreRequest.current || offset === undefined || !path) return;
+    const key = previewKey;
+    moreRequest.current = true;
+    setLoadingMore(true);
+    try {
+      const base = `/api/projects/${encodeURIComponent(project.id)}`;
+      const more = await api<FilePreview>(`${base}/preview?path=${encodeURIComponent(path)}&offset=${offset}`);
+      if (previewKeyRef.current !== key) return;
+      if (more.kind === 'unsupported') { setMoreError(more.reason || '无法继续读取此文件。'); return; }
+      const added = new TextEncoder().encode(more.content ?? '').byteLength;
+      setState(previous => previous.preview ? {
+        ...previous,
+        preview: { ...previous.preview, content: (previous.preview.content ?? '') + (more.content ?? ''), nextOffset: more.nextOffset },
+        loadedBytes: (previous.loadedBytes ?? 0) + added,
+      } : previous);
+      setMoreError('');
+    } catch (error) {
+      if (previewKeyRef.current === key) setMoreError(errorLabel(error));
+    } finally {
+      if (previewKeyRef.current === key) setLoadingMore(false);
+      moreRequest.current = false;
+    }
+  }
+
+  // A message link can target a line far into an unloaded file: keep paging until it is covered.
+  // The cap keeps a huge file from turning one click into hundreds of requests.
+  useEffect(() => {
+    const content = state.preview?.content;
+    if (!state.preview?.paged || state.preview.nextOffset === undefined || !line || !content) return;
+    if (content.split('\n').length >= line || autoPages.current >= 64) return;
+    autoPages.current += 1;
+    void loadMore();
+  }, [state.preview?.content, state.preview?.nextOffset, line]);
+
   const preview = state.preview;
   const error = state.error || mediaError;
   const retry = () => setRevision(value => value + 1);
+  const paged = preview?.paged === true;
   const hasSource = preview?.kind === 'markdown' || preview?.kind === 'html';
   return <section className={`file-viewer${compact ? ' is-compact' : ''}`} aria-label="文件预览" aria-busy={state.loading}>
     <header className="file-viewer-header">
       {!!path && <ToolIcon name="file" size={14} className="file-viewer-kind-icon" />}
       <span className="file-viewer-path" title={path}>{path || '选择文件'}</span>
       {!!path && <span className="file-viewer-readonly" role="img" aria-label="只读" title="只读"><ToolIcon name="lock" size={13} /></span>}
-      {(change || (preview && !error && hasSource)) && <div className="file-viewer-modes" role="group" aria-label="显示方式">
+      {(change || (preview && !error && hasSource && !paged)) && <div className="file-viewer-modes" role="group" aria-label="显示方式">
         {change && <button type="button" className="file-viewer-button" aria-label="更改" title="本次编辑的更改" aria-pressed={view === 'change'} onClick={() => setView('change')}><span className="file-viewer-mode-icon"><DiffGlyph /></span><span className="file-viewer-mode-label">更改</span></button>}
         {change && !hasSource && <button type="button" className="file-viewer-button" aria-label="文件" title="文件" aria-pressed={view !== 'change'} onClick={() => setView('preview')}><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">文件</span></button>}
-        {preview && !error && hasSource && <>
+        {preview && !error && hasSource && !paged && <>
           <button type="button" className="file-viewer-button" aria-label="预览" title="预览" aria-pressed={view === 'preview'} onClick={() => setView('preview')}><span className="file-viewer-mode-icon"><PreviewGlyph /></span><span className="file-viewer-mode-label">预览</span></button>
           <button type="button" className="file-viewer-button" aria-label="源码" title="源码" aria-pressed={view === 'source'} onClick={() => setView('source')}><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">源码</span></button>
         </>}
       </div>}
+      {!!path && !compact && onRevealInTools && <button type="button" className="file-viewer-button file-viewer-reveal" aria-label="在文件面板中打开" title="在文件面板中打开" onClick={() => onRevealInTools(path)}><ToolIcon name="panel" size={16} /></button>}
       {!!path && <button type="button" className="file-viewer-button file-viewer-refresh" aria-label="重新加载文件" title="重新加载文件" onClick={retry}><ToolIcon name="refresh" size={16} /></button>}
     </header>
     <div className="file-viewer-body" key={`${path}:${revision}`}>
@@ -224,12 +276,12 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
         : error ? <ViewerNotice kind="error" role="alert" title="无法预览文件" detail={error} action={<ViewerRetry label="重试" onClick={retry} />} />
           : state.loading ? <ViewerNotice kind="loading" role="status" detail="正在打开文件…" />
             : preview && <>
-              {(preview.kind === 'text' || (hasSource && view === 'source'))
-                ? preview.content?.trim()
-                  ? <TextPreview preview={preview} line={line} />
+              {(preview.kind === 'text' || paged || (hasSource && view === 'source'))
+                ? preview.content?.trim() || (paged && preview.content)
+                  ? <TextPreview preview={preview} line={line} onLoadMore={paged ? loadMore : undefined} loadingMore={loadingMore} />
                   : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="文件里还没有内容，可以继续编辑或在对话中引用它。" />
                 : null}
-              {preview.kind === 'markdown' && view === 'preview' && (preview.content?.trim()
+              {preview.kind === 'markdown' && !paged && view === 'preview' && (preview.content?.trim()
                 ? <div className="file-viewer-markdown"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, fileMarkdownSchema]]} urlTransform={url => resolveFileLink(url, project, path) || /^https?:\/\//i.test(url) ? url : ''} components={{
                 a: ({ href, children }) => {
                   const local = href ? resolveFileLink(href, project, path) : null;
@@ -241,7 +293,7 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
                 },
               }}>{preview.content || ''}</ReactMarkdown></div>
                 : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="Markdown 文件里还没有内容。" />)}
-              {preview.kind === 'html' && view === 'preview' && (preview.content?.trim()
+              {preview.kind === 'html' && !paged && view === 'preview' && (preview.content?.trim()
                 ? <StaticHtml content={preview.content || ''} />
                 : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="HTML 文件里还没有内容。" />)}
               {preview.kind === 'image' && state.url && <div className="file-viewer-image-wrap">
@@ -260,8 +312,10 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
             </>}
     </div>
     {(preview || change) && <footer className="file-viewer-meta">
-      {preview && <span>{sizeLabel(preview.size)}</span>}
-      {preview && typeof preview.content === 'string' && <span>{preview.content ? `${preview.content.split('\n').length} 行` : '空文件'}</span>}
+      {preview && !paged && <span>{sizeLabel(preview.size)}</span>}
+      {preview && typeof preview.content === 'string' && !paged && <span>{preview.content ? `${preview.content.split('\n').length} 行` : '空文件'}</span>}
+      {paged && <span className="file-viewer-paged">{loadingMore ? '正在加载更多…' : preview.nextOffset === undefined ? `已全部加载 · ${sizeLabel(preview.size)}` : `已加载 ${sizeLabel(state.loadedBytes ?? 0)} / ${sizeLabel(preview.size)}`}</span>}
+      {moreError && <button type="button" className="file-viewer-more-retry" onClick={() => void loadMore()}>继续加载失败，重试</button>}
       {change && <span className="file-viewer-change-stats"><span className="is-added">+{change.added}</span><span className="is-removed">−{change.removed}</span></span>}
       {preview?.kind === 'html' && <span>脚本与外部资源已禁用</span>}
     </footer>}
@@ -306,22 +360,72 @@ function DiffHunkView({ hunk, numbered }: { hunk: DiffHunk; numbered: boolean })
   </div>;
 }
 
-function TextPreview({ preview, line }: { preview: FilePreview; line?: number }) {
+function TextPreview({ preview, line, onLoadMore, loadingMore }: { preview: FilePreview; line?: number; onLoadMore?: () => void; loadingMore?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<EditorView | null>(null);
+  const docRef = useRef('');
+  const moreRef = useRef(onLoadMore);
+  moreRef.current = onLoadMore;
+  const busyRef = useRef(loadingMore);
+  busyRef.current = loadingMore;
+  const checkRef = useRef<() => void>(() => {});
+  const markRef = useRef<((line: number) => boolean) | null>(null);
+  const locatedRef = useRef(false);
+
+  // Build the editor once per file; later pages are appended into the same document so the
+  // reader keeps their scroll position instead of the preview being rebuilt.
   useLayoutEffect(() => {
     if (!host.current) return;
+    const paged = preview.paged === true;
     const name = `${preview.language || ''} ${preview.path}`.toLowerCase();
-    const language = /javascript|typescript|jsx|tsx|\.[cm]?[jt]sx?$/.test(name) ? javascript({ typescript: /typescript|\.[cm]?tsx?$/.test(name), jsx: /jsx|tsx/.test(name) }) : /json/.test(name) ? json() : /markdown|\.mdx?$/.test(name) ? markdown() : [];
+    // A paged file is already too large to parse on open, so it stays plain text.
+    const language = paged ? [] : /javascript|typescript|jsx|tsx|\.[cm]?[jt]sx?$/.test(name) ? javascript({ typescript: /typescript|\.[cm]?tsx?$/.test(name), jsx: /jsx|tsx/.test(name) }) : /json/.test(name) ? json() : /markdown|\.mdx?$/.test(name) ? markdown() : [];
     const doc = preview.content || '';
-    const extensions = [lineNumbers(), syntaxHighlighting(defaultHighlightStyle), language, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': `${preview.path}，只读文件`, tabindex: '0' })];
-    const state = EditorState.create({ doc, extensions });
-    const target = line && Number.isFinite(line) ? state.doc.line(Math.max(1, Math.min(state.doc.lines, Math.floor(line)))) : undefined;
-    if (target) extensions.push(EditorView.decorations.of(Decoration.set([Decoration.line({ class: 'file-viewer-target-line' }).range(target.from)])));
-    const editor = new EditorView({ parent: host.current, state: target ? EditorState.create({ doc, extensions }) : state });
-    if (target) editor.dispatch({ effects: EditorView.scrollIntoView(target.from, { y: 'center' }) });
-    return () => editor.destroy();
-  }, [preview, line]);
-  return <div className="file-viewer-code" ref={host} />;
+    docRef.current = doc;
+    const targetLine = new Compartment();
+    const extensions = [lineNumbers(), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': `${preview.path}，只读文件`, tabindex: '0' }), targetLine.of([])];
+    if (!paged) extensions.push(syntaxHighlighting(defaultHighlightStyle), language);
+    const editor = new EditorView({ parent: host.current, state: EditorState.create({ doc, extensions }) });
+    editorRef.current = editor;
+    locatedRef.current = false;
+    const mark = (target: number) => {
+      const data = editor.state.doc;
+      if (!Number.isFinite(target) || target < 1 || target > data.lines) return false;
+      const targetLineText = data.line(Math.floor(target));
+      editor.dispatch({ effects: [targetLine.reconfigure(EditorView.decorations.of(Decoration.set([Decoration.line({ class: 'file-viewer-target-line' }).range(targetLineText.from)]))), EditorView.scrollIntoView(targetLineText.from, { y: 'center' })] });
+      return true;
+    };
+    markRef.current = mark;
+    const scroller = editor.scrollDOM;
+    const onScroll = () => {
+      if (!moreRef.current || busyRef.current) return;
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 480) moreRef.current();
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    checkRef.current = onScroll;
+    // A short first page may not fill the pane, so ask for the next one right away.
+    requestAnimationFrame(onScroll);
+    return () => { scroller.removeEventListener('scroll', onScroll); editor.destroy(); editorRef.current = null; markRef.current = null; };
+  }, [preview.path, preview.paged, preview.language]);
+
+  // Each page arrives as an extension of the current document.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const content = preview.content ?? '';
+    if (!editor || content === docRef.current) return;
+    if (content.startsWith(docRef.current)) editor.dispatch({ changes: { from: editor.state.doc.length, insert: content.slice(docRef.current.length) } });
+    else editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: content } });
+    docRef.current = content;
+    requestAnimationFrame(() => checkRef.current());
+  }, [preview.content]);
+
+  // A linked line can only arrive after several pages; mark it once it has been loaded.
+  useEffect(() => {
+    if (locatedRef.current || !line) return;
+    if (markRef.current?.(line)) locatedRef.current = true;
+  }, [preview.content, line]);
+
+  return <div className="file-viewer-code" ref={host} aria-busy={loadingMore} />;
 }
 
 function StaticHtml({ content }: { content: string }) {

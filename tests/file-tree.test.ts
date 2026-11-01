@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fileInsideDirectory, isExternalFilePath } from '../src/file-tree.js';
+
+test('a file belongs to every directory on its project-relative path', () => {
+  const file = 'src/components/Tools.tsx';
+  assert.equal(fileInsideDirectory('', file), true);
+  assert.equal(fileInsideDirectory('src', file), true);
+  assert.equal(fileInsideDirectory('src/components', file), true);
+  assert.equal(fileInsideDirectory('src/component', file), false);
+  assert.equal(fileInsideDirectory('src/components/Conversation.tsx', file), false);
+  assert.equal(fileInsideDirectory('', ''), false);
+});
+
+test('absolute preview paths sit outside the project tree', () => {
+  for (const path of ['/Users/me/a.ts', '~/notes.md', '~/']) assert.equal(isExternalFilePath(path), true, path);
+  for (const path of ['src/App.tsx', './src/App.tsx', '~notes.md', 'file-a.ts']) assert.equal(isExternalFilePath(path), false, path);
+});

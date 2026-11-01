@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type ToolIconName = 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'agents' | 'lock' | 'tool' | 'terminal';
+export type ToolIconName = 'close' | 'refresh' | 'search' | 'file' | 'folder' | 'chevron' | 'agents' | 'lock' | 'tool' | 'terminal' | 'panel';
 
 /** The line icons shared by the tools rail and the phone subagent sheet. */
 export function ToolIcon({ name, size = 15, className }: { name: ToolIconName; size?: number; className?: string }) {
@@ -15,6 +15,7 @@ export function ToolIcon({ name, size = 15, className }: { name: ToolIconName; s
     lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
     tool: <path d="m14 5 5 5M4 20l7-7a6 6 0 0 0 8-8l-4 4-3-3 4-4a6 6 0 0 0-8 8l-7 7z" />,
     terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
+    panel: <><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M15 3v18" /></>,
   };
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }

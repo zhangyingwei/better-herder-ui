@@ -1316,7 +1316,7 @@ export async function createApp(options: AppOptions) {
   const fileAccess = () => ({ scope: settings.settings.previewScope ?? 'project', allowedRoots: roots });
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/files', async request => listFiles(await fileRoot(request.params.id), request.query.path ?? ''));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
+  app.get<{ Params: { id: string }; Querystring: { path?: string; offset?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess(), request.query.offset === undefined ? undefined : Number(request.query.offset)));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
   app.post<{ Params: { id: string } }>('/api/browser/:id/ticket', async request => {

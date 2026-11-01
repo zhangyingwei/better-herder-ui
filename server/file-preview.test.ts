@@ -160,21 +160,51 @@ test('rejects HTML disguised as each media type and mismatched container brands'
   }
 });
 
-test('text is capped at 2 MiB; media accepts exactly 25 MiB and rejects larger files', async t => {
+test('text up to 2 MiB arrives whole, larger text is paged, and media is capped at 25 MiB', async t => {
   const { root } = await fixture(t);
   await writeFile(join(root, 'limit.txt'), Buffer.alloc(2 * 1024 * 1024, 0x61));
-  assert.equal((await api().getFilePreview(root, 'limit.txt')).size, 2 * 1024 * 1024);
+  const whole = await api().getFilePreview(root, 'limit.txt');
+  assert.equal(whole.size, 2 * 1024 * 1024);
+  assert.equal(whole.paged, undefined);
+  assert.equal(whole.content, 'a'.repeat(2 * 1024 * 1024));
   await truncate(join(root, 'limit.txt'), 2 * 1024 * 1024 + 1);
+  const first = await api().getFilePreview(root, 'limit.txt');
+  assert.equal(first.size, 2 * 1024 * 1024 + 1);
+  assert.equal(first.paged, true);
+  assert.equal(Buffer.byteLength(first.content ?? ''), 256 * 1024);
+  assert.equal(first.nextOffset, 256 * 1024);
   await writeFile(join(root, 'limit.png'), png);
   await truncate(join(root, 'limit.png'), 25 * 1024 * 1024);
   assert.equal((await api().getFilePreview(root, 'limit.png')).size, 25 * 1024 * 1024);
   assert.equal((await api().readProjectAsset(root, 'limit.png')).buffer.length, 25 * 1024 * 1024);
   await rejectsSafely(() => files.readProjectFile(root, 'limit.png'), 413, root);
   await truncate(join(root, 'limit.png'), 25 * 1024 * 1024 + 1);
-  for (const name of ['limit.txt', 'limit.png']) {
-    await rejectsSafely(() => api().getFilePreview(root, name), 413, root);
-    await rejectsSafely(() => api().readProjectAsset(root, name), 413, root);
-  }
+  await rejectsSafely(() => api().getFilePreview(root, 'limit.png'), 413, root);
+  await rejectsSafely(() => api().readProjectAsset(root, 'limit.png'), 413, root);
+  await rejectsSafely(() => api().readProjectAsset(root, 'limit.txt'), 413, root);
+});
+
+test('paged text chunks rejoin into the file without splitting UTF-8 characters', async t => {
+  const { root } = await fixture(t);
+  const body = '你好，世界 12345\n'.repeat(100_000);
+  await writeFile(join(root, 'big.txt'), body);
+  let content = '', offset: number | undefined, chunks = 0;
+  let last: FilePreview | undefined;
+  do {
+    last = await api().getFilePreview(root, 'big.txt', undefined, offset);
+    assert.equal(last.paged, true);
+    assert.ok(Buffer.byteLength(last.content ?? '') <= 256 * 1024, 'a chunk stays within its byte budget');
+    content += last.content ?? '';
+    offset = last.nextOffset;
+    chunks++;
+  } while (offset !== undefined);
+  assert.ok(chunks > 1, 'the fixture spans several chunks');
+  assert.equal(content, body);
+  assert.equal(last?.size, Buffer.byteLength(body));
+  await rejectsSafely(() => api().getFilePreview(root, 'big.txt', undefined, -1), 400, root);
+  await rejectsSafely(() => api().getFilePreview(root, 'big.txt', undefined, 1.5), 400, root);
+  await writeFile(join(root, 'pixel.png'), png);
+  await rejectsSafely(() => api().getFilePreview(root, 'pixel.png', undefined, 0), 400, root);
 });
 
 test('both preview APIs preserve boundaries and sanitized errors', async t => {

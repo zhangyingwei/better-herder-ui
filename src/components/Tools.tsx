@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Agent, BackgroundTaskInfo, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { api } from '../api';
 import { orderBackgroundTasks } from '../background-tasks';
+import { fileInsideDirectory } from '../file-tree';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT } from '../status-copy';
 import { BackgroundTasksPane } from './BackgroundTasks';
@@ -23,6 +24,8 @@ export interface ToolsProps {
   /** Set when an inline shell icon asked this rail to reveal one task. */
   focusTask?: { agentId: string; taskId: string; at: number } | null;
   onFocusHandled?: () => void;
+  /** Bumped when the conversation preview asked the file tree to reveal its selection. */
+  revealAt?: number;
   ui: PanelUi;
   onUi: (patch: Partial<PanelUi>) => void;
   onClose: () => void;
@@ -42,7 +45,7 @@ function fileSize(size: number): string {
 }
 
 export function Tools(props: ToolsProps) {
-  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled } = props;
+  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled, revealAt } = props;
   const id = useId();
   const children = agent ? agents.filter(child => child.parentAgentId === agent.id) : [];
   const previousFile = useRef({ panel: panel.id, path: ui.selectedFile });
@@ -98,7 +101,7 @@ export function Tools(props: ToolsProps) {
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
-      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
+      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
       {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
       {activeTab === 'background' && (agent ? <div className="tools-background">
         <BackgroundTasksPane tasks={background} agentId={agent.id} emptyText="还没有后台任务" focusTask={focusTask?.agentId === agent.id ? focusTask.taskId : null} onFocusHandled={onFocusHandled} />
@@ -107,11 +110,25 @@ export function Tools(props: ToolsProps) {
   </div>;
 }
 
-function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, mobile, initialOpen = false }: { projectId: string; path: string; depth: number; label?: string; selectedFile: string; onOpenFile: (path: string) => void; mobile: boolean; initialOpen?: boolean }) {
-  const [open, setOpen] = useState(initialOpen);
+function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOpenFile, mobile, initialOpen = false }: { projectId: string; path: string; depth: number; label?: string; selectedFile: string; revealAt?: number; onOpenFile: (path: string) => void; mobile: boolean; initialOpen?: boolean }) {
+  // Revealing a file from the preview opens every directory above it.
+  const inBranch = Boolean(revealAt) && fileInsideDirectory(path, selectedFile);
+  const [open, setOpen] = useState(initialOpen || inBranch);
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const group = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (inBranch) setOpen(true);
+  }, [inBranch, revealAt]);
+  // Loading runs one directory at a time, so only the file's own folder scrolls its row.
+  useEffect(() => {
+    if (!entries?.some(entry => entry.path === selectedFile)) return;
+    const row = group.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!row) return;
+    const frame = requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [entries, selectedFile, revealAt]);
   useEffect(() => {
     if (!open || entries) return;
     const controller = new AbortController();
@@ -125,22 +142,24 @@ function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, mo
   const indent = !mobile && depth ? { paddingLeft: 12 + depth * 13 } : undefined;
   return <div className="tools-directory">
     {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: (mobile ? 12 : 8) + depth * (mobile ? 16 : 13) }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={13} /><span>{label}</span></button>}
-    {open && <div role="group" aria-label={label || '项目文件'}>
+    {open && <div role="group" aria-label={label || '项目文件'} ref={group}>
       {error ? <EmptyState style={indent} tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="读取目录失败" detail={error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} />
         : !entries ? <EmptyState style={indent} loading icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="正在读取目录…" />
         : entries.length === 0 ? <EmptyState style={indent} icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="这个目录是空的" detail={mobile ? '这里还没有文件。' : undefined} /> : entries.map(entry => entry.type === 'directory'
-        ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} onOpenFile={onOpenFile} mobile={mobile} />
+        ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={onOpenFile} mobile={mobile} />
         : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 34 : 21) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={13} /><span>{entry.name}</span></button>)}
     </div>}
   </div>;
 }
 
-function Files({ project, selectedFile, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
+function Files({ project, selectedFile, revealAt, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; revealAt?: number; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ entries: FileEntry[]; loading: boolean; error: string }>({ entries: [], loading: false, error: '' });
   const [revision, setRevision] = useState(0);
   const [fileRevision, setFileRevision] = useState(0);
   const searching = Boolean(query.trim());
+  // A jump from the file preview starts from the tree, not from stale search results.
+  useEffect(() => { if (revealAt) setQuery(''); }, [revealAt]);
   // On phones the tree is full width; tapping a file hands off to the iOS full-screen preview.
   const chooseFile = (path: string) => { onSelectFile(path); if (mobile) onOpenFile(path); };
   useEffect(() => {
@@ -166,7 +185,7 @@ function Files({ project, selectedFile, onSelectFile, onOpenFile, mobile }: { pr
           {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : search.entries.map(entry => entry.type === 'directory'
             ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} />
             : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={13} /><span>{entry.name}<small>{entry.path}</small></span></button>)
-            : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} initialOpen />}
+            : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={chooseFile} mobile={mobile} initialOpen />}
         </div>
       </nav>
       {!mobile && <section className="tools-file-view" aria-label="选中文件预览">

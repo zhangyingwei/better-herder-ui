@@ -6,6 +6,8 @@ import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../share
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+// Large text files stream back one chunk at a time; the viewer appends them as it scrolls.
+const MAX_PREVIEW_CHUNK_BYTES = 256 * 1024;
 const MAX_SEARCH_RESULTS = 100;
 const MAX_SCANNED_ENTRIES = 10_000;
 const MAX_SEARCH_DIRECTORIES = 512;
@@ -233,6 +235,84 @@ function decodeText(bytes: Buffer): string {
   catch { throw new FileServiceError('文件不是有效的 UTF-8 文本，请转换为 UTF-8 后重试', 415); }
 }
 
+/** Read at most `maxBytes` from `start`, with the same symlink and swap checks as a full read. */
+async function readProjectSlice(root: string, path: string, start: number, maxBytes: number, access?: FileAccess): Promise<{ path: string; size: number; start: number; bytes: Buffer }> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const resolved = await resolveTarget(canonicalRoot, path, access);
+    const before = await stat(resolved.target);
+    if (!before.isFile()) throw new FileServiceError('只能读取常规文件', 400);
+    // NOFOLLOW blocks a swapped leaf symlink; NONBLOCK avoids waiting on a swapped FIFO.
+    const file = await open(resolved.target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile()) throw new FileServiceError('只能读取常规文件', 400);
+      const checkedTarget = (await resolveTarget(canonicalRoot, path, access)).target;
+      const checkedInfo = await stat(checkedTarget);
+      if (checkedTarget !== resolved.target || info.dev !== checkedInfo.dev || info.ino !== checkedInfo.ino) {
+        throw new FileServiceError('文件路径已变化，请重试', 403);
+      }
+      const from = Math.max(0, Math.min(info.size, Math.floor(start)));
+      const length = Math.min(maxBytes, info.size - from);
+      const bytes = Buffer.allocUnsafe(length);
+      let read = 0;
+      while (read < length) {
+        const { bytesRead } = await file.read(bytes, read, length - read, from + read);
+        if (!bytesRead) break;
+        read += bytesRead;
+      }
+      return { path: resolved.display, size: info.size, start: from, bytes: bytes.subarray(0, read) };
+    } finally { await file.close(); }
+  });
+}
+
+/** The length of `bytes` that ends on a complete UTF-8 character. */
+function completeUtf8Length(bytes: Buffer): number {
+  let last = bytes.length - 1, continuation = 0;
+  while (last >= 0 && (bytes[last] & 0xc0) === 0x80) { last--; continuation++; }
+  if (last < 0) return 0;
+  const lead = bytes[last];
+  const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return expected === continuation + 1 ? bytes.length : last;
+}
+
+/**
+ * Text preview, paged once the file is larger than MAX_FILE_BYTES. Every returned chunk
+ * starts and ends on UTF-8 character boundaries, so the viewer can concatenate them.
+ */
+async function loadTextPreview(root: string, path: string, offset: number | undefined, access?: FileAccess): Promise<FilePreview> {
+  const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
+  const language = LANGUAGES[extension] ?? 'plaintext';
+  const kind = language === 'markdown' ? 'markdown' : language === 'html' ? 'html' : 'text';
+  const mime = kind === 'markdown' ? 'text/markdown' : kind === 'html' ? 'text/html'
+    : extension === '.json' ? 'application/json' : extension === '.css' ? 'text/css'
+    : extension === '.xml' ? 'application/xml' : 'text/plain';
+  // Peek at one chunk first: a large file never needs to be fully loaded just to find out
+  // that it is large, and most files are small enough to come back whole.
+  let slice = await readProjectSlice(root, path, offset ?? 0, MAX_PREVIEW_CHUNK_BYTES, access);
+  if (offset === undefined && slice.size <= MAX_FILE_BYTES && slice.bytes.length < slice.size) {
+    slice = await readProjectSlice(root, path, 0, MAX_FILE_BYTES, access);
+  }
+  const paged = offset !== undefined || slice.size > MAX_FILE_BYTES;
+  let bytes = slice.bytes;
+  let start = slice.start;
+  // Callers normally pass back nextOffset, but tolerate any byte offset by skipping into
+  // the next complete character instead of emitting a replacement glyph.
+  if (offset !== undefined) {
+    let skip = 0;
+    while (skip < 3 && skip < bytes.length && (bytes[skip] & 0xc0) === 0x80) skip++;
+    bytes = bytes.subarray(skip);
+    start += skip;
+  }
+  if (paged) bytes = bytes.subarray(0, completeUtf8Length(bytes.subarray(0, MAX_PREVIEW_CHUNK_BYTES)));
+  const atEnd = start + bytes.length >= slice.size;
+  const nextOffset = paged && !atEnd && bytes.length ? start + bytes.length : undefined;
+  let content: string;
+  try { content = decodeText(bytes); }
+  catch (error) { return { path: slice.path, size: slice.size, kind: 'unsupported', mime: 'application/octet-stream', reason: sanitizedError(error).message }; }
+  return { path: slice.path, size: slice.size, kind, mime, language, encoding: 'utf-8', content, ...(paged ? { paged: true } : {}), ...(nextOffset !== undefined ? { nextOffset } : {}) };
+}
+
 export async function readProjectFile(root: string, path: string, access?: FileAccess): Promise<FileContent> {
   const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_FILE_BYTES, access);
   return {
@@ -326,8 +406,14 @@ async function loadProjectPreview(root: string, path: string, access?: FileAcces
   });
 }
 
-export async function getFilePreview(root: string, path: string, access?: FileAccess): Promise<FilePreview> {
-  return (await loadProjectPreview(root, path, access)).preview;
+export async function getFilePreview(root: string, path: string, access?: FileAccess, offset?: number): Promise<FilePreview> {
+  const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
+  if (MEDIA_FORMATS[extension]) {
+    if (offset !== undefined) throw new FileServiceError('媒体文件不支持分页预览', 400);
+    return (await loadProjectPreview(root, path, access)).preview;
+  }
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) throw new FileServiceError('无效的文件偏移', 400);
+  return loadTextPreview(root, path, offset, access);
 }
 
 export async function readProjectAsset(root: string, path: string, access?: FileAccess): Promise<{ path: string; mime: string; size: number; buffer: Buffer }> {
