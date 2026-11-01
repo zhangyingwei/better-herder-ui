@@ -167,7 +167,7 @@ async function buildNotes(assets) {
     '',
     '## 使用',
     '',
-    '- macOS：解压 `Better-Herdr-*-universal.zip`，双击 `Better Herdr.app`（菜单栏图标，Dock 右键退出）。',
+    '- macOS：解压 `Better-Herdr-*-universal.zip`，双击 `Better Herdr.app`（纯菜单栏应用，从菜单栏图标退出）。',
     '- Windows：解压对应 zip，双击 `Better Herdr.exe`（托盘启动器，需与本目录的 `better-herdr-server.exe` 放在一起）。',
     '- Linux 及其他平台：直接运行对应二进制；数据目录默认为 `~/.better-herdr`。',
     '- 不提供 32 位版本：Bun 没有 ia32 运行时。',

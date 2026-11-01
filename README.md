@@ -56,7 +56,7 @@ npm run build:app
 open "release/Better Herdr.app"
 ```
 
-生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。双击启动后会打开默认浏览器；Dock 图标右键可退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。
+生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。这是纯菜单栏应用（`LSUIElement`），不会出现在 Dock；双击启动后会打开默认浏览器，菜单栏图标里可以查看运行状态、版本号并退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。
 
 Windows 可以打包成托盘启动器（从源码打包需要 Go 1.24+）：
 

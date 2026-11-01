@@ -17,15 +17,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Better Herdr")
-            image?.isTemplate = true
-            button.image = image
+            button.image = statusBarImage()
             button.toolTip = "Better Herdr"
         }
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
         startServer()
+    }
+
+    /**
+     * Use the app's own artwork so the status item is recognisable instead of a
+     * generic system symbol. AppKit picks the right representation from the
+     * multi-size icns; the colour version is intentional, not a template.
+     */
+    private func statusBarImage() -> NSImage? {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            image.size = NSSize(width: 18, height: 18)
+            image.isTemplate = false
+            return image
+        }
+        let fallback = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Better Herdr")
+        fallback?.isTemplate = true
+        return fallback
     }
 
     func applicationWillTerminate(_ notification: Notification) {
