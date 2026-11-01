@@ -254,11 +254,15 @@ function questionsOf(input: Wire): InteractionQuestion[] | undefined {
   const questions = array(input.questions).map(raw => {
     const question = object(raw), prompt = text(question.question);
     if (!prompt) return undefined;
-    const options = array(question.options).map(raw => {
+    const rawOptions = array(question.options);
+    const options = rawOptions.map(raw => {
       const option = object(raw), label = text(option.label);
       return label ? { label, ...(text(option.description) ? { description: text(option.description) } : {}) } : undefined;
     }).filter((option): option is InteractionOption => !!option);
-    return { question: prompt, ...(text(question.header) ? { header: text(question.header) } : {}), ...(question.multiSelect === true ? { multiSelect: true } : {}), options };
+    // Claude's preview layout (any option carries `preview`) swaps the custom row for a note
+    // prompt, so the panel must not offer a free-text answer for these questions.
+    const preview = rawOptions.some(raw => object(raw).preview !== undefined);
+    return { question: prompt, ...(text(question.header) ? { header: text(question.header) } : {}), ...(question.multiSelect === true ? { multiSelect: true } : {}), ...(preview ? { custom: false } : {}), options };
   }).filter((question): question is InteractionQuestion => !!question);
   return questions.length ? questions : undefined;
 }

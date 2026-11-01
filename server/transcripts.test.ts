@@ -180,6 +180,27 @@ test('Claude question tool calls become interactions answered only by their tool
   assert.deepEqual(result.messages[1].blocks, [{ type: 'interaction', id: 'ask-1', questions: expected, answered: true }]);
 });
 
+test('Claude preview questions are marked as having no free-text answer', async t => {
+  const f = await fixture(t);
+  const input = { questions: [
+    { header: 'Layout', question: 'Pick a layout', options: [
+      { label: 'Side by side', preview: '<div>preview</div>' },
+      { label: 'Stacked', description: 'Narrow screens' },
+    ] },
+    { header: 'Route', question: 'Pick a path', options: [{ label: 'Fast' }] },
+  ] };
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'user-uuid', message: { role: 'user', content: 'Choose' } }),
+    f.claude('assistant', { uuid: 'q1', message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'tool_use', id: 'ask-1', name: 'AskUserQuestion', input }] } }),
+  ]);
+  const result = await f.read(f.input);
+  const block = result.messages[1].blocks[0];
+  assert.ok(block && block.type === 'interaction', 'the question is an interaction');
+  assert.equal(block.questions[0].custom, false, 'a preview question has no custom row in the terminal');
+  assert.equal(block.questions[1].custom, undefined, 'a normal question keeps its free-text answer');
+  assert.deepEqual(block.questions[0].options, [{ label: 'Side by side' }, { label: 'Stacked', description: 'Narrow screens' }], 'preview markup never reaches the panel');
+});
+
 test('Claude assistant snapshots extend blocks without duplicating partial content', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), ['Hello', 'Hello world', 'Hello world'].map((text, i) => f.claude('assistant', {

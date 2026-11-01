@@ -14,7 +14,7 @@ export interface CommandForm { match: CommandMatch; interaction: CommandInteract
 export interface SlashCommand { name: string; description: string; source: 'builtin' | 'command' | 'skill' | 'prompt'; origin?: 'user' | 'project' | 'plugin' | 'bundled'; trigger?: '/' | '$' | '@'; forms?: CommandForm[]; visibility?: 'offered' | 'terminal' | 'agent-hidden'; argumentHint?: string; danger?: boolean }
 export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
 export interface InteractionOption { label: string; description?: string }
-export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; options: InteractionOption[] }
+export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
 export type PendingInput = { text?: string; questions?: InteractionQuestion[]; callId?: string; answered?: number[] };
 /** One unified-diff hunk; `lines` keep their `+`, `-` or space prefix. */

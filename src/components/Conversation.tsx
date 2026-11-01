@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingInput, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
@@ -363,7 +363,121 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onAnswer' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
+/**
+ * The blocked Agent's question lives in the transcript, right after the reply it belongs to.
+ * It used to sit above the composer, where a long question covered the conversation the
+ * answer depends on; here the reader scrolls the reply and the options in one stream.
+ */
+function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef }: {
+  agentName: string;
+  pendingInput: PendingInput;
+  connected: boolean;
+  onAnswer: ConversationProps['onAnswer'];
+  anchorRef?: RefObject<HTMLElement | null>;
+}) {
+  const [answerInput, setAnswerInput] = useState('');
+  const [answering, setAnswering] = useState('');
+  const [answerError, setAnswerError] = useState('');
+  const [answeredQuestions, setAnsweredQuestions] = useState<number[]>([]);
+  // The terminal shows one question at a time, so the card does too; a new call starts over.
+  const [questionView, setQuestionView] = useState<number | null>(null);
+  // Left/right arrows browse the other questions without answering them out of order.
+  const [toggledOptions, setToggledOptions] = useState<string[]>([]);
+  const trustInput = pendingInput.callId === 'pi-trust';
+  const pendingQuestions = pendingInput.questions ?? [];
+  const pendingCallId = pendingInput.callId ?? '';
+  // A multi-question AskUserQuestion renders one question per terminal screen; showing them all
+  // made every click after the first land on the wrong menu.
+  const activeQuestionIndex = pendingQuestions.findIndex((_, index) => !answeredQuestions.includes(index));
+  const activeQuestion = activeQuestionIndex >= 0 ? pendingQuestions[activeQuestionIndex] : undefined;
+  const questionCount = pendingQuestions.length;
+  // The arrows browse neighbouring questions, but only the terminal's current one can be answered.
+  const viewIndex = activeQuestionIndex < 0 ? -1 : Math.min(questionView ?? activeQuestionIndex, questionCount - 1);
+  const viewedQuestion = viewIndex >= 0 ? pendingQuestions[viewIndex] : undefined;
+  const viewingActive = viewIndex === activeQuestionIndex;
+  // Stay on the answered question instead of jumping ahead: a moving pointer would otherwise
+  // hover-highlight the same slot on the next question and look like a carried-over selection.
+  const markAnswered = (index: number) => { setAnsweredQuestions(list => list.includes(index) ? list : [...list, index]); setQuestionView(index); };
+  const showQuestion = (next: number) => {
+    if (next < 0 || next >= questionCount) return;
+    // Moving between questions must not carry the previous button's focus into the new one.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setQuestionView(next);
+  };
+  useEffect(() => { setAnsweredQuestions(pendingInput.answered ?? []); setQuestionView(null); setToggledOptions([]); }, [pendingCallId]);
+  // The panel's own answers are also recorded by the server, so a remount restores progress
+  // instead of re-showing the first question while the terminal has already moved on.
+  const serverAnswered = (pendingInput.answered ?? []).join(',');
+  useEffect(() => {
+    if (!serverAnswered) return;
+    setAnsweredQuestions(list => {
+      const next = new Set(list);
+      for (const index of serverAnswered.split(',').map(Number)) next.add(index);
+      return next.size === list.length ? list : [...next].sort((a, b) => a - b);
+    });
+  }, [pendingCallId, serverAnswered]);
+
+  async function answer(input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }, marker: string): Promise<boolean> {
+    if (answering) return false;
+    setAnswering(marker); setAnswerError('');
+    const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
+    let timer = 0;
+    try {
+      // Without a deadline a stalled terminal read leaves every answer button disabled forever.
+      await Promise.race([onAnswer(input), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(timeoutError), 20000); })]);
+      setAnswerInput('');
+      return true;
+    }
+    catch (error) { setAnswerError(error === timeoutError ? timeoutError.message : userErrorText(error)); return false; }
+    finally { window.clearTimeout(timer); setAnswering(''); }
+  }
+
+  return <section className="cv-pending cv-pending-inline" aria-label="Agent 等待回答" ref={anchorRef}>
+    <div className="cv-pending-heading">
+      <span className="cv-pending-dot" aria-hidden="true" />
+      <strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agentName} 正在等待你的回答`}</strong>
+      {questionCount > 1 && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
+      <button type="button" className="cv-pending-cancel" title={trustInput ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : '取消提问'}</button>
+    </div>
+    {viewedQuestion && <div className="cv-pending-question">
+      <p className="cv-pending-q">{viewedQuestion.header && <span className="cv-pending-q-head">{viewedQuestion.header}</span>}{viewedQuestion.question}</p>
+      {questionCount > 1 && <div className="cv-pending-nav">
+        <button type="button" className="cv-pending-arrow" disabled={viewIndex <= 0 || !!answering} onClick={() => showQuestion(viewIndex - 1)}>‹ 上一题</button>
+        <button type="button" className="cv-pending-arrow" disabled={viewIndex >= questionCount - 1 || !!answering} onClick={() => showQuestion(viewIndex + 1)}>下一题 ›</button>
+      </div>}
+      <div className="cv-pending-options" role="group" aria-label={viewedQuestion.question}>
+        {viewedQuestion.options.map((option, optionIndex) => {
+          const marker = `option-${viewIndex}-${optionIndex}`;
+          const picked = answering === marker;
+          const optionKey = `${viewIndex}-${optionIndex}`;
+          const checked = picked || toggledOptions.includes(optionKey);
+          return <button type="button" key={option.label} className={checked ? 'is-picked' : undefined} aria-pressed={checked || undefined} disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ option: optionIndex, ...(viewedQuestion.multiSelect ? { toggle: true } : { answered: viewIndex }) }, marker).then(ok => { if (!ok) return; if (!viewedQuestion.multiSelect) { markAnswered(viewIndex); return; } setToggledOptions(list => list.includes(optionKey) ? list.filter(key => key !== optionKey) : [...list, optionKey]); })}>
+            <span className="cv-pending-option-text">
+              <strong>{optionIndex + 1}. {option.label}{picked && <span className="cv-spinner" />}</strong>
+              {option.description && <span>{option.description}</span>}
+            </span>
+            {checked && <span className="cv-pending-check" aria-hidden="true"><Icon name="check" /></span>}
+          </button>;
+        })}
+      </div>
+      {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`).then(ok => { if (ok) markAnswered(viewIndex); })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
+      {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
+    </div>}
+    {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
+    {pendingInput.text && <pre className="cv-pending-output">{pendingInput.text}</pre>}
+    {!pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
+      {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
+    </div>}
+    {!trustInput && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
+    {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text').then(ok => { if (ok && activeQuestion) markAnswered(activeQuestionIndex); }); }}>
+      <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
+      <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
+    </form>}
+    {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
+  </section>;
+}
+
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -385,7 +499,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onAnswer, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -406,15 +520,6 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [searchRevision, setSearchRevision] = useState(0);
   const [fileSearch, setFileSearch] = useState<{ query: string; status: 'loading' | 'done' | 'error'; files: FileEntry[]; error?: string }>({ query: '', status: 'loading', files: [] });
-  const [answerInput, setAnswerInput] = useState('');
-  const [answering, setAnswering] = useState('');
-  const [answerError, setAnswerError] = useState('');
-  // The terminal shows one question at a time, so the panel does too; a new call starts over.
-  const [answeredQuestions, setAnsweredQuestions] = useState<number[]>([]);
-  // Left/right arrows browse the other questions without answering them out of order.
-  const [questionView, setQuestionView] = useState<number | null>(null);
-  // Multi-select rows stay highlighted locally so the checkbox is visible after the request returns.
-  const [toggledOptions, setToggledOptions] = useState<string[]>([]);
   const [commandCatalog, setCommandCatalog] = useState<SlashCommand[]>(capability?.commands ?? []);
   const [commandStatus, setCommandStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const commandRequest = useRef(0);
@@ -550,21 +655,6 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     if (!files.length) return;
     event.preventDefault();
     addFiles(files);
-  }
-
-  async function answer(input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }, marker: string): Promise<boolean> {
-    if (answering) return false;
-    setAnswering(marker); setAnswerError('');
-    const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
-    let timer = 0;
-    try {
-      // Without a deadline a stalled terminal read leaves every answer button disabled forever.
-      await Promise.race([onAnswer(input), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(timeoutError), 20000); })]);
-      setAnswerInput('');
-      return true;
-    }
-    catch (error) { setAnswerError(error === timeoutError ? timeoutError.message : userErrorText(error)); return false; }
-    finally { window.clearTimeout(timer); setAnswering(''); }
   }
 
   useLayoutEffect(() => {
@@ -839,39 +929,6 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
 
   // A busy Agent queues the change; the picker applies model and effort together.
   const configError = agent.pendingConfig?.state === 'error' ? agent.pendingConfig.error || '模型设置失败。' : '';
-  const trustInput = agent.pendingInput?.callId === 'pi-trust';
-  const pendingQuestions = agent.pendingInput?.questions ?? [];
-  const pendingCallId = agent.pendingInput?.callId ?? '';
-  // A multi-question AskUserQuestion renders one question per terminal screen; showing them all
-  // made every click after the first land on the wrong menu.
-  const activeQuestionIndex = pendingQuestions.findIndex((_, index) => !answeredQuestions.includes(index));
-  const activeQuestion = activeQuestionIndex >= 0 ? pendingQuestions[activeQuestionIndex] : undefined;
-  const questionCount = pendingQuestions.length;
-  // The arrows browse neighbouring questions, but only the terminal's current one can be answered.
-  const viewIndex = activeQuestionIndex < 0 ? -1 : Math.min(questionView ?? activeQuestionIndex, questionCount - 1);
-  const viewedQuestion = viewIndex >= 0 ? pendingQuestions[viewIndex] : undefined;
-  const viewingActive = viewIndex === activeQuestionIndex;
-  // Stay on the answered question instead of jumping ahead: a moving pointer would otherwise
-  // hover-highlight the same slot on the next question and look like a carried-over selection.
-  const markAnswered = (index: number) => { setAnsweredQuestions(list => list.includes(index) ? list : [...list, index]); setQuestionView(index); };
-  const showQuestion = (next: number) => {
-    if (next < 0 || next >= questionCount) return;
-    // Moving between questions must not carry the previous button's focus into the new one.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    setQuestionView(next);
-  };
-  useEffect(() => { setAnsweredQuestions(agent.pendingInput?.answered ?? []); setQuestionView(null); setToggledOptions([]); }, [pendingCallId]);
-  // The panel's own answers are also recorded by the server, so a remount restores progress
-  // instead of re-showing the first question while the terminal has already moved on.
-  const serverAnswered = (agent.pendingInput?.answered ?? []).join(',');
-  useEffect(() => {
-    if (!serverAnswered) return;
-    setAnsweredQuestions(list => {
-      const next = new Set(list);
-      for (const index of serverAnswered.split(',').map(Number)) next.add(index);
-      return next.size === list.length ? list : [...next].sort((a, b) => a - b);
-    });
-  }, [pendingCallId, serverAnswered]);
   // Only messages the Agent has not taken yet belong in the queue. A send that goes straight
   // through becomes your message immediately; a failed one is retried beside its own bubble.
   const waiting = pending.filter(item => item.state === 'queued' || (item.state === 'sending' && queueAction?.id === item.id));
@@ -902,41 +959,6 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
         <button type="button" className="cv-command-confirm-run" disabled={!connected || sending} onClick={confirmRun}>运行</button>
       </div>
     </div>}
-    {agent.pendingInput && <section className="cv-pending" aria-label="Agent 等待回答">
-      <div className="cv-pending-heading"><span className="cv-pending-dot" aria-hidden="true" /><strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agent.name} 正在等待你的回答`}</strong><span>{trustInput ? '确认后 Pi 才能开始工作，信任决定只会在你点击时提交。' : '选择选项或发送按键，回答会直接交给 Agent。'}</span><button type="button" className="cv-pending-cancel" title={trustInput ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : '取消提问'}</button></div>
-      {viewedQuestion && <div className="cv-pending-question">
-        <p className="cv-pending-q">{viewedQuestion.header && <span className="cv-pending-q-head">{viewedQuestion.header}</span>}{viewedQuestion.question}</p>
-        {questionCount > 1 && <div className="cv-pending-nav">
-          <button type="button" className="cv-pending-arrow" disabled={viewIndex <= 0 || !!answering} onClick={() => showQuestion(viewIndex - 1)}>‹ 上一题</button>
-          <span className="cv-pending-count">问题 {viewIndex + 1} / {questionCount}</span>
-          <button type="button" className="cv-pending-arrow" disabled={viewIndex >= questionCount - 1 || !!answering} onClick={() => showQuestion(viewIndex + 1)}>下一题 ›</button>
-        </div>}
-        <div className="cv-pending-options" role="group" aria-label={viewedQuestion.question}>
-          {viewedQuestion.options.map((option, optionIndex) => {
-            const marker = `option-${viewIndex}-${optionIndex}`;
-            const picked = answering === marker;
-            const optionKey = `${viewIndex}-${optionIndex}`;
-            const checked = picked || toggledOptions.includes(optionKey);
-            return <button type="button" key={option.label} className={checked ? 'is-picked' : undefined} aria-pressed={checked || undefined} disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ option: optionIndex, ...(viewedQuestion.multiSelect ? { toggle: true } : { answered: viewIndex }) }, marker).then(ok => { if (!ok) return; if (!viewedQuestion.multiSelect) { markAnswered(viewIndex); return; } setToggledOptions(list => list.includes(optionKey) ? list.filter(key => key !== optionKey) : [...list, optionKey]); })}>
-              <strong>{optionIndex + 1}. {option.label}{picked && <span className="cv-spinner" />}</strong>
-              {option.description && <span>{option.description}</span>}
-            </button>;
-          })}
-        </div>
-        {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`).then(ok => { if (ok) markAnswered(viewIndex); })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
-        {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
-      </div>}
-      {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
-      {agent.pendingInput.text && <pre className="cv-pending-output">{agent.pendingInput.text}</pre>}
-      {!agent.pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
-        {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
-      </div>}
-      {!trustInput && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text').then(ok => { if (ok && activeQuestion) markAnswered(activeQuestionIndex); }); }}>
-        <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
-        <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
-      </form>}
-      {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
-    </section>}
     {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
     <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
@@ -1083,6 +1105,10 @@ function ConversationContent(props: ConversationProps) {
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
   const [showLatest, setShowLatest] = useState(false);
+  // The blocked question is part of the transcript now; a pill returns to it when it scrolls away.
+  const pendingRef = useRef<HTMLElement>(null);
+  const [pendingAway, setPendingAway] = useState(false);
+  const pendingShown = useRef('');
   const [earlier, setEarlier] = useState<'idle' | 'loading' | 'error'>('idle');
   // The floating shortcut back to the message you sent just before the part you are reading.
   const [capsule, setCapsule] = useState<{ index: number; leaving: boolean } | null>(null);
@@ -1450,6 +1476,34 @@ function ConversationContent(props: ConversationProps) {
     scheduleCapsule();
   }, [ownMessages, displayRuns, virtualized, virtualizer]);
 
+  // A question arrives without a new message, so the message effect above never sees it.
+  // Follow only when the reader is already at the bottom; otherwise the jump pill brings them back.
+  const pendingKey = agent.pendingInput ? `${agent.pendingInput.callId ?? ''}:${agent.pendingInput.questions?.length ?? 0}` : '';
+  useLayoutEffect(() => {
+    if (!pendingKey) { pendingShown.current = ''; return; }
+    if (pendingKey === pendingShown.current) return;
+    pendingShown.current = pendingKey;
+    const scroller = scrollRef.current;
+    if (!scroller || !following.current || jumping.current) return;
+    if (virtualized) virtualizer.scrollToEnd();
+    // The card sits after the virtual content, so the virtualizer's own end stops above it.
+    scroller.scrollTop = scroller.scrollHeight;
+    scheduleCapsule();
+  }, [pendingKey, virtualized, virtualizer]);
+
+  useEffect(() => {
+    const scroller = scrollRef.current, target = pendingRef.current;
+    if (!pendingKey || !scroller || !target || typeof IntersectionObserver === 'undefined') { setPendingAway(false); return; }
+    // The scroller is the root, so the card counts as away only when no part of it is in view.
+    const observer = new IntersectionObserver(([entry]) => setPendingAway(!entry.isIntersecting), { root: scroller });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [pendingKey]);
+
+  const jumpToPending = useCallback(() => {
+    pendingRef.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  }, []);
+
   useEffect(() => () => { pinCancel.current?.(); }, []);
 
   // The run status floats over the message area, so the scroller keeps a matching bottom inset:
@@ -1612,12 +1666,16 @@ function ConversationContent(props: ConversationProps) {
           {row.runs.map(renderRun)}
         </Fragment>)}
       </div>
+      {agent.pendingInput && <PendingAnswer agentName={agent.name} pendingInput={agent.pendingInput} connected={props.connected} onAnswer={props.onAnswer} anchorRef={pendingRef} />}
     </div>
     {/* Bottom chrome: "back to latest" and the live run share one centered capsule row. */}
     <div className="cv-bottom-dock">
       <button type="button" className={`cv-latest${showLatest ? ' is-shown' : ''}${showDock ? ' is-compact' : ''}`} onClick={jumpToLatest} aria-label="回到最新" aria-hidden={showLatest ? undefined : true} tabIndex={showLatest ? 0 : -1}>
         <Icon name="down" /><span className="cv-latest-text">回到最新</span>
       </button>
+      {agent.pendingInput && pendingAway && <button type="button" className="cv-pending-jump" onClick={jumpToPending}>
+        <Icon name="up" />回答问题
+      </button>}
       {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
         <div className="cv-running-pill">
           <span className="cv-running-orb" aria-hidden="true" />

@@ -151,7 +151,18 @@ test('a pending question renders its options for direct answering', () => {
   assert.match(html, /1\. Fast/);
   assert.match(html, /Shortest/);
   assert.match(html, /2\. Safe/);
+  assert.match(html, /aria-label="回答内容"/);
   assert.doesNotMatch(html, /aria-label="快捷回答"/);
+  assert.ok(html.indexOf('cv-pending') > html.indexOf('cv-scroll'), 'the question scrolls with the transcript');
+  assert.ok(html.indexOf('cv-pending') < html.indexOf('cv-composer-area'), 'the composer area no longer carries the question');
+});
+
+test('a question without a custom terminal row hides the free-text answer', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, pendingInput: { callId: 'ask', questions: [{ header: 'Layout', question: 'Pick a layout', custom: false, options: [{ label: 'Side by side' }, { label: 'Stacked' }] }] } };
+  const html = render({ agent });
+  assert.match(html, /Pick a layout/);
+  assert.doesNotMatch(html, /aria-label="回答内容"/, 'the terminal has no row the panel could type into');
+  assert.match(html, /这个问题只能从选项中选择/);
 });
 
 test('a multi-question prompt shows only the current question and offers navigation', () => {
@@ -291,6 +302,40 @@ test('the composer offers project files and image or file uploads', () => {
   assert.match(html, /aria-label="添加附件"/);
   assert.match(html, /<input type="file" accept="image\/\*" multiple/);
   assert.equal((html.match(/type="file"/g) ?? []).length, 2, 'one picker for images and one for any file');
+});
+
+test('a pending question lives in the transcript and a pill returns to it', { timeout: 30000 }, async () => {
+  const app = await openComposer(390, 844);
+  try {
+    const messages = Array.from({ length: 8 }, (_, index) => ({
+      id: `m${index}`, panelId: 'p', agentId: 'a', createdAt: '',
+      role: index % 2 ? 'assistant' : 'user',
+      blocks: [{ type: 'text', text: `第 ${index} 条消息 ${'用于撑高对话区。'.repeat(18)}` }],
+    }));
+    const agent = {
+      ...props().agent, status: 'queued' as const, inputReady: false,
+      pendingInput: { callId: 'ask', questions: [{ header: 'Layout', question: 'LAYOUT_QUESTION', options: [{ label: 'Side by side' }, { label: 'Stacked' }] }] },
+    };
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ messages, agent })})`);
+    const card = app.page.locator('.cv-pending-inline');
+    await card.waitFor();
+    assert.ok(await card.evaluate(node => !!node.closest('.cv-scroll')), 'the question scrolls with the reply');
+    assert.equal(await app.page.locator('.cv-composer-area .cv-pending').count(), 0, 'the composer area stays free');
+    assert.match(await card.innerText(), /LAYOUT_QUESTION/);
+
+    // Reading history: the card leaves the screen, and a named pill takes its place in the dock.
+    await app.page.locator('.cv-scroll').evaluate(node => { node.scrollTop = 0; });
+    const pill = app.page.locator('.cv-pending-jump');
+    await pill.waitFor({ state: 'visible' });
+    await pill.click();
+    await app.page.waitForFunction(`(() => {
+      const scroller = document.querySelector('.cv-scroll'), card = document.querySelector('.cv-pending-inline');
+      if (!scroller || !card) return false;
+      const view = scroller.getBoundingClientRect(), box = card.getBoundingClientRect();
+      return box.top >= view.top - 1 && box.top < view.bottom;
+    })()`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
 });
 
 test('a live process group says 处理中 with the sheen, then reports its duration', { timeout: 30000 }, async () => {

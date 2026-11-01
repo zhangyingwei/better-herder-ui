@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>问答面板精简 · 三个方案原型</title>
+<style>
+  :root{
+    color-scheme:light;
+    --ink:#262622;
+    --muted:#8c8c83;
+    --faint:#a3a398;
+    --line:#e8e8e3;
+    --line-soft:#efefe9;
+    --warm:#b6863f;
+    --warm-soft:#fbf4e2;
+    --warm-line:#e6dcc0;
+    --accent:#3f7254;
+    --accent-soft:#e6efe8;
+    --surface:#f5f5f2;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(900px 500px at 15% -10%, #fbfbf7 0%, rgba(251,251,247,0) 60%),
+      radial-gradient(700px 420px at 90% 0%, #f4f6f0 0%, rgba(244,246,240,0) 55%),
+      #efefe9;
+    color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;
+    padding:0 max(16px,env(safe-area-inset-left,0px)) 60px;
+    overflow-x:hidden;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  button:focus-visible{outline:2px solid #6995ca;outline-offset:2px}
+  .symbols{position:absolute;width:0;height:0;overflow:hidden}
+  .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  .page-head{max-width:1280px;margin:0 auto;padding:44px 0 8px}
+  .page-kicker{font:10px var(--mono);letter-spacing:.15em;color:var(--muted);margin-bottom:12px}
+  .page-head h1{font-size:32px;line-height:1.22;letter-spacing:-1px;margin:0 0 10px;font-weight:600}
+  .page-head p{font-size:13px;line-height:1.85;color:#73736a;margin:0;max-width:760px}
+  .page-head p strong{color:#4d4d45;font-weight:600}
+  .rules{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+  .rule{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #e2e2da;border-radius:999px;background:rgba(255,255,255,.7);color:#6d6d63;font-size:11px}
+  .rule .icon{width:13px;height:13px;color:var(--accent)}
+
+  .stage{display:grid;grid-template-columns:repeat(3,328px);gap:26px;justify-content:center;padding:30px 0 42px;align-items:start}
+  .option{width:328px;flex:none}
+  .option-head{display:flex;align-items:center;gap:9px;margin-bottom:6px;min-height:26px}
+  .option-badge{width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font:600 12px var(--mono);flex:none}
+  .option-badge.is-pick{background:var(--accent)}
+  .option-head h2{font-size:15px;margin:0;font-weight:600;letter-spacing:-.25px}
+  .pick-tag{font-size:9.5px;line-height:1;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:4px 7px;font-weight:600;letter-spacing:.02em}
+  .option-desc{font-size:12px;line-height:1.7;color:#6d6d63;margin:0 0 14px;min-height:62px}
+  .option-desc b{color:#4d4d45;font-weight:600}
+  .option-hint{font-size:11px;line-height:1.65;color:#8c8c83;margin:11px 0 0}
+  .option-hint strong{color:var(--accent);font-weight:600}
+
+  /* ---------- phone shell ---------- */
+  .phone-scale{position:relative;width:328px;height:691px;flex:none}
+  .phone{
+    position:absolute;top:0;left:0;width:410px;height:864px;padding:10px;border-radius:58px;
+    background:linear-gradient(145deg,#31312d 0%,#10100f 52%,#1c1c19 100%);
+    box-shadow:0 28px 70px rgba(35,35,24,.24),0 6px 18px rgba(35,35,24,.12),inset 0 0 0 1px rgba(255,255,255,.08);
+    transform:scale(.8);transform-origin:top left;
+  }
+  .screen{
+    position:relative;width:390px;height:844px;border-radius:48px;overflow:hidden;background:#fff;
+    display:flex;flex-direction:column;
+  }
+  .statusbar{height:47px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 27px 0 31px;position:relative;font:600 13px var(--sans);color:#222;background:#fff}
+  .island{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:112px;height:29px;border-radius:16px;background:#0d0d0c}
+  .status-right{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600}
+  .battery{display:inline-block;width:22px;height:11px;border:1.4px solid #222;border-radius:3.5px;position:relative}
+  .battery::after{content:"";position:absolute;right:-3.5px;top:3px;width:2px;height:5px;border-radius:1px;background:#222}
+  .battery::before{content:"";position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:14px;border-radius:2px;background:#222}
+
+  .topbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line-soft);background:rgba(255,255,255,.96)}
+  .icon-btn{width:40px;height:44px;border-radius:9px;display:grid;place-items:center;color:#8c8c83;background:none;border:0;padding:0;transition:background .12s}
+  .icon-btn:active{background:#f0f0eb}
+  .title-group{flex:1;min-width:0}
+  .title-group h1{font-size:14px;line-height:1.35;margin:0;font-weight:600;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .branch{display:flex;align-items:center;gap:4px;font-size:10.5px;color:#a1a197;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .branch .icon{width:11px;height:11px}
+
+  /* ---------- transcript ---------- */
+  .transcript{flex:1;min-height:0;overflow-y:auto;padding:18px 18px 8px;display:flex;flex-direction:column;gap:13px;background:#fff;scrollbar-width:none;scroll-behavior:smooth}
+  .transcript::-webkit-scrollbar{display:none}
+  .msg.user{display:flex;justify-content:flex-end}
+  .bubble{max-width:84%;background:#f3f5f1;border:1px solid #e6ebe4;border-radius:18px 18px 6px 18px;padding:10px 13px;font-size:13.5px;line-height:1.65;color:#2e2e29}
+  .msg.assistant{max-width:94%;font-size:13.5px;line-height:1.75;color:#33332d}
+  .assistant-name{font-size:9.5px;font-weight:600;letter-spacing:.1em;color:#9b9b90;margin-bottom:5px;text-transform:uppercase}
+  .msg.assistant p{margin:0 0 10px}
+  .msg.assistant p:last-child{margin-bottom:0}
+  .msg.assistant strong{font-weight:600;color:#262622}
+  .tool-line{display:flex;align-items:center;gap:7px;font-size:12px;color:#5d5d54;padding:1px 0}
+  .tool-line .tool-type{color:#8c8c83;display:grid;place-items:center}
+  .tool-line .tool-type .icon{width:15px;height:15px}
+  .tool-line strong{font-weight:600;color:#33332d}
+  .tool-state{margin-left:auto;font-size:11px;color:#9a9a90;white-space:nowrap}
+
+  /* ---------- composer ---------- */
+  .composer-area{flex:none;padding:6px 14px 26px;background:linear-gradient(180deg,rgba(255,255,255,0),#fff 20%);position:relative;z-index:4}
+  .composer{border:1px solid #e5e5dc;border-radius:18px;background:#fff;padding:12px 12px 10px;box-shadow:0 1px 2px rgba(40,40,30,.03)}
+  .composer-placeholder{font-size:14px;line-height:1.5;color:#b0b0a6;padding:2px 2px 16px}
+  .composer-tools{display:flex;align-items:center;gap:5px}
+  .session-tool{display:flex;align-items:center;gap:4px;height:38px;padding:0 7px;border:0;background:none;color:#66665f;font-size:12px;border-radius:8px;flex:none}
+  .session-tool .icon{width:17px;height:17px}
+  .model-chip{display:flex;align-items:center;gap:5px;min-width:0;flex:1;height:38px;padding:0 5px;font-size:12px;color:#5f5f56;background:none;border:0;border-radius:8px}
+  .model-chip .icon{width:16px;height:16px;color:#7c8f80;flex:none}
+  .model-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .send{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;border:0;flex:none}
+  .send .icon{width:18px;height:18px;stroke-width:2}
+  .composer-hint{text-align:center;font-size:10.5px;color:#a3a398;padding-top:7px}
+  .home-indicator{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:rgba(0,0,0,.72);z-index:60;pointer-events:none}
+
+  /* ---------- shared question card ---------- */
+  .qcard{width:100%;border:1px solid var(--warm-line);border-radius:16px;background:#fbf8ee;overflow:hidden;box-shadow:0 2px 10px rgba(80,64,28,.05)}
+  .qhead{display:flex;align-items:center;gap:8px;min-height:46px;padding:0 12px;user-select:none;-webkit-user-select:none}
+  .qdot{width:7px;height:7px;border-radius:50%;background:var(--warm);flex:none;box-shadow:0 0 0 3px rgba(182,134,63,.13)}
+  .qhead-body{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:7px 0}
+  .qtitle{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;line-height:1.35;color:#3a362c;white-space:nowrap}
+  .qtitle .count{font:500 10px var(--mono);color:#9a7a3e;background:#f2e7ca;border-radius:999px;padding:2px 6px;flex:none}
+  .qpeek{font-size:11.5px;line-height:1.4;color:#8a806c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .qchev{width:32px;height:44px;margin-right:-6px;border:0;background:none;display:grid;place-items:center;color:#a2957a;border-radius:8px;flex:none}
+  .qchev .icon{width:16px;height:16px;transition:transform .24s cubic-bezier(.32,.72,0,1)}
+  .qcard.is-open .qchev .icon{transform:rotate(180deg)}
+  .qcard.is-open .qpeek{display:none}
+  .qbody{display:none;padding:0 12px 12px}
+  .qcard.is-open .qbody{display:block}
+  .qtext{font-size:13px;line-height:1.6;color:#3a362c;margin:4px 0 10px}
+  .qtext .tag{display:inline-block;margin-right:7px;padding:1px 7px;border-radius:999px;background:#f1e8cd;color:#8a6a2f;font-size:10.5px;font-weight:500;vertical-align:1px}
+  .qopts{display:flex;flex-direction:column;gap:6px}
+  .qopt{display:flex;align-items:flex-start;gap:9px;width:100%;padding:9px 11px;border:1px solid #e5d9b8;border-radius:12px;background:#fffdf7;text-align:left;transition:background .12s,border-color .12s,transform .1s}
+  .qopt:active{transform:scale(.995);background:#f8f1e0}
+  .qnum{width:20px;height:20px;border-radius:50%;border:1px solid #dccfae;background:#fff;display:grid;place-items:center;font:600 10px var(--mono);color:#8f7b50;flex:none;margin-top:1px}
+  .qopt-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .qopt-text strong{font-size:13px;font-weight:600;line-height:1.4;color:#33302a}
+  .qopt-text small{font-size:11.5px;line-height:1.45;color:#857e6d}
+  .qopt.is-picked{border-color:var(--warm);background:#f7eed7;box-shadow:inset 3px 0 0 var(--warm)}
+  .qopt.is-picked .qnum{border-color:var(--warm);background:var(--warm);color:#fff}
+  .qmore{display:flex;align-items:center;gap:10px;margin-top:9px}
+  .qfree{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:36px;padding:0 11px;border:1px solid #e5d9b8;border-radius:11px;background:#fffdf7;color:#a39a86;font-size:12px}
+  .qfree .icon{width:15px;height:15px;flex:none;color:#a39a86}
+  .qfree span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qsubmit{display:flex;align-items:center;justify-content:center;gap:5px;height:36px;padding:0 14px;border-radius:11px;background:#35322a;color:#fdf9ef;font-size:12px;font-weight:500;flex:none}
+  .qsubmit .icon{width:14px;height:14px}
+  .qfoot{display:flex;align-items:center;gap:8px;margin-top:9px;color:#9a917d;font-size:10.5px}
+  .qfoot button{height:28px;padding:0 9px;border-radius:8px;color:#8a806c;font-size:10.5px;display:inline-flex;align-items:center;gap:4px}
+  .qfoot .icon{width:12px;height:12px}
+  .qfoot .qcancel{margin-left:auto;color:#a08f74}
+  .qnote{display:flex;align-items:center;gap:6px;margin-top:9px;padding:7px 9px;border-radius:9px;background:#f4efdf;color:#8d826b;font-size:10.5px;line-height:1.4}
+  .qnote .icon{width:13px;height:13px;flex:none;color:#a2957a}
+
+  /* variant 1: inline collapsible card */
+  .v1-wrap{flex:none;padding:0 14px 4px;background:#fff}
+  .v1-card{max-height:none}
+  .v1-card .qbody{max-height:calc(46vh - 58px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  .v1-collapsed-note{font-size:10.5px;color:#a3a398;text-align:center;padding:0 0 6px;background:#fff}
+
+  /* variant 2: bottom sheet */
+  .v2-wrap{flex:none;position:relative;background:#fff}
+  .v2-peek{display:flex;align-items:center;gap:8px;margin:0 10px;height:50px;padding:0 12px;border:1px solid var(--warm-line);border-bottom:0;border-radius:15px 15px 0 0;background:#fbf8ee;box-shadow:0 -2px 14px rgba(80,64,28,.06)}
+  .v2-peek .qdot{animation:dotpulse 2s ease-in-out infinite}
+  .v2-peek .qpeek{display:none}
+  .v2-peek-body{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:1px}
+  .v2-peek .qtitle{font-size:12.5px}
+  .v2-peek .qsub{font-size:10.5px;color:#9a917d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .v2-sheet{position:relative;margin:0 10px;border:1px solid var(--warm-line);border-bottom:0;border-radius:15px 15px 0 0;background:#fbf8ee;box-shadow:0 -10px 34px rgba(80,64,28,.14);max-height:0;overflow:hidden;opacity:0;transition:max-height .34s cubic-bezier(.32,.72,0,1),opacity .2s ease}
+  .v2-wrap.is-open .v2-sheet{max-height:58vh;opacity:1}
+  .v2-wrap.is-open .v2-peek{display:none}
+  .v2-sheet-head{display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;min-height:44px}
+  .v2-sheet-head .qtitle{flex:1;min-width:0}
+  .v2-sheet-inner{max-height:calc(58vh - 66px);overflow-y:auto;overscroll-behavior:contain;padding:0 12px 12px;scrollbar-width:thin}
+  .v2-grab{display:grid;place-items:center;height:22px;flex:none;cursor:pointer}
+  .v2-grab i{width:36px;height:4px;border-radius:2px;background:#d8c9a8}
+  .v2-sheet .qtext{margin-top:2px}
+
+  /* variant 3: inline in transcript */
+  .v3-q{margin-top:10px}
+  .v3-jump{display:none;align-items:center;justify-content:center;gap:6px;height:38px;margin:0 14px 6px;border:1px solid var(--warm-line);border-radius:19px;background:#fbf8ee;color:#6f6450;font-size:12px;box-shadow:0 2px 10px rgba(80,64,28,.07);position:relative;z-index:5}
+  .v3-jump .icon{width:14px;height:14px;color:var(--warm)}
+  .v3-jump.is-shown{display:flex}
+  .v3-inline-note{display:flex;align-items:center;gap:6px;margin-top:9px;font-size:10.5px;color:#a3a398}
+
+  @keyframes dotpulse{0%,100%{box-shadow:0 0 0 3px rgba(182,134,63,.13)}50%{box-shadow:0 0 0 5px rgba(182,134,63,.06)}}
+
+  .legend{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:4px 0 20px}
+  .legend-card{border:1px solid #e3e3db;border-radius:14px;background:rgba(255,255,255,.72);padding:14px 15px}
+  .legend-card h3{margin:0 0 7px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px}
+  .legend-card h3 .icon{width:14px;height:14px;color:var(--accent)}
+  .legend-card ul{margin:0;padding-left:16px;color:#6d6d63;font-size:11.5px;line-height:1.7}
+  .legend-card li + li{margin-top:3px}
+
+  @media (max-width:1100px){
+    .stage{grid-template-columns:repeat(2,328px)}
+    .legend{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    .page-head{padding-top:28px}
+    .page-head h1{font-size:25px}
+    .stage{grid-template-columns:328px;padding-top:22px}
+  }
+</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M8 8c4 0 8-1 8-2"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-chev-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7h14M5 12h9M5 17h6"/></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20l10-10M14 4l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></symbol>
+</svg>
+
+<header class="page-head">
+  <div class="page-kicker">PROTOTYPE · AGENT ANSWER PANEL</div>
+  <h1>问答面板精简：三种展开方式</h1>
+  <p>同一个等待回答的场景，三套界面。目标只有一句：<strong>回答时还能看见前面 agent 的回复</strong>。题目、选项、进度、终端输出和自由输入都做了精简；手机上默认收起，需要时再展开。</p>
+  <div class="rules">
+    <span class="rule"><svg class="icon"><use href="#i-text"/></svg>自由输入只在题目支持时出现</span>
+    <span class="rule"><svg class="icon"><use href="#i-terminal"/></svg>终端原文默认折叠</span>
+    <span class="rule"><svg class="icon"><use href="#i-chev-down"/></svg>收起时保留一行状态</span>
+    <span class="rule"><svg class="icon"><use href="#i-key"/></svg>快捷键收进「更多」</span>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- ================= VARIANT 1 ================= -->
+  <section class="option">
+    <div class="option-head"><span class="option-badge">1</span><h2>原位折叠卡</h2></div>
+    <p class="option-desc">面板仍在输入框上方，但默认只占一行。点开后在<strong>原位展开并内部滚动</strong>，不会无限变高。改动最小，桌面和手机一致。</p>
+    <div class="phone-scale">
+      <div class="phone"><div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="island"></span><span class="status-right">5G<span class="battery"></span></span></div>
+        <div class="topbar">
+          <button class="icon-btn" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+          <div class="title-group"><h1>better-herder</h1><div class="branch"><svg class="icon"><use href="#i-branch"/></svg>feature/answer-panel</div></div>
+          <button class="icon-btn" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="transcript">
+          <div class="msg user"><div class="bubble">问答面板在手机上把内容全挡住了，想先看看几种精简方案。</div></div>
+          <div class="msg assistant">
+            <div class="assistant-name">Claude</div>
+            <p>现在的问题有两个：面板固定在输入框上方，问题一多就会把对话区挤掉；而且标题、说明、快捷键、终端输出和自由输入全都同时显示。</p>
+            <p>我倾向让面板<strong>收起时只留一行状态</strong>，回答时再展开。三种展开方式你看看哪种更顺手。</p>
+          </div>
+          <div class="tool-line"><span class="tool-type"><svg class="icon"><use href="#i-wand"/></svg></span><span>AskUserQuestion</span><span class="tool-state">等待回答</span></div>
+        </div>
+        <div class="v1-wrap">
+          <div class="qcard v1-card" id="v1card">
+            <div class="qhead" data-toggle="v1card">
+              <span class="qdot"></span>
+              <div class="qhead-body">
+                <div class="qtitle">Claude 在等你回答 <span class="count">1/2</span></div>
+                <div class="qpeek">这个问答面板你更想用哪种展开方式？</div>
+              </div>
+              <button class="qchev" aria-label="展开或收起"><svg class="icon"><use href="#i-chev-down"/></svg></button>
+            </div>
+            <div class="qbody">
+              <p class="qtext"><span class="tag">交互</span>这个问答面板你更想用哪种展开方式？</p>
+              <div class="qopts">
+                <button class="qopt is-picked"><span class="qnum">1</span><span class="qopt-text"><strong>折叠内联卡</strong><small>收起只占一行，展开后内部滚动</small></span></button>
+                <button class="qopt"><span class="qnum">2</span><span class="qopt-text"><strong>半屏抽屉</strong><small>从底部拉起，最多占一半屏幕</small></span></button>
+                <button class="qopt"><span class="qnum">3</span><span class="qopt-text"><strong>消息内联</strong><small>问题和回复放在一起，不额外占位</small></span></button>
+              </div>
+              <div class="qmore">
+                <button class="qfree"><svg class="icon"><use href="#i-text"/></svg><span>或输入文字回答</span></button>
+                <button class="qsubmit"><svg class="icon"><use href="#i-check"/></svg>发送</button>
+              </div>
+              <div class="qnote"><svg class="icon"><use href="#i-doc"/></svg>这类题不支持自由回复，输入框会自动隐藏</div>
+              <div class="qfoot">
+                <button><svg class="icon"><use href="#i-terminal"/></svg>终端输出</button>
+                <button><svg class="icon"><use href="#i-key"/></svg>按键</button>
+                <button class="qcancel">取消提问</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="composer-area">
+          <div class="composer"><div class="composer-placeholder">输入消息…</div>
+            <div class="composer-tools">
+              <button class="session-tool"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <button class="model-chip"><svg class="icon"><use href="#i-wand"/></svg><span>Opus 5.5</span></button>
+              <button class="send"><svg class="icon"><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="home-indicator"></div>
+      </div></div>
+    </div>
+    <p class="option-hint"><strong>适合：</strong>不想引入浮层，只做内容和高度约束。缺点是展开时仍会压缩对话区。</p>
+  </section>
+
+  <!-- ================= VARIANT 2 ================= -->
+  <section class="option">
+    <div class="option-head"><span class="option-badge">2</span><h2>半屏抽屉</h2></div>
+    <p class="option-desc">收起时是一根贴着输入框的状态条；点开后<strong>从底部拉起，最多占 58% 屏幕</strong>，上半屏始终保留对话。内部滚动，问题再多也不会顶满。</p>
+    <div class="phone-scale">
+      <div class="phone"><div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="island"></span><span class="status-right">5G<span class="battery"></span></span></div>
+        <div class="topbar">
+          <button class="icon-btn" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+          <div class="title-group"><h1>better-herder</h1><div class="branch"><svg class="icon"><use href="#i-branch"/></svg>feature/answer-panel</div></div>
+          <button class="icon-btn" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="transcript">
+          <div class="msg user"><div class="bubble">问答面板在手机上把内容全挡住了，想先看看几种精简方案。</div></div>
+          <div class="msg assistant">
+            <div class="assistant-name">Claude</div>
+            <p>现在的问题有两个：面板固定在输入框上方，问题一多就会把对话区挤掉；而且标题、说明、快捷键、终端输出和自由输入全都同时显示。</p>
+            <p>我倾向让面板<strong>收起时只留一行状态</strong>，回答时再展开。三种展开方式你看看哪种更顺手。</p>
+          </div>
+          <div class="tool-line"><span class="tool-type"><svg class="icon"><use href="#i-wand"/></svg></span><span>AskUserQuestion</span><span class="tool-state">等待回答</span></div>
+        </div>
+        <div class="v2-wrap" id="v2wrap">
+          <div class="v2-sheet" id="v2sheet">
+            <div class="v2-grab" data-toggle="v2wrap"><i></i></div>
+            <div class="v2-sheet-head">
+              <span class="qdot"></span>
+              <div class="qtitle">Claude 在等你回答 <span class="count">1/2</span></div>
+              <button class="qchev" data-toggle="v2wrap" aria-label="收起"><svg class="icon"><use href="#i-chev-down"/></svg></button>
+            </div>
+            <div class="v2-sheet-inner">
+              <p class="qtext"><span class="tag">交互</span>这个问答面板你更想用哪种展开方式？</p>
+              <div class="qopts">
+                <button class="qopt"><span class="qnum">1</span><span class="qopt-text"><strong>折叠内联卡</strong><small>收起只占一行，展开后内部滚动</small></span></button>
+                <button class="qopt is-picked"><span class="qnum">2</span><span class="qopt-text"><strong>半屏抽屉</strong><small>从底部拉起，最多占一半屏幕</small></span></button>
+                <button class="qopt"><span class="qnum">3</span><span class="qopt-text"><strong>消息内联</strong><small>问题和回复放在一起，不额外占位</small></span></button>
+              </div>
+              <div class="qmore">
+                <button class="qfree"><svg class="icon"><use href="#i-text"/></svg><span>或输入文字回答</span></button>
+                <button class="qsubmit"><svg class="icon"><use href="#i-check"/></svg>发送</button>
+              </div>
+              <div class="qfoot">
+                <button><svg class="icon"><use href="#i-terminal"/></svg>终端输出</button>
+                <button><svg class="icon"><use href="#i-key"/></svg>按键</button>
+                <button class="qcancel">取消提问</button>
+              </div>
+            </div>
+          </div>
+          <button class="v2-peek" data-toggle="v2wrap">
+            <span class="qdot"></span>
+            <div class="v2-peek-body">
+              <div class="qtitle">Claude 在等你回答 <span class="count">1/2</span></div>
+              <div class="qsub">点开回答问题 · 3 个选项</div>
+            </div>
+            <span class="qchev" aria-hidden="true"><svg class="icon"><use href="#i-chev-up"/></svg></span>
+          </button>
+        </div>
+        <div class="composer-area">
+          <div class="composer"><div class="composer-placeholder">输入消息…</div>
+            <div class="composer-tools">
+              <button class="session-tool"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <button class="model-chip"><svg class="icon"><use href="#i-wand"/></svg><span>Opus 5.5</span></button>
+              <button class="send"><svg class="icon"><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="home-indicator"></div>
+      </div></div>
+    </div>
+    <p class="option-hint"><strong>折中方案：</strong>收起后对话几乎全屏；点开时上半屏仍是上下文。缺点是展开后能看到的回复只剩顶部几行。</p>
+  </section>
+
+  <!-- ================= VARIANT 3 ================= -->
+  <section class="option">
+    <div class="option-head"><span class="option-badge is-pick">3</span><h2>消息内联</h2><span class="pick-tag">推荐</span></div>
+    <p class="option-desc">问答直接长在最后一条 agent 回复下面，<strong>完全不额外占位</strong>。回复和题目在同一条滚动流里，可以上下对照；滚走时输入框上方出现一条「回答问题」小胶囊，点一下跳回题目。</p>
+    <div class="phone-scale">
+      <div class="phone"><div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="island"></span><span class="status-right">5G<span class="battery"></span></span></div>
+        <div class="topbar">
+          <button class="icon-btn" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+          <div class="title-group"><h1>better-herder</h1><div class="branch"><svg class="icon"><use href="#i-branch"/></svg>feature/answer-panel</div></div>
+          <button class="icon-btn" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="transcript" id="v3scroll">
+          <div class="msg user"><div class="bubble">问答面板在手机上把内容全挡住了，想先看看几种精简方案。</div></div>
+          <div class="msg assistant">
+            <div class="assistant-name">Claude</div>
+            <p>现在的问题有两个：面板固定在输入框上方，问题一多就会把对话区挤掉；而且标题、说明、快捷键、终端输出和自由输入全都同时显示。</p>
+            <p>我倾向让面板<strong>收起时只留一行状态</strong>，回答时再展开。三种展开方式你看看哪种更顺手。</p>
+            <div class="qcard v3-q" id="v3card">
+              <div class="qhead">
+                <span class="qdot"></span>
+                <div class="qhead-body">
+                  <div class="qtitle">Claude 在等你回答 <span class="count">1/2</span></div>
+                </div>
+              </div>
+              <div class="qbody" style="display:block">
+                <p class="qtext"><span class="tag">交互</span>这个问答面板你更想用哪种展开方式？</p>
+                <div class="qopts">
+                  <button class="qopt"><span class="qnum">1</span><span class="qopt-text"><strong>折叠内联卡</strong><small>收起只占一行，展开后内部滚动</small></span></button>
+                  <button class="qopt"><span class="qnum">2</span><span class="qopt-text"><strong>半屏抽屉</strong><small>从底部拉起，最多占一半屏幕</small></span></button>
+                  <button class="qopt is-picked"><span class="qnum">3</span><span class="qopt-text"><strong>消息内联</strong><small>问题和回复放在一起，不额外占位</small></span></button>
+                </div>
+                <div class="qmore">
+                  <button class="qfree"><svg class="icon"><use href="#i-text"/></svg><span>或输入文字回答</span></button>
+                  <button class="qsubmit"><svg class="icon"><use href="#i-check"/></svg>发送</button>
+                </div>
+                <div class="qfoot">
+                  <button><svg class="icon"><use href="#i-terminal"/></svg>终端输出</button>
+                  <button><svg class="icon"><use href="#i-key"/></svg>按键</button>
+                  <button class="qcancel">取消提问</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="v3-jump" id="v3jump" data-jump><svg class="icon"><use href="#i-chev-up"/></svg>回到等待回答的题目</div>
+        <div class="composer-area">
+          <div class="composer"><div class="composer-placeholder">输入消息…</div>
+            <div class="composer-tools">
+              <button class="session-tool"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <button class="model-chip"><svg class="icon"><use href="#i-wand"/></svg><span>Opus 5.5</span></button>
+              <button class="send"><svg class="icon"><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="home-indicator"></div>
+      </div></div>
+    </div>
+    <p class="option-hint"><strong>最贴合你的场景：</strong>回复和选项在同一屏滚动，不需要在「看内容」和「看题目」之间切换。改动最大，需要把问答卡放进消息流并加回跳入口。</p>
+  </section>
+</main>
+
+<div class="legend">
+  <div class="legend-card">
+    <h3><svg class="icon"><use href="#i-text"/></svg>问题 1 的修法（三个方案都包含）</h3>
+    <ul>
+      <li>选项带 <code>preview</code> 的题目没有自定义输入行，面板不再显示自由回复。</li>
+      <li>支持自由回复的题目才显示输入框，服务端校验保留为兜底。</li>
+    </ul>
+  </div>
+  <div class="legend-card">
+    <h3><svg class="icon"><use href="#i-terminal"/></svg>内容精简</h3>
+    <ul>
+      <li>去掉重复说明句，只留「谁在等待 + 第几题」。</li>
+      <li>终端原文、按键、取消收进底部小工具行。</li>
+      <li>多选时提交按钮固定在选项下方。</li>
+    </ul>
+  </div>
+  <div class="legend-card">
+    <h3><svg class="icon"><use href="#i-check"/></svg>可点交互</h3>
+    <ul>
+      <li>方案 1：点标题行展开/收起。</li>
+      <li>方案 2：点状态条拉起抽屉，再点收起。</li>
+      <li>方案 3：滚动对话后可点「回到题目」。</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+  for (const trigger of document.querySelectorAll('[data-toggle]')) {
+    trigger.addEventListener('click', event => {
+      event.stopPropagation();
+      const card = document.getElementById(trigger.dataset.toggle);
+      if (!card) return;
+      if (card.id === 'v2wrap') {
+        const open = card.classList.toggle('is-open');
+        if (open) setTimeout(() => card.querySelector('.v2-sheet-inner')?.scrollTo({ top: 0 }), 0);
+      } else {
+        card.classList.toggle('is-open');
+      }
+    });
+  }
+
+  for (const opt of document.querySelectorAll('.qopt')) {
+    opt.addEventListener('click', () => {
+      const group = opt.parentElement;
+      for (const item of group.children) item.classList.remove('is-picked');
+      opt.classList.add('is-picked');
+    });
+  }
+
+  const scroll = document.getElementById('v3scroll');
+  const jump = document.getElementById('v3jump');
+  const card = document.getElementById('v3card');
+  const syncJump = () => {
+    if (!scroll || !jump || !card) return;
+    const box = scroll.getBoundingClientRect(), cb = card.getBoundingClientRect();
+    const visible = cb.top < box.bottom - 8 && cb.bottom > box.top + 8;
+    jump.classList.toggle('is-shown', !visible);
+  };
+  scroll?.addEventListener('scroll', syncJump, { passive: true });
+  setTimeout(syncJump, 0);
+  jump?.addEventListener('click', () => card?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+</script>
+</body>
+</html>

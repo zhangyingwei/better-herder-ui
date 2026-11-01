@@ -397,39 +397,51 @@
 .cv-running-stop svg { width: 10px; height: 10px; fill: currentColor; stroke-width: 0; opacity: .8; }
 .cv-running-stop .cv-spinner { width: 11px; height: 11px; }
 .cv-running-stop:hover:not(:disabled) { background: #f0ddd8; color: #7c3f37; }
-.cv-pending { width: 100%; max-width: 780px; margin: 0 auto 10px; padding: 14px 16px; border: 1px solid #e6dcc0; border-radius: 18px; background: #fbf8ee; }
-.cv-pending-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: calc(13px * var(--cv-text-scale)); }
-.cv-pending-heading strong { font-weight: 600; }
-.cv-pending-heading > span:last-child { color: var(--cv-muted); font-size: calc(12px * var(--cv-text-scale)); }
-.cv-pending-cancel { flex: none; margin-left: auto; align-self: center; height: 28px; padding: 0 12px; border: 1px solid #ded2ae; border-radius: 999px; background: #fffdf6; color: #6d6758; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
-.cv-pending-cancel:hover:not(:disabled) { background: #f1e8cd; color: var(--cv-ink); }
-.cv-pending-dot { align-self: center; width: 7px; height: 7px; border-radius: 50%; background: #b6863f; }
-.cv-pending-output { margin: 10px 0 0; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 12px; background: #f3eeda; color: #4c483c; font: calc(12px * var(--cv-text-scale))/1.55 var(--cv-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-pending { width: 100%; max-width: 780px; margin: 0 auto; padding: 16px; border: 1px solid #f0e7d5; border-radius: 16px; background: #faf7f0; }
+/* The question belongs to the conversation now: it scrolls with the reply instead of covering it. */
+.cv-pending-inline { margin-top: 22px; margin-bottom: 4px; scroll-margin-top: 14px; }
+.cv-pending-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: calc(13px * var(--cv-text-scale)); }
+.cv-pending-heading strong { color: #33302a; font-weight: 600; }
+.cv-pending-heading .cv-pending-count { align-self: center; }
+.cv-pending-cancel { flex: none; margin-left: auto; height: 30px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: #8d806b; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
+.cv-pending-cancel:hover:not(:disabled) { background: #f1eadb; color: #4b4232; }
+.cv-pending-dot { align-self: center; width: 6px; height: 6px; border-radius: 50%; background: #a97c3b; box-shadow: 0 0 0 3px rgba(169, 124, 59, .1); }
+.cv-pending-output { margin: 10px 0 0; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 10px; background: #f3eddd; color: #4c483c; font: calc(12px * var(--cv-text-scale))/1.55 var(--cv-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-pending-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.cv-pending-keys button { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border: 1px solid #ded2ae; border-radius: 10px; background: #fffdf6; font-size: calc(12px * var(--cv-text-scale)); }
-.cv-pending-keys button:hover:not(:disabled) { background: #f1e8cd; }
-.cv-pending-answer { display: flex; gap: 8px; margin-top: 8px; }
-.cv-pending-answer input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid #ded2ae; border-radius: 10px; background: #fffdf6; color: var(--cv-ink); font: inherit; font-size: calc(13px * var(--cv-text-scale)); }
-.cv-pending-answer button { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 14px; border-radius: 10px; background: #35322a; color: #fdf9ef; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
+.cv-pending-keys button { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border: 1px solid #e8dfcb; border-radius: 10px; background: #fffdf9; font-size: calc(12px * var(--cv-text-scale)); }
+.cv-pending-keys button:hover:not(:disabled) { background: #f3ecdc; }
+.cv-pending-answer { display: flex; gap: 8px; margin-top: 10px; }
+.cv-pending-answer input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid #e8dfcb; border-radius: 10px; background: #fffdf9; color: var(--cv-ink); font: inherit; font-size: calc(13px * var(--cv-text-scale)); }
+.cv-pending-answer button { display: inline-flex; align-items: center; justify-content: center; height: 38px; padding: 0 14px; border-radius: 10px; background: #35322a; color: #fdf9ef; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
+.cv-pending-answer button:hover:not(:disabled) { background: #4a463b; }
 .cv-pending-question + .cv-pending-question { margin-top: 12px; }
-.cv-pending-q { margin: 10px 0 8px; font-size: calc(13px * var(--cv-text-scale)); line-height: 1.6; }
-.cv-pending-q-head { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px; background: #f1e8cd; color: #8a6a2f; font-size: calc(11px * var(--cv-text-scale)); font-weight: 500; }
-.cv-pending-options { display: flex; flex-direction: column; gap: 6px; }
-.cv-pending-options button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 9px 12px; border: 1px solid #ded2ae; border-radius: 12px; background: #fffdf6; text-align: left; }
-.cv-pending-options button:hover:not(:disabled) { background: #f8f4e8; }
+.cv-pending-q { margin: 9px 0 10px; color: #33302a; font-size: calc(14px * var(--cv-text-scale)); line-height: 1.55; }
+.cv-pending-q-head { display: inline-block; margin-right: 8px; padding: 2px 7px; border-radius: 6px; background: #f1e8d3; color: #8a6a2f; font-size: calc(11px * var(--cv-text-scale)); font-weight: 500; vertical-align: 1px; }
+/* One grouped surface with hairline rows: no nested boxes and no side accent bars. */
+.cv-pending-options { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #efe6d4; border-radius: 12px; background: #fffdf9; }
+.cv-pending-options button { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 12px; border: 0; border-bottom: 1px solid #f2ebdd; border-radius: 0; background: none; text-align: left; }
+.cv-pending-options button:last-child { border-bottom: 0; }
+.cv-pending-options button:hover:not(:disabled) { background: #faf5e9; }
 .cv-pending-options button:disabled:not(.is-picked) { opacity: .55; }
-.cv-pending-options button.is-picked { border-color: #b6863f; background: #f7eed7; box-shadow: inset 3px 0 0 #b6863f; }
-.cv-pending-options button.is-picked strong { display: inline-flex; align-items: center; gap: 6px; }
-.cv-pending-count { display: inline-block; padding: 1px 7px; border-radius: 999px; background: #eee7d2; color: #7d6a42; font-size: calc(11px * var(--cv-text-scale)); white-space: nowrap; }
-.cv-pending-nav { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
-.cv-pending-arrow { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border: 1px solid #ded2ae; border-radius: 999px; background: #fffdf6; color: #6d6758; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
-.cv-pending-arrow:hover:not(:disabled) { background: #f1e8cd; color: var(--cv-ink); }
+.cv-pending-options button.is-picked { background: #f7edda; }
+.cv-pending-option-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.cv-pending-options strong { display: flex; align-items: center; gap: 6px; color: #33302a; font-size: calc(13.5px * var(--cv-text-scale)); font-weight: 600; }
+.cv-pending-option-text > span { color: #857c6a; font-size: calc(12px * var(--cv-text-scale)); line-height: 1.5; }
+.cv-pending-check { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: #a97c3b; color: #fff; }
+.cv-pending-check svg { width: 12px; height: 12px; stroke-width: 2.2; }
+.cv-pending-count { display: inline-block; padding: 1px 7px; border-radius: 999px; background: #f0e6cf; color: #8a6a2f; font-size: calc(11px * var(--cv-text-scale)); white-space: nowrap; }
+.cv-pending-nav { display: flex; align-items: center; gap: 4px; margin: 0 0 10px; }
+.cv-pending-arrow { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: #8a6a2f; font-size: calc(12px * var(--cv-text-scale)); white-space: nowrap; }
+.cv-pending-arrow:hover:not(:disabled) { background: #f1eadb; color: #4b4232; }
 .cv-pending-arrow:disabled { opacity: .4; }
 .cv-pending-lock { margin: 8px 0 0; color: var(--cv-muted); font-size: calc(12px * var(--cv-text-scale)); }
 .cv-pending-wait { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--cv-muted); font-size: calc(12px * var(--cv-text-scale)); }
-.cv-pending-options strong { font-size: calc(13px * var(--cv-text-scale)); font-weight: 600; }
-.cv-pending-options span { color: #7d7768; font-size: calc(12px * var(--cv-text-scale)); line-height: 1.5; }
-.cv-pending-submit { display: inline-flex; align-items: center; justify-content: center; height: 34px; margin-top: 8px; padding: 0 14px; border: 1px solid #ded2ae; border-radius: 10px; background: #fffdf6; font-size: calc(12px * var(--cv-text-scale)); }
+.cv-pending-submit { display: inline-flex; align-items: center; justify-content: center; height: 36px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: 10px; background: #35322a; color: #fdf9ef; font-size: calc(12px * var(--cv-text-scale)); font-weight: 500; }
+.cv-pending-submit:hover:not(:disabled) { background: #4a463b; }
+/* Bottom chrome: a pending question that scrolled away gets a named pill beside "回到最新". */
+.cv-pending-jump { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; margin-right: 8px; padding: 0 13px; border: 1px solid #f0e7d5; border-radius: 999px; background: #faf7f0; color: #6f6450; box-shadow: 0 2px 8px #00000009; font-size: calc(12px * var(--cv-text-scale)); font-weight: 500; white-space: nowrap; }
+.cv-pending-jump svg { width: 13px; height: 13px; color: #a97c3b; }
+.cv-pending-jump:hover { background: #f4eddc; color: #4b4232; }
 .cv-interaction { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--cv-line); border-radius: 12px; background: var(--cv-soft); }
 .cv-interaction-question { display: flex; gap: 8px; font-size: calc(12px * var(--cv-text-scale)); line-height: 1.6; }
 .cv-interaction-mark { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #e9e9e4; font-size: calc(11px * var(--cv-text-scale)); font-weight: 600; }
@@ -477,7 +489,17 @@
   .cv-message { font-size: calc(16px * var(--cv-text-scale)); }
   .cv-markdown h3 { font-size: calc(17px * var(--cv-text-scale)); }
   .cv-markdown :is(h4, h5, h6) { font-size: calc(16px * var(--cv-text-scale)); }
-  .cv-pending-arrow { height: 40px; padding: 0 16px; }
+  .cv-pending-arrow { height: 40px; padding: 0 10px; }
+  .cv-pending-jump { min-height: 44px; }
+  .cv-pending { padding: 15px 14px; }
+  .cv-pending-cancel { min-height: 40px; }
+  .cv-pending-q { font-size: calc(15px * var(--cv-text-scale)); }
+  .cv-pending-options button { padding: 12px; }
+  .cv-pending-options strong { font-size: calc(14.5px * var(--cv-text-scale)); }
+  .cv-pending-option-text > span { font-size: calc(12.5px * var(--cv-text-scale)); }
+  .cv-pending-answer input { height: 42px; font-size: max(16px, calc(14px * var(--cv-text-scale))); }
+  .cv-pending-answer button { height: 42px; }
+  .cv-pending-submit { width: 100%; min-height: 44px; margin-top: 12px; }
   .cv-bg-anchor { min-height: 34px; }
 }
 
