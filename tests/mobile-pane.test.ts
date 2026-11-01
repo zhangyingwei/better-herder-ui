@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialMobilePane, projectIsExpanded, sessionRowIsCurrent, shouldPopPane } from '../src/mobile-pane.js';
+import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane } from '../src/mobile-pane.js';
 
 test('the phone starts on the list unless a notification names an agent', () => {
   assert.equal(initialMobilePane(''), 'list');
@@ -10,12 +10,20 @@ test('the phone starts on the list unless a notification names an agent', () => 
 });
 
 test('phone project cards follow the active project until the user opens one', () => {
-  assert.equal(projectIsExpanded(undefined, 'a', 'a'), true, 'default opens the active project');
-  assert.equal(projectIsExpanded(undefined, 'b', 'a'), false, 'default keeps other projects closed');
-  assert.equal(projectIsExpanded(undefined, 'a', undefined), false, 'no active project opens nothing');
-  assert.equal(projectIsExpanded(null, 'a', 'a'), false, 'null collapses every card');
-  assert.equal(projectIsExpanded('b', 'b', 'a'), true, 'an explicit project opens');
-  assert.equal(projectIsExpanded('b', 'a', 'a'), false, 'an explicit project closes the others');
+  assert.equal(projectCardExpanded(undefined, ['a'], 'a'), true, 'default opens the active project');
+  assert.equal(projectCardExpanded(undefined, ['b'], 'a'), false, 'default keeps other projects closed');
+  assert.equal(projectCardExpanded(undefined, ['a'], undefined), false, 'no active project opens nothing');
+  assert.equal(projectCardExpanded(null, ['a'], 'a'), false, 'null collapses every card');
+  assert.equal(projectCardExpanded('b', ['a', 'b'], 'a'), true, 'an explicit project opens');
+  assert.equal(projectCardExpanded('b', ['a'], 'a'), false, 'an explicit project closes the others');
+});
+
+test('a worktree keeps its parent card open, and closing a session stays inside it', () => {
+  // A worktree project id belongs to the same group as its parent.
+  assert.equal(projectCardExpanded('wt', ['main', 'wt'], 'main'), true, 'a worktree pins the parent card');
+  // The close handler selects a sibling panel, so the active project never
+  // leaves the group and the card stays open.
+  assert.equal(projectCardExpanded(undefined, ['main', 'wt'], 'wt'), true);
 });
 
 test('only the desktop sidebar marks the session it is showing', () => {

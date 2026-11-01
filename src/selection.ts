@@ -10,11 +10,26 @@
  */
 interface Identified { id: string }
 
+interface ProjectPanel extends Identified { projectId: string }
+
 /** The panel this view shows: its own choice, then the shared default, then the first panel. */
 export function resolvePanelId(panels: Identified[], localId: string, sharedId?: string): string {
   if (localId && panels.some(panel => panel.id === localId)) return localId;
   if (sharedId && panels.some(panel => panel.id === sharedId)) return sharedId;
   return panels[0]?.id ?? '';
+}
+
+/**
+ * Closing the panel this view shows must not move it to another project: the
+ * phone list keeps its project card open because the active panel still lives
+ * there. Prefer the previous panel in list order, then the next one.
+ */
+export function siblingPanelId(panels: ProjectPanel[], closingId: string): string {
+  const closing = panels.find(panel => panel.id === closingId);
+  if (!closing) return '';
+  const projectPanels = panels.filter(panel => panel.projectId === closing.projectId);
+  const at = projectPanels.findIndex(panel => panel.id === closingId);
+  return (projectPanels[at - 1] ?? projectPanels[at + 1])?.id ?? '';
 }
 
 /** The Agent tab this view shows, with the same precedence as the panel itself. */

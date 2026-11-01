@@ -12,7 +12,7 @@ import { KIND_LABELS } from './agent-kind';
 import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
 import { applyEvent } from './state';
-import { resolveAgentId, resolvePanelId } from './selection';
+import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
 import { loadToolUi, saveToolUi, toolUiView, type ToolUiView } from './tool-preference';
 import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
@@ -21,7 +21,7 @@ import { childrenOf } from './subagents';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
 import { useHistoryDismiss } from './use-history-dismiss';
-import { initialMobilePane, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
+import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
@@ -831,8 +831,22 @@ export default function App() {
   }
   async function closePanel(force: boolean) {
     if (!closingPanel) return;
+    const closed = closingPanel;
+    // The phone's open project card follows the active panel. Choosing the
+    // sibling before the request means the snapshot that removes the panel
+    // already sees a selection inside the same project, so the card never
+    // collapses while the server reassigns its shared active panel.
+    const sibling = mobile && state && panel?.id === closed.id ? siblingPanelId(state.panels, closed.id) : '';
+    if (sibling) setLocalPanelId(sibling);
     setBusy(true);
-    try { await api(`/api/panels/${closingPanel.id}`, { method: 'DELETE', body: JSON.stringify({ force }) }); setClosingPanel(undefined); } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
+    try {
+      await api(`/api/panels/${closed.id}`, { method: 'DELETE', body: JSON.stringify({ force }) });
+      setClosingPanel(undefined);
+    } catch (e) {
+      // The panel still exists when the delete failed; put the view back on it.
+      if (sibling) setLocalPanelId(closed.id);
+      reportError(userErrorText(e));
+    } finally { setBusy(false); }
   }
   async function closeAgent() {
     if (!closingAgent) return;
@@ -1184,13 +1198,8 @@ export default function App() {
           // Phones show one project at a time: the active one opens by default,
           // and tapping another project closes the previous card. A worktree of
           // the active repo must keep its parent card open too.
-          const groupActiveId = projectsInGroup.find(item => item.id === project?.id)?.id;
           const expanded = mobile
-            ? mobileOpenProject === null
-              ? false
-              : mobileOpenProject === undefined
-                ? Boolean(groupActiveId)
-                : mobileOpenProject === p.id || projectsInGroup.some(item => item.id === mobileOpenProject)
+            ? projectCardExpanded(mobileOpenProject, projectsInGroup.map(item => item.id), project?.id)
             : !collapsed;
           const projectRunningCount = running.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
           const projectWaitingCount = waitingRuns.filter(r => groupPanels.some(t => t.id === r.panelId)).length;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveAgentId, resolvePanelId } from '../src/selection.js';
+import { resolveAgentId, resolvePanelId, siblingPanelId } from '../src/selection.js';
 
 const panels = [{ id: 't1' }, { id: 't2' }, { id: 't3' }];
 
@@ -23,4 +23,18 @@ test('Agent tabs follow the same precedence', () => {
   assert.equal(resolveAgentId(agents, 'closed', 'p2'), 'p2', 'a closed Agent falls back to the shared value');
   assert.equal(resolveAgentId(agents, 'closed', 'also-closed'), 'p1', 'two dead ids fall back to the first Agent');
   assert.equal(resolveAgentId([], 'p1', 'p2'), '', 'an empty panel resolves to nothing');
+});
+
+test('closing the shown panel falls back inside its own project', () => {
+  const ordered = [
+    { id: 'a1', projectId: 'a' },
+    { id: 'b1', projectId: 'b' },
+    { id: 'a2', projectId: 'a' },
+    { id: 'a3', projectId: 'a' },
+  ];
+  assert.equal(siblingPanelId(ordered, 'a3'), 'a2', 'the previous sibling wins');
+  assert.equal(siblingPanelId(ordered, 'a1'), 'a2', 'the first panel uses the next sibling');
+  assert.equal(siblingPanelId(ordered, 'a2'), 'a1', 'other projects never become siblings');
+  assert.equal(siblingPanelId(ordered, 'b1'), '', 'a project without another panel has no fallback');
+  assert.equal(siblingPanelId(ordered, 'closed'), '', 'an unknown panel has no sibling');
 });

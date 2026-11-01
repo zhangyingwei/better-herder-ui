@@ -25,8 +25,20 @@ export function usesEdgeBackGesture(): boolean {
  * project (default), `null` means every card is collapsed, and an id pins that
  * project open after the user taps another card.
  */
-export function projectIsExpanded(openProject: string | null | undefined, projectId: string, activeProjectId: string | undefined): boolean {
-  return openProject === undefined ? projectId === activeProjectId : openProject === projectId;
+/**
+ * The phone list shows one project card at a time: an explicit choice pins a
+ * card, `null` collapses every card, and the default follows the active
+ * project. Keeping this rule in one place is what lets closing a session fall
+ * back to a sibling without collapsing the card that contains it.
+ */
+export function projectCardExpanded(
+  openProject: string | null | undefined,
+  groupProjectIds: string[],
+  activeProjectId: string | undefined,
+): boolean {
+  if (openProject === null) return false;
+  if (openProject === undefined) return Boolean(activeProjectId && groupProjectIds.includes(activeProjectId));
+  return groupProjectIds.includes(openProject);
 }
 
 /**
