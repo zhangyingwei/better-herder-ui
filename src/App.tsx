@@ -1241,7 +1241,7 @@ export default function App() {
             <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
               {panels.map(renderSessionRow)}
               {mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(p.id)}><Glyph name="plus" size={15} />新建会话</button></div>}
-              {p.worktree && !p.worktree.isLinked && <div className="worktree-section">
+              {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && <div className="worktree-section">
                 <div className="worktree-section-head">
                   <span>WORKTREES</span>
                   {group.worktrees.length > 0 && <b>{group.worktrees.length}</b>}

@@ -71,7 +71,7 @@ export class HerdrService extends EventEmitter {
   private refreshing?: Promise<void>;
   private closed = false;
   private firstSeen = new Map<string, string>();
-  private branches = new Map<string, { value: string; expires: number }>();
+  private branches = new Map<string, { value: string; worktreeCapable: boolean; expires: number }>();
   private fallback = new Map<string, { identity: string; revision: number; text: string; at: number }>();
   /** Agents that have returned native messages at least once; a missing session must not blank them later. */
   private nativeSeen = new Set<string>();
@@ -186,11 +186,23 @@ export class HerdrService extends EventEmitter {
     return { messages: page.messages, cursor: entry.cursor, hasMore: entry.hasMore };
   }
   private seen(id: string) { if (!this.firstSeen.has(id)) this.firstSeen.set(id, new Date().toISOString()); return this.firstSeen.get(id)!; }
-  private async branch(path: string) {
-    const cached = this.branches.get(path); if (cached && cached.expires > Date.now()) return cached.value;
-    let value = ''; try { value = (await exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 1500 })).stdout.trim(); } catch { /* Non-Git workspace. */ }
-    this.branches.set(path, { value, expires: Date.now() + 30000 }); return value;
+  private async probeCheckout(path: string) {
+    const cached = this.branches.get(path); if (cached && cached.expires > Date.now()) return cached;
+    // The direct question is "can Git's worktree subsystem run on this checkout?".
+    // `git worktree list` is read-only and succeeds for normal, empty, linked and
+    // bare repositories; it fails for a plain folder. Branch display is separate.
+    const [branchResult, worktreeResult] = await Promise.allSettled([
+      exec('git', ['-C', path, 'branch', '--show-current'], { timeout: 1500 }),
+      exec('git', ['-C', path, 'worktree', 'list'], { timeout: 1500 }),
+    ]);
+    const entry = {
+      value: branchResult.status === 'fulfilled' ? branchResult.value.stdout.trim() : '',
+      worktreeCapable: worktreeResult.status === 'fulfilled',
+      expires: Date.now() + 30000,
+    };
+    this.branches.set(path, entry); return entry;
   }
+  private async branch(path: string) { return (await this.probeCheckout(path)).value; }
   /** Herdr records a workspace's checkout; pane cwds are not a stable substitute. */
   private workspacePath(workspace: NativeSnapshot['workspaces'][number], panes: HerdrPane[], tabs: NativeSnapshot['tabs']) {
     const checkout = absolutePath(workspace.worktree?.checkout_path);
@@ -325,7 +337,7 @@ export class HerdrService extends EventEmitter {
       for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
       // An answered marker only guards its own call ID; lose it with its pane or after a while.
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
-      const projects: Project[] = native.workspaces.map(w => {
+      const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
         // Herdr already groups a linked checkout with its repository; keep that
@@ -337,8 +349,11 @@ export class HerdrService extends EventEmitter {
           checkoutPath: absolutePath(w.worktree.checkout_path) || w.worktree.checkout_path,
           isLinked: Boolean(w.worktree.is_linked_worktree),
         } : undefined;
-        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', ...(worktree ? { worktree } : {}) };
-      });
+        // Herdr attaches worktree metadata lazily, only after the first Worktree
+        // action. Probe Git directly so an ordinary checkout still offers it.
+        const checkout = await this.probeCheckout(path);
+        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', supportsWorktree: checkout.worktreeCapable, ...(worktree ? { worktree } : {}) };
+      }));
       const labels = await this.paneLabels();
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
         const panes = native.panes.filter(pane => pane.tab_id === tab.tab_id);

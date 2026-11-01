@@ -2,7 +2,7 @@ export type AgentKind = 'claude' | 'codex' | 'pi';
 export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancelled';
 export type ToolTab = 'browser' | 'files' | 'subagents' | 'background';
 export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: string; checkoutPath: string; isLinked: boolean }
-export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree }
+export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree; /** Git's own worktree command works on this checkout, whether or not Herdr has attached metadata yet. */ supportsWorktree?: boolean }
 export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
 export interface WorktreeListing { worktrees: WorktreeSummary[]; branches: string[]; currentBranch: string; repoName: string; repoRoot: string }
 export interface Panel { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }

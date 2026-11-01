@@ -1002,6 +1002,21 @@ test('each panel follows its own checkout branch while the project root stays pu
     'each panel reads the branch of its own pane');
 });
 
+test('a Git checkout offers Worktree actions before Herdr has attached worktree metadata', async t => {
+  const plain = await fixture(t);
+  plain.api.native = nativeSnapshot([pane(plain.cwd)]);
+  await plain.service.refresh();
+  assert.equal(plain.service.snapshot().projects[0].supportsWorktree, false);
+  assert.equal(plain.service.snapshot().projects[0].worktree, undefined);
+
+  const repo = await fixture(t);
+  git(repo.cwd, 'init', '-q', '-b', 'main');
+  repo.api.native = nativeSnapshot([pane(repo.cwd)]);
+  await repo.service.refresh();
+  assert.equal(repo.service.snapshot().projects[0].supportsWorktree, true);
+  assert.equal(repo.service.snapshot().projects[0].worktree, undefined, 'Herdr metadata is still absent, but the checkout is worktree-capable');
+});
+
 test('a panel prefers the selected Agent checkout over its pane start directory', async t => {
   const f = await fixture(t);
   const worktree = join(f.root, 'feature');

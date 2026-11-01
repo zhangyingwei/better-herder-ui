@@ -22,7 +22,7 @@ Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.json
 
 关闭项目会调用 `workspace.close`，界面确认明确说明进程终止后果；不删除磁盘文件。不会用 `close_group` 绕过 Herdr 的工作区组保护。若主仓库下面还有已打开的 Worktree，界面会在确认文案里列出数量，并以 `close_group: true` 一起关闭这些工作区；磁盘目录和分支保留。关闭单个 Worktree 工作区只关 Workspace，不删检出。
 
-Worktree 操作直接使用 Herdr 的 `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove`。创建时工作台只传分支名、基线、可选目录和显示名称；目录必须位于 `BETTER_HERDR_ROOTS` 内，分支名交给 `git check-ref-format` 校验。`worktree.remove` 会删除磁盘检出，必须二次确认；有未提交改动时要求显式 `force`。Herdr 的 `workspace.worktree` 元数据会随项目快照返回，侧栏据此按 `repo_key` 分组，不另外保存映射。默认把 `~/.herdr/worktrees` 加入允许根目录，使 Herdr 默认路径下的检出也能在文件面板中打开。
+Worktree 操作直接使用 Herdr 的 `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove`。创建时工作台只传分支名、基线、可选目录和显示名称；目录必须位于 `BETTER_HERDR_ROOTS` 内，分支名交给 `git check-ref-format` 校验。`worktree.remove` 会删除磁盘检出，必须二次确认；有未提交改动时要求显式 `force`。项目是否显示 Worktree 入口由 `git -C <path> worktree list` 是否成功决定，不依赖 Herdr 是否已经记录 `workspace.worktree`；后者只用于已有 Worktree 的分组。侧栏按 `repo_key` 分组，不另外保存映射。默认把 `~/.herdr/worktrees` 加入允许根目录，使 Herdr 默认路径下的检出也能在文件面板中打开。
 
 关闭会话中的 Agent 标签页对应 `pane.close`；界面先确认，运行中的 Agent 会提示进程将被终止。每个会话至少保留一个 Agent，关闭当前激活的 Agent 后自动切到同会话的其他 Agent。待发消息随该 Agent 一并丢弃。
 
