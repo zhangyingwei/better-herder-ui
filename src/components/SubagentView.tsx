@@ -6,6 +6,7 @@ import type { Agent, FileChange, Message, MessageBlock, Project, Run } from '../
 import { KIND_LABELS } from '../agent-kind';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
+import { EmptyState } from './EmptyState';
 import { ToolIcon } from './ToolIcon';
 import './tools.css';
 
@@ -36,7 +37,7 @@ function SubagentThread({ project, messages, runs, live, onOpenFile }: { project
   const follow = useRef(true);
   useLayoutEffect(() => { if (follow.current && host.current) host.current.scrollTop = host.current.scrollHeight; }, [messages, runs]);
   return <div className="tools-agent-thread" ref={host} onScroll={event => { const element = event.currentTarget; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; }}>
-    {!messages.length && !runs.length && <div className="tools-notice">{live ? '子代理正在开始工作…' : '暂无消息与运行记录。'}</div>}
+    {!messages.length && !runs.length && <EmptyState icon="agents" loading={live} role="status" title={live ? '子代理正在开始工作…' : '还没有子代理内容'} detail={live ? '收到输出后会实时显示在这里。' : '子代理写入消息或运行步骤后，会显示在这里。'} />}
     {messages.map(message => <article className={`tools-message is-${message.role}`} key={message.id}>
       {message.role !== 'assistant' && <div className="tools-message-heading"><span>{message.role === 'user' ? '任务' : '系统'}</span><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>}
       {messageContents(message.blocks, project, onOpenFile)}

@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,6 +11,7 @@ import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { createApp, type AppOptions } from './app.js';
+import { HerdrClientError } from './herdr-client.js';
 import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
 import type { AgentCapability, Message, SlashCommand, Snapshot } from '../shared/types.js';
@@ -47,6 +49,9 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   onStart?: (params: Record<string, unknown>) => void | Promise<void>;
   onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
   onSendText?: (params: Record<string, unknown>) => void | Promise<void>;
+  /** Test-only branch labels for worktree workspaces; Herdr reports branches in worktree.list, not the snapshot. */
+  worktreeBranches = new Map<string, string>();
+  dirtyWorktrees = new Set<string>();
   private serial = 0;
   constructor(readonly native: NativeSnapshot) { super(); }
   callsFor(method: string) { return this.calls.filter(call => call.method === method); }
@@ -93,9 +98,20 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         const pane = this.native.panes.find(pane => pane.pane_id === params.target);
         assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
       }
+      case 'workspace.rename': {
+        const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id);
+        if (!workspace) throw new HerdrClientError('workspace_not_found', 'workspace not found');
+        workspace.label = String(params.label);
+        result = { workspace }; break;
+      }
       case 'workspace.close': {
-        const tabs = new Set(this.native.tabs.filter(tab => tab.workspace_id === params.workspace_id).map(tab => tab.tab_id));
-        this.native.workspaces = this.native.workspaces.filter(workspace => workspace.workspace_id !== params.workspace_id);
+        const target = this.native.workspaces.find(workspace => workspace.workspace_id === params.workspace_id);
+        const repoKey = target?.worktree?.repo_key;
+        const linked = repoKey ? this.native.workspaces.filter(workspace => workspace.worktree?.repo_key === repoKey && workspace.workspace_id !== params.workspace_id) : [];
+        if (!params.close_group && linked.length) throw new HerdrClientError('workspace_group_close_required', 'workspace has linked worktree workspaces');
+        const workspaceIds = new Set([String(params.workspace_id), ...(params.close_group ? linked.map(workspace => workspace.workspace_id) : [])]);
+        const tabs = new Set(this.native.tabs.filter(tab => workspaceIds.has(tab.workspace_id)).map(tab => tab.tab_id));
+        this.native.workspaces = this.native.workspaces.filter(workspace => !workspaceIds.has(workspace.workspace_id));
         this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
         this.native.panes = this.native.panes.filter(pane => !tabs.has(pane.tab_id));
         if (tabs.has(this.native.focused_tab_id || '')) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
@@ -105,6 +121,25 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         assert.ok(this.native.panes.some(pane => pane.pane_id === params.pane_id), 'Close must address a real fixture pane');
         this.native.panes = this.native.panes.filter(pane => pane.pane_id !== params.pane_id);
         result = { ok: true }; break;
+      }
+      case 'worktree.list': result = this.listWorktrees(params); break;
+      case 'worktree.create': result = this.makeWorktree(params, 'worktree_created'); break;
+      case 'worktree.open': {
+        const existing = this.native.workspaces.find(workspace => workspace.worktree?.is_linked_worktree
+          && (params.path ? workspace.worktree.checkout_path === params.path : this.worktreeBranches.get(workspace.workspace_id) === params.branch));
+        result = existing ? this.worktreeResult(existing, 'worktree_opened', true) : this.makeWorktree(params, 'worktree_opened');
+        break;
+      }
+      case 'worktree.remove': {
+        const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id);
+        if (!workspace?.worktree) throw new HerdrClientError('not_linked_worktree', 'workspace is not a linked worktree');
+        if (this.dirtyWorktrees.has(workspace.workspace_id) && params.force !== true) throw new HerdrClientError('dirty_worktree_requires_force', 'worktree has uncommitted changes');
+        const tabs = new Set(this.native.tabs.filter(tab => tab.workspace_id === workspace.workspace_id).map(tab => tab.tab_id));
+        this.native.workspaces = this.native.workspaces.filter(item => item.workspace_id !== workspace.workspace_id);
+        this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
+        this.native.panes = this.native.panes.filter(pane => !tabs.has(pane.tab_id));
+        result = { type: 'worktree_removed', workspace_id: workspace.workspace_id, path: workspace.worktree.checkout_path, forced: params.force === true };
+        break;
       }
       case 'tab.close': {
         const panes = new Set(this.native.panes.filter(pane => pane.tab_id === params.tab_id).map(pane => pane.pane_id));
@@ -116,6 +151,57 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       default: throw new Error(`Unexpected native RPC: ${method}`);
     }
     return result as T;
+  }
+  private repoSource(params: Record<string, unknown>) {
+    const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id)
+      ?? this.native.workspaces.find(item => item.worktree?.checkout_path === params.cwd);
+    if (!workspace?.worktree) throw new HerdrClientError('worktree_list_failed', 'not a git repository');
+    return workspace;
+  }
+  private worktreeResult(workspace: NativeSnapshot['workspaces'][number], type: 'worktree_created' | 'worktree_opened', alreadyOpen: boolean) {
+    const tab = this.native.tabs.find(item => item.workspace_id === workspace.workspace_id)!;
+    const rootPane = this.native.panes.find(item => item.tab_id === tab.tab_id)!;
+    return {
+      type, ...(type === 'worktree_opened' ? { already_open: alreadyOpen } : {}),
+      workspace, tab, root_pane: rootPane,
+      worktree: {
+        path: workspace.worktree!.checkout_path, branch: this.worktreeBranches.get(workspace.workspace_id) ?? 'feature',
+        label: workspace.label, is_linked_worktree: true, is_detached: false, is_prunable: false, open_workspace_id: workspace.workspace_id,
+      },
+    };
+  }
+  private makeWorktree(params: Record<string, unknown>, type: 'worktree_created' | 'worktree_opened') {
+    const source = this.repoSource(params);
+    const suffix = ++this.serial;
+    const branch = String(params.branch || `worktree/generated-${suffix}`);
+    const path = String(params.path || join(source.worktree!.repo_root!, 'worktrees', branch.replace(/[\\/]+/g, '-')));
+    const label = String(params.label || branch.replace(/[\\/]+/g, '-'));
+    const workspace = {
+      workspace_id: `herdr-workspace-worktree-${suffix}`, label, active_tab_id: `herdr-tab-worktree-${suffix}`,
+      worktree: {
+        repo_key: source.worktree!.repo_key, repo_name: source.worktree!.repo_name,
+        repo_root: source.worktree!.repo_root, checkout_path: path, is_linked_worktree: true,
+      },
+    };
+    const tab = { tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: '1', number: this.native.tabs.length + 1 };
+    const pane: HerdrPane = { pane_id: `herdr-pane-worktree-${suffix}`, workspace_id: workspace.workspace_id, tab_id: tab.tab_id, cwd: path, agent_status: 'idle' };
+    this.native.workspaces.push(workspace); this.native.tabs.push(tab); this.native.panes.push(pane);
+    this.worktreeBranches.set(workspace.workspace_id, branch);
+    return { type, ...(type === 'worktree_opened' ? { already_open: false } : {}), workspace, tab, root_pane: pane, worktree: { path, branch, label, is_linked_worktree: true, is_detached: false, is_prunable: false, open_workspace_id: workspace.workspace_id } };
+  }
+  private listWorktrees(params: Record<string, unknown>) {
+    const source = this.repoSource(params);
+    const repo = source.worktree!;
+    return {
+      type: 'worktree_list',
+      source: { repo_key: repo.repo_key, repo_name: repo.repo_name, repo_root: repo.repo_root, source_checkout_path: repo.checkout_path, source_workspace_id: source.workspace_id },
+      worktrees: this.native.workspaces.filter(workspace => workspace.worktree?.repo_key === repo.repo_key).map(workspace => ({
+        path: workspace.worktree!.checkout_path,
+        branch: this.worktreeBranches.get(workspace.workspace_id) ?? (workspace.worktree!.is_linked_worktree ? 'feature' : 'main'),
+        label: workspace.label, is_linked_worktree: workspace.worktree!.is_linked_worktree,
+        is_detached: false, is_prunable: false, open_workspace_id: workspace.workspace_id,
+      })),
+    };
   }
 }
 
@@ -199,6 +285,29 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
   assert.equal(session.statusCode, 200); assert.equal(session.json().csrf, f.server.csrf);
   assert.equal(session.headers['cache-control'], 'no-store');
   noNativeMutation(f.herdr);
+});
+
+test('renaming a project updates the Herdr workspace label', async t => {
+  const f = await setup(t);
+  const before = (await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)!;
+  const renamed = await f.call('PATCH', `/api/projects/${W1}`, { name: '  我的工作台  ' });
+  assert.equal(renamed.statusCode, 200, renamed.body);
+  assert.equal(renamed.json().project.name, '我的工作台');
+  assert.deepEqual(f.herdr.callsFor('workspace.rename').map(call => call.params), [{ workspace_id: W1, label: '我的工作台' }]);
+  assert.equal(f.herdr.native.workspaces.find(workspace => workspace.workspace_id === W1)?.label, '我的工作台', 'Herdr workspace 的 label 真的变了');
+  const after = (await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)!;
+  assert.equal(after.name, '我的工作台');
+  assert.equal(after.path, before.path, '改名不能改变项目路径');
+  assert.equal((await f.call('GET', `/api/project-info?path=${encodeURIComponent(before.path)}`)).json().name, '我的工作台');
+
+  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: '   ' })).statusCode, 400, '空名称不能保存');
+  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: 'x'.repeat(81) })).statusCode, 400);
+  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: 'bad\u0007name' })).statusCode, 400);
+  assert.equal((await f.call('PATCH', '/api/projects/missing', { name: 'x' })).statusCode, 404);
+  assert.equal(f.herdr.callsFor('workspace.rename').length, 1, '被拒绝的输入不能触发 Herdr 改名');
+
+  await f.restart();
+  assert.equal((await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)?.name, '我的工作台', '重启后仍以 Herdr label 为准');
 });
 
 test('browser preview settings validate, persist and survive restart', async t => {
@@ -541,7 +650,7 @@ test('a Codex Agent without agent_session shows its terminal once the workbench 
   pane.revision = (pane.revision ?? 0) + 1;
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '你好', requestId: 'codex-terminal' });
   assert.equal(sent.statusCode, 200, sent.body);
-  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '你好' });
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '你好', wait: { until: ['working', 'blocked'] } });
   const state = await f.call('GET', '/api/state');
   const messages = state.json<Snapshot>().messages;
   const terminal = messages.find(message => message.presentation === 'terminal');
@@ -611,6 +720,75 @@ test('existing paths activate the original workspace; new paths create an unfocu
   assert.equal(f.herdr.native.focused_tab_id, T1, 'Native focus must remain unchanged');
   assert.equal(f.herdr.callsFor('agent.start').length, 0);
   assert.equal(f.herdr.callsFor('pane.split').length, 0);
+});
+
+test('worktrees are exposed, created, opened and removed through Herdr without losing the repo link', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'one');
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'add', 'hello.txt']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init']);
+  const metadata = { repo_key: join(repo, '.git'), repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  f.herdr.native.workspaces[0].worktree = metadata;
+  f.herdr.worktreeBranches.set(W1, 'main');
+  await f.server.source.refresh();
+
+  const state = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.deepEqual(state.projects.find(project => project.id === W1)?.worktree, {
+    repoKey: metadata.repo_key, repoName: 'one', repoRoot: repo, checkoutPath: repo, isLinked: false,
+  });
+
+  const listing = await f.call('GET', `/api/projects/${W1}/worktrees`);
+  assert.equal(listing.statusCode, 200, listing.body);
+  assert.deepEqual(listing.json().worktrees.map((item: { branch: string }) => item.branch), ['main']);
+  assert.equal(listing.json().currentBranch, 'main');
+  assert.ok(listing.json().branches.includes('main'));
+  assert.equal(listing.json().repoName, 'one');
+
+  const created = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/login', base: 'main' });
+  assert.equal(created.statusCode, 200, created.body);
+  assert.deepEqual(f.herdr.callsFor('worktree.create').at(-1)?.params, {
+    workspace_id: W1, branch: 'feature/login', base: 'main', path: null, label: null, focus: false,
+  });
+  assert.equal(created.json().project.worktree.isLinked, true);
+  assert.equal(created.json().project.worktree.repoKey, metadata.repo_key);
+  assert.equal(created.json().panel.projectId, created.json().project.id);
+  assert.equal(f.server.snapshot().ui.activePanelId, created.json().panel.id);
+
+  const opened = await f.call('POST', `/api/projects/${W1}/worktrees/open`, { path: join(f.root, 'opened-checkout'), branch: 'feature/opened' });
+  assert.equal(opened.statusCode, 200, opened.body);
+  assert.deepEqual(f.herdr.callsFor('worktree.open').at(-1)?.params, {
+    workspace_id: W1, path: join(f.root, 'opened-checkout'), branch: 'feature/opened', focus: false,
+  });
+  assert.equal(opened.json().project.worktree.isLinked, true);
+
+  const outside = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/outside', path: '/outside-the-roots/worktree' });
+  assert.equal(outside.statusCode, 403, outside.body);
+  assert.equal((await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: '../bad' })).statusCode, 400);
+
+  const linkedId = created.json().project.id;
+  f.herdr.dirtyWorktrees.add(linkedId);
+  const dirty = await f.call('DELETE', `/api/projects/${linkedId}/worktree`, {});
+  assert.equal(dirty.statusCode, 409, dirty.body);
+  assert.match(dirty.json().error, /未提交/);
+  const removed = await f.call('DELETE', `/api/projects/${linkedId}/worktree`, { force: true });
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(f.herdr.callsFor('worktree.remove').at(-1)?.params, { workspace_id: linkedId, force: true });
+  assert.equal(f.server.snapshot().projects.some(project => project.id === linkedId), false);
+
+  const another = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/group' });
+  assert.equal(another.statusCode, 200, another.body);
+  const needsGroup = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  assert.equal(needsGroup.statusCode, 409, needsGroup.body);
+  assert.match(needsGroup.json().error, /一起关闭/);
+  const closed = await f.call('DELETE', `/api/projects/${W1}`, { force: true, group: true });
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: true });
+  assert.equal(f.server.snapshot().projects.some(project => project.id === another.json().project.id), false, 'group close removes the linked workspace too');
+  assert.equal((await f.call('DELETE', '/api/projects/missing/worktree', {})).statusCode, 404);
+  assert.equal((await f.call('POST', `/api/projects/${W2}/worktrees`, { branch: 'feature/x' })).statusCode, 409);
 });
 
 test('creates folders only inside configured roots and surfaces safe errors', async t => {
@@ -1039,7 +1217,7 @@ test('project files referenced as context only need to exist, including binary o
   await writeFile(join(f.root, 'one', 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
   const response = await f.call('POST', `/api/agents/${A1}/messages`, { content: '看一下这张图', requestId: 'binary-context', contexts: ['shot.png'] });
   assert.equal(response.statusCode, 200, response.body);
-  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '看一下这张图\n\n项目内参考文件：\n- shot.png' });
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '看一下这张图\n\n项目内参考文件：\n- shot.png', wait: { until: ['working', 'blocked'] } });
   const directory = await f.call('POST', `/api/agents/${A1}/messages`, { content: '目录', requestId: 'directory-context', contexts: [''] });
   assert.equal(directory.statusCode, 400);
   const missing = await f.call('POST', `/api/agents/${A1}/messages`, { content: '缺失', requestId: 'missing-context', contexts: ['nope.ts'] });
@@ -1108,7 +1286,7 @@ test('native prompts are idempotent by request ID, validate context files and st
   const replies = await Promise.all([f.call('POST', `/api/agents/${A1}/messages`, payload), f.call('POST', `/api/agents/${A1}/messages`, payload)]);
   for (const response of replies) { assert.equal(response.statusCode, 200, response.body); const body = response.json(); assert.equal(body.ok, true); assert.equal(body.queued, false); assert.equal(typeof body.pendingId, 'string'); }
   const prompts = f.herdr.callsFor('agent.prompt'); assert.equal(prompts.length, 1);
-  assert.deepEqual(prompts[0], { method: 'agent.prompt', params: { target: A1, text: 'FIXTURE PROMPT\n\n项目内参考文件：\n- hello.txt' }, timeoutMs: 10000 });
+  assert.deepEqual(prompts[0], { method: 'agent.prompt', params: { target: A1, text: 'FIXTURE PROMPT\n\n项目内参考文件：\n- hello.txt', wait: { until: ['working', 'blocked'] } }, timeoutMs: 10000 });
   const shown = f.server.snapshot().messages;
   assert.equal(shown.length, 1, 'the prompt is visible from the workbench before its transcript copy lands');
   assert.equal(shown[0].role, 'user');
@@ -1122,6 +1300,31 @@ test('native prompts are idempotent by request ID, validate context files and st
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
   assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
+});
+
+test('a prompt Herdr reports as stalled is not shown as sent', async t => {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' }); };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'STALLED PROMPT', requestId: 'stalled-prompt' });
+  assert.equal(sent.statusCode, 502, sent.body);
+  assert.match(sent.json().error, /未确认/);
+  assert.deepEqual(f.server.snapshot().messages, [], 'a stalled prompt never becomes a sent bubble');
+  assert.deepEqual(f.server.snapshot().pending, []);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a stalled prompt is never resent automatically');
+});
+
+test('a stalled prompt that is actually running still counts as sent', async t => {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => {
+    // Herdr can miss the working state while the Agent really did start the turn.
+    f.herdr.native.panes[0].agent_status = 'working';
+    throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' });
+  };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'STALLED BUT RUNNING', requestId: 'stalled-running' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const shown = f.server.snapshot().messages;
+  assert.deepEqual(shown.map(message => [message.role, message.delivery]), [['user', undefined]]);
+  assert.deepEqual(shown[0].blocks, [{ type: 'text', text: 'STALLED BUT RUNNING' }]);
 });
 
 test('a prompt appears before the Agent has taken it and the transcript replaces it in place', async t => {
@@ -1210,6 +1413,7 @@ test('a slash command bubble becomes the transcript chip instead of repeating it
   const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/compact', requestId: 'command-echo' });
   assert.equal(sent.statusCode, 200, sent.body);
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: '/compact' }, 'a command need not start a turn');
   const bubble = f.server.snapshot().messages.find(message => message.agentId === A1)!;
   assert.deepEqual(bubble.blocks, [{ type: 'text', text: '/compact' }]);
 
@@ -1218,6 +1422,27 @@ test('a slash command bubble becomes the transcript chip instead of repeating it
   const messages = f.server.snapshot().messages.filter(message => message.agentId === A1);
   assert.deepEqual(messages.map(message => message.id), [bubble.id], 'the chip replaces the text bubble in place');
   assert.deepEqual(messages[0].blocks, [{ type: 'command', name: '/compact', args: '' }]);
+});
+
+test('a background task exposes the output file its transcript names', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const tasks = join(f.root, 'tasks');
+  await mkdir(tasks);
+  const output = join(tasks, 'task-1.output');
+  await writeFile(output, 'listening on 4311\n');
+  transcript = [{
+    id: 'bg-message', panelId: T1, agentId: A1, role: 'assistant', createdAt: new Date().toISOString(),
+    blocks: [{ type: 'tool', id: 'call-bg', name: 'Bash', target: 'npm run dev', status: 'running', background: { id: 'task-1', status: 'running', output } }],
+  }];
+  const state = await f.call('GET', '/api/state');
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.json().backgroundTasks.map(({ id, agentId, status, target }: { id: string; agentId: string; status: string; target: string }) => ({ id, agentId, status, target })),
+    [{ id: 'task-1', agentId: A1, status: 'running', target: 'npm run dev' }]);
+  const read = await f.call('GET', `/api/agents/${A1}/tasks/task-1/output`);
+  assert.equal(read.statusCode, 200, read.body);
+  assert.deepEqual(read.json(), { id: 'task-1', status: 'running', summary: '', output: 'listening on 4311\n', truncated: false, size: 18 });
+  assert.equal((await f.call('GET', `/api/agents/${A1}/tasks/task-missing/output`)).statusCode, 404);
 });
 
 test('busy Agents queue messages, send on idle, and can be steered or discarded', async t => {
@@ -1472,6 +1697,27 @@ test('new Agents start with the chosen model and effort as native CLI arguments'
   assert.equal(response.statusCode, 200, response.body);
   const started = f.herdr.callsFor('agent.start').at(-1)!;
   assert.deepEqual(started.params.args, ['--model', 'sonnet', '--effort', 'high']);
+});
+
+test('new Claude Agents start with the chosen permission mode before model and effort', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', permissionMode: 'plan', model: 'sonnet', reasoning: 'high' });
+  assert.equal(response.statusCode, 200, response.body);
+  const started = f.herdr.callsFor('agent.start').at(-1)!;
+  assert.deepEqual(started.params.args, ['--permission-mode', 'plan', '--model', 'sonnet', '--effort', 'high']);
+});
+
+test('a permission mode is refused for another agent kind and for an unknown mode', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  const codex = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex', permissionMode: 'plan' });
+  assert.equal(codex.statusCode, 400, codex.body);
+  assert.match(JSON.parse(codex.body).error, /Claude Code/);
+  const bad = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', permissionMode: 'yolo' });
+  assert.equal(bad.statusCode, 400, bad.body);
+  assert.match(JSON.parse(bad.body).error, /权限模式/);
+  assert.equal(f.herdr.callsFor('agent.start').length, 0);
 });
 
 test('a queued model change is applied before the next queued message, not after it', async t => {

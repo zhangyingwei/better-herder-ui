@@ -29,6 +29,7 @@
 .tools .tools-icon-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 5px; color: #85857f; }
 .tools .tools-icon-button:hover { color: #41413b; background: #f0f0ec; }
 .tools-body, .tools-files, .tools-browser, .tools-subagents { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.tools-background { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .tools-browser { position: relative; }
 .subagent-detail { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .tools-notice { display: flex; align-items: flex-start; gap: 7px; padding: 22px 16px; color: var(--tools-muted); font-size: calc(12px * var(--ui-text-scale)); line-height: 1.7; overflow-wrap: anywhere; }
@@ -37,10 +38,17 @@
 .tools .tools-text-button { min-width: 44px; min-height: 44px; flex: none; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .tools-spinner { display: inline-block; flex: none; width: 12px; height: 12px; margin-top: 4px; border: 1.5px solid #dfdfd9; border-top-color: #73736b; border-radius: 50%; animation: tools-spin .8s linear infinite; }
 .tools-readonly { display: inline-flex; flex: none; align-items: center; gap: 3px; padding: 2px 5px; border-radius: 4px; background: #f1f1ed; color: #85857e; font-size: calc(9px * var(--ui-text-scale)); font-weight: 400; white-space: nowrap; }
-.tools-file-toolbar { display: flex; flex: none; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: 1px solid var(--tools-line); }
-.tools-search { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px; padding: 0 7px; border: 1px solid #e8e8e3; border-radius: 5px; color: #93938b; }
-.tools-search input { width: 100%; height: 44px; min-width: 0; padding: 0; border: 0; background: transparent; font-size: calc(11px * var(--ui-text-scale)); }
+.tools-file-toolbar { display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--tools-line); }
+.tools-search { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px; height: 32px; padding: 0 6px 0 9px; border: 1px solid transparent; border-radius: 8px; background: #f2f2ee; color: #8e8e86; transition: background-color .15s ease, box-shadow .15s ease; }
+.tools-search:focus-within { background: #fff; box-shadow: 0 0 0 1px #d8d8cc, 0 1px 2px #24241c0f; }
+.tools-search > svg { color: #93938b; }
+.tools-search input { width: 100%; height: 30px; min-width: 0; padding: 0; border: 0; background: transparent; font-size: calc(12px * var(--ui-text-scale)); }
+.tools-search input:focus-visible { outline: none; }
+.tools-search input::-webkit-search-cancel-button, .tools-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.tools .tools-search-clear { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-right: -1px; padding: 0; border: 0; border-radius: 50%; background: #c9c9bf; color: #fff; }
+.tools .tools-search-clear:hover { background: #b9b9ae; }
 .tools-search input::placeholder { color: #a0a09a; }
+.tools-file-toolbar .tools-icon-button { width: 32px; height: 32px; border-radius: 7px; }
 .tools-file-workspace { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .tools-file-tree { display: flex; flex: none; flex-direction: column; width: 34%; min-width: 108px; max-width: 190px; min-height: 0; border-right: 1px solid var(--tools-line); background: #fafaf8; }
 .tools-tree-heading { flex: none; height: 31px; padding: 9px 10px 5px; color: #8e8e86; font-size: calc(10px * var(--ui-text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -274,10 +282,13 @@
   .tools-browser-footer svg { width: 12px; height: 12px; }
   /* Files: the tree is full width and hands off to the iOS full-screen preview. */
   .tools-file-toolbar { padding: 8px 12px; gap: 8px; border-bottom: .5px solid rgba(85,85,75,.14); }
-  .tools-search { height: 44px; padding: 0 12px; gap: 8px; border: 0; border-radius: 10px; background: #f2f2ee; color: #8c8c83; }
-  .tools-search svg { width: 16px; height: 16px; }
+  .tools-search { height: 44px; padding: 0 8px 0 12px; gap: 8px; border: 0; border-radius: 10px; background: #f2f2ee; color: #8c8c83; }
+  .tools-search:focus-within { background: #fff; box-shadow: 0 0 0 1.5px #b9ccbe; }
+  .tools-search > svg { width: 16px; height: 16px; }
   .tools-search input { height: 44px; color: #262622; font-size: max(16px, calc(16px * var(--ui-text-scale))); }
   .tools-search input::placeholder { color: #a3a39b; }
+  .tools .tools-search-clear { width: 22px; height: 22px; margin-right: 0; background: #c7c7cc; }
+  .tools-file-toolbar .tools-icon-button { width: 44px; height: 44px; }
   .tools-file-workspace { display: block; overflow: hidden; }
   .tools-file-tree { width: 100%; max-width: none; min-width: 0; height: 100%; border-right: 0; background: #fff; }
   .tools-tree-heading { height: auto; padding: 14px 14px 6px; color: #8c8c83; font-size: calc(13px * var(--ui-text-scale)); font-weight: 500; }
@@ -347,3 +358,17 @@
   .tools button { user-select: none; -webkit-user-select: none; }
   .tools-browser-address input:focus-visible, .tools-search input:focus-visible { outline: none; }
 }
+
+/* Empty states inside the rail's narrower surfaces. */
+.tools-file-tree .empty-state.is-inline { padding: 10px 8px; }
+.tools-agent-thread > .empty-state { min-height: 100%; justify-content: center; }
+.tools-browser-canvas > .empty-state { min-height: 100%; justify-content: center; }
+
+/* A phone's file search owns the whole screen, so its empty result centres in the free space. */
+@media (max-width: 959px) {
+  .tools-tree-scroll > .empty-state { min-height: 100%; justify-content: center; }
+}
+
+/* A failed directory in the narrow tree stacks its retry under the message instead of squeezing it. */
+.tools-file-tree .empty-state.is-inline { flex-wrap: wrap; row-gap: 2px; }
+.tools-file-tree .empty-state.is-inline .empty-state-action { flex-basis: 100%; width: fit-content; max-width: fit-content; align-self: flex-start; margin: 6px 0 0 23px; }

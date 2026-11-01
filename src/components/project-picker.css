@@ -636,3 +636,8 @@
 
   .picker-banner button { font-size: calc(13px * var(--ui-text-scale)); }
 }
+
+/* The picker's folder list is the only empty pane, so its illustration centres in the free space. */
+.picker-list > .empty-state { min-height: 100%; justify-content: center; }
+.picker-side-section .empty-state.is-inline { padding: 8px 8px 10px; }
+.picker-card .empty-state.is-inline { padding: 12px 14px; }

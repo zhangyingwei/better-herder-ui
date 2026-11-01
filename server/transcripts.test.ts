@@ -89,6 +89,51 @@ test('Claude merges native assistant IDs, text, thinking, completed tools and ap
   assert.deepEqual(await f.read(f.input), result);
 });
 
+test('Claude background commands stay running until their task notification lands', async t => {
+  const f = await fixture(t);
+  const output = '/private/tmp/claude-501/project/session/tasks/task-9.output';
+  const rows = [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'bg-1', name: 'Bash', input: { command: 'npm run dev', run_in_background: true } }] } }),
+    f.claude('user', { uuid: 'r1', toolUseResult: { backgroundTaskId: 'task-9' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bg-1', is_error: false, content: `Command running in background with ID: task-9. Output is being written to: ${output}. You will be notified when it completes.` }] } }),
+  ];
+  await jsonl(f.claudePath(), rows);
+  let result = await f.read(f.input);
+  assert.deepEqual(result.messages[0].blocks, [{
+    type: 'tool', id: 'bg-1', name: 'Bash', target: 'npm run dev', status: 'running',
+    background: { id: 'task-9', status: 'running', output },
+  }]);
+
+  const notification = `<task-notification>\n<task-id>task-9</task-id>\n<tool-use-id>bg-1</tool-use-id>\n<output-file>${output}</output-file>\n<status>completed</status>\n<summary>Background command "dev" completed (exit code 0)</summary>\n</task-notification>`;
+  await jsonl(f.claudePath(), [...rows, f.claude('queue-operation', { operation: 'enqueue', content: notification })]);
+  result = await f.read(f.input);
+  assert.deepEqual(result.messages[0].blocks, [{
+    type: 'tool', id: 'bg-1', name: 'Bash', target: 'npm run dev', status: 'done',
+    background: { id: 'task-9', status: 'done', output, summary: 'Background command "dev" completed (exit code 0)' },
+  }]);
+});
+
+test('a foreground result that merely quotes a background receipt stays a finished tool', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'fg-1', name: 'Bash', input: { command: 'grep background transcript.jsonl' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'fg-1', is_error: false, content: 'note: Command running in background with ID: task-9. quoted output' }] } }),
+  ]);
+  assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'tool', id: 'fg-1', name: 'Bash', target: 'grep background transcript.jsonl', status: 'done' }]);
+});
+
+test('a task notification never turns a foreground tool into a background task', async t => {
+  const f = await fixture(t);
+  const rows = [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'fg-1', name: 'Bash', input: { command: 'npm test' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'fg-1', is_error: false, content: 'ok' }] } }),
+  ];
+  await jsonl(f.claudePath(), [...rows, f.claude('queue-operation', {
+    operation: 'enqueue',
+    content: '<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>fg-1</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>',
+  })]);
+  assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'tool', id: 'fg-1', name: 'Bash', target: 'npm test', status: 'done' }]);
+});
+
 test('Claude edit results carry the native structured patch on the file card', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), [

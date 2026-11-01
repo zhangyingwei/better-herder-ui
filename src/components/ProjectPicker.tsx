@@ -4,6 +4,7 @@ import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import { useIsMobile } from '../modal';
 import { breadcrumbs, folderName, isWithin, loadLastFolder, loadRecentProjects, mergeRecentProjects, parentPath, rememberLastFolder } from '../recent-projects';
+import { EmptyState } from './EmptyState';
 import './project-picker.css';
 
 function Icon({ name, size = 18 }: { name: 'folder' | 'folder-plus' | 'chevron' | 'back' | 'clock' | 'go' | 'close'; size?: number }) {
@@ -240,7 +241,9 @@ export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit
           <span className="picker-side-icon"><Icon name="folder" size={15} /></span>
           <span className="picker-side-text"><strong>{root.name}</strong><small>{root.path}</small></span>
         </button>)}
-        {!roots.length && <p className="picker-side-empty">{loading ? '正在读取位置…' : '没有可浏览的位置'}</p>}
+        {!roots.length && (loading
+          ? <EmptyState loading icon="folder" role="status" variant="inline" title="正在读取位置…" />
+          : <EmptyState icon="folder" variant="inline" title="没有可浏览的位置" detail="检查服务器允许访问的根目录。" />)}
       </section>
       {recentItems.length > 0 && <section className="picker-side-section">
         <h3>最近使用</h3>
@@ -263,7 +266,9 @@ export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit
           <h3>位置</h3>
           <div className="picker-card">
             {roots.map(locationRow)}
-            {!roots.length && <p className="picker-empty-row">{loading ? '正在读取位置…' : '没有可浏览的位置'}</p>}
+            {!roots.length && (loading
+              ? <EmptyState loading icon="folder" role="status" variant="inline" title="正在读取位置…" />
+              : <EmptyState icon="folder" variant="inline" title="没有可浏览的位置" detail="检查服务器允许访问的根目录。" />)}
           </div>
         </section>
         <button type="button" className="picker-goto-row" onClick={openGo}><span className="picker-row-icon is-quiet"><Icon name="go" size={16} /></span><span className="picker-row-text"><strong>前往文件夹…</strong><small>输入绝对路径</small></span><span className="picker-chevron"><Icon name="chevron" size={13} /></span></button>
@@ -286,8 +291,8 @@ export function ProjectPicker({ busy, error, projects, activeProjectId, onSubmit
             <span className="picker-folder-name">{entry.name}</span>
             <span className="picker-chevron"><Icon name="chevron" size={13} /></span>
           </button>)}
-          {listing && !listing.entries.length && !loading && <p className="picker-empty">没有子文件夹，可以直接接入当前文件夹。</p>}
-          {!listing && loading && <p className="picker-empty" role="status">正在读取文件夹…</p>}
+          {listing && !listing.entries.length && !loading && <EmptyState icon="folder" title="没有子文件夹" detail="可以直接接入当前文件夹。" />}
+          {!listing && loading && <EmptyState loading icon="folder" role="status" title="正在读取文件夹…" />}
         </div>
         {mobile && listing && <p className="picker-pathline" title={listing.path}>{listing.path}</p>}
         {(error || actionError) && errorBanner(error || actionError)}

@@ -11,6 +11,9 @@ export function isProcessBlock(block: MessageBlock): boolean {
   return block.type === 'thinking' || block.type === 'tool' || block.type === 'file';
 }
 
+/** A background task keeps its own row: its status and output outlive the tool call. */
+export const isBackgroundTool = (block: MessageBlock): boolean => block.type === 'tool' && !!block.background;
+
 /** A message that only carries process: no answer text, question or slash command. */
 export function isProcessOnlyMessage(blocks: MessageBlock[]): boolean {
   return blocks.length > 0 && blocks.every(isProcessBlock);
@@ -33,7 +36,7 @@ export function groupConversationBlocks(blocks: MessageBlock[], enabled: boolean
     pending = [];
   };
   blocks.forEach((block, index) => {
-    if (isProcessBlock(block)) pending.push({ block, index });
+    if (isProcessBlock(block) && !isBackgroundTool(block)) pending.push({ block, index });
     else { flush(); items.push({ kind: 'block', block, index }); }
   });
   flush();
@@ -60,7 +63,8 @@ export type ConversationRow = { key: string; messages: Message[]; runs: Run[] };
 export function foldProcessRows(rows: ConversationRow[], enabled: boolean): ConversationRow[] {
   if (!enabled) return rows;
   const foldable = (row: ConversationRow) => row.runs.length === 0 && row.messages.length > 0 && row.messages.every(message =>
-    message.role === 'assistant' && message.presentation !== 'terminal' && !message.contexts?.length && isProcessOnlyMessage(message.blocks));
+    message.role === 'assistant' && message.presentation !== 'terminal' && !message.contexts?.length && isProcessOnlyMessage(message.blocks)
+    && !message.blocks.some(isBackgroundTool));
   const folded: ConversationRow[] = [];
   for (const row of rows) {
     const previous = folded.at(-1);
@@ -101,10 +105,11 @@ export function formatDuration(seconds: number | undefined): string {
   return mins ? `${hours} 小时 ${mins} 分` : `${hours} 小时`;
 }
 
-export function activitySummary(blocks: MessageBlock[], durationSeconds?: number): { lead: string; detail: string } {
+export function activitySummary(blocks: MessageBlock[], durationSeconds?: number, live = false): { lead: string; detail: string } {
   const stats = activityStats(blocks);
   const duration = formatDuration(durationSeconds);
-  const lead = duration ? `处理 ${duration}` : '处理过程';
+  // A live run has no endedAt yet, so duration is unknown; say what it is doing instead.
+  const lead = live ? '处理中' : duration ? `处理 ${duration}` : '处理过程';
   const parts: string[] = [];
   if (stats.files) parts.push(`编辑 ${stats.files} 个文件`);
   if (stats.commands) parts.push(`运行 ${stats.commands} 条命令`);

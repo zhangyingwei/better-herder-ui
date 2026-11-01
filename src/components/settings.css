@@ -478,3 +478,8 @@ button.settings-card-action:active:not(:disabled) { background: #f2f2ee; }
 @media (prefers-reduced-transparency: reduce) {
   .settings-nav { background: #f4f4ef; }
 }
+
+/* The Agent list keeps its row rhythm while explaining why nothing is listed. */
+.settings-empty-row { padding: 4px 0; }
+.settings-empty-row .empty-state { flex: 1; }
+.settings-empty-row .empty-state.is-inline { padding: 8px 0; }

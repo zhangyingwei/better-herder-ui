@@ -20,7 +20,7 @@ export interface ToolUiView {
 export const TOOL_UI_KEY = 'better-herdr:tool-ui';
 /** Tab ids outlive their tab, so the stored map is bounded instead of growing forever. */
 const maxPanels = 80;
-const toolTabs: ToolTab[] = ['browser', 'files', 'subagents'];
+const toolTabs: ToolTab[] = ['browser', 'files', 'subagents', 'background'];
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 

@@ -29,7 +29,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
     pending: [], onPendingSend: async () => {}, onPendingDiscard: async () => {},
-    onConfigure: async () => {}, onOpenFile: () => {}, searchFiles: async () => [], listProjectFiles: async () => [],
+    onConfigure: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
 }
@@ -291,6 +291,32 @@ test('the composer offers project files and image or file uploads', () => {
   assert.match(html, /aria-label="添加附件"/);
   assert.match(html, /<input type="file" accept="image\/\*" multiple/);
   assert.equal((html.match(/type="file"/g) ?? []).length, 2, 'one picker for images and one for any file');
+});
+
+test('a live process group says 处理中 with the sheen, then reports its duration', { timeout: 30000 }, async () => {
+  const app = await openComposer(400, 800);
+  try {
+    const messages = [
+      { id: 'p1', runId: 'r', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'thinking', text: '想一下' }, { type: 'tool', name: 'Bash', target: 'npm test', status: 'done' }] },
+      { id: 'p2', runId: 'r', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'tool', name: 'Read', target: 'src/main.ts', status: 'running' }] },
+    ];
+    const run = { id: 'r', panelId: 'p', agentId: 'a', status: 'running', steps: [{ id: 'herdr', label: 'Herdr 正在工作', status: 'running' }], startedAt: '2026-01-01T00:00:00Z', requestId: '', prompt: '', contexts: [], userMessageId: '' };
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ messages, runs: [run] })})`);
+    const lead = app.page.locator('.cv-activity-lead');
+    await lead.waitFor();
+    assert.equal(await lead.innerText(), '处理中', 'a running group names its state');
+    assert.ok(await lead.evaluate(node => node.classList.contains('is-live')), 'the live group is marked for the sheen');
+    assert.equal(await lead.evaluate(node => getComputedStyle(node).animationName), 'cv-activity-sheen', 'the light band sweeps the word');
+    const before = await lead.evaluate(node => getComputedStyle(node).backgroundPosition);
+    await app.page.waitForTimeout(250);
+    assert.notEqual(await lead.evaluate(node => getComputedStyle(node).backgroundPosition), before, 'the sweep is actually moving');
+
+    const done = { ...run, status: 'done', endedAt: '2026-01-01T00:02:55Z' };
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ messages, runs: [done] })})`);
+    await app.page.waitForFunction(`document.querySelector('.cv-activity-lead')?.textContent === '处理 2 分 55 秒'`);
+    assert.equal(await app.page.locator('.cv-activity-lead.is-live').count(), 0, 'a finished group stops sweeping');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
 });
 
 /** Serve the real composer so the add menu, picker and uploads run in a browser. */
@@ -892,4 +918,40 @@ test('a failed model switch shows the error and leaves the picker usable', () =>
   assert.match(html, /这个模型不在本机 CLI 的模型列表中/);
   const trigger = html.match(/<button[^>]*aria-label="模型与思考强度[^"]*"[^>]*>/)?.[0] ?? '';
   assert.ok(trigger); assert.doesNotMatch(trigger, /disabled/);
+});
+
+test('a running background task shows an inline capsule tag in place', () => {
+  const html = render({ messages: [{
+    id: 'm', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '',
+    blocks: [{ type: 'tool', id: 'bg', name: 'Bash', target: 'npm run dev', status: 'running', background: { id: 'task-1', status: 'running' } }],
+  }] });
+  assert.match(html, /class="cv-bg-anchor is-running"/);
+  assert.match(html, /class="cv-bg-anchor-label">后台</);
+  assert.match(html, /class="cv-bg-anchor-dot"/);
+  assert.match(html, /后台运行中/, 'the state stays available to the tooltip and screen readers');
+  assert.match(html, /npm run dev/);
+  assert.match(html, /<svg/, 'the shell icon is part of the tag');
+  assert.doesNotMatch(html, /cv-background-pill/, 'no floating popover control sits beside the composer');
+});
+
+test('a finished background task keeps its capsule tag instead of disappearing', () => {
+  const html = render({ messages: [{
+    id: 'm', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '',
+    blocks: [{ type: 'tool', id: 'bg', name: 'Bash', target: 'npm run dev', status: 'done', background: { id: 'task-1', status: 'done', summary: 'Background command "dev" completed (exit code 0)' } }],
+  }] });
+  assert.match(html, /class="cv-bg-anchor is-done"/);
+  assert.match(html, /后台完成/);
+  assert.match(html, /npm run dev/);
+});
+
+test('the session ledger wins over a stale block status in an old page', () => {
+  const html = render({
+    messages: [{
+      id: 'm', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '',
+      blocks: [{ type: 'tool', id: 'bg', name: 'Bash', target: 'npm run dev', status: 'running', background: { id: 'task-1', status: 'running' } }],
+    }],
+    backgroundTasks: [{ id: 'task-1', agentId: 'a', panelId: 'p', name: 'Bash', target: 'npm run dev', status: 'done', summary: 'finished' }],
+  });
+  assert.match(html, /class="cv-bg-anchor is-done"/);
+  assert.match(html, /后台完成/);
 });

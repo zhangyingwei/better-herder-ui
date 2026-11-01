@@ -84,7 +84,8 @@ test('keyboard commands distinguish text, special keys and composition', () => {
 test('the empty state asks for an address and the live state renders controls', () => {
   const empty = render();
   assert.match(empty, /aria-label="项目预览地址"/);
-  assert.match(empty, /输入项目地址后按 Enter/);
+  assert.match(empty, /在右栏浏览项目/);
+  assert.match(empty, /输入项目地址/);
   assert.match(empty, /未连接/);
   assert.doesNotMatch(empty, /tools-browser-canvas-el/);
 

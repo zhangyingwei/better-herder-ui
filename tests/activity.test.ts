@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityStats, activitySummary, foldProcessRows, formatDuration, groupConversationBlocks, isProcessBlock, isProcessOnlyMessage } from '../src/activity.js';
+import { activityStats, activitySummary, foldProcessRows, formatDuration, groupConversationBlocks, isProcessBlock, isProcessOnlyMessage, type ConversationRow } from '../src/activity.js';
 import type { Message, MessageBlock, Run } from '../shared/types.js';
 
 const thinking = (text = '想一下', seconds?: number): MessageBlock => ({ type: 'thinking', text, seconds });
 const tool = (name: string, target = 'x', status = 'done'): MessageBlock => ({ type: 'tool', name, target, status });
 const file = (path: string, added?: number, removed?: number): MessageBlock => ({ type: 'file', path, added, removed, applied: true });
+const background = (id = 'task-1'): MessageBlock => ({ type: 'tool', name: 'Bash', target: 'npm run dev', status: 'running', background: { id, status: 'running' } });
 const text = (value: string): MessageBlock => ({ type: 'text', text: value });
 const message = (id: string, blocks: MessageBlock[], patch: Partial<Message> = {}): Message => ({
   id, panelId: 'panel', agentId: 'agent', role: 'assistant', blocks, createdAt: '', ...patch,
@@ -36,6 +37,19 @@ test('group keys stay stable while later blocks stream in', () => {
   assert.equal(first.kind === 'activity' ? first.key : '', later.kind === 'activity' ? later.key : '');
 });
 
+test('a background task keeps its own row instead of folding into a phone summary', () => {
+  const blocks = [thinking(), tool('Bash', 'npm test'), background(), tool('Read', 'a.ts'), tool('Grep', 'b.ts')];
+  const items = groupConversationBlocks(blocks, true);
+  assert.deepEqual(items.map(item => item.kind), ['activity', 'block', 'activity']);
+  assert.deepEqual(items.map(item => item.kind === 'activity' ? item.blocks.map(entry => entry.index) : item.kind === 'block' ? item.index : -1), [[0, 1], 2, [3, 4]]);
+});
+
+test('process-only messages with a background task are not folded into a group row', () => {
+  const row = (id: string, blocks: MessageBlock[]): ConversationRow => ({ key: id, messages: [message(id, blocks)], runs: [] });
+  const rows = [row('a', [thinking()]), row('b', [background()]), row('c', [tool('Read', 'a.ts')])];
+  assert.deepEqual(foldProcessRows(rows, true).map(item => item.messages.map(entry => entry.id)), [['a'], ['b'], ['c']]);
+});
+
 test('activity stats count unique files, commands and thinking', () => {
   const stats = activityStats([thinking(), tool('Bash'), tool('exec_command'), tool('Read'), file('a.ts', 3, 1), file('a.ts', 2, 2), file('b.ts')]);
   assert.deepEqual(stats, { files: 2, added: 5, removed: 3, commands: 2, tools: 3, thinking: 1 });
@@ -45,6 +59,13 @@ test('summary leads with real duration and prefers files and commands', () => {
   const blocks = [thinking(), tool('Bash'), tool('Read'), file('a.ts', 3, 1)];
   assert.deepEqual(activitySummary(blocks, 175), { lead: '处理 2 分 55 秒', detail: '编辑 1 个文件 · 运行 1 条命令' });
   assert.deepEqual(activitySummary(blocks), { lead: '处理过程', detail: '编辑 1 个文件 · 运行 1 条命令' });
+});
+
+test('a live group says 处理中 even without a duration', () => {
+  const blocks = [thinking(), tool('Bash')];
+  assert.deepEqual(activitySummary(blocks, undefined, true), { lead: '处理中', detail: '运行 1 条命令' });
+  assert.deepEqual(activitySummary(blocks, 175, true), { lead: '处理中', detail: '运行 1 条命令' });
+  assert.equal(activitySummary(blocks, 175, false).lead, '处理 2 分 55 秒');
 });
 
 test('summary falls back to tools, thinking, then step count', () => {

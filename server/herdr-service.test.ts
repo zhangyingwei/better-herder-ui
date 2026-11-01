@@ -86,6 +86,7 @@ async function fixture(t: TestContext) {
   const history = new Map<string, Message[]>();
   const nativeConfig = new Map<string, { model?: string; reasoning?: string }>();
   const children = new Map<string, NonNullable<AgentTranscript['children']>>();
+  const backgrounds = new Map<string, AgentTranscript['background']>();
   const transcriptCalls: TranscriptInput[] = [];
   const unavailable = new Set<string>();
   const missing = new Set<string>();
@@ -93,10 +94,10 @@ async function fixture(t: TestContext) {
     transcriptCalls.push(structuredClone(input));
     if (missing.has(input.agentId)) return { source: 'unavailable' as const, missing: true, messages: [], children: [] };
     if (unavailable.has(input.agentId)) throw new Error('native transcript unavailable');
-    return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: structuredClone(children.get(input.agentId) ?? []), ...nativeConfig.get(input.agentId) };
+    return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...nativeConfig.get(input.agentId) };
   });
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, uiPath, preferences, api, service, history, nativeConfig, children, transcriptCalls, unavailable, missing };
+  return { root, cwd, uiPath, preferences, api, service, history, nativeConfig, children, backgrounds, transcriptCalls, unavailable, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -1030,4 +1031,42 @@ test('a secondary pane in a shorter directory does not move the project root', a
   f.api.native.workspaces = f.api.native.workspaces.map(workspace => ({ ...workspace, label: 'repo' }));
   await f.service.refresh();
   assert.equal(f.service.snapshot().projects[0].path, f.cwd, 'the first tab keeps the workspace root');
+});
+
+test('a background task survives the transcript window that started it', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'bg-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const message: Message = {
+    id: 'bg-message', panelId: agent.tab_id, agentId: agent.pane_id, role: 'assistant', createdAt,
+    blocks: [{ type: 'tool', id: 'call-bg', name: 'Bash', target: 'npm run dev', status: 'running', background: { id: 'task-1', status: 'running', output: '/tmp/x/tasks/task-1.output' } }],
+  };
+  f.history.set(agent.pane_id, [message]);
+  await f.service.refresh();
+  let task = f.service.snapshot().backgroundTasks.find(item => item.id === 'task-1');
+  assert.ok(task, 'the start record enters the session ledger');
+  assert.deepEqual([task.status, task.target, task.output], ['running', 'npm run dev', '/tmp/x/tasks/task-1.output']);
+
+  // The start record has left the tail window; only the completion notice is still there.
+  f.history.set(agent.pane_id, []);
+  f.backgrounds.set(agent.pane_id, [{ toolId: 'call-bg', taskId: 'task-1', status: 'done', summary: 'Background command "dev" completed (exit code 0)' }]);
+  await f.service.refresh();
+  task = f.service.snapshot().backgroundTasks.find(item => item.id === 'task-1');
+  assert.ok(task);
+  assert.deepEqual([task.status, task.summary, task.output], ['done', 'Background command "dev" completed (exit code 0)', '/tmp/x/tasks/task-1.output']);
+
+  // Re-reading the old window must not turn the finished task back into a running one.
+  f.history.set(agent.pane_id, [message]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().backgroundTasks.find(item => item.id === 'task-1')?.status, 'done');
+});
+
+test('a notice for a foreground tool never invents a background task', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'fg-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  f.history.set(agent.pane_id, [{ id: 'fg-message', panelId: agent.tab_id, agentId: agent.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'tool', id: 'call-fg', name: 'Bash', target: 'npm test', status: 'done' }] }]);
+  f.backgrounds.set(agent.pane_id, [{ toolId: 'call-fg', taskId: 'task-fg', status: 'done', summary: 'done' }]);
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().backgroundTasks, []);
 });

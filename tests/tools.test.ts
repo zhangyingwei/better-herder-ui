@@ -43,6 +43,7 @@ function props(patch: Partial<ToolsProps> = {}): ToolsProps {
       ],
     }],
     runs: [],
+    backgroundTasks: [],
     ui: { activeAgentId: 'parent', toolOpen: true, toolTab: 'subagents', toolWidth: 420, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 },
     onUi: () => {}, onClose: () => {}, onOpenFile: () => {}, mobile: false,
     ...patch,
@@ -151,4 +152,32 @@ test('phones reach subagents from the header stack, so the rail drops the tab', 
   assert.match(html, />文件/);
   // A tab saved on desktop is not offered after rotating to a phone layout.
   assert.match(html, /aria-selected="true"[^>]*>浏览器/, 'an unavailable saved tab falls back to the browser');
+});
+
+test('the background tab lists running and completed tasks, and is absent without any', () => {
+  const base = props();
+  const tasks = [
+    { id: 'task-1', agentId: 'parent', panelId: 'panel', toolId: 'bg-1', name: 'Bash', target: 'npm run dev', status: 'running' as const },
+    { id: 'task-2', agentId: 'parent', panelId: 'panel', toolId: 'bg-2', name: 'Bash', target: 'node scripts/release.mjs', status: 'done' as const, summary: 'Background command "release" completed (exit code 0)' },
+  ];
+  const html = render({ ui: { ...base.ui, toolTab: 'background' }, backgroundTasks: tasks });
+  assert.match(html, />后台/);
+  assert.match(html, /1 个运行中 · 1 个已结束/);
+  const order = ['文件', '子代理', '后台', '浏览器'].map(label => html.indexOf(`>${label}`));
+  assert.ok(order.every((position, index) => position >= 0 && (index === 0 || position > order[index - 1])), 'browser stays the last tab');
+  assert.match(html, /npm run dev/);
+  assert.match(html, /node scripts\/release\.mjs/);
+  assert.match(html, /后台运行中/);
+  assert.match(html, /后台完成/);
+  assert.doesNotMatch(html, />输出</, 'the list does not expand logs in place');
+
+  const detail = render({ ui: { ...base.ui, toolTab: 'background' }, backgroundTasks: tasks, focusTask: { agentId: 'parent', taskId: 'task-1', at: 1 } });
+  assert.match(detail, /全部后台任务/, 'the detail offers a way back to the list');
+  assert.match(detail, /class="bg-task-detail"/);
+  assert.match(detail, />输出</);
+  assert.match(detail, /正在读取输出/, 'the log fills the detail body instead of a small disclosure');
+
+  const empty = render({ ui: { ...base.ui, toolTab: 'background' } });
+  assert.doesNotMatch(empty, />后台/, 'an empty destination never appears in the rail');
+  assert.match(empty, /aria-selected="true"[^>]*>浏览器/, 'a saved background tab falls back to the browser');
 });
