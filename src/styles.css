@@ -138,8 +138,9 @@ button:active:not(:disabled){transform:scale(.98)}
   .sidebar .project-add{flex:1;display:flex;align-items:center;gap:6px;padding:0 14px;color:#3f7254;font-size:calc(15px * var(--ui-text-scale));font-weight:500;text-align:left}
   .sidebar .project-add svg{width:15px;height:15px}
   .sidebar .project-add:active:not(:disabled){background:#f4f7f4}
-  .sidebar .project-actions-more{width:44px;display:grid;place-items:center;color:#a3a398;flex:none}
-  .sidebar .project-actions-more:active:not(:disabled){background:rgba(120,120,128,.12)}
+  /* Project actions live on the project row, level with the folder icon — the card body only adds sessions. */
+  .sidebar .project-more-mobile{width:44px;height:64px;display:grid;place-items:center;color:#a3a398;flex:none;border-radius:10px}
+  .sidebar .project-more-mobile:active:not(:disabled){background:rgba(120,120,128,.12)}
   /* Session rows: 52pt, 17pt titles, swipe-to-close instead of a permanent X. */
   .sidebar .panel-list{padding:0;gap:0}
   .sidebar .panel-item{position:relative;display:flex;align-items:stretch;gap:0;overflow:hidden;background:#fff;border-radius:0}
@@ -318,3 +319,208 @@ button:active:not(:disabled){transform:scale(.98)}
   .mobile-list-page .list-heading,
   .mobile-list-page .list-footer{padding-right:14px}
 }
+/*
+ * iOS can resume an installed app with CSS animations frozen on their last
+ * painted frame (the animation timeline stays suspended). Every status
+ * indicator below is an infinite animation, so a frozen one reads as a stuck
+ * loader. src/animation-resume.ts sets this attribute for one committed style
+ * flush on resume; lifting it restarts each declaration from the beginning.
+ * One-shot entrance animations are deliberately absent: replaying them would
+ * look like the content arrived again.
+ */
+html[data-animations-restart] :is(
+  .panel-state.spinning,
+  .agent-dot.running,
+  .notice-spinner,
+  .cv-spinner,
+  .cv-run-pulse,
+  .cv-activity-lead.is-live,
+  .cv-running-pill,
+  .tools-spinner,
+  .tools-status-dot.is-running,
+  .offline-notice i,
+  .startup-wave i,
+  .startup-loading .wordmark
+),
+html[data-animations-restart] .settings-refresh.is-busy svg,
+html[data-animations-restart] .cv-running-orb::after,
+html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-running-orb)::before {
+  animation: none !important;
+}
+/* A session waiting for an answer is not loading: a static amber ring instead
+ * of the running spinner, so a blocked Agent never looks like a stalled load. */
+.panel-state.waiting{border-color:#dcc08e;color:#a9742c}
+.list-waiting{display:inline-flex;align-items:center;gap:4px;margin-left:8px;color:#9a7228;font-weight:500}
+.list-waiting i{width:5px;height:5px;border-radius:50%;background:#c08a2f}
+.waiting-summary{margin-left:6px;display:flex;gap:5px;align-items:center;color:#9a7228;font-size:calc(10px * var(--ui-text-scale));letter-spacing:0}
+.waiting-summary i{width:5px;height:5px;border-radius:50%;background:#c08a2f;flex-shrink:0}
+.project-waiting{width:5px;height:5px;border-radius:50%;background:#c08a2f;flex-shrink:0}
+@media (max-width:959px){
+  .sidebar .panel-state.waiting{border-color:#dcc08e;color:#a9742c}
+  .sidebar .project-waiting{width:6px;height:6px}
+  /* The list is the current page whenever the conversation is closed. If a
+   * suspended slide ever leaves that page covering the list, taps must still
+   * reach the list instead of dying on an inert page. */
+  .workbench:not(.is-conversation) .mobile-conversation-page{pointer-events:none}
+}
+
+/* Launch permission mode: the Claude Code choice owns the row, so the mode can
+ * never be read as applying to Codex or Pi. Its portalled menu becomes an action
+ * sheet on phones. It sits above a Modal (z-index 100), so both layers need
+ * their own stacking above it. */
+.agent-choice-claude{display:flex;flex-direction:column;border:1px solid #e2e5db;border-radius:10px;background:#fff;overflow:hidden}
+.agent-choices .agent-choice-claude>button{border:0;border-radius:0;background:transparent}
+.agent-choices .agent-choice-claude>button:hover:not(:disabled){background:#f7faf4;border:0;box-shadow:none;transform:none}
+.agent-choice-claude .agent-permission{border-top:1px solid #eef0e7;padding:0 12px}
+.agent-choices .agent-choice-claude .agent-permission-trigger{min-height:0;padding:8px 0;border:0;border-radius:0;background:transparent;font-size:calc(10px * var(--ui-text-scale))}
+.agent-choices .agent-choice-claude .agent-permission-trigger:hover:not(:disabled){background:transparent;border:0;box-shadow:none;transform:none;color:#555b4f}
+.agent-choice-claude .agent-permission-trigger .agent-permission-label{color:#9b9e91}
+.agent-choice-claude .agent-permission-trigger .agent-permission-value{font-weight:500}
+.agent-choices .agent-permission-trigger{display:flex;align-items:center;gap:8px;width:100%;padding:10px 12px;border:1px solid #e2e5db;border-radius:10px;background:#fff;text-align:left;font-size:calc(11px * var(--ui-text-scale));color:#6f7467}
+.agent-choices .agent-permission-trigger:hover:not(:disabled){background:#f7faf4;border-color:#b4c2ab;box-shadow:0 4px 14px #3f593b08;transform:translateY(-1px)}
+.agent-choices .agent-permission-trigger .agent-permission-label{flex:none;color:#8b9184}
+.agent-choices .agent-permission-trigger .agent-permission-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33352e;font-weight:530}
+.agent-choices .agent-permission-trigger.is-danger .agent-permission-value{color:#a64f44}
+.agent-choices .agent-permission-trigger>svg{color:#9daa90}
+/* Permission picker: an iOS grouped list. Desktop gets a material popover
+ * anchored to the trigger; phones get a sheet with a navigation bar, a grabber
+ * and a grouped inset list. The destructive confirmation is an iOS alert on
+ * both, never an inline strip inside the list. */
+.permission-scrim{position:fixed;inset:0;z-index:109;background:transparent}
+.permission-scrim.is-sheet{background:rgba(20,20,18,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:permission-fade .22s ease both}
+.permission-pop{position:fixed;z-index:110;display:flex;flex-direction:column;max-height:min(430px,calc(100vh - 24px));overflow:hidden;border:1px solid rgba(60,60,67,.12);border-radius:14px;background:rgba(252,252,248,.97);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 18px 50px rgba(30,30,20,.18),0 2px 8px rgba(30,30,20,.08);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;transform-origin:top left;animation:permission-pop-in .18s cubic-bezier(.2,.8,.2,1) both}
+.permission-pop.is-up{transform-origin:bottom left}
+.permission-pop-head{display:flex;flex:none;align-items:baseline;gap:7px;padding:11px 14px 8px}
+.permission-pop-head strong{font-size:calc(13px * var(--ui-text-scale));font-weight:600;letter-spacing:-.1px;color:#262622}
+.permission-group{display:flex;flex-direction:column;overflow:hidden;background:#fff}
+.permission-pop .permission-group{flex:1;min-height:0;margin:0;border-radius:0;background:transparent;overflow-y:auto}
+.permission-pop .permission-row{background:transparent}
+.permission-pop .permission-row:hover:not(:disabled){background:rgba(120,120,128,.08)}
+.permission-pop .permission-row::after{right:12px;left:12px;background:rgba(60,60,67,.12)}
+.permission-row{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:38px;padding:0 12px;background:#fff;text-align:left}
+.permission-row:hover:not(:disabled){background:#f4f5f1}
+.permission-row::after{content:'';position:absolute;right:0;bottom:0;left:12px;height:.5px;background:rgba(60,60,67,.16)}
+.permission-row:last-child::after{display:none}
+.permission-row-label{flex:1;min-width:0;overflow:hidden;font-size:calc(13px * var(--ui-text-scale));font-weight:400;line-height:1.3;color:#262622;text-overflow:ellipsis;white-space:nowrap}
+.permission-row-check{display:flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;color:#3f7254}
+.permission-row.is-danger .permission-row-label{color:#a64f44}
+.permission-row.is-danger .permission-row-check{color:#a64f44}
+.permission-note{margin:9px 14px 12px;font-size:calc(10.5px * var(--ui-text-scale));line-height:1.5;color:#8c8c83}
+@keyframes permission-fade{from{opacity:0}to{opacity:1}}
+@keyframes permission-pop-in{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+/* The destructive confirmation: a centered iOS alert with two actions. */
+.permission-alert-scrim{position:fixed;inset:0;z-index:129;background:rgba(20,20,18,.32);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);animation:permission-fade .18s ease both}
+.permission-alert{position:fixed;top:50%;left:50%;z-index:130;width:min(300px,calc(100vw - 48px));overflow:hidden;border-radius:14px;background:rgba(252,252,248,.98);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 24px 70px rgba(32,32,24,.3);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;text-align:center;transform:translate(-50%,-50%);animation:permission-alert-in .2s cubic-bezier(.2,.8,.2,1) both}
+.permission-alert-body{padding:19px 18px 17px}
+.permission-alert-body h2{margin:0;font-size:calc(16px * var(--ui-text-scale));font-weight:600;line-height:1.35;letter-spacing:-.2px;color:#262622}
+.permission-alert-body p{margin:6px 0 0;font-size:calc(13px * var(--ui-text-scale));line-height:1.5;color:#3c3c43}
+.permission-alert-actions{display:flex;border-top:.5px solid rgba(60,60,67,.22)}
+.permission-alert-actions button{flex:1;min-height:45px;padding:0 8px;background:transparent;font-size:calc(16px * var(--ui-text-scale))}
+.permission-alert-actions button:active:not(:disabled){background:rgba(120,120,128,.12)}
+.permission-alert-cancel{color:#3f7254;font-weight:400}
+.permission-alert-confirm{border-left:.5px solid rgba(60,60,67,.22);color:#ff3b30;font-weight:600}
+@keyframes permission-alert-in{from{opacity:0;transform:translate(-50%,-50%) scale(.94)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@media(max-width:959px){
+  .permission-sheet{position:fixed;right:0;bottom:0;left:0;z-index:110;display:flex;flex-direction:column;max-height:calc(var(--app-height,100dvh) - env(safe-area-inset-top) - 8px);overflow:hidden;border-radius:16px 16px 0 0;background:#fcfcf8;box-shadow:0 -12px 40px rgba(30,30,20,.18);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;animation:permission-sheet-up .34s cubic-bezier(.32,.72,0,1) both}
+  .permission-grabber{position:absolute;top:calc(env(safe-area-inset-top) + 5px);left:50%;z-index:2;width:36px;height:5px;margin-left:-18px;border-radius:999px;background:#d5d5cf}
+  .permission-sheet-nav{position:relative;display:flex;flex:none;align-items:center;justify-content:space-between;height:calc(52px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 8px 0;border-bottom:.5px solid rgba(60,60,67,.16);background:rgba(250,250,248,.94);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%)}
+  .permission-sheet-nav h2{position:absolute;right:72px;left:72px;margin:0;overflow:hidden;font-size:calc(16px * var(--ui-text-scale));font-weight:600;line-height:52px;letter-spacing:-.2px;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+  .permission-sheet-cancel{min-height:44px;padding:0 10px;border-radius:8px;color:#3f7254;font-size:calc(16px * var(--ui-text-scale));font-weight:400}
+  .permission-sheet-cancel:active:not(:disabled){background:rgba(120,120,128,.12)}
+  .permission-sheet-body{display:flex;flex:1;flex-direction:column;min-height:0;padding:0 0 calc(env(safe-area-inset-bottom) + 14px);overflow-y:auto;overscroll-behavior:contain}
+  .permission-sheet .permission-group{border-radius:0;box-shadow:none;background:transparent}
+  .permission-sheet .permission-row{min-height:50px;padding:0 16px;gap:12px;background:transparent}
+  .permission-sheet .permission-row:active:not(:disabled){background:rgba(120,120,128,.1)}
+  .permission-sheet .permission-row::after{left:16px}
+  .permission-sheet .permission-row-label{font-size:calc(15px * var(--ui-text-scale))}
+  .permission-sheet .permission-row-check{width:18px;height:18px}
+  .permission-sheet .permission-note{margin:12px 16px 0;font-size:calc(11.5px * var(--ui-text-scale));line-height:1.5}
+  .permission-alert{width:min(300px,calc(100vw - 48px))}
+  @keyframes permission-sheet-up{from{opacity:.55;transform:translateY(100%)}to{opacity:1;transform:translateY(0)}}
+}
+
+/* Worktree: a repository and its linked checkouts share one sidebar group. */
+.title-meta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:5px}
+.title-meta .branch-label{margin-top:0}
+.worktree-badge{display:inline-flex;align-items:center;flex:none;padding:1px 5px;border:1px solid #d7e3d9;border-radius:4px;background:#eaf1eb;color:#4f745b;font-size:calc(9px * var(--ui-text-scale));line-height:1.5;letter-spacing:.03em}
+.worktree-repo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a1a197;font:calc(10px * var(--ui-text-scale)) var(--mono);letter-spacing:-.1px}
+.project-branch-chip{flex:none;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border:1px solid #deded4;border-radius:4px;background:#f6f6f1;color:#8a8a7f;font:calc(9px * var(--ui-text-scale)) var(--mono);letter-spacing:-.1px}
+.worktree-section-label{display:flex;align-items:center;gap:6px;margin:8px 8px 4px 10px;font:calc(8.5px * var(--ui-text-scale)) var(--mono);letter-spacing:.13em;color:#a3a398}
+.worktree-section-label>span:last-of-type{font-variant-numeric:tabular-nums}
+.worktree-section-label>i{flex:1;height:1px;background:#e4e4dc}
+.worktree-group{margin:2px 0 2px;border-radius:7px}
+.worktree-group.is-active{background:#eef3ee}
+.worktree-heading{display:flex;align-items:center;gap:1px;min-height:40px;padding:2px 3px 2px 5px;border-radius:7px}
+.worktree-heading:hover{background:#e9e9e2}
+.worktree-toggle{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:3px 2px;border-radius:5px;text-align:left}
+.worktree-toggle .chevron{width:11px;height:11px;color:#9a9a8f}
+.worktree-icon{display:grid;place-items:center;flex:none;color:#6d8a76}
+.worktree-text{display:flex;flex-direction:column;min-width:0;line-height:1.3;gap:1px}
+.worktree-branch{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#343430;font:calc(11px * var(--ui-text-scale)) var(--mono);letter-spacing:-.2px}
+.worktree-sub{color:#96968b;font-size:calc(8.5px * var(--ui-text-scale));letter-spacing:.02em}
+.worktree-tag{display:inline-flex;align-items:center;flex:none;padding:0 4px;border:1px solid #d7e3d9;border-radius:4px;background:#eaf1eb;color:#4f745b;font-size:calc(8px * var(--ui-text-scale));line-height:1.55;letter-spacing:.03em}
+.worktree-panel-list{padding-left:20px}
+.worktree-panel-list .panel-item+.panel-item::before{left:46px}
+/* Worktree dialogs: inputs follow the modal language, not a second design system. */
+.field-with-action{position:relative}
+.field-with-action input{padding-right:44px}
+.field-action{position:absolute;right:5px;top:5px;width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:#8d8d82}
+.field-action:hover{background:#f0f0e9;color:#4c4c45}
+.modal select{display:block;width:100%;height:39px;border:1px solid #deded3;border-radius:6px;padding:0 9px;background:#fff;font-size:calc(12px * var(--ui-text-scale))}
+.advanced-toggle{width:100%;display:flex;align-items:center;gap:6px;margin-top:16px;padding:11px 0 3px;border-top:1px solid #ecece5;text-align:left;color:#77776d;font-size:calc(11px * var(--ui-text-scale))}
+.advanced-toggle .chevron{width:11px;height:11px;color:#a8a89d}
+.advanced-toggle small{margin-left:auto;color:#adac9f;font-size:calc(9.5px * var(--ui-text-scale))}
+.advanced-fields{margin-top:2px}
+.worktree-picker-list{display:flex;flex-direction:column;gap:5px;margin:13px 0 4px}
+.worktree-picker-row{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;padding:8px 10px;border:1px solid #e4e4da;border-radius:9px;background:#fff;text-align:left;color:#6d8a76}
+.worktree-picker-row:hover:not(:disabled){background:#f7f7f1}
+.worktree-picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.worktree-picker-text strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#343430;font:calc(11.5px * var(--ui-text-scale)) var(--mono);font-weight:500;letter-spacing:-.2px}
+.worktree-picker-text small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a3a398;font:calc(9.5px * var(--ui-text-scale)) var(--mono)}
+.worktree-picker-action{flex:none;color:#3f7254;font-size:calc(11px * var(--ui-text-scale))}
+.worktree-empty{display:flex;flex-direction:column;gap:4px;margin:13px 0;padding:18px 12px;border:1px dashed #ddddd3;border-radius:9px;text-align:center;color:#8c8c83;font-size:calc(12px * var(--ui-text-scale))}
+.worktree-empty small{color:#aaa99e;font-size:calc(10px * var(--ui-text-scale))}
+.worktree-remove-path{margin:0 0 12px;padding:8px 10px;border:1px solid #e6e6dd;border-radius:6px;background:#f3f3ed;color:#6f6f65;font:calc(10.5px * var(--ui-text-scale)) var(--mono);overflow-wrap:anywhere}
+.check-line{display:flex!important;align-items:center;gap:8px;margin:12px 0 0!important;color:#6f6f65;font-size:calc(11px * var(--ui-text-scale))}
+.check-line input{width:14px!important;height:14px!important;margin:0;flex:none}
+.action-sheet-divider{border-top:1px solid #ecece5;margin:3px 0}
+.project-menu{max-height:calc(100vh - 24px);overflow-y:auto}
+@media (max-width:959px){
+  .sidebar .project-branch-chip{max-width:88px;padding:1px 5px;border-color:#e2e2d9;background:#f4f4ef;color:#8c8c83;font-size:calc(10px * var(--ui-text-scale))}
+  .sidebar .worktree-section-label{margin:0;padding:10px 16px 7px;border-top:.5px solid rgba(85,85,75,.16);background:#fbfbf8;color:#929288;font-size:calc(9.5px * var(--ui-text-scale))}
+  .sidebar .worktree-section-label>i{display:none}
+  .sidebar .worktree-group{margin:0;border-radius:0;background:#fff}
+  .sidebar .worktree-group.is-active{background:#f0f6f1}
+  .sidebar .worktree-heading{min-height:52px;padding:0 6px 0 14px;border-top:.5px solid rgba(85,85,75,.16);border-radius:0;background:inherit}
+  .sidebar .worktree-heading:hover{background:inherit}
+  .sidebar .worktree-toggle{min-height:52px;gap:8px;padding:0}
+  .sidebar .worktree-toggle .chevron{width:13px;height:13px}
+  .sidebar .worktree-icon{color:#6f8a74}
+  .sidebar .worktree-branch{color:#33332e;font-size:calc(13px * var(--ui-text-scale));letter-spacing:-.3px}
+  .sidebar .worktree-sub{color:#a3a398;font-size:calc(10px * var(--ui-text-scale))}
+  .sidebar .worktree-tag{padding:1px 4px;font-size:calc(8.5px * var(--ui-text-scale))}
+  .sidebar .worktree-more{width:44px;height:52px;border-radius:0}
+  .sidebar .worktree-panel-list{padding:0}
+  .sidebar .worktree-panel-list .panel-row{padding-left:42px}
+  .sidebar .worktree-panel-list .panel-item::before{left:58px}
+  .sidebar .worktree-panel-list .project-add{padding-left:42px}
+  .modal select{height:44px}
+  .field-action{width:40px;height:34px;top:5px;right:2px}
+  .advanced-toggle{min-height:44px;padding-top:8px}
+  .worktree-picker-row{min-height:60px}
+  .check-line{min-height:44px}
+  .project-menu .action-sheet-divider{border-top:.5px solid rgba(85,85,75,.16);margin:0}
+  .worktree-repo{max-width:120px}
+}
+.project-menu .menu-hint{display:block;margin-top:1px;color:#a3a398;font-size:calc(9.5px * var(--ui-text-scale));line-height:1.35;letter-spacing:0}
+@media (max-width:959px){.project-menu .menu-hint{font-size:calc(11px * var(--ui-text-scale))}}
+.modal .inline-warning + .inline-warning{margin-top:8px}
+@media (max-width:959px){.title-meta .worktree-repo{display:none}}
+
+/* Desktop sidebar empty state: the mobile list page already has its own illustrated empty view. */
+.sidebar-empty { padding: 30px 12px; }
+.project-list > .sidebar-empty { min-height: 100%; justify-content: center; }
+.sidebar-empty .empty-state-icon { width: 44px; height: 44px; border-radius: 13px; }
+.sidebar-empty .empty-state-icon svg { width: 20px; height: 20px; }
+.sidebar-empty strong { font-size: calc(12.5px * var(--ui-text-scale)); }
+.sidebar-empty .empty-state-detail { font-size: calc(11px * var(--ui-text-scale)); }

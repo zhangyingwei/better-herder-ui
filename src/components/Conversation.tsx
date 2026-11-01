@@ -6,8 +6,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, FileChange, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
+import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
@@ -42,6 +43,10 @@ export interface ConversationProps {
   onPendingDiscard: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
   onOpenFile: (path: string, change?: FileChange) => void;
+  /** Opens the tools rail on the background task tab and reveals this task. */
+  onOpenBackgroundTask: (taskId: string) => void;
+  /** Session-level task state; fresher than an old message page can be. */
+  backgroundTasks: BackgroundTaskInfo[];
   searchFiles: (query: string) => Promise<FileEntry[]>;
   listProjectFiles: (path: string) => Promise<FileEntry[]>;
   listCommands?: (agentId: string) => Promise<SlashCommand[]>;
@@ -81,7 +86,7 @@ const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0]
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
+function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'terminal' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
   const paths = {
     file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
@@ -92,6 +97,7 @@ function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down
     plus: 'M12 5v14M5 12h14',
     spark: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',
     tool: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
+    terminal: 'M4 5h16v14H4zM8 10l3 3-3 3M13 16h4',
     retry: 'M4 11a8 8 0 1 1 2 7M4 4v7h7',
     folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z',
     check: 'm5 12 4 4L19 6',
@@ -179,26 +185,39 @@ function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 
  */
 // Memoized like MessageView: any unrelated workbench render (opening the phone
 // drawer, a state event elsewhere) must not re-parse the Markdown inside a group.
-const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile, changes }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile']; changes?: Map<string, FileChange> }) {
-  const summary = activitySummary(blocks.map(item => item.block), durationSeconds);
+const Activity = memo(function Activity({ blocks, durationSeconds, onOpenFile, onOpenBackgroundTask, backgroundTasks, changes, live = false }: { blocks: ConversationBlock[]; durationSeconds?: number; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[]; changes?: Map<string, FileChange>; live?: boolean }) {
+  const summary = activitySummary(blocks.map(item => item.block), durationSeconds, live);
   return <details className="cv-activity">
     <summary>
       <Icon name="spark" />
-      <span className="cv-activity-lead">{summary.lead}</span>
+      <span className={`cv-activity-lead${live ? ' is-live' : ''}`}>{summary.lead}</span>
       <span className="cv-activity-detail">{summary.detail}</span>
       <Icon name="chevron" className="cv-activity-chevron" />
     </summary>
     <div className="cv-activity-body">
-      {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} changes={changes} />)}
+      {blocks.map(item => <Block key={item.index} block={item.block} user={false} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} />)}
     </div>
   </details>;
 });
 
-function Block({ block, user, changes, onOpenFile }: { block: MessageBlock; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile'] }) {
+/** The shell tag stays where the command was started; the tools rail holds the details. */
+function BackgroundAnchor({ block, backgroundTasks, onOpen }: { block: Extract<MessageBlock, { type: 'tool' }>; backgroundTasks: BackgroundTaskInfo[]; onOpen: ConversationProps['onOpenBackgroundTask'] }) {
+  const task = backgroundTasks.find(item => item.id === block.background!.id) ?? block.background!;
+  const label = backgroundStatusLabel(task.status);
+  return <button type="button" className={`cv-bg-anchor is-${task.status}`} title={`${label}：${block.target}（点击在工具面板查看）`} aria-label={`后台任务：${block.target}，${label}，点击在工具面板查看`} onClick={() => onOpen(task.id)}>
+    <Icon name="terminal" />
+    <span className="cv-bg-anchor-label">后台</span>
+    <span className="cv-bg-anchor-target">{block.target}</span>
+    <span className="cv-bg-anchor-dot" aria-hidden="true" />
+  </button>;
+}
+
+function Block({ block, user, changes, onOpenFile, onOpenBackgroundTask, backgroundTasks }: { block: MessageBlock; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[] }) {
   switch (block.type) {
     case 'text': return user ? <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div> : <Markdown text={block.text} onOpenFile={onOpenFile} />;
     case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
     case 'tool': {
+      if (block.background) return <BackgroundAnchor block={block} backgroundTasks={backgroundTasks} onOpen={onOpenBackgroundTask} />;
       const commandWithArguments = /shell|bash|exec|terminal|command/i.test(block.name) && /\s/u.test(block.target.trim());
       const reference = commandWithArguments ? null : parseFileReference(block.target);
       // The tool row and its file card open the same edit, so both carry the change.
@@ -227,8 +246,8 @@ function Block({ block, user, changes, onOpenFile }: { block: MessageBlock; user
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
-const MessageView = memo(function MessageView({ message, agentName, onOpenFile, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onDiscardDelivery }: {
-  message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onDiscardDelivery }: {
+  message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[]; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
   onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
 }) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
@@ -265,15 +284,17 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
     catch { /* The server records the failure on this message. */ }
     finally { setDeliveryBusy(null); setMenuOpen(false); }
   }
+  if (!message.blocks.length && !delivery && !message.contexts?.length) return null;
   return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${delivery ? ' cv-message-has-status' : ''}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={message.role === 'user' ? '你的消息' : message.role === 'system' ? '系统消息' : `${agentName} 的消息`}>
     {message.presentation === 'terminal' && <div className="cv-terminal-heading">终端实时输出</div>}
     {items.map(item => item.kind === 'activity'
-      ? <Activity key={item.key} blocks={item.blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} changes={changes} />
+      // Only the trailing group is still running; a group followed by answer text already finished.
+      ? <Activity key={item.key} blocks={item.blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} live={streaming && item === items.at(-1)} />
       : message.presentation === 'terminal' && item.block.type === 'text'
         ? <pre className="cv-terminal-output" key={item.index}><FileText text={item.block.text} onOpenFile={onOpenFile} /></pre>
-        : <Block key={item.index} block={item.block} user={message.role === 'user'} onOpenFile={onOpenFile} changes={changes} />)}
+        : <Block key={item.index} block={item.block} user={message.role === 'user'} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}
@@ -297,8 +318,8 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
  * A whole turn can arrive as one assistant message per tool call. On phones
  * those messages collapse into one summary row while keeping every real block.
  */
-const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFile, streamingMessageId, onMount, durationSeconds }: {
-  messages: Message[]; agentName: string; onOpenFile: ConversationProps['onOpenFile'];
+const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streamingMessageId, onMount, durationSeconds }: {
+  messages: Message[]; agentName: string; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[];
   streamingMessageId: string | undefined; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number;
 }) {
   const blocks = useMemo(() => {
@@ -317,7 +338,7 @@ const ProcessGroup = memo(function ProcessGroup({ messages, agentName, onOpenFil
   return <article ref={attach} data-message-id={messages[0].id} className={`cv-message cv-message-assistant${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('cv-message-enter');
   }} aria-label={`${agentName} 的消息`}>
-    <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} changes={changes} />
+    <Activity blocks={blocks} durationSeconds={durationSeconds} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} live={streaming} />
   </article>;
 });
 
@@ -1549,8 +1570,8 @@ function ConversationContent(props: ConversationProps) {
     { title: '实现功能', description: '从一个明确目标开始', text: '请帮我实现一个功能，先确认需求与最小实现方案。' },
   ];
   const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
-    ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
-    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onDiscardDelivery={discardDelivery} />;
+    ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onDiscardDelivery={discardDelivery} />;
 
   return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
     {agent.history?.hasMore && earlier !== 'idle' && <div className="cv-earlier-wrap">{earlier === 'loading' ? <div className="cv-earlier cv-earlier-status" role="status"><span className="cv-spinner" />正在加载更早的消息…</div> : <button type="button" className="cv-earlier" onClick={() => void loadEarlier()}>加载失败，点击重试</button>}</div>}

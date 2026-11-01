@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
-import { readAgentTranscript, type TranscriptInput } from './transcripts.js';
+import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
@@ -93,6 +93,11 @@ export class HerdrService extends EventEmitter {
   private answeredInputs = new Map<string, { at: number; answered: Set<number>; all: boolean }>();
   // Claude transcript pages loaded on demand; only the newest window comes from the initial read.
   private pages = new Map<string, { identity: string; input: TranscriptInput; older: Message[]; cursor: number; hasMore: boolean }>();
+  /**
+   * A background task outlives the transcript window that started it. Keep the start record
+   * per Agent and apply later completion notices even when the tool call has left the page.
+   */
+  private background = new Map<string, { identity: string; tasks: Map<string, BackgroundTaskInfo> }>();
   private view: Snapshot;
   private fingerprint = '';
   private seq = Date.now();
@@ -102,7 +107,7 @@ export class HerdrService extends EventEmitter {
   private completionBaseline = false;
   constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript) {
     super();
-    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], pending: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
+    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
@@ -121,6 +126,47 @@ export class HerdrService extends EventEmitter {
     if (answer === 'all') entry.all = true;
     else if (Number.isInteger(answer) && answer >= 0) entry.answered.add(answer);
     this.answeredInputs.set(key, entry);
+  }
+  /**
+   * Keep the start record after it leaves the transcript tail, then let later completion
+   * notices finish it. Re-reading an older page must never revive a finished task, so a
+   * terminal status always wins over a running one.
+   */
+  private recordBackground(agent: Agent, history: AgentTranscript) {
+    const identity = agent.sessionId ?? '';
+    let ledger = this.background.get(agent.id);
+    if (!ledger || ledger.identity !== identity) {
+      ledger = { identity, tasks: new Map() };
+      this.background.set(agent.id, ledger);
+    }
+    const upsert = (key: string, next: BackgroundTaskInfo) => {
+      const previous = ledger!.tasks.get(key);
+      const status = previous && previous.status !== 'running' && next.status === 'running' ? previous.status : next.status;
+      const output = next.output || previous?.output, summary = next.summary || previous?.summary;
+      ledger!.tasks.set(key, { ...next, status, ...(output ? { output } : {}), ...(summary ? { summary } : {}) });
+    };
+    for (const message of history.messages) {
+      for (const block of message.blocks) {
+        if (block.type !== 'tool' || !block.background) continue;
+        upsert(block.id || block.background.id, {
+          id: block.background.id, agentId: agent.id, panelId: agent.panelId,
+          ...(block.id ? { toolId: block.id } : {}), name: block.name, target: block.target, status: block.background.status,
+          ...(block.background.output ? { output: block.background.output } : {}),
+          ...(block.background.summary ? { summary: block.background.summary } : {}),
+        });
+      }
+    }
+    for (const note of history.background ?? []) {
+      const key = note.toolId || note.taskId;
+      const previous = ledger.tasks.get(key);
+      if (!previous) continue;
+      upsert(key, { ...previous, id: note.taskId || previous.id, status: note.status, ...(note.output ? { output: note.output } : {}), ...(note.summary ? { summary: note.summary } : {}) });
+    }
+    // A long-lived Agent should not grow this ledger without bound; running tasks always stay.
+    if (ledger.tasks.size > 100) for (const [key, task] of ledger.tasks) {
+      if (ledger.tasks.size <= 100) break;
+      if (task.status !== 'running') ledger.tasks.delete(key);
+    }
   }
   /** Load the page of messages before the current oldest one; Claude only. */
   async historyPage(agentId: string, before: number) {
@@ -273,6 +319,7 @@ export class HerdrService extends EventEmitter {
       for (const key of this.nativeSeen) if (!native.panes.some(p => p.pane_id === key)) this.nativeSeen.delete(key);
       for (const set of [this.prompted, this.worked, this.finished]) for (const key of set) if (!native.panes.some(p => p.pane_id === key)) set.delete(key);
       for (const key of this.configs.keys()) if (!native.panes.some(p => p.pane_id === key)) this.configs.delete(key);
+      for (const key of this.background.keys()) if (!native.panes.some(p => p.pane_id === key)) this.background.delete(key);
       for (const key of this.modelState.keys()) if (!native.panes.some(p => p.pane_id === key)) this.modelState.delete(key);
       for (const key of this.footers.keys()) if (!native.panes.some(p => p.pane_id === key)) this.footers.delete(key);
       for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
@@ -280,7 +327,17 @@ export class HerdrService extends EventEmitter {
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
       const projects: Project[] = native.workspaces.map(w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
-        return { id: w.workspace_id, name: w.label, path: this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id)), createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000' };
+        const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
+        // Herdr already groups a linked checkout with its repository; keep that
+        // identity so the workbench can show the repo instead of a stray project.
+        const worktree = w.worktree?.repo_key && w.worktree.checkout_path ? {
+          repoKey: w.worktree.repo_key,
+          repoName: w.worktree.repo_name || '',
+          repoRoot: w.worktree.repo_root || '',
+          checkoutPath: absolutePath(w.worktree.checkout_path) || w.worktree.checkout_path,
+          isLinked: Boolean(w.worktree.is_linked_worktree),
+        } : undefined;
+        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', ...(worktree ? { worktree } : {}) };
       });
       const labels = await this.paneLabels();
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
@@ -305,6 +362,7 @@ export class HerdrService extends EventEmitter {
           ? { kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
+        if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
         let terminalOutput = '', terminalReadTried = false;
         // Pi's session file can exist with no messages while its trust menu is still waiting, so
         // the visible screen is checked before choosing the native or terminal branch.
@@ -516,7 +574,9 @@ export class HerdrService extends EventEmitter {
         const latest = messages.filter(m => m.panelId === panel.id).at(-1);
         if (latest) panel.updatedAt = latest.createdAt;
       }
-      this.view = { projects, panels, agents, messages, runs, pending: this.view.pending, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
+      // Fresh objects: the publish diff compares JSON, and the ledger itself is mutated in place.
+      const backgroundTasks = [...this.background.values()].flatMap(ledger => [...ledger.tasks.values()]).map(task => ({ ...task }));
+      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
     } catch (error) {
       this.view = { ...this.view, runtime: { name: 'Herdr', version: this.view.runtime.version, status: 'offline', detail: `Herdr 连接中断：${error instanceof Error ? error.message : '请确认 Herdr 正在运行'}。当前显示最后一次读取的内容。` } };
     }
@@ -524,6 +584,15 @@ export class HerdrService extends EventEmitter {
     if (next !== this.fingerprint) { this.fingerprint = next; this.seq++; this.view.seq = this.seq; this.emit('change', this.snapshot()); }
   }
   async updateUi(patch: Parameters<Preferences['update']>[0]) { await this.preferences.update(patch); this.view.ui = this.preferences.ui; this.seq++; this.emit('change', this.snapshot()); return this.preferences.ui; }
+  /** Rename the workspace in Herdr so every client shows the same label; the checkout path is untouched. */
+  async renameProject(id: string, name: string) {
+    const clean = name.trim();
+    await this.api.call('workspace.rename', { workspace_id: id, label: clean });
+    const project = this.view.projects.find(p => p.id === id);
+    // Show the confirmed label immediately, then let the next snapshot reconcile.
+    if (project) project.name = clean;
+    await this.refreshFresh();
+  }
   workspaces(): WorkspaceInfo[] { return this.view.projects.map(p => ({ id: p.id, name: p.name, path: p.path, agents: this.view.agents.filter(a => this.view.panels.some(t => t.id === a.panelId && t.projectId === p.id) && !a.parentAgentId).map(a => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, tabId: a.panelId })) })); }
   close() { this.closed = true; clearInterval(this.timer); clearTimeout(this.refreshTimer); this.api.off('change', this.schedule); this.api.off('disconnected', this.schedule); this.api.close(); }
 }

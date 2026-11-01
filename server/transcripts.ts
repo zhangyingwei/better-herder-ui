@@ -2,7 +2,7 @@ import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Agent, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
+import type { Agent, BackgroundTask, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
 import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from './diff.js';
 
 export interface TranscriptInput {
@@ -13,6 +13,8 @@ export interface TranscriptInput {
   panelId: string;
 }
 export interface TranscriptRoots { claude: string; codex: string; pi: string }
+/** One completion notice, whether or not its tool call is inside this transcript window. */
+export interface BackgroundTaskEvent { toolId?: string; taskId: string; status: BackgroundTask['status']; output?: string; summary?: string }
 export interface AgentTranscript {
   messages: Message[];
   children?: { agent: Agent; messages: Message[]; runs: Run[] }[];
@@ -26,8 +28,10 @@ export interface AgentTranscript {
   /** Latest model/effort the native CLI recorded or selected; neither guesses provider availability. */
   model?: string;
   reasoning?: string;
+  /** Completion notices seen in this window; the caller keeps them after the start record leaves the page. */
+  background?: BackgroundTaskEvent[];
 }
-interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string }
+interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string; background?: BackgroundTaskEvent[] }
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
@@ -331,15 +335,52 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     // Only editing tools keep their input: diffs are built from it when the result has no native patch.
     tools.set(id, { block: merged, message: owner, files, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '' });
   }
-  function result(callId: unknown, error: boolean, applied = true, meta: Wire = {}) {
+  function result(callId: unknown, error: boolean, applied = true, meta: Wire = {}, output = '') {
     const found = tools.get(text(callId));
     if (!found) return;
+    // A background command reports success the moment it is started; it is still running.
+    // The CLI's own receipt starts with this line; a command that merely prints it must stay foreground.
+    const taskId = text(meta.backgroundTaskId) || /^Command running in background with ID:\s*([\w-]+)/.exec(output.trimStart())?.[1] || '';
+    if (taskId) {
+      const previous = found.block.background;
+      const status = previous && previous.status !== 'running' ? previous.status : 'running';
+      const path = /Output is being written to:\s*(\S+\.output)/.exec(output)?.[1] || previous?.output;
+      found.block.status = status;
+      found.block.background = { id: taskId, status, ...(path ? { output: path } : {}), ...(previous?.summary ? { summary: previous.summary } : {}) };
+      return;
+    }
     found.block.status = error ? 'error' : 'done';
     if (error || !applied) return;
     for (const path of found.files) {
       const change = fileChange(found, meta, path);
       mergeBlock(found.message, { type: 'file', path, applied: true, ...(change ? { change, added: change.added, removed: change.removed } : {}) });
     }
+  }
+  /**
+   * Claude Code records a finished background task as a queue-operation row holding a
+   * `<task-notification>`, never as another tool_result. Every notice is reported to the
+   * caller so a start record that has left the tail window can still be updated; only a
+   * block that actually announced itself as a background task is changed here, because
+   * foreground tool calls receive these notices in some CLI modes too.
+   */
+  const notices: BackgroundTaskEvent[] = [];
+  function notification(content: string): boolean {
+    const body = /<task-notification>([\s\S]*?)<\/task-notification>/.exec(content)?.[1];
+    if (!body) return false;
+    const field = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body)?.[1]?.trim() ?? '';
+    const toolId = field('tool-use-id'), taskId = field('task-id');
+    if (!toolId && !taskId) return false;
+    const native = field('status');
+    const status = native === 'completed' ? 'done' : native === 'failed' ? 'error' : native === 'stopped' ? 'cancelled' : 'running';
+    const path = field('output-file'), summary = field('summary');
+    notices.push({ ...(toolId ? { toolId } : {}), taskId, status, ...(path ? { output: path } : {}), ...(summary ? { summary } : {}) });
+    const found = (toolId ? tools.get(toolId) : undefined)
+      ?? [...tools.values()].find(item => item.block.background?.id === taskId);
+    const previous = found?.block.background;
+    if (!found || !previous) return true;
+    found.block.status = status;
+    found.block.background = { id: taskId || previous.id, status, ...(path || previous.output ? { output: path || previous.output } : {}), ...(summary ? { summary } : previous.summary ? { summary: previous.summary } : {}) };
+    return true;
   }
   /** A question UI is answered exactly when its tool_result arrives; that is what ends the blocked wait. */
   function interaction(row: RecordLine, nativeId: unknown, callId: unknown, args: unknown): boolean {
@@ -364,7 +405,11 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
         if (text(block.name) === 'AskUserQuestion' && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
         tool(row, nativeId, block.id, block.name, block.input || block.arguments);
       }
-      if (block.type === 'tool_result') { result(block.tool_use_id, block.is_error === true, true, object(row.data.toolUseResult ?? row.data.tool_use_result)); answered(block.tool_use_id); }
+      if (block.type === 'tool_result') {
+        const output = typeof block.content === 'string' ? block.content : array(block.content).map(item => text(item.text)).join('\n');
+        result(block.tool_use_id, block.is_error === true, true, object(row.data.toolUseResult ?? row.data.tool_use_result), output);
+        answered(block.tool_use_id);
+      }
     }
   }
   /** A command typed by the user is visible; the picker's own /model and /effort stay out of the flow. */
@@ -372,7 +417,7 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     const block: MessageBlock = args ? { type: 'command', name, args } : { type: 'command', name };
     message(row, 'user', nativeId, [block]);
   }
-  return { message, tool, result, content, command, messages: () => [...messages.values()] };
+  return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices };
 }
 
 /** Validate the Herdr association carried by Claude records; returns whether the window had one. */
@@ -411,6 +456,8 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
   let pendingCommand: { name: string; args: string } | null = null;
   for (const row of records) {
     const data = row.data;
+    // A background task's completion lives in a queue row, not in the conversation itself.
+    if (data.type === 'queue-operation') { out.notification(text(data.content)); continue; }
     if (metadata.has(text(data.type))) continue;
     if (data.type !== 'user' && data.type !== 'assistant') { unknown++; continue; }
     const payload = object(data.message);
@@ -446,7 +493,7 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
   if (unknown && !recognized) fail('无法识别 Claude 原生会话日志格式');
   // The last successful slash command is the user's explicit choice; the assistant row is what ran.
   // Prefer the choice so routed aliases keep the option the user selected.
-  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning };
+  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning, background: out.notifications() };
 }
 
 /** Only children with real parsed content are published; metadata alone is not a subagent. */
@@ -615,7 +662,7 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
         // Tail windows normally carry sessionId/cwd; only fall back to the head when they do not.
         if (!claudeAssociation(records, input)) await claudeHead(identity, input);
         const parsed = claude(records, input, false);
-        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, children: [], source: 'native', cursor, hasMore: cursor > 0 };
+        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, background: parsed.background, children: [], source: 'native', cursor, hasMore: cursor > 0 };
         if (subagents?.files.length) result.children = await claudeChildren(subagents.root, subagents.files, input, result.messages).catch(() => []);
       } catch (error) { result = unavailable(error); }
     } else {

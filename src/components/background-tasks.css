@@ -1,0 +1,63 @@
+/* Shared by the tools rail and the phone tools page. Sizes are em-based so each surface
+   keeps its own type scale (conversation vs tools). */
+.bg-task-pane, .bg-task-detail { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+
+/* List: every task the session has seen, running first. */
+.bg-task-list-head { flex: none; margin: 0; padding: 11px 14px 8px; color: #8e8e86; font-size: .9em; }
+.bg-task-list { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; margin: 0; padding: 0 12px 14px; overflow: auto; }
+.bg-task-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 52px; padding: 9px 10px; border: 1px solid #eaeae4; border-radius: 10px; background: #fff; text-align: left; cursor: pointer; }
+.bg-task-row:hover { border-color: #d6dfd2; background: #fbfcf9; }
+.bg-task-row:focus-visible { outline: 2px solid #96b4df; outline-offset: -2px; }
+.bg-task-row-main { flex: 1; min-width: 0; }
+.bg-task-row-main code { display: block; overflow: hidden; color: #53534e; font: .92em/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.bg-task-meta { display: block; overflow: hidden; margin-top: 1px; color: #93938c; font-size: .82em; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
+.bg-task-row.is-running .bg-task-meta { color: #617b66; }
+.bg-task-row.is-error .bg-task-meta { color: #a46565; }
+.bg-task-chevron { flex: none; color: #b3b3aa; }
+
+/* Detail: one task, its full command and a console-height log. */
+.bg-task-detail-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; padding: 4px 10px; border-bottom: 1px solid #eaeae5; }
+.bg-task-back { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; padding: 0 7px 0 3px; border-radius: 7px; color: #5c5c55; font-size: .9em; }
+.bg-task-back:hover { background: #f2f2ed; color: #262622; }
+.bg-task-back-icon { color: #8e8e86; transform: rotate(180deg); }
+.bg-task-state { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid #eaeae4; border-radius: 999px; background: #fafaf7; color: #93938c; font-size: .82em; white-space: nowrap; }
+.bg-task-state.is-running { border-color: #e1e9df; background: #f1f6f1; color: #617b66; }
+.bg-task-state.is-error { border-color: #f0dede; background: #fbefef; color: #a46565; }
+.bg-task-detail-info { flex: none; padding: 12px 12px 10px; }
+.bg-task-command { display: block; color: #44443c; font: .9em/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bg-task-summary { margin: 6px 0 0; color: #8e8e86; font-size: .82em; line-height: 1.6; overflow-wrap: anywhere; }
+
+/* Log: a divider separates the command from its output; the text sits directly on the panel. */
+.bg-task-output-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.bg-task-log-head { display: flex; flex: none; align-items: center; gap: 7px; min-height: 36px; padding: 4px 12px; border-top: 1px solid #eaeae5; color: #8e8e86; font-size: .8em; }
+.bg-task-log-note { color: #a3a39a; }
+.bg-task-log-action { display: grid; flex: none; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: 6px; color: #8e8e86; cursor: pointer; }
+.bg-task-log-action:hover { background: #efefeb; color: #44443c; }
+.bg-task-log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+.bg-task-output { flex: 1; min-height: 0; margin: 0; padding: 6px 12px 14px; overflow: auto; color: #4b4b45; font: .88em/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* Dots, badges and states shared by both views. */
+.bg-task-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #c3c3bb; }
+.bg-task-row.is-running .bg-task-dot, .bg-task-state.is-running .bg-task-dot { background: #6f997b; box-shadow: 0 0 0 3px #6f997b17; animation: bg-task-pulse 1.4s ease-in-out infinite; }
+.bg-task-row.is-error .bg-task-dot, .bg-task-state.is-error .bg-task-dot { background: #b16b60; }
+.bg-task-row.is-done .bg-task-dot, .bg-task-row.is-cancelled .bg-task-dot { background: #a3a39a; }
+
+.bg-task-empty { display: flex; align-items: center; justify-content: center; gap: 7px; margin: auto; padding: 20px 14px; color: #93938c; font-size: .9em; line-height: 1.7; text-align: center; }
+.bg-task-empty.is-idle { padding: 28px 16px; }
+.bg-task-empty.is-error { color: #a46565; }
+.bg-task-link { flex: none; padding: 0; border: 0; background: none; color: #617b66; font: inherit; font-size: .95em; white-space: nowrap; cursor: pointer; }
+.bg-task-link:hover { text-decoration: underline; }
+.bg-task-link:focus-visible { outline: 2px solid #96b4df; outline-offset: 2px; }
+.bg-task-spinner { flex: none; width: 11px; height: 11px; border: 1.5px solid #e0e0d8; border-top-color: #73736b; border-radius: 50%; animation: bg-task-spin .8s linear infinite; }
+
+@keyframes bg-task-spin { to { transform: rotate(360deg); } }
+@keyframes bg-task-pulse { 50% { opacity: .35; } }
+
+@media (max-width: 959px) {
+  .bg-task-row { min-height: 56px; }
+  .bg-task-detail-head { min-height: 48px; }
+  .bg-task-back { min-height: 44px; }
+  .bg-task-log-action { width: 44px; height: 44px; }
+}
+
+.bg-task-log > .empty-state { margin: auto; padding: 16px 12px; }

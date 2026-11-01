@@ -13,6 +13,7 @@ import { api, apiBlob } from '../api';
 import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { ToolIcon } from './ToolIcon';
+import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 import './file-viewer.css';
 
 const PdfPreview = lazy(() => import('./PdfPreview').then(module => ({ default: module.PdfPreview })));
@@ -218,13 +219,18 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
       {!!path && <button type="button" className="file-viewer-button file-viewer-refresh" aria-label="重新加载文件" title="重新加载文件" onClick={retry}><ToolIcon name="refresh" size={16} /></button>}
     </header>
     <div className="file-viewer-body" key={`${path}:${revision}`}>
-      {!path ? <div className="file-viewer-notice" role="status">从目录选择文件，或点击消息中的文件链接。</div>
+      {!path ? <ViewerNotice kind="empty" role="status" title="选择一个文件" detail="从左侧目录选择文件，或点击消息中的文件链接。" />
         : view === 'change' && change ? <DiffView change={change} />
-        : error ? <div className="file-viewer-notice is-error" role="alert"><strong>无法预览文件</strong><span>{error}</span><button type="button" className="file-viewer-button" onClick={retry}>重试</button></div>
-          : state.loading ? <div className="file-viewer-notice" role="status"><span className="file-viewer-spinner" aria-hidden="true" />正在打开文件…</div>
+        : error ? <ViewerNotice kind="error" role="alert" title="无法预览文件" detail={error} action={<ViewerRetry label="重试" onClick={retry} />} />
+          : state.loading ? <ViewerNotice kind="loading" role="status" detail="正在打开文件…" />
             : preview && <>
-              {(preview.kind === 'text' || (hasSource && view === 'source')) && <TextPreview preview={preview} line={line} />}
-              {preview.kind === 'markdown' && view === 'preview' && <div className="file-viewer-markdown"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, fileMarkdownSchema]]} urlTransform={url => resolveFileLink(url, project, path) || /^https?:\/\//i.test(url) ? url : ''} components={{
+              {(preview.kind === 'text' || (hasSource && view === 'source'))
+                ? preview.content?.trim()
+                  ? <TextPreview preview={preview} line={line} />
+                  : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="文件里还没有内容，可以继续编辑或在对话中引用它。" />
+                : null}
+              {preview.kind === 'markdown' && view === 'preview' && (preview.content?.trim()
+                ? <div className="file-viewer-markdown"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, fileMarkdownSchema]]} urlTransform={url => resolveFileLink(url, project, path) || /^https?:\/\//i.test(url) ? url : ''} components={{
                 a: ({ href, children }) => {
                   const local = href ? resolveFileLink(href, project, path) : null;
                   return local ? onOpenFile ? <button type="button" className="file-viewer-link" title={`预览 ${local}`} onClick={() => onOpenFile(fileLinkReference(href!, project, path)!)}>{children}</button> : <span title={local}>{children}</span> : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
@@ -233,8 +239,11 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
                   const local = typeof src === 'string' ? resolveFileLink(src, project, path) : null;
                   return local && onOpenFile ? <button type="button" className="file-viewer-link" onClick={() => onOpenFile(local)}>[图片：{alt || local}]</button> : <span className="file-viewer-image-alt">[图片：{alt || '不自动加载外部图片'}]</span>;
                 },
-              }}>{preview.content || ''}</ReactMarkdown></div>}
-              {preview.kind === 'html' && view === 'preview' && <StaticHtml content={preview.content || ''} />}
+              }}>{preview.content || ''}</ReactMarkdown></div>
+                : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="Markdown 文件里还没有内容。" />)}
+              {preview.kind === 'html' && view === 'preview' && (preview.content?.trim()
+                ? <StaticHtml content={preview.content || ''} />
+                : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="HTML 文件里还没有内容。" />)}
               {preview.kind === 'image' && state.url && <div className="file-viewer-image-wrap">
                 <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}${imageDragging ? ' is-dragging' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放、拖动与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch} onPointerDown={startImageDrag} onPointerMove={moveImageDrag} onPointerUp={endImageDrag} onPointerCancel={endImageDrag}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>
                 <div className="file-viewer-pill" role="group" aria-label="图片缩放">
@@ -244,10 +253,10 @@ function Viewer({ project, path, line, change, onOpenFile, compact = false }: Fi
                   <button type="button" className="file-viewer-button" aria-label="适应画布" title="适应画布" aria-pressed={zoom === 0} onClick={() => zoomTo(0)}><FitGlyph /></button>
                 </div>
               </div>}
-              {preview.kind === 'pdf' && state.url && <Suspense fallback={<div className="file-viewer-notice" role="status">正在加载 PDF 阅读器…</div>}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}
+              {preview.kind === 'pdf' && state.url && <Suspense fallback={<ViewerNotice kind="loading" role="status" detail="正在加载 PDF 阅读器…" />}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}
               {preview.kind === 'audio' && state.url && <div className="file-viewer-media"><span className="file-viewer-media-label">音频预览</span><audio src={state.url} controls preload="metadata" onError={() => setMediaError('浏览器无法播放此音频格式或文件已损坏。')} /></div>}
               {preview.kind === 'video' && state.url && <div className="file-viewer-media"><video src={state.url} controls playsInline preload="metadata" onError={() => setMediaError('浏览器无法播放此视频格式或文件已损坏。')} /></div>}
-              {(!['text', 'markdown', 'html', 'image', 'pdf', 'audio', 'video'].includes(preview.kind)) && <div className="file-viewer-notice" role="status"><strong>此文件暂不支持预览</strong><span>{preview.reason || '支持文本、Markdown、静态 HTML、图片、PDF、音频和视频。'}</span><button type="button" className="file-viewer-button" onClick={retry}>重新检查</button></div>}
+              {(!['text', 'markdown', 'html', 'image', 'pdf', 'audio', 'video'].includes(preview.kind)) && <ViewerNotice kind="unsupported" role="status" title="此文件暂不支持预览" detail={preview.reason || '支持文本、Markdown、静态 HTML、图片、PDF、音频和视频。'} action={<ViewerRetry label="重新检查" onClick={retry} />} />}
             </>}
     </div>
     {(preview || change) && <footer className="file-viewer-meta">

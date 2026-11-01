@@ -93,9 +93,9 @@ npm run release
 ## 使用
 
 1. 左栏显示 Herdr 的真实 Workspace 和 Tab。打开会话后，只显示这个 Tab 中实际运行的 Agent。
-2. 「新建项目」是系统风格的文件夹选择器：桌面为 Finder 式双栏，手机为文件 App 式分组列表。最近使用和已打开项目点一下即接入；文件夹单击进入；可在选择器内直接新建文件夹（仅限 `BETTER_HERDR_ROOTS` 内），高级路径输入收在「前往文件夹…」。已有目录已关联 Workspace 时，直接切换到原工作区；新目录会通过 Herdr 创建 Workspace。
-3. 「新建会话」在 Herdr 中创建 Tab。「添加 Agent」在当前 Tab 的可用 Pane 中启动 Agent；需要时由 Herdr 新建 Pane。操作不切换 Herdr 原生界面的焦点。
-4. 发送消息通过 `agent.prompt` 提交，停止通过 Herdr 的 Agent 按键接口执行。输入框的模型/思考强度选择会转换成原生 Agent 的 `/model`、`/effort`、`/thinking` 命令；Agent 忙碌时先排队，空闲后自动执行，选项只来自本机 CLI 的本地声明。Claude 的原生命令会同时写入其默认配置，Codex 只影响当前会话。输入 `/` 会按当前项目和 Agent 读取本地命令：Claude 的内置安全命令、`.claude/commands`、skills 和已启用插件；Pi 的 prompt templates 和 skills。只在对话内可完成的命令会进入补全；需要终端或对话框才能继续的命令保留给 Herdr。命令不能附带文件上下文，`/clear` 等危险命令发送前会确认。Codex 的命令目录尚未接入。审批与信任仍由原生 Agent 管理。提交超时后先检查 Herdr，工作台不会自动重发。输入框左侧的「+」可以浏览当前项目目录，把文件加入参考上下文；也可以从设备上传图片或任意文件。上传内容保存在项目的 `.herdr-attachments/` 下，消息中以 `@路径` 引用，单个附件上限 20 MB。
+2. 「新建项目」是系统风格的文件夹选择器：桌面为 Finder 式双栏，手机为文件 App 式分组列表。最近使用和已打开项目点一下即接入；文件夹单击进入；可在选择器内直接新建文件夹（仅限 `BETTER_HERDR_ROOTS` 内），高级路径输入收在「前往文件夹…」。已有目录已关联 Workspace 时，直接切换到原工作区；新目录会通过 Herdr 创建 Workspace。项目 `⋯` 菜单的「重命名」会调用 Herdr 的 `workspace.rename`，Herdr TUI 和其他客户端会同步显示新名称；文件夹、路径和 Git 分支不变。
+3. 「新建会话」在 Herdr 中创建 Tab。「添加 Agent」在当前 Tab 的可用 Pane 中启动 Agent；需要时由 Herdr 新建 Pane。操作不切换 Herdr 原生界面的焦点。项目 `⋯` 菜单还提供 Worktree 操作：`新建 Worktree` 会预填一个分支名（可改），通过 Herdr 建独立检出并自动打开；`打开已有 Worktree` 列出该仓库尚未打开的检出。同一个仓库的 Worktree 在侧栏归到主项目下的 `WORKTREES` 分组，每个 Worktree 显示真实分支名和自己的会话；关闭主项目时会一并关闭已打开的 Worktree 工作区（磁盘文件和分支保留），删除 Worktree 则会在二次确认后删除磁盘目录。
+4. 发送消息通过 `agent.prompt` 提交，停止通过 Herdr 的 Agent 按键接口执行。输入框的模型/思考强度选择会转换成原生 Agent 的 `/model`、`/effort`、`/thinking` 命令；Agent 忙碌时先排队，空闲后自动执行，选项只来自本机 CLI 的本地声明。Claude 的原生命令会同时写入其默认配置，Codex 只影响当前会话。输入 `/` 会按当前项目和 Agent 读取本地命令：Claude 的内置安全命令、`.claude/commands`、skills 和已启用插件；Pi 的 prompt templates 和 skills。只在对话内可完成的命令会进入补全；需要终端或对话框才能继续的命令保留给 Herdr。命令不能附带文件上下文，`/clear` 等危险命令发送前会确认。Codex 的命令目录尚未接入。审批与信任仍由原生 Agent 管理。普通消息会要求 Herdr 确认 Agent 已进入 `working`/`blocked` 状态；若 Herdr 报告 `agent_prompt_stalled`，工作台会复核一次实际状态和原生会话，仍未送达就明确提示「结果未确认」，不会把气泡当成已发送。提交超时后先检查 Herdr，工作台不会自动重发。输入框左侧的「+」可以浏览当前项目目录，把文件加入参考上下文；也可以从设备上传图片或任意文件。上传内容保存在项目的 `.herdr-attachments/` 下，消息中以 `@路径` 引用，单个附件上限 20 MB。
 5. 对话中的文件路径可点击，用弹窗预览。右栏支持文件、可交互的远程浏览器（点击、输入、滚动）和 Claude 子代理记录（读取同一会话目录下的真实 `subagents/agent-*.jsonl`）；手机端的子代理入口是顶栏头像簇，只显示当前选中 Agent/标签页的子代理。手机输入区「+」还提供「拍照」，直接调用后置相机上传。
 6. 手机端首屏是项目 / 会话列表，点会话把对话页从右侧推入。iOS 主屏幕 PWA 可从屏幕左缘向右滑返回列表；Safari 和 Android 使用左上角返回箭头与系统返回，边缘仍归系统。系统返回会逐层关闭弹窗、工具面板和输入区 sheet，而不是直接退出工作台。列表行左滑可关闭会话，底部 sheet 可从把手向下拖动关闭。设置页「外观」可以分别调整对话与工作台的文字大小，手机端的对话与输入区可单独放大；字号按设备保存，不影响其他设备。设置页可以开启「保持屏幕常亮」，只在工作台可见时生效。
 
@@ -147,7 +147,7 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 | `BETTER_HERDR_SOCKET` | `~/.config/herdr/herdr.sock` | Herdr Unix API socket；命名会话可指定其实际 socket |
 | `BETTER_HERDR_DATA` | 开发：启动目录/.better-herdr；生产/二进制：`~/.better-herdr` | 访问令牌、界面偏好、推送密钥、TLS 证书目录；显式设置时优先 |
 | `BETTER_HERDR_PATH` | 空 | 额外的 CLI 搜索目录（按系统 PATH 分隔符分隔），放在 PATH 最前；用于 Claude/Codex/Pi/Herdr 装在非标准位置时覆盖自动发现 |
-| `BETTER_HERDR_ROOTS` | `~/Developer,~/projects,启动目录` | 文件浏览、项目接入与新建文件夹允许根目录，逗号分隔 |
+| `BETTER_HERDR_ROOTS` | `~/Developer,~/projects,~/.herdr/worktrees,启动目录` | 文件浏览、项目接入、Worktree 与新建文件夹允许根目录，逗号分隔 |
 | `BETTER_HERDR_ORIGINS` | Vite 本机开发来源 | 工作台额外允许的来源 |
 | `BETTER_HERDR_BROWSER_ORIGINS` | 空 | 浏览器预览白名单的首次启动初始值；之后以设置页保存的列表为准 |
 | `BETTER_HERDR_TLS_CERT` | 数据目录下 `tls/server.crt` | HTTPS 服务器证书路径；与私钥同时存在时启用 HTTPS |

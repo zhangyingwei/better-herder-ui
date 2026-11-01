@@ -1,7 +1,10 @@
 export type AgentKind = 'claude' | 'codex' | 'pi';
 export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancelled';
-export type ToolTab = 'browser' | 'files' | 'subagents';
-export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string }
+export type ToolTab = 'browser' | 'files' | 'subagents' | 'background';
+export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: string; checkoutPath: string; isLinked: boolean }
+export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree }
+export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
+export interface WorktreeListing { worktrees: WorktreeSummary[]; branches: string[]; currentBranch: string; repoName: string; repoRoot: string }
 export interface Panel { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
 export interface PendingAgentConfig { model?: string; reasoning?: string; state: 'queued' | 'sending' | 'error'; error?: string }
 export type CommandInteraction = 'none' | 'terminal' | 'dialog' | 'unknown';
@@ -21,7 +24,11 @@ export interface DiffHunk { oldStart: number; oldLines: number; newStart: number
  * hunk came from old/new text alone, so the line numbers do not point into the real file.
  */
 export interface FileChange { hunks: DiffHunk[]; added: number; removed: number; located?: boolean; created?: boolean; replacedAll?: boolean; truncated?: boolean }
-export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean; change?: FileChange } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
+/** A command or agent the CLI keeps running after its tool call already returned. */
+export interface BackgroundTask { id: string; status: 'running' | 'done' | 'error' | 'cancelled'; output?: string; summary?: string }
+/** Session-level background task state: it outlives the transcript window that started it. */
+export interface BackgroundTaskInfo extends BackgroundTask { agentId: string; panelId: string; toolId?: string; name: string; target: string }
+export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string; background?: BackgroundTask } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean; change?: FileChange } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
 /** `delivery` marks a prompt the workbench has shown before its native transcript copy lands. */
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'error'; deliveryError?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
@@ -30,9 +37,9 @@ export interface PanelUi { activeAgentId?: string; toolOpen: boolean; toolTab: T
 export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number> }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'error'; error?: string; createdAt: string }
-export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
-export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs';
-export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
+export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
+export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
+export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
 export interface FileEntry { name: string; path: string; type: 'directory' | 'file'; size: number }
 /** How far file previews may reach outside the current project. */
 export type PreviewScope = 'project' | 'roots' | 'any';

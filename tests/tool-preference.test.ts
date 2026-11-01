@@ -59,3 +59,7 @@ test('the stored map stops growing once a device has seen many panels', () => {
   assert.equal(loaded.p0, undefined, 'the oldest entry is dropped');
   assert.equal(loaded.p119?.selectedFile, '119.txt', 'the newest entry survives');
 });
+
+test('the background tools tab is a renderable saved value', () => {
+  assert.equal(toolUiView({ toolTab: 'background' }).toolTab, 'background');
+});

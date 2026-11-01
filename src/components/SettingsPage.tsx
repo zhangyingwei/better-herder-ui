@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useIsMobile } from '../modal';
 import type { AgentCapability } from '../../shared/types';
 import { PreviewScopeSettings } from './PreviewScopeSettings';
+import { EmptyState } from './EmptyState';
 import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
 import { WakeLockSettings } from './WakeLockSettings';
@@ -108,7 +109,7 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
             </span>
             <span className={`settings-status${capability.available ? '' : ' is-off'}`}><i aria-hidden="true" />{capability.available ? '可用' : '不可用'}</span>
           </div>)}
-          {capabilities.length === 0 && <div className="settings-row is-static"><span className="settings-row-note">还没有检测到 Agent</span></div>}
+          {capabilities.length === 0 && <div className="settings-row is-static settings-empty-row"><EmptyState icon="agents" variant="inline" title="还没有检测到 Agent" detail="确认 Claude Code / Codex CLI 已安装后，点右上角重新检测。" /></div>}
           {runningCount > 0 && <div className="settings-row is-static">
             <span className="settings-row-copy"><strong>正在运行</strong></span>
             <span className="settings-row-value">{runningCount} 个任务</span>

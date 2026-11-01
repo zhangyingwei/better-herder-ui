@@ -52,7 +52,10 @@ export async function startServer(options: StartServerOptions = {}) {
       process.exit(1);
     }
   }
-  const roots = (process.env.BETTER_HERDR_ROOTS ?? [join(homedir(), 'Developer'), join(homedir(), 'projects'), process.cwd()].join(',')).split(',').map(p => resolve(p));
+  // Herdr's default worktree directory sits outside the project roots. It is a
+  // first-class project location for the workbench, so file browsing works there
+  // without asking every user to add it to BETTER_HERDR_ROOTS.
+  const roots = (process.env.BETTER_HERDR_ROOTS ?? [join(homedir(), 'Developer'), join(homedir(), 'projects'), join(homedir(), '.herdr', 'worktrees'), process.cwd()].join(',')).split(',').map(p => resolve(p));
   const staticDir = embeddedStatic ? await materializeStatic(embeddedStatic, dataDir) : resolve('dist');
   const variant = options.production ? 'production' : 'development';
   // The dev icon set lives in `public/dev`; a dev server pointed at an old

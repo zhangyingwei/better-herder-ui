@@ -4,6 +4,7 @@ import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ToolIcon } from './ToolIcon';
+import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 const MAX_SIDE = 4096;
@@ -201,8 +202,10 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
 
   return <div className="file-viewer-pdf" aria-label={`${title} · PDF 预览`} aria-busy={busy}>
     <div className={`file-viewer-pdf-stage${dragging ? ' is-dragging' : ''}`} ref={host} tabIndex={0} aria-label="PDF 页面，可缩放、拖动与滚动" onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={endPinch} onTouchCancel={endPinch} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
-      {error ? <div className="file-viewer-notice is-error" role="alert"><strong>无法预览 PDF</strong><span>{error}</span><button type="button" className="file-viewer-button" onClick={onRetry}>重试</button></div>
-        : busy && <div className="file-viewer-pdf-loading" role="status"><span className="file-viewer-spinner" aria-hidden="true" />{document ? '正在渲染页面…' : '正在读取 PDF…'}</div>}
+      {error ? <ViewerNotice kind="error" role="alert" title="无法预览 PDF" detail={error} action={<ViewerRetry label="重试" onClick={onRetry} />} />
+        : busy && !document ? <ViewerNotice kind="loading" role="status" detail="正在读取 PDF…" />
+          : busy ? <div className="file-viewer-pdf-loading" role="status"><span className="file-viewer-spinner" aria-hidden="true" />正在渲染页面…</div>
+            : null}
       <canvas ref={canvas} role="img" aria-label={`${title}，第 ${page} 页`} style={{ visibility: error || busy ? 'hidden' : 'visible' }} />
     </div>
     {document && <div className="file-viewer-pill" role="group" aria-label="PDF 翻页">

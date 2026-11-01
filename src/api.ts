@@ -43,3 +43,9 @@ export async function apiBlob(path: string, options: RequestInit = {}): Promise<
 export async function listAgentCommands(agentId: string): Promise<SlashCommand[]> {
   return (await api<{ commands: SlashCommand[] }>(`/api/agents/${encodeURIComponent(agentId)}/commands`)).commands;
 }
+
+export interface TaskOutput { id: string; status: string; summary: string; output: string; truncated: boolean; size: number }
+
+export async function readTaskOutput(agentId: string, taskId: string): Promise<TaskOutput> {
+  return api<TaskOutput>(`/api/agents/${encodeURIComponent(agentId)}/tasks/${encodeURIComponent(taskId)}/output`);
+}

@@ -1,10 +1,13 @@
 import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { homedir } from 'node:os';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { basename, extname, join, relative, resolve, sep } from 'node:path';
-import { HerdrClient } from './herdr-client.js';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { HerdrClient, HerdrClientError } from './herdr-client.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
@@ -16,9 +19,11 @@ import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
+import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
-import type { AgentCapability, AgentKind, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState } from '../shared/types.js';
+import type { AgentCapability, AgentKind, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
+import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
 function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容无效'); return value as Record<string, unknown>; }
@@ -26,6 +31,80 @@ function text(value: unknown, max = 10000) { if (typeof value !== 'string' || va
 function previewScope(value: unknown): PreviewScope {
   if (value === 'project' || value === 'roots' || value === 'any') return value;
   return fail('文件预览范围设置无效');
+}
+/** Herdr's native worktree errors are codes; the interface needs a sentence and a stable status. */
+const worktreeErrors: Record<string, string> = {
+  workspace_group_close_required: '这个项目还有 Worktree 工作区开着，需要一起关闭。',
+  dirty_worktree_requires_force: 'Worktree 里还有未提交的改动，勾选强制删除后再试。',
+  ambiguous_worktree_branch: '这个分支对应多个 Worktree，请在 Herdr 中确认是哪一个。',
+  worktree_not_found: '找不到这个 Worktree，它可能已经被移除。',
+  not_linked_worktree: '这个项目不是 Worktree 工作区。',
+  worktree_operation_in_progress: '另一个 Worktree 操作正在进行，请稍后重试。',
+  worktree_busy: '另一个 Worktree 操作正在进行，请稍后重试。',
+  stale_worktree_operation: 'Worktree 状态已经变化，请刷新后重试。',
+  workspace_trust_blocked: 'Herdr 需要先信任这个 Git 仓库，请在 Herdr 中确认后再试。',
+  worktree_create_failed: 'Herdr 无法创建这个 Worktree，请检查分支和目录后重试。',
+  worktree_open_failed: 'Herdr 无法打开这个 Worktree，请检查目录后重试。',
+  worktree_remove_failed: 'Herdr 无法删除这个 Worktree，请确认没有进程占用它。',
+  worktree_list_failed: 'Herdr 无法读取这个项目的 Worktree，请确认它是 Git 仓库。',
+};
+function worktreeFailure(error: unknown): never {
+  if (error instanceof HerdrClientError) fail(worktreeErrors[error.code] ?? '无法完成 Worktree 操作，请检查分支和目录后重试。', 409);
+  throw error;
+}
+function optionalText(value: unknown, max: number): string {
+  if (value === undefined || value === null || value === '') return '';
+  return text(value, max).trim();
+}
+/** Destination inputs follow the rest of the app: `~` means the server account's home. */
+function expandHome(value: string): string {
+  if (value === '~') return homedir();
+  return value.startsWith('~/') ? resolve(homedir(), value.slice(2)) : value;
+}
+function plainObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function cleanText(value: unknown): string {
+  return typeof value === 'string' && !/[\x00-\x1f\x7f]/.test(value) ? value.trim() : '';
+}
+function worktreeSummary(value: unknown): WorktreeSummary | null {
+  const item = plainObject(value);
+  const path = cleanText(item.path);
+  if (!path) return null;
+  const openWorkspaceId = cleanText(item.open_workspace_id);
+  return {
+    path, branch: cleanText(item.branch), label: cleanText(item.label) || basename(path),
+    isLinked: item.is_linked_worktree === true, isDetached: item.is_detached === true, isPrunable: item.is_prunable === true,
+    ...(openWorkspaceId ? { openWorkspaceId } : {}),
+  };
+}
+/** Destination validation happens before Herdr creates the checkout; the directory does not exist yet. */
+async function withinAllowedRoot(path: string, roots: string[]): Promise<boolean> {
+  const target = resolve(path);
+  const contains = (base: string) => {
+    const rest = relative(base, target);
+    return !rest || (!isAbsolute(rest) && rest !== '..' && !rest.startsWith(`..${sep}`));
+  };
+  for (const root of roots) {
+    // Accept both the configured spelling (e.g. /tmp) and its canonical path
+    // (e.g. /private/tmp on macOS), because the destination may not exist yet.
+    if (contains(resolve(root))) return true;
+    try { if (contains(await realpath(root))) return true; } catch { /* Missing root cannot contain it. */ }
+  }
+  return false;
+}
+const execFileAsync = promisify(execFile);
+async function gitBranches(path: string): Promise<{ branches: string[]; current: string }> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', path, 'branch', '--format=%(refname:short)', '--sort=-committerdate'], { timeout: 3000, maxBuffer: 256 * 1024 });
+    const branches = stdout.split('\n').map(line => line.trim()).filter(name => name && !/[\x00-\x1f\x7f]/.test(name)).slice(0, 200);
+    let current = '';
+    try { current = (await execFileAsync('git', ['-C', path, 'branch', '--show-current'], { timeout: 2000 })).stdout.trim(); } catch { /* Detached HEAD. */ }
+    return { branches, current };
+  } catch { return { branches: [], current: '' }; }
+}
+async function validBranchName(path: string, branch: string): Promise<boolean> {
+  try { await execFileAsync('git', ['-C', path, 'check-ref-format', '--branch', branch], { timeout: 2000 }); return true; } catch { return false; }
 }
 
 /**
@@ -203,10 +282,19 @@ export async function createApp(options: AppOptions) {
       throw error;
     }
   }
+  /**
+   * Herdr acknowledges a prompt once the text and Enter are queued, not when the Agent starts a
+   * turn. An unfocused pane in a busy panel can swallow that submission while the call still
+   * succeeds. Asking for the first working/blocked state turns that silent loss into an explicit
+   * agent_prompt_stalled; commands are excluded because they need not start a turn.
+   */
+  const promptStalled = (error: unknown) => (error as { code?: string })?.code === 'agent_prompt_stalled'
+    || /agent_prompt_stalled|produced no observed working or blocked state/i.test(error instanceof Error ? error.message : '');
   /** The Agent surface normally takes text; Pi can have no registered name until its first turn. */
-  async function submitAgentText(target: { id: string; kind?: string }, value: string) {
+  async function submitAgentText(target: { id: string; kind?: string }, value: string, options: { confirmTurn?: boolean } = {}) {
+    const wait = options.confirmTurn ? { until: ['working', 'blocked'] } : undefined;
     try {
-      await transport.call('agent.prompt', { target: target.id, text: value }, 10000);
+      await transport.call('agent.prompt', { target: target.id, text: value, ...(wait ? { wait } : {}) }, 10000);
     } catch (error) {
       // Pi's Herdr extension can leave the Agent unnamed, so agent.prompt is rejected with
       // agent_not_ready even while its TUI sits at the prompt. Typing the same text is equivalent.
@@ -299,11 +387,28 @@ export async function createApp(options: AppOptions) {
     const entry = provisional.get(provisionalId(item.id));
     if (!entry) return;
     entry.message.delivery = 'error';
-    entry.message.deliveryError = error instanceof Error ? error.message : '发送失败';
+    entry.message.deliveryError = deliveryErrorText(error);
     publishView();
   }
   function dropProvisional(item: PendingMessage) {
     if (provisional.delete(provisionalId(item.id))) publishView();
+  }
+  function deliveryErrorText(error: unknown) {
+    if (promptStalled(error)) return 'Agent 没有开始处理这条消息，可能没有送达；请先在 Herdr 中确认。';
+    return error instanceof Error ? error.message : '发送失败';
+  }
+  /**
+   * A stall is Herdr reporting that it never observed the Agent start working; it is not proof
+   * that the text was lost, because state detection can lag behind a real turn. Trust a live
+   * turn or the transcript row before telling the user the message never went through.
+   */
+  async function landedAfterStall(target: { id: string }, item: PendingMessage, error: unknown) {
+    if (!promptStalled(error)) return false;
+    await source.refreshFresh();
+    const agent = liveAgent(target.id);
+    if (agent && ['running', 'queued'].includes(agent.status)) return true;
+    const users = source.snapshot().messages.filter(message => message.agentId === target.id && message.role === 'user').slice(-20);
+    return users.some(message => message.blocks.some(block => block.type === 'text' && block.text.includes(item.text)));
   }
   async function deliver(target: { id: string; kind?: string }, item: PendingMessage) {
     item.state = 'sending'; delete item.error; publishPending();
@@ -313,17 +418,19 @@ export async function createApp(options: AppOptions) {
         // A change requested in the composer owns the prompt surface until it is applied.
         const config = source.pendingConfig(target.id);
         if (config && config.state !== 'error') throw new Error('模型设置正在应用，请稍后发送。');
-        await submitAgentText(target, promptText(item));
+        await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
       });
-      // A delivered prompt means the terminal now holds a conversation, so the
-      // startup-banner suppression must stop even when Herdr omits agent_session.
-      source.markPrompted(target.id);
-      item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
-      markProvisionalSent(item);
     } catch (error) {
-      item.state = 'error'; item.error = error instanceof Error ? error.message : '发送失败'; publishPending();
-      throw error;
+      if (!(await landedAfterStall(target, item, error))) {
+        item.state = 'error'; item.error = deliveryErrorText(error); publishPending();
+        throw error;
+      }
     }
+    // A delivered prompt means the terminal now holds a conversation, so the
+    // startup-banner suppression must stop even when Herdr omits agent_session.
+    source.markPrompted(target.id);
+    item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
+    markProvisionalSent(item);
   }
   const liveAgent = (id: string) => snapshot().agents.find(agent => agent.id === id && !agent.parentAgentId);
   /** Poll the native log first, then the terminal, for the exact model/effort we asked for. */
@@ -606,6 +713,93 @@ export async function createApp(options: AppOptions) {
     await source.updateUi({ activePanelId: tab.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== value.id) });
     return { project: value, panel: tab };
   });
+  /** A newly created or opened worktree always becomes the active panel. */
+  async function enterWorktree(created: any) {
+    await source.refreshFresh();
+    const value = project(created?.workspace?.workspace_id), tab = panel(created?.tab?.tab_id);
+    await source.updateUi({ activePanelId: tab.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== value.id) });
+    return { project: value, panel: tab };
+  }
+  app.get<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
+    await ready(); const owner = project(request.params.id);
+    const result = await transport.call<any>('worktree.list', { workspace_id: owner.id }).catch(worktreeFailure);
+    const worktrees = (Array.isArray(result?.worktrees) ? result.worktrees : []).map((item: unknown) => worktreeSummary(item)).filter((item: WorktreeSummary | null): item is WorktreeSummary => Boolean(item));
+    const { branches, current } = await gitBranches(owner.path);
+    return {
+      worktrees, branches, currentBranch: current,
+      repoName: cleanText(result?.source?.repo_name) || owner.worktree?.repoName || owner.name,
+      repoRoot: cleanText(result?.source?.repo_root) || owner.worktree?.repoRoot || '',
+    } satisfies WorktreeListing;
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
+    await ready(); const owner = project(request.params.id), body = object(request.body);
+    const branch = optionalText(body.branch, 200), base = optionalText(body.base, 200);
+    const label = optionalText(body.label, 120), destination = expandHome(optionalText(body.path, 4096));
+    if (branch && !(await validBranchName(owner.path, branch))) fail('分支名称无效');
+    if (destination) {
+      if (!isAbsolute(destination)) fail('Worktree 目录必须是绝对路径');
+      if (!(await withinAllowedRoot(destination, roots))) fail('Worktree 目录必须位于允许访问的目录内', 403);
+    }
+    const created = await transport.call<any>('worktree.create', {
+      workspace_id: owner.id, branch: branch || null, base: base || null,
+      path: destination || null, label: label || null, focus: false,
+    }).catch(worktreeFailure);
+    return enterWorktree(created);
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees/open', async request => {
+    await ready(); const owner = project(request.params.id), body = object(request.body);
+    const destination = expandHome(optionalText(body.path, 4096)), branch = optionalText(body.branch, 200);
+    if (!destination && !branch) fail('请选择一个 Worktree');
+    if (destination && !isAbsolute(destination)) fail('Worktree 目录必须是绝对路径');
+    const opened = await transport.call<any>('worktree.open', {
+      workspace_id: owner.id, path: destination || null, branch: branch || null, focus: false,
+    }).catch(worktreeFailure);
+    return enterWorktree(opened);
+  });
+  app.delete<{ Params: { id: string } }>('/api/projects/:id/worktree', async request => {
+    await ready(); const owner = project(request.params.id), body = object(request.body);
+    if (!owner.worktree?.isLinked) fail('这个项目不是 Worktree 工作区');
+    if (snapshot().projects.length <= 1) fail('至少保留一个项目');
+    const removed = await transport.call<any>('worktree.remove', { workspace_id: owner.id, force: body.force === true }).catch(worktreeFailure);
+    // The same cleanup a closed tab/project performs, because Herdr removes the
+    // workspace and its panes without individual close events.
+    const tabIds = new Set(snapshot().panels.filter(item => item.projectId === owner.id).map(item => item.id));
+    let dropped = false;
+    for (const id of tabIds) {
+      await browsers.closeSession(id);
+      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
+    }
+    for (const agent of snapshot().agents.filter(item => tabIds.has(item.panelId))) {
+      source.clearAgentConfig(agent.id);
+      for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
+      if (pending.delete(agent.id)) dropped = true;
+    }
+    if (dropped) publishPending();
+    await source.refreshFresh();
+    return { ok: true, path: cleanText(removed?.path) || owner.path };
+  });
+  app.patch<{ Params: { id: string } }>('/api/projects/:id', async request => {
+    await ready();
+    const owner = project(request.params.id);
+    const raw = object(request.body).name;
+    if (typeof raw !== 'string') fail('项目名称无效', 400);
+    const name = raw.trim();
+    if (!name) fail('项目名称不能为空', 400);
+    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('项目名称最多 80 个字符，且不能包含控制字符', 400);
+    try {
+      await source.renameProject(owner.id, name);
+    } catch (error) {
+      if (error instanceof HerdrClientError) {
+        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('项目不存在或已关闭', 404);
+        if (error.code === 'timeout' || error.code === 'closed' || error.code === 'protocol_error') {
+          fail('Herdr 连接已中断，改名结果未确认；请刷新后检查名称。', 503);
+        }
+        fail('Herdr 无法重命名这个项目，请稍后重试。', 409);
+      }
+      throw error;
+    }
+    return { project: project(owner.id) };
+  });
   app.post<{ Params: { id: string } }>('/api/projects/:id/panels', async request => {
     await ready(); const owner = project(request.params.id);
     const created = await transport.call<any>('tab.create', { workspace_id: owner.id, cwd: owner.path || null, focus: false });
@@ -631,11 +825,18 @@ export async function createApp(options: AppOptions) {
     return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
-    await ready(); const owner = project(request.params.id);
+    await ready(); const owner = project(request.params.id), group = object(request.body).group === true;
     if (snapshot().projects.length <= 1) fail('至少保留一个项目');
-    const tabIds = new Set(snapshot().panels.filter(p => p.projectId === owner.id).map(p => p.id));
+    const repoKey = owner.worktree?.repoKey;
+    const targets = group && repoKey
+      ? new Set(snapshot().projects.filter(item => item.worktree?.repoKey === repoKey).map(item => item.id))
+      : new Set([owner.id]);
+    const tabIds = new Set(snapshot().panels.filter(p => targets.has(p.projectId)).map(p => p.id));
     if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
-    await transport.call('workspace.close', { workspace_id: owner.id, close_group: false });
+    await transport.call('workspace.close', { workspace_id: owner.id, close_group: group }).catch(error => {
+      if (error instanceof HerdrClientError && error.code === 'workspace_group_close_required') fail(worktreeErrors.workspace_group_close_required!, 409);
+      throw error;
+    });
     for (const id of tabIds) {
       await browsers.closeSession(id);
       for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
@@ -647,9 +848,15 @@ export async function createApp(options: AppOptions) {
     const cap = capabilities.find(c => c.kind === kind); if (!cap?.available) fail(cap?.reason || '这个 Agent 当前不可用', 503);
     const model = body.model === undefined || body.model === '' ? '' : text(body.model, 256);
     const reasoning = body.reasoning === undefined || body.reasoning === '' ? '' : text(body.reasoning, 32);
+    const rawPermissionMode = body.permissionMode === undefined || body.permissionMode === '' ? undefined : text(body.permissionMode, 40);
+    if (rawPermissionMode !== undefined) {
+      if (kind !== 'claude') fail('只有 Claude Code 支持权限模式');
+      if (!isClaudePermissionMode(rawPermissionMode)) fail('无效的权限模式');
+    }
+    const permissionMode = rawPermissionMode as ClaudePermissionMode | undefined;
     if (model && !cap.models.some(item => item.id === model)) fail('这个模型不在本机 CLI 的模型列表中');
     if (reasoning && !cap.reasoning.includes(reasoning)) fail('这个思考强度不在本机 CLI 的选项中');
-    const args: string[] = [];
+    const args: string[] = permissionModeArgs(kind, permissionMode);
     if (model) args.push('--model', model);
     if (reasoning) {
       if (kind === 'claude') args.push('--effort', reasoning);
@@ -704,7 +911,7 @@ export async function createApp(options: AppOptions) {
         const next: PanelUi = { ...previous };
         if (typeof value.activeAgentId === 'string' && snapshot().agents.some(a => a.id === value.activeAgentId && a.panelId === id && !a.parentAgentId)) next.activeAgentId = value.activeAgentId;
         if (typeof value.toolOpen === 'boolean') next.toolOpen = value.toolOpen;
-        if (['browser', 'files', 'subagents'].includes(String(value.toolTab))) next.toolTab = value.toolTab as PanelUi['toolTab'];
+        if (['browser', 'files', 'subagents', 'background'].includes(String(value.toolTab))) next.toolTab = value.toolTab as PanelUi['toolTab'];
         if (typeof value.toolWidth === 'number' && Number.isFinite(value.toolWidth)) next.toolWidth = Math.min(720, Math.max(280, value.toolWidth));
         for (const key of ['selectedFile', 'browserUrl', 'viewport'] as const) if (typeof value[key] === 'string') next[key] = text(value[key], 4096);
         if (typeof value.zoom === 'number' && [50, 75, 100, 125, 150].includes(value.zoom)) next.zoom = value.zoom;
@@ -765,6 +972,17 @@ export async function createApp(options: AppOptions) {
     if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
     return source.historyPage(request.params.id, before);
   });
+  /** The transcript names the file; the client only ever passes the task ID it was shown. */
+  app.get<{ Params: { id: string; taskId: string } }>('/api/agents/:id/tasks/:taskId/output', async request => {
+    const task = snapshot().backgroundTasks.find(item => item.agentId === request.params.id && item.id === request.params.taskId);
+    if (!task) fail('找不到这个后台任务', 404);
+    if (!task.output) fail('这个后台任务没有可读取的输出。', 404);
+    try {
+      return { id: task.id, status: task.status, summary: task.summary ?? '', ...(await readTaskOutput(task.output, task.id)) };
+    } catch (error) {
+      fail(error instanceof TaskOutputError ? error.message : '后台任务输出读取失败', 404);
+    }
+  });
   app.get<{ Params: { id: string } }>('/api/agents/:id/commands', async request => {
     await ready();
     const target = agent(request.params.id);
@@ -813,7 +1031,7 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'sent') return { ok: true };
     try { await deliver(target, item); }
-    catch (error) { markProvisionalError(item, error); fail(`消息未发送：${error instanceof Error ? error.message : '请重试'}`, 502); }
+    catch (error) { markProvisionalError(item, error); fail(`消息未发送：${deliveryErrorText(error)}`, 502); }
     await source.refreshFresh(); return { ok: true };
   });
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/discard', async request => {

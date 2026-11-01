@@ -5,6 +5,7 @@ import { BROWSER_LIMITS } from '../../shared/browser';
 import type { Panel, PanelUi, Project } from '../../shared/types';
 import { api, apiBlob, ApiError } from '../api';
 import { userErrorText } from '../error-copy';
+import { EmptyState } from './EmptyState';
 import { InlineNotice } from './Notices';
 
 const VIEWPORTS = ['375x812', '768x1024', '1280x800', '1440x900'] as const;
@@ -678,7 +679,7 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
     </div>}
     <div className={`tools-browser-canvas${hasFrame ? ' is-live' : ''}`} aria-busy={loading}>
       {title && started && <div className="tools-browser-title" title={serverUrl || address}>{title}</div>}
-      {started ? device : <Notice>输入项目地址后按 Enter，在右栏直接浏览并操作页面。</Notice>}
+      {started ? device : <EmptyState icon="browser" title="在右栏浏览项目" detail="在上方输入项目地址，按 Enter 直接浏览并操作页面。" />}
     </div>
     {dialog && <div className="tools-browser-dialog-backdrop">
       <div className="tools-browser-dialog" role="dialog" aria-modal="true" aria-label="页面弹窗">

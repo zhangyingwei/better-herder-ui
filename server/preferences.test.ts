@@ -30,6 +30,15 @@ test('both maps persist while drafts do not', async t => {
   assert.equal(saved.drafts, undefined);
 });
 
+test('legacy project display aliases are ignored and removed on the next save', async t => {
+  const { path, preferences } = await setup(t);
+  await writeFile(path, JSON.stringify({ collapsed: ['p1'], projectNames: { '/work/app': '别名' } }));
+  await preferences.load();
+  assert.deepEqual(preferences.ui.collapsed, ['p1']);
+  await preferences.update({ collapsed: [] });
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).projectNames, undefined, 'Herdr label 是唯一名称来源');
+});
+
 test('a preferences file from the previous version loads with empty maps', async t => {
   const { path, preferences } = await setup(t);
   await writeFile(path, JSON.stringify({ collapsed: ['p1'], panels: {} }));

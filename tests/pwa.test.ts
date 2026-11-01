@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   INSTALL_GUIDE_COOLDOWN_MS,
@@ -16,6 +16,7 @@ import {
 
 const swSource = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8')) as Record<string, any>;
+const devManifest = JSON.parse(readFileSync(new URL('../public/dev/manifest-dev.webmanifest', import.meta.url), 'utf8')) as Record<string, any>;
 
 const IPHONE_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 const IPAD_SAFARI = 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
@@ -272,4 +273,15 @@ test('the manifest carries the install and shelf metadata', () => {
   assert.ok(typeof manifest.description === 'string' && manifest.description.length > 0, 'the manifest needs a description');
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3, 'all three icons must stay');
   assert.ok(manifest.icons.some((icon: { src: string }) => icon.src === '/icon-192.png'), 'the 192 icon is required');
+});
+
+test('the development manifest points at the marked icon set', () => {
+  assert.match(String(devManifest.name), /研发/, 'the dev install needs its own name');
+  const sources = devManifest.icons.map((icon: { src: string }) => icon.src);
+  assert.deepEqual(sources, ['/dev/icon-192.png?v=2', '/dev/icon-512.png?v=2', '/dev/icon-maskable-512.png?v=2']);
+  // The server only rewrites paths that exist; a missing file would silently
+  // leave the production goat on the home screen.
+  for (const source of [...sources.map((src: string) => src.split('?')[0]), '/dev/apple-touch-icon.png', '/dev/favicon.png', '/dev/favicon.ico']) {
+    assert.ok(existsSync(new URL(`../public${source}`, import.meta.url)), `${source} must exist`);
+  }
 });

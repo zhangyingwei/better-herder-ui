@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import type { Agent, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { Agent, BackgroundTaskInfo, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { api } from '../api';
+import { orderBackgroundTasks } from '../background-tasks';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT } from '../status-copy';
+import { BackgroundTasksPane } from './BackgroundTasks';
+import { EmptyState } from './EmptyState';
 import { FileViewer } from './FileViewer';
 import { LiveBrowser } from './LiveBrowser';
-import { InlineNotice } from './Notices';
 import { SubagentDetail } from './SubagentView';
 import { ToolIcon as Icon } from './ToolIcon';
 import './tools.css';
@@ -18,15 +19,15 @@ export interface ToolsProps {
   agents: Agent[];
   messages: Message[];
   runs: Run[];
+  backgroundTasks: BackgroundTaskInfo[];
+  /** Set when an inline shell icon asked this rail to reveal one task. */
+  focusTask?: { agentId: string; taskId: string; at: number } | null;
+  onFocusHandled?: () => void;
   ui: PanelUi;
   onUi: (patch: Partial<PanelUi>) => void;
   onClose: () => void;
   onOpenFile: (path: string) => void;
   mobile: boolean;
-}
-
-function StateNotice({ children, error = false, loading = false, retry }: { children: ReactNode; error?: boolean; loading?: boolean; retry?: () => void }) {
-  return <InlineNotice tone={error ? 'error' : 'info'} loading={loading} retry={retry}>{children}</InlineNotice>;
 }
 
 function errorText(error: unknown): string {
@@ -41,7 +42,7 @@ function fileSize(size: number): string {
 }
 
 export function Tools(props: ToolsProps) {
-  const { project, panel, agent, agents, ui, onUi, onClose, onOpenFile, mobile } = props;
+  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled } = props;
   const id = useId();
   const children = agent ? agents.filter(child => child.parentAgentId === agent.id) : [];
   const previousFile = useRef({ panel: panel.id, path: ui.selectedFile });
@@ -52,8 +53,30 @@ export function Tools(props: ToolsProps) {
   }, [panel.id, ui.selectedFile, ui.toolTab, onUi]);
 
   const selectFile = (path: string) => onUi({ selectedFile: path, toolTab: 'files' });
+  // Completed tasks stay here after the transcript moved on. Loaded messages cover a task whose
+  // start record survives on an older page; the ledger wins for anything it has seen more recently.
+  const background = useMemo(() => {
+    if (!agent) return [];
+    const tasks = new Map<string, BackgroundTaskInfo>();
+    for (const message of messages) {
+      if (message.agentId !== agent.id) continue;
+      for (const block of message.blocks) {
+        if (block.type !== 'tool' || !block.background) continue;
+        tasks.set(block.background.id, { ...block.background, agentId: agent.id, panelId: agent.panelId, ...(block.id ? { toolId: block.id } : {}), name: block.name, target: block.target });
+      }
+    }
+    for (const task of backgroundTasks) if (task.agentId === agent.id) tasks.set(task.id, task);
+    return orderBackgroundTasks([...tasks.values()]);
+  }, [agent, messages, backgroundTasks]);
+  const runningBackground = background.filter(task => task.status === 'running').length;
   // Phones reach subagents from the header avatar stack, so the rail only needs two tabs there.
-  const allTabs: { tab: ToolTab; label: string }[] = [{ tab: 'files', label: '文件' }, { tab: 'subagents', label: '子代理' }, { tab: 'browser', label: '浏览器' }];
+  const allTabs: { tab: ToolTab; label: string }[] = [
+    { tab: 'files', label: '文件' },
+    { tab: 'subagents', label: '子代理' },
+    // No tasks, no tab: the rail never carries an empty destination.
+    ...(background.length ? [{ tab: 'background' as const, label: '后台' }] : []),
+    { tab: 'browser', label: '浏览器' },
+  ];
   const ordered = mobile ? allTabs.filter(item => item.tab !== 'subagents') : allTabs;
   // A tab saved on desktop can still be active after rotating to a phone layout.
   const activeTab = ordered.some(item => item.tab === ui.toolTab) ? ui.toolTab : 'browser';
@@ -66,7 +89,7 @@ export function Tools(props: ToolsProps) {
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? ordered.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + ordered.length) % ordered.length;
           onUi({ toolTab: ordered[next].tab });
           document.getElementById(`${id}-${ordered[next].tab}`)?.focus();
-        }}>{label}{tab === 'subagents' && (agent?.source !== 'herdr' || children.length > 0) && <span className="tools-count">{children.length}</span>}</button>)}
+        }}>{label}{tab === 'subagents' && (agent?.source !== 'herdr' || children.length > 0) && <span className="tools-count">{children.length}</span>}{tab === 'background' && runningBackground > 0 && <span className="tools-count">{runningBackground}</span>}</button>)}
       </div>
       {/* iPhone navigation bars dismiss a full-screen tool with a trailing Done action, not a corner close glyph. */}
       {mobile
@@ -76,7 +99,10 @@ export function Tools(props: ToolsProps) {
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
       {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
-      {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <StateNotice>此会话尚无 Agent。启动 Agent 后可在这里查看子代理进度。</StateNotice>)}
+      {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
+      {activeTab === 'background' && (agent ? <div className="tools-background">
+        <BackgroundTasksPane tasks={background} agentId={agent.id} emptyText="还没有后台任务" focusTask={focusTask?.agentId === agent.id ? focusTask.taskId : null} onFocusHandled={onFocusHandled} />
+      </div> : <EmptyState icon="task" role="status" title="还没有 Agent" detail="启动 Agent 后，后台任务会显示在这里。" />)}
     </div>
   </div>;
 }
@@ -95,10 +121,14 @@ function Directory({ projectId, path, depth, label, selectedFile, onOpenFile, mo
       .catch(error => { if (!controller.signal.aborted) setError(errorText(error)); });
     return () => controller.abort();
   }, [projectId, path, open, entries, revision]);
+  // Tree states stay under their folder so a nested empty directory reads in place.
+  const indent = !mobile && depth ? { paddingLeft: 12 + depth * 13 } : undefined;
   return <div className="tools-directory">
     {label && <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: (mobile ? 12 : 8) + depth * (mobile ? 16 : 13) }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={13} /><span>{label}</span></button>}
     {open && <div role="group" aria-label={label || '项目文件'}>
-      {error ? <StateNotice error retry={() => setRevision(value => value + 1)}>{error}</StateNotice> : !entries ? <StateNotice loading>加载目录…</StateNotice> : entries.length === 0 ? <div className="tools-tree-empty" style={{ paddingLeft: (mobile ? 16 : 12) + depth * (mobile ? 16 : 13) }}>空目录</div> : entries.map(entry => entry.type === 'directory'
+      {error ? <EmptyState style={indent} tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="读取目录失败" detail={error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} />
+        : !entries ? <EmptyState style={indent} loading icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="正在读取目录…" />
+        : entries.length === 0 ? <EmptyState style={indent} icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="这个目录是空的" detail={mobile ? '这里还没有文件。' : undefined} /> : entries.map(entry => entry.type === 'directory'
         ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} onOpenFile={onOpenFile} mobile={mobile} />
         : <button type="button" key={entry.path} className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 34 : 21) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={13} /><span>{entry.name}</span></button>)}
     </div>}
@@ -126,14 +156,14 @@ function Files({ project, selectedFile, onSelectFile, onOpenFile, mobile }: { pr
   }, [project.id, query, revision]);
   return <div className="tools-files">
     <div className="tools-file-toolbar">
-      <label className="tools-search"><Icon name="search" size={13} /><input type="search" aria-label="搜索项目文件" placeholder="搜索文件…" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <label className="tools-search"><Icon name="search" size={14} /><input type="search" aria-label="搜索项目文件" placeholder="搜索文件…" value={query} onChange={event => setQuery(event.target.value)} />{!!query && <button type="button" className="tools-search-clear" aria-label="清除搜索" onClick={() => setQuery('')}><Icon name="close" size={9} /></button>}</label>
       <button type="button" className="tools-icon-button" aria-label="刷新文件" title="刷新文件" onClick={() => { setRevision(value => value + 1); setFileRevision(value => value + 1); }}><Icon name="refresh" size={14} /></button>
     </div>
     <div className="tools-file-workspace">
       <nav className="tools-file-tree" aria-label="文件目录">
         <div className="tools-tree-heading" title={project.path}>{searching ? '搜索结果' : project.name}</div>
         <div className="tools-tree-scroll">
-          {searching ? search.loading ? <StateNotice loading>搜索中…</StateNotice> : search.error ? <StateNotice error retry={() => setRevision(value => value + 1)}>{search.error}</StateNotice> : !search.entries.length ? <StateNotice>没有匹配的文件</StateNotice> : search.entries.map(entry => entry.type === 'directory'
+          {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : search.entries.map(entry => entry.type === 'directory'
             ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} />
             : <button key={entry.path} type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={13} /><span>{entry.name}<small>{entry.path}</small></span></button>)
             : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} mobile={mobile} initialOpen />}
@@ -150,7 +180,7 @@ function Subagents({ project, parent, agents, messages, runs, onOpenFile }: { pr
   const [selection, setSelection] = useState<{ parentId: string; id?: string }>({ parentId: parent.id, id: agents[0]?.id });
   const selected = (selection.parentId === parent.id && agents.find(agent => agent.id === selection.id)) || agents[0];
   useEffect(() => { setSelection({ parentId: parent.id, id: undefined }); }, [parent.id]);
-  if (!selected) return <StateNotice>尚未读取到可显示的子代理内容。Claude 子代理写入原生记录后会显示在这里。</StateNotice>;
+  if (!selected) return <EmptyState icon="agents" title="还没有子代理" detail="Claude 子代理开始工作后，它们的进度会显示在这里。" />;
   return <div className="tools-subagents">
     <div className="tools-agent-list" aria-label="选择子代理">{agents.map(agent => <button type="button" key={agent.id} className={`tools-agent-chip${selected.id === agent.id ? ' is-active' : ''}`} aria-pressed={selected.id === agent.id} onClick={() => setSelection({ parentId: parent.id, id: agent.id })}><span className={`tools-status-dot is-${agent.status}`} /><span>{agent.name}</span><small>{STATUS_TEXT[agent.status]}</small></button>)}</div>
     <SubagentDetail agent={selected} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />
