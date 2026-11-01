@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pollTimer: Timer?
     private var startedAt = Date()
     private var opened = false
+    // The app bundle owns the version; a bare executable has no Info.plist.
+    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
     private let logURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Better Herdr.log")
 
@@ -208,6 +210,9 @@ extension AppDelegate: NSMenuDelegate {
         let state = NSMenuItem(title: status, action: nil, keyEquivalent: "")
         state.isEnabled = false
         menu.addItem(state)
+        let version = NSMenuItem(title: "版本 \(appVersion)", action: nil, keyEquivalent: "")
+        version.isEnabled = false
+        menu.addItem(version)
         menu.addItem(.separator())
         let open = NSMenuItem(title: "打开工作台", action: #selector(openWorkbench), keyEquivalent: "o")
         open.target = self

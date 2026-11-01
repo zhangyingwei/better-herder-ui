@@ -26,6 +26,9 @@ const (
 	swShownormal   = 1
 )
 
+// Set at build time: go build -ldflags "-X main.version=<package.json version>".
+var version = "dev"
+
 var (
 	user32               = windows.NewLazySystemDLL("user32.dll")
 	kernel32             = windows.NewLazySystemDLL("kernel32.dll")
@@ -65,13 +68,15 @@ func main() {
 
 func onReady() {
 	systray.SetIcon(iconICO)
-	systray.SetTooltip("Better Herdr")
+	systray.SetTooltip("Better Herdr " + version)
 	systray.SetTitle("Better Herdr")
 
 	l := &launcher{}
 	activeLauncher = l
 	l.statusItem = systray.AddMenuItem("启动中…", "")
 	l.statusItem.Disable()
+	versionItem := systray.AddMenuItem("版本 "+version, "")
+	versionItem.Disable()
 	systray.AddSeparator()
 	l.openItem = systray.AddMenuItem("打开工作台", "在默认浏览器中打开工作台")
 	l.copyItem = systray.AddMenuItem("复制访问地址", "复制带令牌的访问地址")
@@ -163,7 +168,7 @@ func (l *launcher) startServer() {
 		l.openItem.Disable()
 		l.copyItem.Disable()
 		l.setStatus(fmt.Sprintf("已停止（退出码 %d）", code))
-		systray.SetTooltip("Better Herdr · 已停止")
+		systray.SetTooltip("Better Herdr " + version + " · 已停止")
 	}()
 
 	l.poll(dataDir)
@@ -199,7 +204,7 @@ func (l *launcher) poll(dataDir string) {
 			l.openItem.Enable()
 			l.copyItem.Enable()
 			l.setStatus("运行中（" + base + "）")
-			systray.SetTooltip("Better Herdr · " + base)
+			systray.SetTooltip("Better Herdr " + version + " · " + base)
 		}
 		if shouldOpen && os.Getenv("BETTER_HERDR_NO_OPEN") == "" {
 			_ = shellOpen(url)

@@ -46,7 +46,7 @@ for (const { arch, goarch } of ARCHES) {
   await rm(tray, { force: true });
   execFileSync(
     'go',
-    ['-C', join('scripts', 'windows-tray'), 'build', '-trimpath', '-ldflags', '-H windowsgui -s -w', '-o', tray, '.'],
+    ['-C', join('scripts', 'windows-tray'), 'build', '-trimpath', '-ldflags', `-H windowsgui -s -w -X main.version=${pkg.version}`, '-o', tray, '.'],
     { cwd: root, stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: goarch, CGO_ENABLED: '0' } },
   );
   await chmod(tray, 0o755);
