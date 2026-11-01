@@ -107,7 +107,7 @@
 .cv-thinking summary::after { content: '›'; margin-left: 3px; transition: transform .12s; }
 .cv-thinking[open] summary::after { transform: rotate(90deg); }
 .cv-thinking > .cv-markdown { padding: 12px 0 0 24px; max-height: 300px; overflow: auto; font-size: calc(12px * var(--cv-text-scale)); }
-.cv-thinking svg { width: 14px; height: 14px; }
+.cv-thinking svg { width: 16px; height: 16px; }
 /* One phone-sized row for a stretch of work; the full trace expands in place. */
 .cv-activity { min-width: 0; color: var(--cv-muted); font-size: calc(12px * var(--cv-text-scale)); }
 .cv-activity > summary { display: flex; align-items: center; gap: 7px; min-height: 44px; cursor: pointer; list-style: none; }

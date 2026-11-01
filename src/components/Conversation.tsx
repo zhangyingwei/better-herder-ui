@@ -86,7 +86,7 @@ const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0]
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'tool' | 'terminal' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
+function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'brain' | 'tool' | 'terminal' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
   const paths = {
     file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
@@ -96,6 +96,8 @@ function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down
     close: 'm6 6 12 12M6 18 18 6',
     plus: 'M12 5v14M5 12h14',
     spark: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',
+    // Brain outline from Lucide (ISC).
+    brain: 'M12 18V5M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294M17.996 5.125a4 4 0 0 1 2.526 5.77M18 18a4 4 0 0 0 2-7.465M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517M6 18a4 4 0 0 1-2-7.465M6.004 5.125a4 4 0 0 0-2.526 5.77',
     tool: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
     terminal: 'M4 5h16v14H4zM8 10l3 3-3 3M13 16h4',
     retry: 'M4 11a8 8 0 1 1 2 7M4 4v7h7',
@@ -173,7 +175,7 @@ function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 
   const deferred = block.text.length > 2000;
   const [open, setOpen] = useState(false);
   return <details className="cv-thinking" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="spark" /><span>思考过程{block.seconds !== undefined ? ` · ${block.seconds} 秒` : ''}</span></summary>
+    <summary><Icon name="brain" /><span>思考过程{block.seconds !== undefined ? ` · ${block.seconds} 秒` : ''}</span></summary>
     {(!deferred || open) && <Markdown text={block.text} onOpenFile={onOpenFile} />}
   </details>;
 }
