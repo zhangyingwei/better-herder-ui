@@ -1600,6 +1600,37 @@ test('native project preview and binary assets retain authentication, size and p
   noNativeMutation(f.herdr);
 });
 
+test('HTML site preview uses a path ticket so scripts and relative resources load', async t => {
+  const f = await setup(t), folder = join(f.root, 'one');
+  await mkdir(join(folder, 'docs'), { recursive: true });
+  const page = '<!doctype html><link rel="stylesheet" href="app.css"><script src="app.js"></script>';
+  await writeFile(join(folder, 'docs', 'page.html'), page);
+  await writeFile(join(folder, 'docs', 'app.js'), 'window.site = true;');
+  await writeFile(join(folder, 'docs', 'app.css'), 'body { color: red }');
+  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${W1}/site-ticket` })).statusCode, 401);
+  const ticket = (await f.call('POST', `/api/projects/${W1}/site-ticket`, {})).json().ticket as string;
+  assert.match(ticket, /^[a-f0-9]{48}$/);
+  const html = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/page.html` });
+  assert.equal(html.statusCode, 200, html.body);
+  assert.equal(html.body, page);
+  assert.match(String(html.headers['content-type']), /^text\/html/);
+  assert.match(String(html.headers['content-security-policy']), /sandbox allow-scripts/);
+  assert.equal(html.headers['x-frame-options'], 'SAMEORIGIN');
+  const script = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/app.js` });
+  assert.equal(script.statusCode, 200, script.body);
+  assert.match(String(script.headers['content-type']), /^text\/javascript/);
+  const css = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/app.css` });
+  assert.equal(css.statusCode, 200, css.body);
+  assert.match(String(css.headers['content-type']), /^text\/css/);
+  // The ticket is bound to its own project and the file path stays inside that project.
+  const other = (await f.call('POST', `/api/projects/${W2}/site-ticket`, {})).json().ticket as string;
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/${other}/docs/page.html` })).statusCode, 403);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/../two/hello.txt` })).statusCode, 403);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/forged/docs/page.html` })).statusCode, 403);
+  assert.equal((await f.call('POST', '/api/projects/missing/site-ticket', {})).statusCode, 404);
+  noNativeMutation(f.herdr);
+});
+
 test('only layout reaches ui-preferences.json; drafts and terminal content remain in memory and disappear on restart', async t => {
   const f = await setup(t);
   f.herdr.output.set(A1, 'TERMINAL-ONLY-IN-MEMORY'); f.herdr.native.panes[0].revision = 1; await f.server.source.refresh();

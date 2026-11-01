@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Compartment, EditorState } from '@codemirror/state';
 import { Decoration, EditorView, lineNumbers } from '@codemirror/view';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -9,7 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { DiffHunk, FileChange, FilePreview, Project } from '../../shared/types';
-import { api, apiBlob } from '../api';
+import { ApiError, api, apiBlob } from '../api';
 import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { isExternalFilePath } from '../file-tree';
@@ -28,6 +28,8 @@ export interface FileViewerProps {
   onOpenFile?: (path: string) => void;
   /** Show this project-relative file in the tools rail's file tree. */
   onRevealInTools?: (path: string) => void;
+  /** The target file is gone; search the file panel by this file's name instead. */
+  onSearchFile?: (name: string) => void;
   compact?: boolean;
 }
 
@@ -68,8 +70,8 @@ export function FileViewer(props: FileViewerProps) {
   return <Viewer key={`${props.project.id}:${path}`} {...props} path={path} line={props.line ?? (location ? Number(location[1]) : undefined)} />;
 }
 
-function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, compact = false }: FileViewerProps) {
-  const [state, setState] = useState<{ preview?: FilePreview; url?: string; error?: string; loading: boolean; loadedBytes?: number }>({ loading: Boolean(path) });
+function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSearchFile, compact = false }: FileViewerProps) {
+  const [state, setState] = useState<{ preview?: FilePreview; url?: string; error?: string; notFound?: boolean; loading: boolean; loadedBytes?: number }>({ loading: Boolean(path) });
   const [revision, setRevision] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
@@ -208,7 +210,7 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, comp
       }
       setState({ preview, url: objectUrl, loading: false, loadedBytes: preview.content ? new TextEncoder().encode(preview.content).byteLength : undefined });
     }
-    void load().catch(error => { if (!controller.signal.aborted) setState({ loading: false, error: errorLabel(error) }); });
+    void load().catch(error => { if (!controller.signal.aborted) setState({ loading: false, error: errorLabel(error), notFound: error instanceof ApiError && error.status === 404 }); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [project.id, path, revision]);
 
@@ -273,7 +275,13 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, comp
     <div className="file-viewer-body" key={`${path}:${revision}`}>
       {!path ? <ViewerNotice kind="empty" role="status" title="选择一个文件" detail="从左侧目录选择文件，或点击消息中的文件链接。" />
         : view === 'change' && change ? <DiffView change={change} />
-        : error ? <ViewerNotice kind="error" role="alert" title="无法预览文件" detail={error} action={<ViewerRetry label="重试" onClick={retry} />} />
+        : error ? <ViewerNotice kind="error" role="alert" title="无法预览文件" detail={error} action={state.notFound && onSearchFile
+          // A moved or renamed file is still findable by name; offer that instead of a dead end.
+          ? <div className="file-viewer-notice-actions">
+            <button type="button" className="file-viewer-notice-action is-primary" onClick={() => onSearchFile(path.split('/').at(-1) || path)}><ToolIcon name="search" size={14} />按文件名搜索</button>
+            <ViewerRetry label="重试" onClick={retry} />
+          </div>
+          : <ViewerRetry label="重试" onClick={retry} />} />
           : state.loading ? <ViewerNotice kind="loading" role="status" detail="正在打开文件…" />
             : preview && <>
               {(preview.kind === 'text' || paged || (hasSource && view === 'source'))
@@ -294,7 +302,7 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, comp
               }}>{preview.content || ''}</ReactMarkdown></div>
                 : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="Markdown 文件里还没有内容。" />)}
               {preview.kind === 'html' && !paged && view === 'preview' && (preview.content?.trim()
-                ? <StaticHtml content={preview.content || ''} />
+                ? <HtmlPreview project={project} path={preview.path} />
                 : <ViewerNotice kind="blank" role="status" title="这个文件是空的" detail="HTML 文件里还没有内容。" />)}
               {preview.kind === 'image' && state.url && <div className="file-viewer-image-wrap">
                 <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}${imageDragging ? ' is-dragging' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放、拖动与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch} onPointerDown={startImageDrag} onPointerMove={moveImageDrag} onPointerUp={endImageDrag} onPointerCancel={endImageDrag}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>
@@ -308,7 +316,7 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, comp
               {preview.kind === 'pdf' && state.url && <Suspense fallback={<ViewerNotice kind="loading" role="status" detail="正在加载 PDF 阅读器…" />}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}
               {preview.kind === 'audio' && state.url && <div className="file-viewer-media"><span className="file-viewer-media-label">音频预览</span><audio src={state.url} controls preload="metadata" onError={() => setMediaError('浏览器无法播放此音频格式或文件已损坏。')} /></div>}
               {preview.kind === 'video' && state.url && <div className="file-viewer-media"><video src={state.url} controls playsInline preload="metadata" onError={() => setMediaError('浏览器无法播放此视频格式或文件已损坏。')} /></div>}
-              {(!['text', 'markdown', 'html', 'image', 'pdf', 'audio', 'video'].includes(preview.kind)) && <ViewerNotice kind="unsupported" role="status" title="此文件暂不支持预览" detail={preview.reason || '支持文本、Markdown、静态 HTML、图片、PDF、音频和视频。'} action={<ViewerRetry label="重新检查" onClick={retry} />} />}
+              {(!['text', 'markdown', 'html', 'image', 'pdf', 'audio', 'video'].includes(preview.kind)) && <ViewerNotice kind="unsupported" role="status" title="此文件暂不支持预览" detail={preview.reason || '支持文本、Markdown、HTML、图片、PDF、音频和视频。'} action={<ViewerRetry label="重新检查" onClick={retry} />} />}
             </>}
     </div>
     {(preview || change) && <footer className="file-viewer-meta">
@@ -317,7 +325,6 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, comp
       {paged && <span className="file-viewer-paged">{loadingMore ? '正在加载更多…' : preview.nextOffset === undefined ? `已全部加载 · ${sizeLabel(preview.size)}` : `已加载 ${sizeLabel(state.loadedBytes ?? 0)} / ${sizeLabel(preview.size)}`}</span>}
       {moreError && <button type="button" className="file-viewer-more-retry" onClick={() => void loadMore()}>继续加载失败，重试</button>}
       {change && <span className="file-viewer-change-stats"><span className="is-added">+{change.added}</span><span className="is-removed">−{change.removed}</span></span>}
-      {preview?.kind === 'html' && <span>脚本与外部资源已禁用</span>}
     </footer>}
   </section>;
 }
@@ -428,17 +435,23 @@ function TextPreview({ preview, line, onLoadMore, loadingMore }: { preview: File
   return <div className="file-viewer-code" ref={host} aria-busy={loadingMore} />;
 }
 
-function StaticHtml({ content }: { content: string }) {
-  const document = useMemo(() => {
-    const template = window.document.createElement('template');
-    template.innerHTML = content;
-    template.content.querySelectorAll('script,iframe,frame,frameset,object,embed,link,base,meta,animate,set').forEach(node => node.remove());
-    template.content.querySelectorAll('*').forEach(node => {
-      for (const attribute of [...node.attributes]) {
-        if (/^on|^(?:srcdoc|ping|action|formaction|autofocus)$/i.test(attribute.name) || (/^(?:href|xlink:href)$/i.test(attribute.name) && !attribute.value.startsWith('#'))) node.removeAttribute(attribute.name);
-      }
-    });
-    return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light}body{margin:20px;font-family:system-ui,sans-serif;overflow-wrap:anywhere}img,video,svg{max-width:100%}</style></head><body>${template.innerHTML}</body></html>`;
-  }, [content]);
-  return <iframe className="file-viewer-frame" title="HTML 静态预览（脚本与外部资源已禁用）" sandbox="" srcDoc={document} referrerPolicy="no-referrer" />;
+function HtmlPreview({ project, path }: { project: Project; path: string }) {
+  const [src, setSrc] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setSrc('');
+    setError('');
+    // The iframe cannot send the Authorization header, so the server issues a ticket that
+    // lives in the URL path; relative resources under the page keep using the same ticket.
+    api<{ ticket: string }>(`/api/projects/${encodeURIComponent(project.id)}/site-ticket`, { method: 'POST', body: '{}' })
+      .then(({ ticket }) => {
+        if (!cancelled) setSrc(`/api/projects/${encodeURIComponent(project.id)}/site/${ticket}/${path.split('/').map(encodeURIComponent).join('/')}`);
+      })
+      .catch(cause => { if (!cancelled) setError(userErrorText(cause)); });
+    return () => { cancelled = true; };
+  }, [project.id, path]);
+  if (error) return <ViewerNotice kind="error" role="alert" title="无法预览 HTML" detail={error} />;
+  if (!src) return <ViewerNotice kind="loading" role="status" detail="正在准备 HTML 预览…" />;
+  return <iframe className="file-viewer-frame" title="HTML 预览" sandbox="allow-scripts allow-forms allow-popups allow-modals" src={src} referrerPolicy="no-referrer" />;
 }

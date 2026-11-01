@@ -97,8 +97,13 @@ button:active:not(:disabled){transform:scale(.98)}
 .panel-item:hover .panel-close,.panel-item:focus-within .panel-close,.panel-item.selected .panel-close,.panel-close:focus-visible{opacity:1}
 .panel-close:hover:not(:disabled){background:#d8d8d1;color:#44443d}
 @media(max-width:959px){.panel-close{width:32px;height:44px;opacity:1}}
-/* The extra wrappers only carry layout on phones; desktop keeps its compact one-line project row. */
-.project-text,.project-title-line{display:contents}
+/* Project rows are two lines on every size: the name owns the first line, while
+   branch and worktree metadata sit below it instead of squeezing the name. */
+.project-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px;text-align:left}
+.project-title-line{display:flex;align-items:center;gap:5px;min-width:0}
+.project-heading{height:auto;min-height:36px}
+.project-toggle{height:auto;min-height:36px;padding-top:5px;padding-bottom:5px}
+.project-name{flex:0 1 auto;min-width:0}
 /* Mobile sidebar: iPhone grouped-navigation language. Desktop keeps the compact workbench sidebar. */
 .new-project-icon{display:grid;place-items:center;flex:none}
 .panel-swipe-content{position:relative;z-index:1;display:flex;align-items:center;gap:2px;flex:1;min-width:0}
@@ -127,9 +132,7 @@ button:active:not(:disabled){transform:scale(.98)}
   .sidebar .project-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px;text-align:left}
   .sidebar .project-title-line{display:flex;align-items:center;gap:5px;min-width:0}
   .sidebar .project-name{font-size:calc(17px * var(--ui-text-scale));font-weight:600;line-height:1.25;letter-spacing:-.2px}
-  .sidebar .project-subline{display:flex;align-items:center;gap:8px;min-width:0;line-height:1.35}
   .sidebar .project-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:calc(11px * var(--ui-text-scale));letter-spacing:-.2px;color:#96968c}
-  .sidebar .project-subline .project-count{margin:0;padding:0;font-family:inherit;font-size:calc(11px * var(--ui-text-scale));color:#a3a398;white-space:nowrap;flex:none}
   .sidebar .project-chevron{width:16px;height:16px;display:grid;place-items:center;color:#a3a398;flex:none}
   .sidebar .project-chevron svg{width:12px;height:12px;color:inherit;transition:transform .18s ease}
   .sidebar .project-chevron.is-open svg{transform:rotate(90deg)}
@@ -444,7 +447,6 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .title-meta .branch-label{margin-top:0}
 .worktree-badge{display:inline-flex;align-items:center;flex:none;padding:1px 5px;border:1px solid #d7e3d9;border-radius:4px;background:#eaf1eb;color:#4f745b;font-size:calc(9px * var(--ui-text-scale));line-height:1.5;letter-spacing:.03em}
 .worktree-repo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a1a197;font:calc(10px * var(--ui-text-scale)) var(--mono);letter-spacing:-.1px}
-.project-branch-chip{flex:none;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border:1px solid #deded4;border-radius:4px;background:#f6f6f1;color:#8a8a7f;font:calc(9px * var(--ui-text-scale)) var(--mono);letter-spacing:-.1px}
 .worktree-section-label{display:flex;align-items:center;gap:6px;margin:8px 8px 4px 10px;font:calc(8.5px * var(--ui-text-scale)) var(--mono);letter-spacing:.13em;color:#a3a398}
 .worktree-section-label>span:last-of-type{font-variant-numeric:tabular-nums}
 .worktree-section-label>i{flex:1;height:1px;background:#e4e4dc}
@@ -486,7 +488,6 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .action-sheet-divider{border-top:1px solid #ecece5;margin:3px 0}
 .project-menu{max-height:calc(100vh - 24px);overflow-y:auto}
 @media (max-width:959px){
-  .sidebar .project-branch-chip{max-width:88px;padding:1px 5px;border-color:#e2e2d9;background:#f4f4ef;color:#8c8c83;font-size:calc(10px * var(--ui-text-scale))}
   .sidebar .worktree-section-label{margin:0;padding:10px 16px 7px;border-top:.5px solid rgba(85,85,75,.16);background:#fbfbf8;color:#929288;font-size:calc(9.5px * var(--ui-text-scale))}
   .sidebar .worktree-section-label>i{display:none}
   .sidebar .worktree-group{margin:0;border-radius:0;background:#fff}
@@ -524,3 +525,79 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .sidebar-empty .empty-state-icon svg { width: 20px; height: 20px; }
 .sidebar-empty strong { font-size: calc(12.5px * var(--ui-text-scale)); }
 .sidebar-empty .empty-state-detail { font-size: calc(11px * var(--ui-text-scale)); }
+
+/* ── Project row · status sentence ─────────────────────────────────────────
+   Line one is the name plus the unread badge. Line two reads waiting → running
+   → session count, and falls back to count + recency while the project is idle.
+   The branch is deliberately absent: it belongs to sessions and worktrees. */
+.project-tile{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+.project-tile svg{width:15px;height:15px;color:inherit}
+.project-tile.tone-1{background:linear-gradient(145deg,#eff6ef,#dfeadd);color:#4d735a}
+.project-tile.tone-2{background:linear-gradient(145deg,#f8f0e6,#efdfcf);color:#8a6742}
+.project-tile.tone-3{background:linear-gradient(145deg,#edf1f7,#dfe6ef);color:#54697f}
+.project-title-line{width:100%;gap:6px}
+.project-title-line .unread-count{min-width:16px;height:16px;padding:0 4px;border-radius:8px;font-size:calc(8.5px * var(--ui-text-scale));line-height:16px}
+.project-status{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;font-size:calc(10px * var(--ui-text-scale));line-height:1.35;color:#94948a;white-space:nowrap}
+.project-status-item{display:inline-flex;align-items:center;gap:4px;flex:none}
+.project-status .project-count{margin-left:0;color:#a3a398;font-variant-numeric:tabular-nums}
+.project-status .project-time{color:#aaa99f;font-variant-numeric:tabular-nums}
+.project-sep{color:#c6c6bc;flex:none;transition:opacity .1s ease}
+.project-status .project-count,.project-status .project-time{transition:opacity .1s ease}
+.project-heading:hover .project-status .project-count,
+.project-heading:hover .project-status .project-time,
+.project-heading:focus-within .project-status .project-count,
+.project-heading:focus-within .project-status .project-time{opacity:0}
+.project-heading.is-idle:hover .project-status .project-count,
+.project-heading.is-idle:focus-within .project-status .project-count{opacity:1}
+.project-heading:hover .project-status .project-sep:nth-last-of-type(2),
+.project-heading:focus-within .project-status .project-sep:nth-last-of-type(2){opacity:0}
+.project-row-actions{position:absolute;right:6px;bottom:6px;display:flex;align-items:center;gap:1px;opacity:0;pointer-events:none;transition:opacity .12s ease}
+.project-heading:hover .project-row-actions,.project-heading:focus-within .project-row-actions{opacity:1;pointer-events:auto}
+.project-row-actions .project-action{width:22px;height:20px;border-radius:5px;color:#8f8f84}
+.project-row-actions .project-action svg{width:12px;height:12px}
+.project-row-actions .project-action:hover{background:rgba(90,90,80,.09);color:#44443d}
+
+@media (min-width:960px){
+  .project-heading{position:relative;height:auto;min-height:52px;padding-right:4px;border-radius:10px}
+  .project-heading:hover{background:#fdfdfb;box-shadow:0 1px 2px rgba(38,38,34,.045),0 8px 20px rgba(38,38,34,.035)}
+  .project-toggle{height:auto;min-height:52px;padding:8px 9px;gap:10px;font-size:inherit}
+  .project-name{font-size:calc(14px * var(--ui-text-scale));font-weight:600;letter-spacing:-.25px;line-height:1.35}
+  .project-disclosure{width:11px;height:11px;flex:none;color:#b3b3a9;opacity:.55;margin-left:2px;transition:opacity .12s ease}
+  .project-heading:hover .project-disclosure,.project-heading:focus-within .project-disclosure{opacity:1}
+}
+@media (min-width:960px) and (max-width:1190px){
+  .project-disclosure{display:none}
+  /* Narrow sidebar: the name and the urgent statuses win; the count and its separator step aside. */
+  .project-status .project-count{display:none}
+  .project-status .project-sep:nth-last-of-type(2){display:none}
+}
+
+@media (max-width:959px){
+  .sidebar .project-heading{height:auto;min-height:72px;padding:8px 12px 8px 14px}
+  .sidebar .project-toggle{height:auto;min-height:64px;padding:0;gap:10px;font-size:inherit}
+  .sidebar .project-tile{width:40px;height:40px;border-radius:10px}
+  .sidebar .project-tile svg{width:18px;height:18px;color:inherit}
+  .sidebar .project-text{gap:2px}
+  .sidebar .project-status{font-size:calc(11px * var(--ui-text-scale));gap:6px;color:#96968c}
+  .sidebar .project-path{display:block;flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:calc(10px * var(--ui-text-scale));letter-spacing:-.2px;line-height:1.35;color:#a3a398}
+  .sidebar .project-more-mobile{height:auto;align-self:stretch;min-height:64px}
+  /* Phones use the same two-line session rhythm as desktop: the title owns the
+     first line, branch and time the second, so long names survive. */
+  .sidebar .panel-row{min-height:56px;padding:8px 14px;align-items:center}
+  .sidebar .panel-text{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:1px;min-width:0;flex:1}
+  .sidebar .panel-title-line{display:flex;grid-column:1;grid-row:1;align-items:center;gap:6px;min-width:0}
+  .sidebar .panel-meta{display:contents}
+  .sidebar .panel-row .panel-name{font-size:calc(15px * var(--ui-text-scale));line-height:1.35}
+  .sidebar .panel-row .panel-branch{grid-column:1;grid-row:2;display:flex;align-items:center;gap:3px;max-width:none;min-width:0;padding:0;background:none;color:#8c8c83;font-family:var(--mono);font-size:calc(10.5px * var(--ui-text-scale));letter-spacing:-.2px;line-height:1.4}
+  .sidebar .panel-row .panel-branch svg{display:block;width:10px;height:10px;color:#adada2}
+  .sidebar .panel-row .panel-time{grid-column:2;grid-row:1;justify-self:end;font-size:calc(12px * var(--ui-text-scale));color:#8c8c83;line-height:1.35}
+  .sidebar .panel-item.selected{background:#eef4ee}
+}
+
+/* Touch-only desktops (tablets at >=960px) have no hover to reveal the row actions. */
+@media (min-width:960px) and (hover:none){
+  .project-row-actions{opacity:1;pointer-events:auto}
+  .project-heading .project-status .project-count,
+  .project-heading .project-status .project-time,
+  .project-heading .project-status .project-sep:nth-last-of-type(2){opacity:0}
+}

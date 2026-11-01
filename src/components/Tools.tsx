@@ -26,6 +26,9 @@ export interface ToolsProps {
   onFocusHandled?: () => void;
   /** Bumped when the conversation preview asked the file tree to reveal its selection. */
   revealAt?: number;
+  /** A missing file asked the file panel to search for this name. */
+  fileSearch?: { projectId: string; query: string; at: number };
+  onFileSearchHandled?: () => void;
   ui: PanelUi;
   onUi: (patch: Partial<PanelUi>) => void;
   onClose: () => void;
@@ -45,7 +48,7 @@ function fileSize(size: number): string {
 }
 
 export function Tools(props: ToolsProps) {
-  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled, revealAt } = props;
+  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled, revealAt, fileSearch, onFileSearchHandled } = props;
   const id = useId();
   const children = agent ? agents.filter(child => child.parentAgentId === agent.id) : [];
   const previousFile = useRef({ panel: panel.id, path: ui.selectedFile });
@@ -101,7 +104,7 @@ export function Tools(props: ToolsProps) {
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
-      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
+      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} searchRequest={fileSearch?.projectId === project.id ? fileSearch : undefined} onSearchHandled={onFileSearchHandled} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
       {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
       {activeTab === 'background' && (agent ? <div className="tools-background">
         <BackgroundTasksPane tasks={background} agentId={agent.id} emptyText="还没有后台任务" focusTask={focusTask?.agentId === agent.id ? focusTask.taskId : null} onFocusHandled={onFocusHandled} />
@@ -156,7 +159,7 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
   </div>;
 }
 
-function Files({ project, selectedFile, revealAt, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; revealAt?: number; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
+function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; revealAt?: number; searchRequest?: { query: string; at: number }; onSearchHandled?: () => void; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ entries: FileEntry[]; loading: boolean; error: string }>({ entries: [], loading: false, error: '' });
   const [revision, setRevision] = useState(0);
@@ -164,6 +167,12 @@ function Files({ project, selectedFile, revealAt, onSelectFile, onOpenFile, mobi
   const searching = Boolean(query.trim());
   // A jump from the file preview starts from the tree, not from stale search results.
   useEffect(() => { if (revealAt) setQuery(''); }, [revealAt]);
+  // A missing file's name arrives from the conversation preview; seed the search once.
+  useEffect(() => {
+    if (!searchRequest) return;
+    setQuery(searchRequest.query);
+    onSearchHandled?.();
+  }, [searchRequest?.at]);
   // On phones the tree is full width; tapping a file hands off to the iOS full-screen preview.
   const chooseFile = (path: string) => { onSelectFile(path); if (mobile) onOpenFile(path); };
   useEffect(() => {

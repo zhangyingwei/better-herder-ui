@@ -20,6 +20,7 @@ async function fixture(t: TestContext) {
 function api() {
   assert.equal(typeof files.getFilePreview, 'function', 'exports getFilePreview');
   assert.equal(typeof files.readProjectAsset, 'function', 'exports readProjectAsset');
+  assert.equal(typeof files.readProjectSiteFile, 'function', 'exports readProjectSiteFile');
   return files;
 }
 
@@ -205,6 +206,45 @@ test('paged text chunks rejoin into the file without splitting UTF-8 characters'
   await rejectsSafely(() => api().getFilePreview(root, 'big.txt', undefined, 1.5), 400, root);
   await writeFile(join(root, 'pixel.png'), png);
   await rejectsSafely(() => api().getFilePreview(root, 'pixel.png', undefined, 0), 400, root);
+});
+
+test('site reads keep bytes intact and pick a browser MIME from the extension', async t => {
+  const { root } = await fixture(t);
+  const html = '<!doctype html><script>window.ok = true</script>';
+  await writeFile(join(root, 'page.html'), html);
+  await writeFile(join(root, 'app.js'), 'window.ok = true;');
+  await writeFile(join(root, 'app.css'), 'body { color: red }');
+  await writeFile(join(root, 'data.json'), '{"ok":true}');
+  await writeFile(join(root, 'pixel.png'), png);
+  await writeFile(join(root, 'raw.bin'), Buffer.from([0, 1, 2]));
+  assert.deepEqual(await api().readProjectSiteFile(root, 'page.html'), {
+    path: 'page.html', mime: 'text/html; charset=utf-8', size: Buffer.byteLength(html), buffer: Buffer.from(html),
+  });
+  assert.equal((await api().readProjectSiteFile(root, 'app.js')).mime, 'text/javascript; charset=utf-8');
+  assert.equal((await api().readProjectSiteFile(root, 'app.css')).mime, 'text/css; charset=utf-8');
+  assert.equal((await api().readProjectSiteFile(root, 'data.json')).mime, 'application/json');
+  assert.deepEqual((await api().readProjectSiteFile(root, 'pixel.png')).buffer, png);
+  assert.equal((await api().readProjectSiteFile(root, 'pixel.png')).mime, 'image/png');
+  assert.equal((await api().readProjectSiteFile(root, 'raw.bin')).mime, 'application/octet-stream');
+});
+
+test('site reads keep project boundaries, the 25 MiB cap and sanitized errors', async t => {
+  const { base, root, outside } = await fixture(t);
+  await writeFile(join(root, 'safe.html'), '<p>ok</p>');
+  await writeFile(join(outside, 'secret.html'), '<p>private</p>');
+  await symlink(join(outside, 'secret.html'), join(root, 'escape.html'));
+  for (const path of ['../outside/secret.html', join(outside, 'secret.html'), 'escape.html', join(root, 'safe.html')]) {
+    await rejectsSafely(() => api().readProjectSiteFile(root, path), 403, base, outside);
+  }
+  for (const path of ['bad\0path', '..\\outside\\secret.html', null as unknown as string]) {
+    await rejectsSafely(() => api().readProjectSiteFile(root, path), 400, base);
+  }
+  await rejectsSafely(() => api().readProjectSiteFile(root, ''), 400, base);
+  await rejectsSafely(() => api().readProjectSiteFile(root, 'missing.html'), 404, base);
+  assert.equal((await api().readProjectSiteFile(root, join(outside, 'secret.html'), { scope: 'roots', allowedRoots: [outside] })).size, Buffer.byteLength('<p>private</p>'));
+  await writeFile(join(root, 'big.js'), Buffer.alloc(0));
+  await truncate(join(root, 'big.js'), 25 * 1024 * 1024 + 1);
+  await rejectsSafely(() => api().readProjectSiteFile(root, 'big.js'), 413, base);
 });
 
 test('both preview APIs preserve boundaries and sanitized errors', async t => {

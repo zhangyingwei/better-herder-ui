@@ -68,6 +68,11 @@
 .file-viewer .file-viewer-notice-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; margin-top: 18px; padding: 0 15px; border: 1px solid #e0e0d6; border-radius: 8px; background: #fff; color: #4a4a42; font-size: calc(12px * var(--ui-text-scale)); font-weight: 500; box-shadow: 0 1px 1px #24242008; }
 .file-viewer .file-viewer-notice-action:hover:not(:disabled) { border-color: #d7d7cb; background: #f7f7f2; }
 .file-viewer .file-viewer-notice-action:active:not(:disabled) { background: #f0f0ea; }
+.file-viewer-notice-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.file-viewer-notice-actions > .file-viewer-notice-action { margin-top: 0; }
+.file-viewer .file-viewer-notice-action.is-primary { border-color: #33352e; background: #33352e; color: #fff; box-shadow: none; }
+.file-viewer .file-viewer-notice-action.is-primary:hover:not(:disabled) { border-color: #4d5145; background: #4d5145; }
+.file-viewer .file-viewer-notice-action.is-primary:active:not(:disabled) { background: #26281f; }
 .file-viewer-notice .file-viewer-spinner { width: 21px; height: 21px; margin-top: 0; border-width: 2px; }
 .file-viewer-spinner { display: inline-block; flex: none; width: 13px; height: 13px; margin-top: 4px; border: 1.5px solid #dfdfd5; border-top-color: #77776e; border-radius: 50%; animation: file-viewer-spin .8s linear infinite; }
 .file-viewer-code { flex: 1; min-width: 0; min-height: 0; overflow: hidden; overflow: clip; }
@@ -175,6 +180,10 @@
   .modal-wide .file-viewer-notice strong + .file-viewer-notice-detail { margin-top: 8px; }
   .modal-wide .file-viewer-notice-action { min-height: 44px; margin-top: 22px; padding: 0 22px; border: 0; border-radius: 12px; background: #e8f0e9; color: #35624a; font-size: calc(15px * var(--ui-text-scale)); font-weight: 500; box-shadow: none; }
   .modal-wide .file-viewer .file-viewer-notice-action:active:not(:disabled) { background: #dce9de; }
+  .modal-wide .file-viewer-notice-actions { margin-top: 22px; gap: 10px; }
+  .modal-wide .file-viewer-notice-actions > .file-viewer-notice-action { margin-top: 0; }
+  .modal-wide .file-viewer .file-viewer-notice-action.is-primary { background: #35624a; color: #fff; }
+  .modal-wide .file-viewer .file-viewer-notice-action.is-primary:active:not(:disabled) { background: #2c523d; }
   .modal-wide .file-viewer-notice .file-viewer-spinner { width: 26px; height: 26px; }
   .modal-wide .file-viewer-spinner { width: 16px; height: 16px; border-width: 2px; }
   .modal-wide .file-viewer-code .cm-editor { color: #1c1c1e; font-size: calc(14px * var(--ui-text-scale)); line-height: 1.8; }

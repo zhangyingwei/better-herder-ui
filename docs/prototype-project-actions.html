@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>项目操作精简稿</title>
+<style>
+  :root{
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    --serif:Georgia,"Songti SC","STSong",serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+
+    --bg:#efefe9;--bg-glow:#fbfbf7;--bg-glow-2:#f4f6f0;
+    --surface:#fbfbf8;--surface-2:#f4f4ef;
+    --ink:#262622;--muted:#6f6f65;--faint:#96968c;
+    --rule:#dcdcd3;--rule-soft:#e7e7e0;
+    --accent:#3f7254;--accent-soft:#e6efe8;--focus:#6995ca;--danger:#b04b3f;
+    --run:#6f997b;--wait:#b6863f;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#191a17;--bg-glow:#21221d;--bg-glow-2:#1d211b;
+      --surface:#22231f;--surface-2:#2a2b26;
+      --ink:#e9e9e1;--muted:#a6a69b;--faint:#7f7f75;
+      --rule:#34362f;--rule-soft:#2c2e28;--accent:#8fbd9f;--accent-soft:#2b3a30;
+      --focus:#8ab0d9;--danger:#e08b7d;color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    background:
+      radial-gradient(900px 500px at 12% -10%, var(--bg-glow) 0%, transparent 60%),
+      radial-gradient(700px 420px at 92% 0%, var(--bg-glow-2) 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);font-family:var(--sans);
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+    padding-block:34px 56px;-webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .page{max-width:1080px;margin:0 auto}
+  .symbols{position:absolute;width:0;height:0;overflow:hidden}
+  .ico{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  .eyebrow{font:10px var(--mono);letter-spacing:.14em;color:var(--faint);text-transform:uppercase;margin:0 0 14px}
+  h1{font-family:var(--serif);font-size:clamp(30px,4vw,42px);font-weight:500;line-height:1.15;letter-spacing:-1.1px;margin:0 0 14px;text-wrap:balance}
+  .lede{max-width:72ch;font-size:15px;line-height:1.75;color:var(--muted);margin:0}
+  .lede strong{color:var(--ink);font-weight:600}
+
+  .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:24px 0 0}
+  .fact{background:var(--surface);border:1px solid var(--rule-soft);border-radius:12px;padding:14px 16px}
+  .fact b{display:block;font-size:23px;font-weight:650;letter-spacing:-.6px;line-height:1.1;color:var(--accent)}
+  .fact span{display:block;margin-top:5px;font-size:11.5px;line-height:1.55;color:var(--muted)}
+  @media (max-width:780px){.facts{grid-template-columns:1fr;gap:8px}}
+
+  .section{margin-top:30px}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 2px 12px}
+  .section-head h2{font-size:19px;font-weight:600;letter-spacing:-.35px;margin:0}
+  .section-head p{margin:0;font-size:11.5px;line-height:1.6;color:var(--muted);max-width:64ch}
+
+  /* Audit table */
+  .audit{background:var(--surface);border:1px solid var(--rule-soft);border-radius:14px;padding:6px 16px;overflow:hidden}
+  .audit-row{display:grid;grid-template-columns:minmax(110px,.8fr) minmax(0,1.5fr) auto;gap:14px;align-items:center;padding:11px 0;border-bottom:1px solid var(--rule-soft);font-size:11.5px;line-height:1.6;color:var(--muted)}
+  .audit-row:last-child{border-bottom:0}
+  .audit-row.head{font:9.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:8px 0}
+  .audit-row strong{color:var(--ink);font-weight:600}
+  .audit-row .why{min-width:0}
+  .chip{justify-self:end;flex:none;font-size:9.5px;line-height:1.4;padding:2px 7px;border-radius:20px;white-space:nowrap;font-weight:500}
+  .chip.keep{background:var(--accent-soft);color:var(--accent)}
+  .chip.move{background:#eef1f6;color:#5d7190}
+  .chip.drop{background:#f4e9e6;color:#a35a4c}
+  .audit-row.is-drop strong{color:var(--muted);text-decoration:line-through;text-decoration-color:#c7c7bc}
+  @media (max-width:700px){
+    .audit{padding:4px 14px}
+    .audit-row{grid-template-columns:1fr auto;gap:4px 12px;padding:12px 0}
+    .audit-row .why{grid-column:1;font-size:11px}
+    .audit-row.head{display:none}
+  }
+
+  .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin:22px 0;padding:10px 12px;background:var(--surface);border:1px solid var(--rule);border-radius:10px}
+  .control-label{font-size:11px;letter-spacing:.04em;color:var(--faint);white-space:nowrap}
+  .check{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none;-webkit-user-select:none}
+  .check input{width:14px;height:14px;accent-color:var(--accent);margin:0}
+  .toolbar-note{margin-left:auto;font-size:11px;line-height:1.6;color:var(--faint);max-width:58ch}
+  @media (max-width:780px){.toolbar-note{margin-left:0}}
+
+  .stage-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:20px;align-items:start}
+  @media (max-width:900px){.stage-grid{grid-template-columns:minmax(0,1fr)}}
+  .card{background:var(--surface);border:1px solid var(--rule-soft);border-radius:16px;padding:18px;min-width:0}
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 2px 14px}
+  .card-head>div{min-width:0}
+  .card-head h2{font-size:15px;font-weight:600;letter-spacing:-.2px;margin:0}
+  .card-head p{margin:3px 0 0;font-size:11px;line-height:1.55;color:var(--faint)}
+  .badge{flex:none;font:10px var(--mono);color:var(--muted);background:var(--surface-2);border-radius:20px;padding:3px 8px;letter-spacing:-.1px}
+  .card-note{margin:13px 2px 0;font-size:11.5px;line-height:1.7;color:var(--muted)}
+  .card-note b{color:var(--ink);font-weight:600}
+
+  /* Desktop stage */
+  .desk-stage{position:relative;display:flex;height:430px;border-radius:12px;overflow:hidden;background:#f6f6f2;box-shadow:inset 0 0 0 1px rgba(60,60,50,.05)}
+  .mini-sidebar{position:relative;z-index:1;width:270px;flex:none;padding:16px 12px 14px;background:linear-gradient(180deg,#f7f7f4,#f0f0ec);box-shadow:1px 0 0 rgba(60,60,50,.06)}
+  .mini-head{display:flex;align-items:center;justify-content:space-between;margin:0 6px 12px;font-size:9.5px;letter-spacing:.1em;color:#9b9b91;text-transform:uppercase}
+  .mini-head .summary{display:inline-flex;align-items:center;gap:5px;letter-spacing:0;text-transform:none;font-size:9.5px;color:#7d907f}
+  .summary i{width:5px;height:5px;border-radius:50%;background:var(--run)}
+  .mini-project{display:flex;align-items:center;gap:9px;min-height:48px;padding:6px 8px;border-radius:10px;position:relative}
+  .mini-project.is-active{background:rgba(63,114,84,.06)}
+  .mini-tile{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+  .mini-tile .ico{width:14px;height:14px}
+  .tone-1{background:linear-gradient(145deg,#eff6ef,#dfeadd);color:#4d735a}
+  .tone-2{background:linear-gradient(145deg,#f8f0e6,#efdfcf);color:#8a6742}
+  .tone-3{background:linear-gradient(145deg,#edf1f7,#dfe6ef);color:#54697f}
+  .mini-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+  .mini-name{font-size:13px;font-weight:600;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#262622}
+  .mini-status{display:flex;align-items:center;gap:5px;font-size:9.5px;color:#94948a;white-space:nowrap;overflow:hidden}
+  .dot{width:5px;height:5px;border-radius:50%;flex:none;display:inline-block}
+  .dot.run{background:var(--run);box-shadow:0 0 0 3px rgba(111,153,123,.13)}
+  .mini-more{flex:none;width:32px;height:30px;border-radius:6px;display:grid;place-items:center;color:#8f8f84;background:transparent}
+  .mini-more.is-open{background:#efefe6;color:#44443d}
+  .mini-more .ico{width:15px;height:15px}
+  .mini-sessions{display:flex;flex-direction:column;gap:1px;padding:2px 8px 4px 36px;margin-bottom:6px}
+  .mini-srow{display:flex;align-items:center;gap:7px;min-height:32px;padding:3px 6px;border-radius:7px;color:#606058;font-size:11px}
+  .mini-srow .state{width:11px;height:11px;flex:none;border-radius:50%;border:1px solid #c9c9bd;display:grid;place-items:center;color:#99998d}
+  .mini-srow .state .ico{width:9px;height:9px}
+  .mini-srow .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mini-srow .time{font-size:8.5px;color:#a3a398}
+  .mini-srow.sel{background:#e8efe8;color:#2f4c3a}
+  .canvas{position:relative;flex:1;min-width:0;background:#fbfbf8;padding:26px 24px;overflow:hidden}
+  .canvas .line{height:8px;border-radius:5px;background:#ededE6;margin-bottom:13px}
+  .canvas .line.w1{width:56%}.canvas .line.w2{width:82%}.canvas .line.w3{width:68%}
+  .canvas .bubble{width:62%;margin:22px 0 18px auto;height:52px;border-radius:12px 12px 4px 12px;background:#e9f1e9}
+  .canvas .label{font:9px var(--mono);letter-spacing:.12em;color:#b0b0a5;text-transform:uppercase;margin-bottom:18px}
+  .menu-pop{position:absolute;z-index:4;left:212px;top:112px;width:200px;padding:5px;border-radius:9px;border:1px solid #dfdfd4;background:#fdfdf8;box-shadow:0 12px 34px rgba(40,40,30,.18),0 2px 6px rgba(40,40,30,.08)}
+  .menu-item{display:block;width:100%;min-height:32px;padding:7px 9px;border-radius:5px;text-align:left;font-size:11.5px;line-height:1.35;color:#33332d}
+  .menu-item:hover{background:#efefe6}
+  .menu-item.is-danger{color:var(--danger)}
+  .menu-item.is-danger:hover{background:#f7e9e5}
+  .menu-divider{height:1px;margin:4px 3px;background:#e9e9df}
+
+  /* Phone stage */
+  .phone-wrap{display:flex;justify-content:center}
+  .phone{width:330px;max-width:100%;background:#f6f6f2;border-radius:36px;padding:10px;box-shadow:0 20px 60px rgba(38,38,34,.14),0 0 0 1px rgba(38,38,34,.06)}
+  .phone-screen{position:relative;height:620px;border-radius:28px;overflow:hidden;background:#f4f4ef;padding:16px 14px}
+  .p-status{display:flex;justify-content:space-between;font-size:9.5px;color:#8f8f84;padding:0 4px 12px;font-variant-numeric:tabular-nums}
+  .p-title{font-size:24px;font-weight:700;letter-spacing:-.7px;margin:0 4px 3px;color:#262622}
+  .p-sub{font-size:10.5px;color:#96968c;margin:0 4px 14px}
+  .p-card{background:#fff;border-radius:14px;padding:12px;margin-bottom:9px;box-shadow:0 1px 2px rgba(38,38,34,.04)}
+  .p-head{display:flex;align-items:center;gap:10px}
+  .p-tile{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none}
+  .p-tile .ico{width:15px;height:15px}
+  .p-main{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+  .p-line{display:flex;align-items:center;gap:5px;min-width:0}
+  .p-name{font-size:14.5px;font-weight:600;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#262622}
+  .p-badge{flex:none;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--accent);color:#fff;font-size:8px;font-weight:650;display:grid;place-items:center}
+  .p-meta{display:flex;align-items:center;gap:5px;font-size:10px;color:#a3a398;white-space:nowrap;overflow:hidden}
+  .p-path{display:block;font:9.5px var(--mono);color:#a9a99f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .p-more{width:36px;height:36px;margin:-4px -4px -4px 0;border-radius:10px;display:grid;place-items:center;color:#a3a398;flex:none}
+  .p-more .ico{width:16px;height:16px}
+  .scrim{position:absolute;inset:0;z-index:5;background:rgba(20,20,16,.34);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .sheet{position:absolute;z-index:6;left:8px;right:8px;bottom:10px;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 24px);overflow-y:auto}
+  .sheet-group{border-radius:14px;background:rgba(255,255,255,.97);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);overflow:hidden;box-shadow:0 12px 40px rgba(30,30,20,.18)}
+  .sheet-title{display:block;padding:12px 16px;border-bottom:.5px solid rgba(85,85,75,.16);color:#8c8c83;font-size:12px;line-height:1.3;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sheet-group .menu-item{min-height:52px;padding:13px 16px;border-radius:0;border-bottom:.5px solid rgba(85,85,75,.16);text-align:center;font-size:15px;line-height:1.3;color:#262622}
+  .sheet-group .menu-item:last-child{border-bottom:0}
+  .sheet-group .menu-item:hover{background:transparent}
+  .sheet-group .menu-item.is-danger{color:#ff3b30}
+  .sheet-group .menu-divider{display:none}
+  .sheet-cancel{width:100%;min-height:52px;border-radius:14px;background:rgba(255,255,255,.97);color:var(--accent);font-size:15px;font-weight:600;box-shadow:0 10px 30px rgba(30,30,20,.14)}
+
+  /* Worktree section */
+  .split{display:flex;flex-wrap:wrap;gap:26px;align-items:flex-start}
+  .detail-copy{flex:1;min-width:230px;font-size:12px;line-height:1.8;color:var(--muted)}
+  .detail-copy b{color:var(--ink);font-weight:600}
+  .detail-copy p{margin:0 0 9px}
+  .wt-card{width:272px;max-width:100%;background:linear-gradient(180deg,#f7f7f4,#f0f0ec);border-radius:12px;padding:14px 12px;box-shadow:0 1px 2px rgba(38,38,34,.04)}
+  .wt-section{display:flex;align-items:center;gap:6px;margin:10px 6px 3px;padding-top:10px;border-top:.5px solid rgba(85,85,75,.12);font:8.5px var(--mono);letter-spacing:.12em;color:#a3a398}
+  .wt-section b{font-weight:500}
+  .wt-add{margin-left:auto;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;color:#7d8f80;background:#eaf1ea}
+  .wt-add .ico{width:12px;height:12px}
+  .wt-row{display:flex;align-items:center;gap:8px;margin:3px 0 0;padding:6px 7px;border-radius:8px;color:#4d5b50}
+  .wt-row .ico{width:11px;height:11px;color:#93a096;flex:none}
+  .wt-branch{flex:1;min-width:0;font:10px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wt-row .mini-more{width:26px;height:26px}
+  .wt-row .mini-more .ico{width:13px;height:13px}
+  .wt-note{font-size:9.5px;color:#a3a398;margin:6px 8px 0;line-height:1.55}
+  .wt-empty{margin:6px 8px 2px;padding:8px 9px;border-radius:8px;background:#fdfdfb;color:#8c8c83;font-size:10px;line-height:1.6}
+  .modal-demo{flex:none;width:310px;max-width:100%;background:rgba(20,20,16,.32);border-radius:14px;padding:20px;display:flex;align-items:center;justify-content:center}
+  .modal-card{width:100%;background:#fcfcf8;border-radius:13px;padding:18px 18px 16px;box-shadow:0 18px 50px rgba(30,30,20,.22)}
+  .modal-card h3{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:-.2px}
+  .modal-card p{margin:0 0 14px;font-size:11px;line-height:1.65;color:#8c8c83}
+  .check-line{display:flex;align-items:flex-start;gap:7px;padding:9px 10px;border-radius:8px;background:#f6f1e9;color:#8b6a35;font-size:10.5px;line-height:1.5;margin-bottom:14px}
+  .check-line input{width:14px;height:14px;margin:1px 0 0;accent-color:#b07b35;flex:none}
+  .modal-actions{display:flex;justify-content:flex-end;gap:8px}
+  .modal-actions button{min-height:30px;padding:0 12px;border-radius:6px;font-size:11px;background:#f0f0e9;color:#55554c}
+  .modal-actions .danger{background:#b04b3f;color:#fff}
+
+  /* Row comparison */
+  .row-actions-demo{display:flex;flex-wrap:wrap;gap:22px}
+  .row-case{flex:1;min-width:250px;background:#f7f7f4;border-radius:12px;padding:14px}
+  .row-case h3{margin:0 0 10px;font-size:11.5px;font-weight:600}
+  .row-case h3 span{font-weight:400;color:var(--faint)}
+  .demo-row{display:flex;align-items:center;gap:9px;background:#fff;border-radius:10px;padding:8px 9px;min-height:52px;box-shadow:0 1px 2px rgba(38,38,34,.04)}
+  .demo-row .mini-text{flex:1}
+  .demo-actions{display:flex;align-items:center;gap:1px;flex:none}
+  .tiny{width:22px;height:20px;border-radius:5px;display:grid;place-items:center;color:#8f8f84}
+  .tiny .ico{width:12px;height:12px}
+  .tiny.warn{background:#f7e9e5;color:#b04b3f}
+  .one-more{width:32px;height:32px;border-radius:7px;display:grid;place-items:center;color:#8f8f84;background:#f1f1eb}
+  .one-more .ico{width:15px;height:15px}
+  .row-case p{margin:9px 2px 0;font-size:10.5px;line-height:1.65;color:var(--muted)}
+  .row-case p b{color:var(--ink);font-weight:600}
+
+  .closing{margin-top:30px;padding:24px 26px;background:var(--surface);border:1px solid var(--rule);border-radius:14px}
+  .closing .kicker{font:10px var(--mono);letter-spacing:.14em;color:var(--accent);text-transform:uppercase;margin-bottom:8px}
+  .closing h2{font-size:20px;font-weight:600;letter-spacing:-.4px;margin:0 0 10px}
+  .closing>p{font-size:13.5px;line-height:1.75;color:var(--muted);margin:0;max-width:76ch}
+  .closing ul{margin:16px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 20px}
+  .closing li{font-size:12px;line-height:1.7;color:var(--muted);padding-left:13px;position:relative}
+  .closing li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .closing li strong{color:var(--ink);font-weight:600}
+  @media (max-width:760px){.closing{padding:20px 18px}.closing ul{grid-template-columns:1fr}}
+  .foot{margin:26px 0 0;font-size:11px;line-height:1.7;color:var(--faint)}
+
+  @media (max-width:560px){
+    .desk-stage{height:auto;min-height:420px}
+    .canvas{display:none}
+    .mini-sidebar{width:100%}
+    .menu-pop{left:12px;right:12px;top:118px;width:auto}
+  }
+</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" focusable="false">
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.4 2.4L15.5 9"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7a8 8 0 0 1-8 8H6"/></symbol>
+</svg>
+
+<div class="page">
+  <header>
+    <p class="eyebrow">Better Herdr · 项目操作 · 精简稿</p>
+    <h1>先删，再谈统一</h1>
+    <p class="lede">这次不是把选项收进二级，而是逐个判断：<strong>没什么正向作用的东西直接删掉</strong>。项目行只留一个操作入口，菜单只留下新建会话、复制路径和关闭项目；Worktree 和删除回到它们该在的地方。</p>
+  </header>
+
+  <section class="facts" aria-label="精简结果">
+    <div class="fact"><b>2 → 1</b><span>项目行右侧的操作：加号 + 点点点，合并成一个 ⋯</span></div>
+    <div class="fact"><b>7 → 3</b><span>普通项目菜单：只留新建会话、复制路径、关闭项目</span></div>
+    <div class="fact"><b>5 项处理</b><span>分享、重命名、打开已有 Worktree 直接删；新建/删除 Worktree 移出菜单</span></div>
+  </section>
+
+  <section class="section" aria-labelledby="audit-title">
+    <div class="section-head">
+      <h2 id="audit-title">逐项判断</h2>
+      <p>判断标准只有两个：是不是高频、有没有不可替代的正向作用。低频、重复、可以借用 Herdr 完成的，都不留在项目菜单里。</p>
+    </div>
+    <div class="audit" role="table" aria-label="菜单项审计">
+      <div class="audit-row head" role="row"><span>菜单项</span><span>判断</span><span>决定</span></div>
+      <div class="audit-row" role="row"><strong>新建会话</strong><span class="why">每天都会用，是项目行唯一的高频动作。</span><span class="chip keep">保留 · 第一项</span></div>
+      <div class="audit-row" role="row"><strong>复制路径</strong><span class="why">偶尔贴到终端；一键可做，也可以在下面开关里去掉。</span><span class="chip keep">保留 · 可关</span></div>
+      <div class="audit-row" role="row"><strong>关闭项目</strong><span class="why">低频但必须有；放在最后，和新建拉开距离。</span><span class="chip keep">保留 · 最后</span></div>
+      <div class="audit-row is-drop" role="row"><strong>分享项目路径</strong><span class="why">和复制路径重复；Web Share 不可用时本来就会回退到复制。</span><span class="chip drop">删除</span></div>
+      <div class="audit-row is-drop" role="row"><strong>重命名项目</strong><span class="why">真实频次很低；Herdr 本身可以改 Workspace 名称。</span><span class="chip drop">删除</span></div>
+      <div class="audit-row" role="row"><strong>新建 Worktree</strong><span class="why">有价值，但属于环境搭建，不是每次打开项目都要看。</span><span class="chip move">移到 WORKTREES ＋</span></div>
+      <div class="audit-row is-drop" role="row"><strong>打开已有 Worktree</strong><span class="why">极低频；需要时在 Herdr 里打开就够了。</span><span class="chip drop">删除</span></div>
+      <div class="audit-row" role="row"><strong>删除 Worktree</strong><span class="why">低频且危险，不应该和“关闭”并排。</span><span class="chip move">移到关闭对话框</span></div>
+    </div>
+  </section>
+
+  <div class="toolbar" role="toolbar" aria-label="菜单选项">
+    <span class="control-label">菜单微调</span>
+    <label class="check"><input type="checkbox" id="keep-copy" checked> 保留“复制路径”</label>
+    <p class="toolbar-note" id="toolbar-note">菜单现在是 3 项。取消勾选后只剩“新建会话 / 关闭项目”，适合连路径也不常复制的人。</p>
+  </div>
+
+  <div class="stage-grid">
+    <article class="card">
+      <header class="card-head">
+        <div><h2>桌面 · ⋯ 菜单</h2><p>项目行只有一个操作入口；hover 或键盘聚焦时出现</p></div>
+        <span class="badge" id="desk-badge">3 项</span>
+      </header>
+      <div class="desk-stage">
+        <aside class="mini-sidebar">
+          <div class="mini-head"><span>会话</span><span class="summary"><i></i>1 进行中</span></div>
+          <div class="mini-project">
+            <span class="mini-tile tone-1"><svg class="ico"><use href="#i-folder"/></svg></span>
+            <span class="mini-text"><span class="mini-name">vibe-coding-system</span><span class="mini-status">2 个会话 · 5 小时前</span></span>
+          </div>
+          <div class="mini-project is-active">
+            <span class="mini-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+            <span class="mini-text"><span class="mini-name">better-herder-ui</span><span class="mini-status"><i class="dot run"></i>1 进行中 · 8 个会话</span></span>
+            <button class="mini-more is-open" aria-label="项目操作"><svg class="ico"><use href="#i-more"/></svg></button>
+          </div>
+          <div class="mini-sessions">
+            <div class="mini-srow"><span class="state"><svg class="ico"><use href="#i-check"/></svg></span><span class="name">ppanel 多 agent 消息失效</span><span class="time">08:35</span></div>
+            <div class="mini-srow sel"><span class="state"><svg class="ico"><use href="#i-check"/></svg></span><span class="name">Web版菜单项目名称显示</span><span class="time">15:57</span></div>
+            <div class="mini-srow"><span class="state"><svg class="ico"><use href="#i-check"/></svg></span><span class="name">处理过程垂直间距</span><span class="time">16:18</span></div>
+          </div>
+          <div class="mini-project">
+            <span class="mini-tile tone-3"><svg class="ico"><use href="#i-folder"/></svg></span>
+            <span class="mini-text"><span class="mini-name">weeco-notepad</span><span class="mini-status">1 个会话 · 20 小时前</span></span>
+          </div>
+        </aside>
+        <div class="canvas" aria-hidden="true">
+          <div class="label">会话内容</div>
+          <div class="line w2"></div><div class="line w1"></div><div class="line w3"></div>
+          <div class="bubble"></div>
+          <div class="line w2"></div><div class="line w3"></div>
+        </div>
+        <div class="menu-pop" id="desk-menu" role="menu" aria-label="项目操作"></div>
+      </div>
+      <p class="card-note" id="desk-note"></p>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <div><h2>手机 · 操作单</h2><p>项目卡片同样只有一个 ⋯；操作单从底部升起</p></div>
+        <span class="badge" id="phone-badge">3 项</span>
+      </header>
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="p-status"><span>9:41</span><span>5G · 100%</span></div>
+            <h3 class="p-title">项目</h3>
+            <p class="p-sub">3 个项目 · 11 个会话 · 1 个进行中</p>
+            <div class="p-card">
+              <div class="p-head">
+                <span class="p-tile tone-1"><svg class="ico"><use href="#i-folder"/></svg></span>
+                <span class="p-main"><span class="p-line"><span class="p-name">vibe-coding-system</span></span><span class="p-meta"><i class="dot run"></i>1 进行中 · 2 个会话</span><span class="p-path">~/Developer/vibe-coding-system</span></span>
+              </div>
+            </div>
+            <div class="p-card">
+              <div class="p-head">
+                <span class="p-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+                <span class="p-main"><span class="p-line"><span class="p-name">better-herder-ui</span><span class="p-badge">1</span></span><span class="p-meta"><i class="dot run"></i>1 进行中 · 8 个会话</span><span class="p-path">~/Developer/better-herder-ui</span></span>
+                <span class="p-more"><svg class="ico"><use href="#i-more"/></svg></span>
+              </div>
+            </div>
+            <div class="p-card">
+              <div class="p-head">
+                <span class="p-tile tone-3"><svg class="ico"><use href="#i-folder"/></svg></span>
+                <span class="p-main"><span class="p-line"><span class="p-name">weeco-notepad</span></span><span class="p-meta">1 个会话 · 20 小时前</span><span class="p-path">~/Developer/weeco-notepad</span></span>
+              </div>
+            </div>
+            <div class="scrim"></div>
+            <div class="sheet" id="phone-sheet">
+              <div class="sheet-group">
+                <div class="sheet-title">better-herder-ui</div>
+                <div id="phone-menu"></div>
+              </div>
+              <button class="sheet-cancel" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="card-note" id="phone-note"></p>
+    </article>
+  </div>
+
+  <section class="section card">
+    <div class="section-head">
+      <h2>Worktree：从菜单里拿走后，放到哪里</h2>
+      <p>不是删掉功能，是把入口放回它自己的区域。项目 ⋯ 不再出现 Worktree。</p>
+    </div>
+    <div class="split">
+      <div class="wt-card">
+        <div class="mini-project">
+          <span class="mini-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+          <span class="mini-text"><span class="mini-name">better-herder-ui</span><span class="mini-status"><i class="dot run"></i>1 进行中 · 8 个会话</span></span>
+          <button class="mini-more" aria-label="项目操作"><svg class="ico"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="wt-section"><span>WORKTREES</span><b>2</b><button class="wt-add" type="button" aria-label="新建 Worktree"><svg class="ico"><use href="#i-plus"/></svg></button></div>
+        <div class="wt-row"><svg class="ico"><use href="#i-branch"/></svg><span class="wt-branch">feat/requirements-sizing</span><button class="mini-more" aria-label="Worktree 操作"><svg class="ico"><use href="#i-more"/></svg></button></div>
+        <div class="wt-row"><svg class="ico"><use href="#i-branch"/></svg><span class="wt-branch">fix/mobile-process-row</span><button class="mini-more" aria-label="Worktree 操作"><svg class="ico"><use href="#i-more"/></svg></button></div>
+        <div class="wt-note">有 Worktree 时，＋ 在 WORKTREES 标题旁，只负责“新建 Worktree”。</div>
+      </div>
+      <div class="wt-card">
+        <div class="mini-project">
+          <span class="mini-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+          <span class="mini-text"><span class="mini-name">better-herder-ui</span><span class="mini-status">2 个会话 · 5 小时前</span></span>
+          <button class="mini-more" aria-label="项目操作"><svg class="ico"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="wt-section"><span>WORKTREES</span><b>0</b><button class="wt-add" type="button" aria-label="新建 Worktree"><svg class="ico"><use href="#i-plus"/></svg></button></div>
+        <div class="wt-empty">还没有 Worktree · 点 ＋ 在新分支上开一个独立目录</div>
+        <div class="wt-note">0 个时也保留这个标题和 ＋，入口位置不随数量变化。</div>
+      </div>
+      <div class="modal-demo">
+        <div class="modal-card">
+          <h3>关闭 Worktree 工作区？</h3>
+          <p>将关闭「feat/requirements-sizing-isolation」的工作区。</p>
+          <label class="check-line"><input type="checkbox"> 同时删除磁盘上的 worktree 目录</label>
+          <div class="modal-actions"><button type="button">取消</button><button type="button" class="danger">关闭</button></div>
+        </div>
+      </div>
+      <div class="detail-copy">
+        <p><b>WORKTREES ＋：</b>对 Git 项目，展开区域始终显示这个标题；<b>0 个时是一行空态，有 Worktree 后是列表</b>，＋ 的位置不变，不会出现“没有 Worktree 就找不到入口”。</p>
+        <p><b>Worktree 自己的 ⋯：</b>Worktree 行沿用同一套规则，菜单只有“新建会话 / 复制路径 / 关闭 Worktree”。</p>
+        <p><b>删除：</b>不再作为独立菜单项，收进关闭确认框里的勾选项，默认不勾选。</p>
+        <p><b>打开已有：</b>从 Web 里删掉；需要恢复某个检出时在 Herdr 里打开，避免两套 Worktree 管理。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section card">
+    <div class="section-head">
+      <h2>项目行只留一个入口</h2>
+      <p>加号不再是第二个按钮；“新建会话”成为菜单第一项。代价是多一次点击，换来不会误建会话。</p>
+    </div>
+    <div class="row-actions-demo">
+      <div class="row-case">
+        <h3>现在 <span>· 两个并排</span></h3>
+        <div class="demo-row">
+          <span class="mini-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+          <span class="mini-text"><span class="mini-name">better-herder-ui</span><span class="mini-status"><i class="dot run"></i>1 进行中 · 8 个会话</span></span>
+          <span class="demo-actions"><button class="tiny warn" aria-label="新建会话"><svg class="ico"><use href="#i-plus"/></svg></button><button class="tiny" aria-label="项目操作"><svg class="ico"><use href="#i-more"/></svg></button></span>
+        </div>
+        <p><b>22×20，间距 1px。</b>想点 ⋯ 结果点到 +，会直接创建一个会话。</p>
+      </div>
+      <div class="row-case">
+        <h3>之后 <span>· 一个 ⋯</span></h3>
+        <div class="demo-row">
+          <span class="mini-tile tone-2"><svg class="ico"><use href="#i-folder"/></svg></span>
+          <span class="mini-text"><span class="mini-name">better-herder-ui</span><span class="mini-status"><i class="dot run"></i>1 进行中 · 8 个会话</span></span>
+          <button class="one-more" aria-label="项目操作"><svg class="ico"><use href="#i-more"/></svg></button>
+        </div>
+        <p><b>32×32 的单一入口。</b>菜单第一项就是新建会话；如果一定要一键，可以在展开的会话列表末尾再加一行。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="closing">
+    <div class="kicker">建议</div>
+    <h2>按这版落：一个 ⋯，三项菜单</h2>
+    <p>“复制路径”可以在实现时先保留，观察一段时间；如果也不常用，再关掉就只剩两项。Worktree 和删除不是被删掉，而是被放回了它们应该出现的语境。重命名和“打开已有 Worktree”是这次真正删掉的能力，需要确认你是否接受。</p>
+    <ul>
+      <li><strong>项目行：</strong>只保留一个 ⋯；去掉 +，新建会话进菜单第一位。</li>
+      <li><strong>菜单：</strong>新建会话 → 复制路径 → 关闭项目；删除、分享、重命名、Worktree 全部不在一级。</li>
+      <li><strong>语境动作：</strong>Worktree 新建放 WORKTREES ＋；删除并进关闭确认框。</li>
+    </ul>
+  </section>
+
+  <p class="foot">静态原型,数据取自当前工作台；未改动生产代码。“复制路径”开关只影响本页菜单。重命名和“打开已有 Worktree”的删除会影响现有能力，需要你确认后再落实现。</p>
+</div>
+
+<script>
+  const deskMenu = document.getElementById('desk-menu');
+  const phoneMenu = document.getElementById('phone-menu');
+  const sheet = document.getElementById('phone-sheet');
+  const deskBadge = document.getElementById('desk-badge');
+  const phoneBadge = document.getElementById('phone-badge');
+  const deskNote = document.getElementById('desk-note');
+  const phoneNote = document.getElementById('phone-note');
+  const toolbarNote = document.getElementById('toolbar-note');
+  const keepCopy = document.getElementById('keep-copy');
+
+  function items() {
+    const list = [{ label: '新建会话' }];
+    if (keepCopy.checked) list.push({ label: '复制路径' });
+    list.push({ divider: true }, { label: '关闭项目', danger: true });
+    return list;
+  }
+
+  function render(container, list) {
+    container.innerHTML = '';
+    for (const item of list) {
+      if (item.divider) {
+        const divider = document.createElement('div');
+        divider.className = 'menu-divider';
+        container.append(divider);
+        continue;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `menu-item${item.danger ? ' is-danger' : ''}`;
+      button.textContent = item.label;
+      container.append(button);
+    }
+  }
+
+  function update() {
+    const list = items();
+    const count = list.filter(item => !item.divider).length;
+    render(deskMenu, list);
+    render(phoneMenu, list);
+    deskBadge.textContent = `${count} 项`;
+    phoneBadge.textContent = `${count} 项`;
+    toolbarNote.textContent = keepCopy.checked
+      ? '菜单现在是 3 项。取消勾选后只剩“新建会话 / 关闭项目”，适合连路径也不常复制的人。'
+      : '菜单只有 2 项：新建会话和关闭项目。复制路径已隐藏。';
+    requestAnimationFrame(() => {
+      const deskHeight = Math.round(deskMenu.getBoundingClientRect().height);
+      const sheetHeight = Math.round(sheet.getBoundingClientRect().height);
+      deskNote.innerHTML = `<b>${count} 项</b>，菜单高约 ${deskHeight}px；项目行只有一个 32×32 的 ⋯。`;
+      phoneNote.innerHTML = `<b>${count} 项</b>，操作单高约 ${sheetHeight}px，屏幕高度 620px。`;
+    });
+  }
+
+  keepCopy.addEventListener('change', update);
+  update();
+</script>
+</body>
+</html>

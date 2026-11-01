@@ -62,6 +62,21 @@ const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'developmen
 const isWorkBranch = (branch: string) => Boolean(branch) && !quietBranches.has(branch);
 /** Show the project path relative to the home directory, the way a repo list does. */
 const displayProjectPath = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
+/** A stable, quiet project tint; the projects themselves have no brand colour. */
+function projectTone(index: number) {
+  return `tone-${(index % 3) + 1}`;
+}
+/** Project rows only need a rough sense of recency; exact clock times live on sessions. */
+function timeAgo(timestamp: number) {
+  if (!timestamp) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
 const IOS_PAGE_PUSH = { duration: .42, ease: [.32, .72, 0, 1] as [number, number, number, number] };
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
 const PANE_EASE = 'cubic-bezier(.32,.72,0,1)';
@@ -380,6 +395,8 @@ export default function App() {
   const [preview, setPreview] = useState<{ project: Project; path: string; line?: number; change?: FileChange }>();
   // The modal preview and the tools rail keep separate state; this token hands one path across.
   const [revealAt, setRevealAt] = useState(0);
+  // A missing file hands its name to the file panel's search; `at` makes repeated searches fire.
+  const [fileSearch, setFileSearch] = useState<{ projectId: string; query: string; at: number }>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
@@ -974,6 +991,14 @@ export default function App() {
     setRevealAt(value => value + 1);
     patchPanelUi({ toolOpen: true, toolTab: 'files', selectedFile: path });
   }
+  /** A missing file still has a name: open the file panel's search on it instead of a dead end. */
+  function searchFileInTools(name: string) {
+    if (!panel || !project || !name) return;
+    setPreview(undefined);
+    setFileSearch({ projectId: project.id, query: name, at: Date.now() });
+    // Clear the dead selection so the compact preview does not repeat the same error.
+    patchPanelUi({ toolOpen: true, toolTab: 'files', selectedFile: '' });
+  }
   async function loadEarlier(agentId: string) {
     const before = stateRef.current?.agents.find(item => item.id === agentId)?.history?.cursor;
     if (!before) return;
@@ -1276,7 +1301,7 @@ export default function App() {
       {!mobile && <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>}
       {!mobile && <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>}
       <nav className="project-list" aria-label="项目列表">
-        {projectGroups.map(group => {
+        {projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
           const panels = state.panels.filter(t => t.projectId === p.id);
@@ -1293,12 +1318,12 @@ export default function App() {
                 ? Boolean(groupActiveId)
                 : mobileOpenProject === p.id || projectsInGroup.some(item => item.id === mobileOpenProject)
             : !collapsed;
-          const projectRunning = running.some(r => groupPanels.some(t => t.id === r.panelId));
-          const projectWaiting = waitingRuns.some(r => groupPanels.some(t => t.id === r.panelId));
+          const projectRunningCount = running.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
+          const projectWaitingCount = waitingRuns.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
           const projectUnread = projectsInGroup.reduce((total, item) => total + countProjectUnread(state.agents, state.panels, item.id, completionSeen), 0);
-          const mainBranch = projectBranch(p, state.panels);
+          const projectUpdatedAt = groupPanels.reduce((latest, item) => Math.max(latest, Date.parse(item.updatedAt) || 0), 0);
           return <section className="project-group" key={group.key}>
-            <div className="project-heading">
+            <div className={`project-heading${projectWaitingCount === 0 && projectRunningCount === 0 ? ' is-idle' : ''}`}>
               <button className="project-toggle" aria-expanded={expanded} onClick={() => {
                 if (mobile) {
                   setMenuProject('');
@@ -1308,27 +1333,28 @@ export default function App() {
                 }
                 void updateUi({ collapsed: collapsed ? state.ui.collapsed.filter(x => x !== p.id) : [...state.ui.collapsed, p.id] });
               }}>
-                {mobile
-                  ? <span className="project-tile" aria-hidden="true"><Glyph name="folder" size={18} /></span>
-                  : <><span className={`chevron ${expanded ? 'expanded' : ''}`}><Glyph name="chevron" size={12} /></span><Glyph name="folder" size={15} /></>}
+                <span className={`project-tile ${projectTone(groupIndex)}`} aria-hidden="true"><Glyph name="folder" size={mobile ? 18 : 15} /></span>
                 <span className="project-text">
                   <span className="project-title-line">
-                    <span className="project-name">{p.name}</span>
-                    {mainBranch && <span className="project-branch-chip">{mainBranch}</span>}
+                    <span className="project-name" title={p.name}>{p.name}</span>
                     {p.worktree?.isLinked && <span className="worktree-tag">worktree</span>}
-                    {projectUnread > 0 && <i className="unread-dot" role="img" aria-label={`${projectUnread} 个已完成未读`} />}
-                    {projectRunning && <i className="project-running" aria-label="有任务进行中" />}
-                    {projectWaiting && <i className="project-waiting" aria-label="有任务等待回答" />}
+                    {projectUnread > 0 && <span className="unread-count" role="img" aria-label={`${projectUnread} 个已完成未读`}>{projectUnread}</span>}
+                    {!mobile && <span className={`chevron project-disclosure ${expanded ? 'expanded' : ''}`} aria-hidden="true"><Glyph name="chevron" size={11} /></span>}
                   </span>
-                  {mobile && <span className="project-subline"><span className="project-path">{displayProjectPath(p.path)}</span><span className="project-count">{groupPanels.length} 个会话</span></span>}
+                  <span className="project-status">
+                    {projectWaitingCount > 0 && <><span className="project-status-item"><i className="project-waiting" aria-hidden="true" />{projectWaitingCount} 等待回答</span><span className="project-sep">·</span></>}
+                    {projectRunningCount > 0 && <><span className="project-status-item"><i className="project-running" aria-hidden="true" />{projectRunningCount} 进行中</span><span className="project-sep">·</span></>}
+                    <span className="project-count">{groupPanels.length} 个会话</span>
+                    {projectWaitingCount === 0 && projectRunningCount === 0 && projectUpdatedAt > 0 && <><span className="project-sep">·</span><span className="project-time">{timeAgo(projectUpdatedAt)}</span></>}
+                  </span>
+                  {mobile && <span className="project-path">{displayProjectPath(p.path)}</span>}
                 </span>
-                {!mobile && <span className="project-count">{groupPanels.length}</span>}
                 {mobile && <span className={`project-chevron ${expanded ? 'is-open' : ''}`} aria-hidden="true"><Glyph name="chevron" size={12} /></span>}
               </button>
-              {!mobile && <>
+              {!mobile && <span className="project-row-actions">
                 <button className="project-action project-new" title="新建会话" aria-label={`在 ${p.name} 新建会话`} onClick={() => void newPanel(p.id)}><Glyph name="plus" size={14} /></button>
                 <button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={15} /></button>
-              </>}
+              </span>}
               {mobile && <button className="project-more-mobile" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={17} /></button>}
             </div>
             {menuProject === p.id && renderProjectMenu(p)}
@@ -1340,6 +1366,8 @@ export default function App() {
                 {group.worktrees.map(wt => {
                   const worktreePanels = state.panels.filter(t => t.projectId === wt.id);
                   const worktreeBranch = projectBranch(wt, state.panels) || wt.name;
+                  const worktreeRunningCount = running.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
+                  const worktreeWaitingCount = waitingRuns.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
                   const active = panel?.projectId === wt.id;
                   const open = worktreeExpanded[wt.id] ?? active;
                   return <div className={`worktree-group${active ? ' is-active' : ''}`} key={wt.id}>
@@ -1347,7 +1375,7 @@ export default function App() {
                       <button type="button" className="worktree-toggle" aria-expanded={open} onClick={() => setWorktreeExpanded(previous => ({ ...previous, [wt.id]: !open }))}>
                         <span className={`chevron ${open ? 'expanded' : ''}`}><Glyph name="chevron" size={11} /></span>
                         <span className="worktree-icon" aria-hidden="true"><Glyph name="branch" size={13} /></span>
-                        <span className="worktree-text"><span className="worktree-branch">{worktreeBranch}</span><span className="worktree-sub">worktree · {worktreePanels.length} 个会话</span></span>
+                        <span className="worktree-text"><span className="worktree-branch">{worktreeBranch}</span><span className="worktree-sub">worktree{worktreeWaitingCount > 0 ? ` · ${worktreeWaitingCount} 等待回答` : ''}{worktreeRunningCount > 0 ? ` · ${worktreeRunningCount} 进行中` : ''} · {worktreePanels.length} 个会话</span></span>
                       </button>
                       <button className="project-action worktree-more" title="Worktree 操作" aria-label={`${worktreeBranch} 操作`} aria-expanded={menuProject === wt.id} onClick={event => openProjectMenu(wt.id, event.currentTarget)}><Glyph name="more" size={15} /></button>
                     </div>
@@ -1389,14 +1417,14 @@ export default function App() {
           })}</div>)}
           {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
-        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && toolsVisible && panel ? panelUi.toolWidth : 0} onDismiss={dismiss} />
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
-    {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} /></Suspense></Modal>}
+    {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
     {worktreeOpenFor && <WorktreeOpenDialog key={`worktree-open-${worktreeOpenFor.id}`} project={worktreeOpenFor} onClose={() => setWorktreeOpenFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}

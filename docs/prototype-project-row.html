@@ -1,0 +1,513 @@
+<title>项目行结构原型</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  :root{
+    /* Page shell: warm paper, same family as the workbench. */
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    --serif:Georgia,"Songti SC","STSong",serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+
+    --bg:#efefe9;
+    --bg-glow:#fbfbf7;
+    --bg-glow-2:#f4f6f0;
+    --surface:#fbfbf8;
+    --surface-2:#f4f4ef;
+    --ink:#262622;
+    --muted:#6f6f65;
+    --faint:#96968c;
+    --rule:#dcdcd3;
+    --rule-soft:#e7e7e0;
+    --accent:#3f7254;
+    --accent-soft:#e6efe8;
+    --focus:#6995ca;
+    --shadow:0 1px 2px rgba(38,38,34,.05),0 10px 30px rgba(38,38,34,.06);
+
+    /* The sidebar mock is always the app's light material, in either page theme. */
+    --sb-top:#f6f6f3;
+    --sb-bottom:#efefeb;
+    --sb-line:#e2e2da;
+    --sb-ink:#262622;
+    --sb-muted:#8f8f84;
+    --sb-faint:#aaa99f;
+    --sb-hover:#e9e9e3;
+    --sb-chip-bg:#f6f6f1;
+    --sb-chip-line:#deded4;
+    --sb-chip-ink:#8a8a7f;
+    --sb-accent:#5d8167;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#191a17;--bg-glow:#21221d;--bg-glow-2:#1d211b;
+      --surface:#22231f;--surface-2:#2a2b26;
+      --ink:#e9e9e1;--muted:#a6a69b;--faint:#7f7f75;
+      --rule:#34362f;--rule-soft:#2c2e28;
+      --accent:#8fbd9f;--accent-soft:#2b3a30;--focus:#8ab0d9;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35);
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#191a17;--bg-glow:#21221d;--bg-glow-2:#1d211b;
+    --surface:#22231f;--surface-2:#2a2b26;
+    --ink:#e9e9e1;--muted:#a6a69b;--faint:#7f7f75;
+    --rule:#34362f;--rule-soft:#2c2e28;
+    --accent:#8fbd9f;--accent-soft:#2b3a30;--focus:#8ab0d9;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35);
+    color-scheme:dark;
+  }
+
+  *{box-sizing:border-box}
+  body{
+    background:
+      radial-gradient(900px 500px at 12% -10%, var(--bg-glow) 0%, transparent 60%),
+      radial-gradient(700px 420px at 92% 0%, var(--bg-glow-2) 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+    padding-block:34px 56px;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .page{max-width:1240px;margin:0 auto}
+  .symbols{position:absolute;width:0;height:0;overflow:hidden}
+  .ico{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* Masthead */
+  .eyebrow{font:10px var(--mono);letter-spacing:.14em;color:var(--faint);text-transform:uppercase;margin:0 0 14px}
+  h1{font-family:var(--serif);font-size:clamp(30px,4vw,44px);font-weight:500;line-height:1.15;letter-spacing:-1.1px;margin:0 0 14px;text-wrap:balance}
+  .lede{max-width:64ch;font-size:15px;line-height:1.75;color:var(--muted);margin:0}
+  .lede strong{color:var(--ink);font-weight:600}
+
+  /* Findings */
+  .findings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:26px 0 0}
+  .finding{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:13px 15px}
+  .finding .num{font:600 12px var(--mono);color:var(--accent);letter-spacing:-.1px}
+  .finding p{margin:6px 0 0;font-size:12.5px;line-height:1.65;color:var(--muted)}
+  .finding strong{color:var(--ink);font-weight:600}
+  @media (max-width:760px){.findings{grid-template-columns:1fr}}
+
+  /* Toolbar */
+  .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:16px 22px;margin:28px 0 20px;padding:11px 14px;background:var(--surface);border:1px solid var(--rule);border-radius:10px}
+  .control{display:flex;align-items:center;gap:9px}
+  .control-label{font-size:11px;letter-spacing:.04em;color:var(--faint);white-space:nowrap}
+  .seg{display:inline-flex;padding:2px;background:var(--surface-2);border:1px solid var(--rule);border-radius:8px}
+  .seg-btn{appearance:none;border:0;background:transparent;color:var(--muted);font-size:12px;padding:5px 12px;border-radius:6px;line-height:1.3;font-variant-numeric:tabular-nums}
+  .seg-btn.is-on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  .check{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none;-webkit-user-select:none}
+  .check input{width:14px;height:14px;accent-color:var(--accent);margin:0}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 13px;margin-left:auto;font-size:10.5px;color:var(--faint)}
+  .legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .legend i{width:9px;height:9px;border-radius:2px;border:1px dashed}
+
+  /* Board */
+  .board{display:flex;flex-wrap:wrap;gap:30px 20px;align-items:flex-start}
+  .board[data-width="260"]{--mock-w:260px}
+  .board[data-width="218"]{--mock-w:218px}
+  /* The real sidebar narrows its outer padding at this breakpoint too. */
+  .board[data-width="218"] .mock{padding-left:9px;padding-right:9px}
+  .variant{width:var(--mock-w);min-width:0}
+  .vhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 2px 9px}
+  .vhead h2{font-size:14px;font-weight:600;margin:0;letter-spacing:-.1px}
+  .vtag{font-size:10px;color:var(--faint);white-space:nowrap;letter-spacing:.02em}
+  .vtag.is-rec{color:var(--accent);background:var(--accent-soft);border-radius:20px;padding:2px 7px;font-weight:600}
+  .vnote{margin:12px 2px 0;font-size:11.5px;line-height:1.75;color:var(--muted)}
+  .vnote b{color:var(--ink);font-weight:600}
+
+  @media (max-width:700px){
+    .board{flex-direction:column}
+    .variant{width:min(var(--mock-w),100%)}
+    .mock{width:100%}
+  }
+
+  /* Sidebar mock, fixed light material */
+  .mock{
+    width:var(--mock-w);
+    background:linear-gradient(180deg,var(--sb-top),var(--sb-bottom));
+    border:1px solid var(--sb-line);
+    border-radius:12px;
+    padding:14px 12px 10px;
+    color:var(--sb-ink);
+    box-shadow:0 1px 2px rgba(38,38,34,.04);
+    font-size:12px;
+  }
+  .mock-head{display:flex;align-items:center;justify-content:space-between;margin:0 4px 10px;font-size:9px;letter-spacing:.1em;color:#8a8a80;text-transform:uppercase}
+  .mock-head .run{display:inline-flex;align-items:center;gap:5px;letter-spacing:0;text-transform:none;font-size:10px;color:var(--sb-accent)}
+  .run i{width:5px;height:5px;border-radius:50%;background:#72977b;flex:none}
+
+  .m-group{margin-bottom:6px}
+  .m-row{display:flex;border-radius:6px;position:relative}
+  .m-icons{display:flex;align-items:center;gap:6px;flex:none;color:#8f8f83}
+  .m-chev{width:12px;height:12px;color:#8f8f83;flex:none}
+  .m-chev.is-open{transform:rotate(90deg)}
+  .m-folder{width:15px;height:15px;flex:none}
+  .m-text{display:flex;flex-direction:column;min-width:0;flex:1;text-align:left}
+  .m-line1{display:flex;align-items:center;gap:5px;min-width:0}
+  .m-line2{display:flex;align-items:center;gap:6px;min-width:0}
+  .m-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:530}
+  .m-chip{flex:0 1 auto;min-width:0;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border:1px solid var(--sb-chip-line);border-radius:4px;background:var(--sb-chip-bg);color:var(--sb-chip-ink);font:9px var(--mono);letter-spacing:-.1px}
+  .m-meta{flex:none;color:var(--sb-faint);font-size:9px;white-space:nowrap}
+  .m-count{flex:none;font:10px var(--mono);color:var(--sb-faint)}
+  .m-actions{display:flex;flex:none;color:#9b9b90}
+  .m-action{width:24px;height:15px;display:grid;place-items:center;border-radius:4px}
+  .m-ico-act{width:13px;height:13px}
+  .m-dot{width:5px;height:5px;border-radius:50%;background:#72977b;flex:none}
+
+  .m-sessions{display:flex;flex-direction:column;gap:2px;margin-top:1px}
+  .m-session{display:flex;align-items:center;gap:8px;min-height:35px;padding:0 9px 0 10px;border-radius:6px;color:#606058;font-size:12px}
+  .m-tick{width:13px;height:13px;flex:none;color:#99998d}
+  .m-sname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .m-stime{flex:none;font-size:9px;color:#a3a398;white-space:nowrap}
+
+  /* Current: everything centered on the whole two-line row. */
+  .v-current .m-row{height:40px;align-items:center;gap:6px;padding:0 4px 0 7px}
+  .v-current .m-row.single{height:36px}
+  .v-current .m-text{gap:1px}
+  .v-current .m-line1{height:15px}
+  .v-current .m-line2{height:14px}
+  .v-current .m-count{margin-left:auto}
+  .v-current .m-row:hover,
+  .board.pin-hover .v-current .m-row.pin{background:var(--sb-hover)}
+
+  /* A: keep every element, align it to the first line; count moves down. */
+  .v-a .m-row{min-height:40px;align-items:flex-start;gap:6px;padding:5px 4px 5px 7px}
+  .v-a .m-icons{height:15px;align-self:flex-start}
+  .v-a .m-text{gap:1px}
+  .v-a .m-line1{height:15px}
+  .v-a .m-line2{height:14px}
+  .v-a .m-actions{align-self:flex-start;align-items:center}
+  .v-a .m-row:hover,
+  .board.pin-hover .v-a .m-row.pin{background:var(--sb-hover)}
+  .v-a .m-sessions{padding-left:25px}
+
+  /* B: one text column; folder removed; actions live on the meta line. */
+  .v-b .m-row{min-height:42px;align-items:flex-start;gap:8px;padding:5px 4px 5px 10px}
+  .v-b .m-chev{align-self:flex-start;margin-top:1.5px;width:13px;height:13px}
+  .v-b .m-text{gap:2px}
+  .v-b .m-line1{height:16px}
+  .v-b .m-line2{height:15px}
+  .v-b .m-name{font-size:13px;font-weight:550;letter-spacing:-.1px}
+  .v-b .m-actions{margin-left:auto;opacity:0;transition:opacity .12s ease}
+  .v-b .m-row:hover,
+  .board.pin-hover .v-b .m-row.pin{background:var(--sb-hover)}
+  .v-b .m-row:hover .m-actions,
+  .board.pin-hover .v-b .m-row.pin .m-actions{opacity:1}
+
+  /* C: each project (and its sessions) becomes one card. */
+  .v-c .m-card{border:1px solid #e6e6de;background:#fff;border-radius:10px;margin-bottom:6px;overflow:hidden;box-shadow:0 1px 1px rgba(38,38,34,.03)}
+  .v-c .m-card-head{display:flex;align-items:flex-start;gap:10px;padding:9px 10px 8px}
+  .v-c .m-card:hover .m-card-head,
+  .board.pin-hover .v-c .m-card.pin .m-card-head{background:#f8f8f3}
+  .v-c .m-tile{width:28px;height:28px;border-radius:8px;background:#eef3ec;color:#6f8a74;display:grid;place-items:center;flex:none}
+  .v-c .m-tile-ico{width:16px;height:16px}
+  .v-c .m-text{gap:2px}
+  .v-c .m-line1{height:16px}
+  .v-c .m-line2{height:15px}
+  .v-c .m-name{font-size:13px;font-weight:600;letter-spacing:-.2px}
+  .v-c .m-chev-end{width:12px;height:12px;margin-left:auto;align-self:flex-start;margin-top:2px;color:#a3a398;flex:none}
+  .v-c .m-chev-end.is-open{transform:rotate(90deg)}
+  .v-c .m-actions{margin-left:auto;opacity:0;transition:opacity .12s ease}
+  .v-c .m-card:hover .m-actions,
+  .board.pin-hover .v-c .m-card.pin .m-actions{opacity:1}
+  .v-c .m-sessions{padding:0 0 4px}
+  .v-c .m-session{margin:0 8px;padding:0 9px 0 19px;border-top:.5px solid #ecece6;border-radius:0}
+  .v-c .m-card .m-session:hover{background:#fafaf6}
+
+  /* Alignment guides, off by default. */
+  .board.show-guides .m-line1{background:rgba(91,141,184,.16);outline:1px dashed rgba(91,141,184,.75);outline-offset:1px}
+  .board.show-guides .m-line2{background:rgba(182,134,63,.14);outline:1px dashed rgba(182,134,63,.7);outline-offset:1px}
+  .board.show-guides .m-icons,
+  .board.show-guides .m-chev,
+  .board.show-guides .m-tile{outline:1px dashed rgba(63,114,84,.75);outline-offset:1px}
+  .board.show-guides .m-actions{outline:1px dashed rgba(138,111,158,.75);outline-offset:1px}
+  .board.show-guides .m-session{outline:1px dotted rgba(120,128,138,.6);outline-offset:-1px}
+
+  /* Recommendation */
+  .rec{margin-top:40px;padding:24px 26px;background:var(--surface);border:1px solid var(--rule);border-radius:14px}
+  .rec-kicker{font:10px var(--mono);letter-spacing:.14em;color:var(--accent);text-transform:uppercase;margin-bottom:8px}
+  .rec h2{font-size:20px;font-weight:600;letter-spacing:-.4px;margin:0 0 10px;text-wrap:balance}
+  .rec>p{font-size:13.5px;line-height:1.75;color:var(--muted);margin:0;max-width:72ch}
+  .rec-list{margin:16px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 22px}
+  .rec-list li{font-size:12.5px;line-height:1.7;color:var(--muted);padding-left:14px;position:relative}
+  .rec-list li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .rec-list strong{color:var(--ink);font-weight:600}
+  .rec-tradeoff{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--rule-soft);font-size:12px;line-height:1.7;color:var(--faint)}
+  .rec-tradeoff span{font:9.5px var(--mono);letter-spacing:.08em;color:var(--muted);margin-right:6px;text-transform:uppercase}
+  .alts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px}
+  .alt{background:var(--surface-2);border:1px solid var(--rule-soft);border-radius:10px;padding:13px 15px}
+  .alt b{font-size:12.5px;color:var(--ink);font-weight:600}
+  .alt p{margin:4px 0 0;font-size:11.5px;line-height:1.65;color:var(--muted)}
+  @media (max-width:760px){
+    .rec{padding:20px 18px}
+    .rec-list,.alts{grid-template-columns:1fr}
+  }
+
+  .foot{margin:28px 0 0;font-size:11px;line-height:1.7;color:var(--faint)}
+</style>
+
+<svg class="symbols" aria-hidden="true" focusable="false">
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.4 2.4L15.5 9"/></symbol>
+</svg>
+
+<div class="page">
+  <header>
+    <p class="eyebrow">Better Herdr · 侧栏项目行</p>
+    <h1>项目行结构原型</h1>
+    <p class="lede">同一组真实项目数据，在桌面侧栏里的三种排法。<strong>方案 B 是建议方向</strong>：一个图标列、一个文本列、操作退到 hover；A 是最小修正，C 是卡片分组。宽度可切到 218px 看窄侧栏。</p>
+  </header>
+
+  <section class="findings" aria-label="当前问题">
+    <div class="finding"><span class="num">三个中心线</span><p>图标和右侧控件居中于整行（<strong>y=182</strong>），项目名在第一行（<strong>174.5</strong>），分支在第二行（<strong>190</strong>），没有共享基准。</p></div>
+    <div class="finding"><span class="num">40 / 36</span><p>有分支的项目占 40px，无分支的 <strong>weeco-notepad</strong> 只有 36px；列表的纵向节奏每几行就断一次。</p></div>
+    <div class="finding"><span class="num">117 → 85</span><p>260px 侧栏里名称最多 117px；切到 218px 只剩 85px，而 <strong>vibe-coding-system</strong> 需要 117px。</p></div>
+  </section>
+
+  <div class="toolbar" role="toolbar" aria-label="原型设置">
+    <div class="control">
+      <span class="control-label">侧栏宽度</span>
+      <div class="seg" role="group" aria-label="侧栏宽度">
+        <button type="button" class="seg-btn is-on" data-width="260" aria-pressed="true">260 px</button>
+        <button type="button" class="seg-btn" data-width="218" aria-pressed="false">218 px</button>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="guides"> 显示对齐线</label>
+    <label class="check"><input type="checkbox" id="pin-hover" checked> 固定显示 hover 操作</label>
+    <div class="legend" aria-hidden="true">
+      <span><i style="border-color:rgba(91,141,184,.85);background:rgba(91,141,184,.16)"></i>名称行</span>
+      <span><i style="border-color:rgba(182,134,63,.8);background:rgba(182,134,63,.14)"></i>元信息行</span>
+      <span><i style="border-color:rgba(63,114,84,.85)"></i>图标列</span>
+      <span><i style="border-color:rgba(138,111,158,.85)"></i>操作</span>
+    </div>
+  </div>
+
+  <div class="board pin-hover" id="board" data-width="260">
+
+    <!-- 现状 -->
+    <article class="variant v-current">
+      <div class="vhead"><h2>现状</h2><span class="vtag">整行居中</span></div>
+      <div class="mock">
+        <div class="mock-head"><span>会话</span><span class="run"><i></i>1 进行中</span></div>
+
+        <div class="m-group">
+          <div class="m-row">
+            <span class="m-icons"><svg class="ico m-chev is-open"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">vibe-coding-system</span></span>
+              <span class="m-line2"><span class="m-chip">feat/requirements-s…</span></span>
+            </span>
+            <span class="m-count">2</span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+          <div class="m-sessions">
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">ppanel 多 agent 消息</span><span class="m-stime">08:35</span></div>
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">项目一体化打包部署</span><span class="m-stime">13:22</span></div>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row pin">
+            <span class="m-icons"><svg class="ico m-chev"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">better-herder-ui</span><i class="m-dot"></i></span>
+              <span class="m-line2"><span class="m-chip">main</span></span>
+            </span>
+            <span class="m-count">6</span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row single">
+            <span class="m-icons"><svg class="ico m-chev"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text"><span class="m-line1"><span class="m-name">weeco-notepad</span></span></span>
+            <span class="m-count">1</span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+        </div>
+      </div>
+      <p class="vnote"><b>问题：</b>左右控件按整行居中；有分支 40px、无分支 36px；名称与会话名不在同一列。</p>
+    </article>
+
+    <!-- 方案 A -->
+    <article class="variant v-a">
+      <div class="vhead"><h2>方案 A</h2><span class="vtag">对齐修正</span></div>
+      <div class="mock">
+        <div class="mock-head"><span>会话</span><span class="run"><i></i>1 进行中</span></div>
+
+        <div class="m-group">
+          <div class="m-row">
+            <span class="m-icons"><svg class="ico m-chev is-open"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">vibe-coding-system</span></span>
+              <span class="m-line2"><span class="m-chip">feat/requirements-s…</span><span class="m-meta">2 个会话</span></span>
+            </span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+          <div class="m-sessions">
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">ppanel 多 agent 消息</span><span class="m-stime">08:35</span></div>
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">项目一体化打包部署</span><span class="m-stime">13:22</span></div>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row pin">
+            <span class="m-icons"><svg class="ico m-chev"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">better-herder-ui</span><i class="m-dot"></i></span>
+              <span class="m-line2"><span class="m-chip">main</span><span class="m-meta">6 个会话</span></span>
+            </span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row">
+            <span class="m-icons"><svg class="ico m-chev"><use href="#i-chev"/></svg><svg class="ico m-folder"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">weeco-notepad</span></span>
+              <span class="m-line2"><span class="m-meta">1 个会话</span></span>
+            </span>
+            <span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span>
+          </div>
+        </div>
+      </div>
+      <p class="vnote"><b>改动：</b>图标与操作对齐第一行，会话数移入元信息行，行高固定 40px，会话列表缩进到与项目名同列。<br><b>代价：</b>文件夹图标保留，名称可用约 130px（218px 下约 94px）。</p>
+    </article>
+
+    <!-- 方案 B -->
+    <article class="variant v-b">
+      <div class="vhead"><h2>方案 B</h2><span class="vtag is-rec">推荐</span></div>
+      <div class="mock">
+        <div class="mock-head"><span>会话</span><span class="run"><i></i>1 进行中</span></div>
+
+        <div class="m-group">
+          <div class="m-row">
+            <svg class="ico m-chev is-open"><use href="#i-chev"/></svg>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">vibe-coding-system</span></span>
+              <span class="m-line2"><span class="m-chip">feat/requirements-s…</span><span class="m-meta">2 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+          <div class="m-sessions">
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">ppanel 多 agent 消息</span><span class="m-stime">08:35</span></div>
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">项目一体化打包部署</span><span class="m-stime">13:22</span></div>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row pin">
+            <svg class="ico m-chev"><use href="#i-chev"/></svg>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">better-herder-ui</span><i class="m-dot"></i></span>
+              <span class="m-line2"><span class="m-chip">main</span><span class="m-meta">6 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="m-group">
+          <div class="m-row">
+            <svg class="ico m-chev"><use href="#i-chev"/></svg>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">weeco-notepad</span></span>
+              <span class="m-line2"><span class="m-meta">1 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+        </div>
+      </div>
+      <p class="vnote"><b>改动：</b>去掉装饰性文件夹图标，项目名独占第一行；分支、会话数、hover 操作共享元信息行；行高固定 42px。<br><b>收益：</b>名称可用约 199px（218px 下约 163px），项目名与会话名落在同一列。</p>
+    </article>
+
+    <!-- 方案 C -->
+    <article class="variant v-c">
+      <div class="vhead"><h2>方案 C</h2><span class="vtag">卡片分组</span></div>
+      <div class="mock">
+        <div class="mock-head"><span>会话</span><span class="run"><i></i>1 进行中</span></div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <span class="m-tile"><svg class="ico m-tile-ico"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">vibe-coding-system</span><svg class="ico m-chev-end is-open"><use href="#i-chev"/></svg></span>
+              <span class="m-line2"><span class="m-chip">feat/requirements-s…</span><span class="m-meta">2 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+          <div class="m-sessions">
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">ppanel 多 agent 消息</span><span class="m-stime">08:35</span></div>
+            <div class="m-session"><svg class="ico m-tick"><use href="#i-check"/></svg><span class="m-sname">项目一体化打包部署</span><span class="m-stime">13:22</span></div>
+          </div>
+        </div>
+
+        <div class="m-card pin">
+          <div class="m-card-head">
+            <span class="m-tile"><svg class="ico m-tile-ico"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">better-herder-ui</span><i class="m-dot"></i><svg class="ico m-chev-end"><use href="#i-chev"/></svg></span>
+              <span class="m-line2"><span class="m-chip">main</span><span class="m-meta">6 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <span class="m-tile"><svg class="ico m-tile-ico"><use href="#i-folder"/></svg></span>
+            <span class="m-text">
+              <span class="m-line1"><span class="m-name">weeco-notepad</span><svg class="ico m-chev-end"><use href="#i-chev"/></svg></span>
+              <span class="m-line2"><span class="m-meta">1 个会话</span><span class="m-actions"><span class="m-action"><svg class="ico m-ico-act"><use href="#i-plus"/></svg></span><span class="m-action"><svg class="ico m-ico-act"><use href="#i-more"/></svg></span></span></span>
+            </span>
+          </div>
+        </div>
+      </div>
+      <p class="vnote"><b>改动：</b>项目变成白色卡片，文件夹升级成 28px 图标块，会话收进卡片内部。<br><b>代价：</b>分组最清楚，但纵向占用最多，名称可用约 157px（218px 下约 121px）。</p>
+    </article>
+
+  </div>
+
+  <section class="rec" aria-labelledby="rec-title">
+    <div class="rec-kicker">建议</div>
+    <h2 id="rec-title">方案 B：把项目行收成一条文本列</h2>
+    <p>混乱来自"多套对齐基准"，不是元素本身太多。B 只保留一个图标（折叠箭头）和一个文本列，其余信息按角色分层，所以即使元素数量没少，视觉上也会安静下来。</p>
+    <ul class="rec-list">
+      <li><strong>一条垂直网格。</strong>折叠箭头与会话状态图标同列（x≈22），项目名与会话名同列（x≈43）。</li>
+      <li><strong>名称拿到整行。</strong>可用约 199px（218px 下约 163px）；分支标签不再参与名称行的宽度竞争。</li>
+      <li><strong>操作退到 hover。</strong>＋ / ⋯ 出现在元信息行右端，首行只有名称一个视觉焦点；键盘聚焦时同样出现。</li>
+      <li><strong>行高固定。</strong>有分支、无分支都是 42px，列表的纵向节奏保持一致。</li>
+    </ul>
+    <p class="rec-tradeoff"><span>代价</span>文件夹图标消失；操作需要 hover 才能发现。移动端沿用现有卡片设计，不受影响。</p>
+    <div class="alts">
+      <div class="alt"><b>如果「＋ / ⋯」必须常显</b><p>选方案 A：保留全部元素，只修正对齐和行高，改动最小，但名称可用仍只有约 130px。</p></div>
+      <div class="alt"><b>如果「分组感」比密度重要</b><p>选方案 C：卡片把项目和会话绑成一个整体，最容易扫读，但项目多时列表会明显变长。</p></div>
+    </div>
+  </section>
+
+  <p class="foot">静态原型，项目名与会话名取自当前工作台的真实数据；本次未改动生产代码。宽度按钮只影响原型面板，不改变真实侧栏。</p>
+</div>
+
+<script>
+  const board = document.getElementById('board');
+  const widthButtons = [...document.querySelectorAll('.seg-btn')];
+
+  widthButtons.forEach(button => {
+    button.addEventListener('click', () => {
+      widthButtons.forEach(item => {
+        const on = item === button;
+        item.classList.toggle('is-on', on);
+        item.setAttribute('aria-pressed', String(on));
+      });
+      board.dataset.width = button.dataset.width;
+    });
+  });
+
+  document.getElementById('guides').addEventListener('change', event => {
+    board.classList.toggle('show-guides', event.target.checked);
+  });
+
+  document.getElementById('pin-hover').addEventListener('change', event => {
+    board.classList.toggle('pin-hover', event.target.checked);
+  });
+</script>

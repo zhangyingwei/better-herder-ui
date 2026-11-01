@@ -422,6 +422,28 @@ export async function readProjectAsset(root: string, path: string, access?: File
   return { path: preview.path, mime: preview.mime, size: preview.size, buffer };
 }
 
+const SITE_TEXT_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.cjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json',
+  '.xml': 'application/xml; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8', '.mdx': 'text/markdown; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf',
+};
+
+/**
+ * Raw bytes for the site preview, served under a URL that mirrors the file's own path so
+ * an HTML page can load its relative scripts, styles and images. Unlike `readProjectAsset`
+ * this does not sniff media signatures or decode text; the browser needs the file exactly
+ * as written.
+ */
+export async function readProjectSiteFile(root: string, path: string, access?: FileAccess): Promise<{ path: string; mime: string; size: number; buffer: Buffer }> {
+  const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
+  const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_ASSET_BYTES, access);
+  return { ...metadata, mime: SITE_TEXT_MIME[extension] ?? MEDIA_FORMATS[extension]?.mime ?? 'application/octet-stream', buffer };
+}
+
 export async function searchFiles(root: string, query: string): Promise<FileEntry[]> {
   return withSafeErrors(async () => {
     const canonicalRoot = await directoryRoot(root, true);

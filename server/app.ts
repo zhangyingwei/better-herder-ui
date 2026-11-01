@@ -17,7 +17,7 @@ import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
 import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
-import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset } from './files.js';
+import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
@@ -571,6 +571,8 @@ export async function createApp(options: AppOptions) {
     if (request.url.startsWith('/api/')) {
       reply.header('Cache-Control', 'no-store');
       if (request.url.split('?')[0] === '/api/auth') return;
+      // The site route authenticates its own path ticket; an iframe cannot send headers.
+      if (request.routeOptions?.url === '/api/projects/:id/site/:ticket/*') return;
       if (!equal(request.headers.authorization ?? '', `Bearer ${token}`)) fail('请使用本地访问令牌登录', 401);
       if (!['GET', 'HEAD'].includes(request.method) && !equal(String(request.headers['x-csrf-token'] ?? ''), csrf)) fail('请求校验失败，请刷新后重试', 403);
     }
@@ -1318,6 +1320,29 @@ export async function createApp(options: AppOptions) {
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
   app.get<{ Params: { id: string }; Querystring: { path?: string; offset?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess(), request.query.offset === undefined ? undefined : Number(request.query.offset)));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/asset', async (request, reply) => { const asset = await readProjectAsset(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()); reply.header('Content-Security-Policy', "sandbox; default-src 'none'").header('Content-Disposition', 'inline'); return reply.type(asset.mime).send(asset.buffer); });
+  // HTML previews run their scripts with the project's relative resources intact. The
+  // iframe cannot send the Authorization header, so a short-lived ticket rides in the
+  // path (relative resources keep it) and the route authenticates against that instead.
+  const sitePolicy = "sandbox allow-scripts allow-forms allow-popups allow-modals; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; media-src 'self' data: blob: https:; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'";
+  const siteTickets = new Map<string, { projectId: string; expires: number }>();
+  app.post<{ Params: { id: string } }>('/api/projects/:id/site-ticket', async request => {
+    const id = request.params.id;
+    await fileRoot(id);
+    for (const [key, entry] of siteTickets) if (entry.expires <= Date.now()) siteTickets.delete(key);
+    if (siteTickets.size >= 128) fail('预览请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    siteTickets.set(ticket, { projectId: id, expires: Date.now() + 60 * 60 * 1000 });
+    return { ticket };
+  });
+  app.get<{ Params: { id: string; ticket: string; '*': string } }>('/api/projects/:id/site/:ticket/*', async (request, reply) => {
+    const entry = siteTickets.get(request.params.ticket);
+    if (!entry || entry.projectId !== request.params.id || entry.expires <= Date.now()) {
+      siteTickets.delete(request.params.ticket);
+      fail('预览链接已失效，请重新打开文件', 403);
+    }
+    const site = await readProjectSiteFile(await fileRoot(request.params.id), request.params['*'] ?? '', fileAccess());
+    return reply.header('X-Frame-Options', 'SAMEORIGIN').header('Content-Security-Policy', sitePolicy).header('X-Content-Type-Options', 'nosniff').header('Cache-Control', 'no-store').type(site.mime).send(site.buffer);
+  });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
   app.post<{ Params: { id: string } }>('/api/browser/:id/ticket', async request => {
     panel(request.params.id);
