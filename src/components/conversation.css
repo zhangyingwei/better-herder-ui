@@ -501,16 +501,22 @@
   .cv-pending-answer button { height: 42px; }
   .cv-pending-submit { width: 100%; min-height: 44px; margin-top: 12px; }
   .cv-bg-anchor { min-height: 34px; }
-  /* Folded process rows already carry a 44px tap target around a 19px line, so the
-     normal 12px block gap stacks into a screen-tall run of steps. Trim the gap
-     between process rows only; text, questions and commands keep the full rhythm. */
-  .cv-message > :is(.cv-activity, .cv-thinking) + :is(.cv-activity, .cv-thinking, .cv-tool),
-  .cv-message > .cv-tool + :is(.cv-activity, .cv-thinking) { margin-top: 2px; }
-  /* Native records split one stretch of work into a message per step, so consecutive
-     folded rows are separated by the 22px message gap instead. Pull the following
-     process message back to the same 2px rhythm; nothing but that gap changes. */
-  .cv-message:has(> :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-message:has(> :is(.cv-activity, .cv-thinking, .cv-tool):only-child),
-  .cv-virtual-row:has(> .cv-message > :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-virtual-row:has(> .cv-message:only-child > :is(.cv-activity, .cv-thinking, .cv-tool):only-child) { margin-top: -20px; }
+  /* One rhythm for every process row. A folded step, a thinking summary and a lone
+     tool are all the same tap row; expanded traces keep their compact rows. */
+  .cv-message > .cv-thinking > summary,
+  .cv-message > .cv-tool { min-height: 44px; }
+  .cv-message > :is(.cv-activity, .cv-thinking, .cv-tool) + :is(.cv-activity, .cv-thinking, .cv-tool) { margin-top: 2px; }
+  /* Native records split one stretch of work into a message per step, which used to
+     turn the same 2px/12px rhythm into a 22px message gap. Apply the inside-message
+     rhythm across the split too: 2px between process rows, 12px between a process
+     row and prose. User turns keep the full message gap. */
+  .cv-message-assistant:has(> :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-message-assistant:not(:has(> :is(.cv-activity, .cv-thinking, .cv-tool):first-child)),
+  .cv-message-assistant:not(:has(> :is(.cv-activity, .cv-thinking, .cv-tool):last-child)) + .cv-message-assistant:has(> :is(.cv-activity, .cv-thinking, .cv-tool):first-child) { margin-top: -10px; }
+  .cv-message-assistant:has(> :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-message-assistant:has(> :is(.cv-activity, .cv-thinking, .cv-tool):first-child) { margin-top: -20px; }
+  /* Virtualized lists put each message in its own absolutely positioned row. */
+  .cv-virtual-row:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-virtual-row:not(:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):first-child)),
+  .cv-virtual-row:not(:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):last-child)) + .cv-virtual-row:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):first-child) { margin-top: -10px; }
+  .cv-virtual-row:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):last-child) + .cv-virtual-row:has(> .cv-message-assistant > :is(.cv-activity, .cv-thinking, .cv-tool):first-child) { margin-top: -20px; }
 }
 
 /* Phones: "+" opens an iOS action sheet, and project files open as a page sheet. */
