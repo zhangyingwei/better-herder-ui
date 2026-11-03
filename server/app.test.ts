@@ -289,6 +289,29 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
   noNativeMutation(f.herdr);
 });
 
+test('the public root certificate downloads without a bearer token', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bh-ca-')));
+  const caPath = join(root, 'ca.crt');
+  await writeFile(caPath, 'ROOT-CERTIFICATE');
+  t.after(async () => { await rm(root, { recursive: true, force: true }); });
+  const f = await setup(t, false, async () => ({ messages: [], source: 'unavailable' }), { caCertPath: caPath });
+  // A device fetching this has not logged in yet; only the public half is served.
+  const response = await f.server.app.inject({ method: 'GET', url: '/api/ca.crt' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['content-type'], 'application/x-x509-ca-cert');
+  assert.match(String(response.headers['content-disposition']), /filename="better-herdr-ca\.crt"/);
+  assert.equal(response.body, 'ROOT-CERTIFICATE');
+});
+
+test('a missing root certificate is a 404 instead of an empty download', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bh-ca-')));
+  t.after(async () => { await rm(root, { recursive: true, force: true }); });
+  const f = await setup(t, false, async () => ({ messages: [], source: 'unavailable' }), { caCertPath: join(root, 'absent.crt') });
+  const response = await f.server.app.inject({ method: 'GET', url: '/api/ca.crt' });
+  assert.equal(response.statusCode, 404);
+  assert.match(response.json().error, /没有可下载的根证书/);
+});
+
 test('renaming a project updates the Herdr workspace label', async t => {
   const f = await setup(t);
   const before = (await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)!;

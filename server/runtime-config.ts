@@ -11,8 +11,12 @@ export interface RuntimeConfig {
   dataDir: string;
   certPath: string;
   keyPath: string;
+  /** Root certificate offered for download so new devices can trust the server. */
+  caPath: string;
   /** TLS was requested by an explicit variable or by at least one existing file. */
   tlsRequested: boolean;
+  /** Paths came from BETTER_HERDR_TLS_CERT / BETTER_HERDR_TLS_KEY and must not be auto-generated. */
+  explicitTls: boolean;
   /** Paths that must exist before an HTTPS server can start. */
   missingTlsFiles: string[];
   port: number;
@@ -37,10 +41,13 @@ export function resolveRuntimeConfig(
       : resolve(cwd, '.better-herdr');
   const certPath = resolve(cwd, env.BETTER_HERDR_TLS_CERT ?? join(dataDir, 'tls', 'server.crt'));
   const keyPath = resolve(cwd, env.BETTER_HERDR_TLS_KEY ?? join(dataDir, 'tls', 'server.key'));
-  const explicit = Boolean(env.BETTER_HERDR_TLS_CERT || env.BETTER_HERDR_TLS_KEY);
+  // The CA lives beside the server pair by convention; nothing to configure.
+  // HTTPS works without it, but then no device can pre-trust the certificate.
+  const caPath = join(dataDir, 'tls', 'ca.crt');
+  const explicitTls = Boolean(env.BETTER_HERDR_TLS_CERT || env.BETTER_HERDR_TLS_KEY);
   const certExists = existsSync(certPath);
   const keyExists = existsSync(keyPath);
-  const tlsRequested = explicit || certExists || keyExists;
+  const tlsRequested = explicitTls || certExists || keyExists;
   const missingTlsFiles: string[] = [];
   if (tlsRequested) {
     if (!certExists) missingTlsFiles.push(certPath);
@@ -53,5 +60,5 @@ export function resolveRuntimeConfig(
     throw new Error(`PORT 必须是 1-65535 之间的整数，当前值为“${rawPort}”。`);
   }
 
-  return { dataDir, certPath, keyPath, tlsRequested, missingTlsFiles, port };
+  return { dataDir, certPath, keyPath, caPath, tlsRequested, explicitTls, missingTlsFiles, port };
 }

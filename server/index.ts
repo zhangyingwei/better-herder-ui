@@ -9,6 +9,7 @@ import { materializeStatic } from './static-assets.js';
 import { migrateDataDir } from './data-migration.js';
 import { listenWithFallback } from './listen.js';
 import { enrichPath } from './path.js';
+import { ensureTls, type TlsMaterial } from './tls.js';
 
 export interface StartServerOptions {
   /** Production keeps its data in the home directory and serves embedded assets. */
@@ -32,24 +33,22 @@ export async function startServer(options: StartServerOptions = {}) {
     if (migrated) console.log(`Better Herdr: 已将现有数据迁移到 ${initial.dataDir}`);
   }
   const runtime = resolveRuntimeConfig(process.env, cwd, { production: options.production });
-  const { dataDir, certPath, keyPath, port } = runtime;
+  const { dataDir, certPath, keyPath, caPath, port } = runtime;
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const tokenFile = join(dataDir, 'access-token');
   let token: string;
   try { token = (await readFile(tokenFile, 'utf8')).trim(); } catch { token = randomBytes(32).toString('hex'); await writeFile(tokenFile, token, { mode: 0o600 }); }
   await chmod(tokenFile, 0o600);
-  let tls: { cert: Buffer; key: Buffer } | undefined;
-  if (runtime.tlsRequested) {
-    if (runtime.missingTlsFiles.length > 0) {
-      console.error(`Better Herdr: HTTPS 已启用，但找不到 ${runtime.missingTlsFiles.join('、')}。请检查 BETTER_HERDR_TLS_CERT / BETTER_HERDR_TLS_KEY，或移除证书文件以使用 HTTP。`);
-      process.exit(1);
-    }
-    try {
-      tls = { cert: await readFile(certPath), key: await readFile(keyPath) };
-    } catch (error) {
-      console.error(`Better Herdr: 无法读取 HTTPS 证书或私钥：${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
-    }
+  let tls: TlsMaterial | undefined;
+  try {
+    // Existing files win; a first start without any generates its own CA and
+    // server pair so HTTPS works without openssl or manual file placement.
+    const ensured = await ensureTls({ certPath, keyPath, caPath }, { explicit: runtime.explicitTls });
+    if (ensured.notice) console.log(`Better Herdr: ${ensured.notice}`);
+    tls = ensured.material;
+  } catch (error) {
+    console.error(`Better Herdr: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
   }
   // Herdr's default worktree directory is seeded as a preview root by createApp;
   // trusted roots come from settings.json and no longer from the environment.
@@ -60,7 +59,7 @@ export async function startServer(options: StartServerOptions = {}) {
   if (variant === 'development' && !existsSync(join(staticDir, 'dev', 'manifest-dev.webmanifest'))) {
     console.warn('Better Herdr: dist 中缺少研发图标（public/dev），将使用正式图标；请先运行 npm run build。');
   }
-  const { app } = await createApp({ dataDir, token, tls, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
+  const { app } = await createApp({ dataDir, token, tls, caCertPath: caPath, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
   // Production starts on its own port and walks forward when the development
   // server (or another instance) already owns it. Development stays strict so
   // a port mistake is visible immediately.

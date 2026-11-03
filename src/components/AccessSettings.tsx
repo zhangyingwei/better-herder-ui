@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import { EmptyState } from './EmptyState';
+import { Button, Field, ListRow } from '../ui';
 import './settings.css';
 
 /** The two server settings this pane edits; both are lists of absolute folders. */
@@ -149,7 +150,7 @@ export function AccessSettings() {
   if (loadError) {
     return <div className="settings-load-error" role="alert">
       <span>{loadError}</span>
-      <button type="button" className="secondary-button" onClick={() => setReload(value => value + 1)}>重试</button>
+      <Button variant="secondary" className="secondary-button" onClick={() => setReload(value => value + 1)}>重试</Button>
     </div>;
   }
   if (!data) return <p className="settings-loading" role="status">正在读取访问目录…</p>;
@@ -165,39 +166,41 @@ export function AccessSettings() {
         </div>
         <p className="settings-access-hint">{group.hint}</p>
         <div className="settings-card">
-          {paths.map(path => <div className="settings-row is-static settings-access-row" key={path}>
-            <span className={`settings-access-row-mark is-${group.key}`}><AccessGlyph name={group.key} /></span>
-            <span className="settings-row-copy settings-access-copy">
-              <span className="settings-access-path" title={path}>{path}</span>
-              <small>{group.meta}</small>
-            </span>
-            <button type="button" className="settings-access-remove" disabled={Boolean(busy)} onClick={() => void remove(group.key, path)}>移除</button>
-          </div>)}
+          {paths.map(path => <ListRow
+            as="div"
+            key={path}
+            className="settings-row is-static settings-access-row"
+            leading={<span className={`settings-access-row-mark is-${group.key}`}><AccessGlyph name={group.key} /></span>}
+            title={<span className="settings-access-path" title={path}>{path}</span>}
+            detail={group.meta}
+            trailing={<Button variant="plain" className="settings-access-remove" disabled={Boolean(busy)} onClick={() => void remove(group.key, path)}>移除</Button>}
+          />)}
           {!paths.length && <div className="settings-access-empty">
             <EmptyState icon="folder" variant="inline" title={group.empty} />
           </div>}
           {isAdding ? <form className="settings-access-form" onSubmit={event => void add(group.key, event)}>
-            <input
-              type="text"
-              value={drafts[group.key]}
-              placeholder={group.placeholder}
-              aria-label={group.inputLabel}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-              disabled={Boolean(busy)}
-              onChange={event => { setDrafts(current => ({ ...current, [group.key]: event.target.value })); setError(group.key, ''); }}
-            />
+            <Field className="settings-access-field">
+              <input
+                type="text"
+                value={drafts[group.key]}
+                placeholder={group.placeholder}
+                aria-label={group.inputLabel}
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                disabled={Boolean(busy)}
+                onChange={event => { setDrafts(current => ({ ...current, [group.key]: event.target.value })); setError(group.key, ''); }}
+              />
+            </Field>
             <div className="settings-access-form-actions">
-              <button type="submit" className="settings-access-submit" disabled={Boolean(busy) || !drafts[group.key].trim()}>{busy === group.key ? '添加中…' : '添加'}</button>
-              <button type="button" className="settings-access-cancel" disabled={Boolean(busy)} onClick={() => cancelAdd(group.key)}>取消</button>
+              <Button type="submit" size="sm" className="settings-access-submit" disabled={Boolean(busy) || !drafts[group.key].trim()}>{busy === group.key ? '添加中…' : '添加'}</Button>
+              <Button variant="plain" className="settings-access-cancel" disabled={Boolean(busy)} onClick={() => cancelAdd(group.key)}>取消</Button>
             </div>
-          </form> : <button type="button" className="settings-access-add" aria-expanded={false} disabled={Boolean(busy)} onClick={() => startAdd(group.key)}>
-            <span className="settings-access-plus" aria-hidden="true">+</span>
+          </form> : <Button variant="plain" className="settings-access-add" aria-expanded={false} disabled={Boolean(busy)} onClick={() => startAdd(group.key)} leading={<span className="settings-access-plus" aria-hidden="true">+</span>}>
             添加目录
-          </button>}
+          </Button>}
         </div>
         {errors[group.key] && <p className="inline-error" role="alert">{errors[group.key]}</p>}
       </section>;

@@ -141,7 +141,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -598,6 +598,9 @@ export async function createApp(options: AppOptions) {
     if (request.url.startsWith('/api/')) {
       reply.header('Cache-Control', 'no-store');
       if (request.url.split('?')[0] === '/api/auth') return;
+      // A new device must be able to fetch the public root certificate before it
+      // has logged in; the private key is never served.
+      if (request.url.split('?')[0] === '/api/ca.crt') return;
       // The site route authenticates its own path ticket; an iframe cannot send headers.
       if (request.routeOptions?.url === '/api/projects/:id/site/:ticket/*') return;
       // Download tickets are short-lived and bound to one project; the browser navigates
@@ -637,6 +640,19 @@ export async function createApp(options: AppOptions) {
     return packed;
   });
   app.post('/api/auth', async request => { if (!equal(text(object(request.body).token, 256), token)) fail('访问令牌不正确', 401); return { csrf }; });
+  app.get('/api/ca.crt', async (_request, reply) => {
+    if (!options.caCertPath) fail('当前没有可下载的根证书。', 404);
+    let certificate: Buffer;
+    try { certificate = await readFile(options.caCertPath); }
+    catch { fail('当前没有可下载的根证书。', 404); }
+    // `.crt` with this MIME type is what iOS, Android and Windows treat as an
+    // installable certificate rather than a text file.
+    return reply
+      .header('Content-Type', 'application/x-x509-ca-cert')
+      .header('Content-Disposition', 'attachment; filename="better-herdr-ca.crt"')
+      .header('Cache-Control', 'no-cache')
+      .send(certificate);
+  });
   app.get('/api/session', async () => ({ csrf }));
   app.post('/api/logout', async () => ({ ok: true }));
   app.post('/api/events-ticket', async () => {

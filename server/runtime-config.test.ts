@@ -26,7 +26,9 @@ test('runtime config defaults to HTTP on port 4310 under the working directory',
   assert.equal(config.dataDir, join(cwd, '.better-herdr'));
   assert.equal(config.certPath, join(cwd, '.better-herdr', 'tls', 'server.crt'));
   assert.equal(config.keyPath, join(cwd, '.better-herdr', 'tls', 'server.key'));
+  assert.equal(config.caPath, join(cwd, '.better-herdr', 'tls', 'ca.crt'));
   assert.equal(config.tlsRequested, false);
+  assert.equal(config.explicitTls, false);
   assert.deepEqual(config.missingTlsFiles, []);
   assert.equal(config.port, 4310);
 });
@@ -63,7 +65,14 @@ test('explicit certificate paths are honored even outside the data directory', a
   assert.equal(config.certPath, pair.cert);
   assert.equal(config.keyPath, pair.key);
   assert.equal(config.tlsRequested, true);
+  assert.equal(config.explicitTls, true);
   assert.deepEqual(config.missingTlsFiles, []);
+});
+
+test('the root certificate always sits beside the server certificate', async t => {
+  const cwd = await temp(t);
+  const config = resolveRuntimeConfig({ BETTER_HERDR_DATA: 'data' }, cwd);
+  assert.equal(config.caPath, join(cwd, 'data', 'tls', 'ca.crt'));
 });
 
 test('an explicit TLS path that is missing is reported instead of falling back to HTTP', async t => {
@@ -95,6 +104,7 @@ test('production mode defaults to the home data directory', async t => {
   assert.equal(config.dataDir, join(home, '.better-herdr'));
   assert.equal(config.certPath, join(home, '.better-herdr', 'tls', 'server.crt'));
   assert.equal(config.keyPath, join(home, '.better-herdr', 'tls', 'server.key'));
+  assert.equal(config.caPath, join(home, '.better-herdr', 'tls', 'ca.crt'));
 });
 
 test('an explicit data directory still wins in production mode', async t => {

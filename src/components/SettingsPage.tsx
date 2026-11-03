@@ -4,6 +4,7 @@ import { Icon, ListRow, type IconName } from '../ui';
 import type { AgentCapability } from '../../shared/types';
 import { PreviewScopeSettings } from './PreviewScopeSettings';
 import { AccessSettings } from './AccessSettings';
+import { CertificateSettings } from './CertificateSettings';
 import { EmptyState } from './EmptyState';
 import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
@@ -41,19 +42,22 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
       }],
     },
     {
-      id: 'files', label: '文件', icon: 'file' as IconName, title: '文件',
-      sections: [{
-        id: 'preview', title: '文件预览',
-        hint: '控制对话中点击文件路径时的预览范围，修改后立即生效。',
-        body: <PreviewScopeSettings />,
-      }],
-    },
-    {
-      id: 'access', label: '访问', icon: 'lock' as IconName, title: '访问',
-      sections: [{
-        // Phones stack every pane, so this pane needs its own visible label.
-        id: 'access', title: mobile ? '访问' : '', hint: '', body: <AccessSettings />,
-      }],
+      id: 'files', label: '文件与访问', icon: 'file' as IconName, title: '文件与访问',
+      sections: [
+        {
+          id: 'preview', title: '文件预览',
+          hint: '控制对话中点击文件路径时的预览范围，修改后立即生效。',
+          body: <PreviewScopeSettings />,
+        },
+        {
+          id: 'access', title: '访问目录', hint: '', body: <AccessSettings />,
+        },
+        {
+          id: 'certificate', title: 'HTTPS 证书',
+          hint: '新设备第一次通过 HTTPS 访问时，需要先安装并信任根证书。下载后按对应平台的步骤操作。',
+          body: <CertificateSettings />,
+        },
+      ],
     },
     {
       id: 'notifications', label: '通知', icon: 'bell' as IconName, title: '通知',

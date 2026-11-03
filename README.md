@@ -56,7 +56,7 @@ npm run build:app
 open "release/Better Herdr.app"
 ```
 
-生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。这是纯菜单栏应用（`LSUIElement`），不会出现在 Dock；双击启动后会打开默认浏览器，菜单栏图标里可以查看运行状态、版本号并退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。
+生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。这是纯菜单栏应用（`LSUIElement`），不会出现在 Dock；双击启动后会打开默认浏览器，菜单栏图标里可以查看运行状态、版本号并退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。首次启动会在数据目录自动生成本机 CA 和 HTTPS 证书；其他设备通过设置页「文件与访问 → HTTPS 证书」下载根证书。私钥只在数据目录，不随安装包分发。
 
 Windows 可以打包成托盘启动器（从源码打包需要 Go 1.24+）：
 
@@ -64,7 +64,7 @@ Windows 可以打包成托盘启动器（从源码打包需要 Go 1.24+）：
 npm run build:windows
 ```
 
-会在 `release/` 下生成 `Better-Herdr-<version>-windows-x64.zip` 和 `-windows-arm64.zip`。解压后双击「Better Herdr.exe」：托盘图标托管同目录的 `better-herdr-server.exe`，首次拿到访问地址后自动打开浏览器，菜单可以重新打开工作台、复制访问地址、打开数据目录和退出；退出托盘会一并停止服务。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖），托盘与 `better-herdr-server.exe` 必须放在同一目录。
+会在 `release/` 下生成 `Better-Herdr-<version>-windows-x64.zip` 和 `-windows-arm64.zip`。解压后双击「Better Herdr.exe」：托盘图标托管同目录的 `better-herdr-server.exe`，首次拿到访问地址后自动打开浏览器，菜单可以重新打开工作台、复制访问地址、打开数据目录和退出；退出托盘会一并停止服务。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖），托盘与 `better-herdr-server.exe` 必须放在同一目录。首次启动会在数据目录自动生成本机证书，不需要另外准备 `server.crt` / `server.key`；其他设备访问时，在工作台设置页下载根证书并安装。
 
 一次产出全部发行包（8 个平台/架构的裸二进制、macOS App zip、Windows 两个托盘 zip；需要 macOS 和 Go 1.24+）：
 
@@ -88,12 +88,12 @@ npm run release
 
 已存在的 Release 只替换资产（`--clobber`），不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版前先提升版本：`npm version patch`（会自动提交并打 tag），再推送。
 
-生产/二进制默认访问 `http://127.0.0.1:5525/`（开发服务固定 4310）。如果 5525 被占用，会依次尝试后续端口；实际端口可以用 `./release/better-herdr url` 查询。如果 `~/.better-herdr/tls/server.crt` 和 `server.key` 同时存在，服务会自动改用 HTTPS；当前环境已配置证书，请使用 `https://<本机 IP>:5525/` 访问。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
+生产/二进制默认访问 `https://127.0.0.1:5525/`（开发服务固定 4310）。首次启动会自动在数据目录生成根证书和服务器证书，不需要手工准备；证书的 SAN 自动包含本机所有 IP、`127.0.0.1`、`::1` 和 `localhost`。如果 5525 被占用，会依次尝试后续端口；实际端口可以用 `./release/better-herdr url` 查询。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 
 ## 使用
 
 1. 左栏显示 Herdr 的真实 Workspace 和 Tab。打开会话后，只显示这个 Tab 中实际运行的 Agent。
-2. 「新建项目」是系统风格的文件夹选择器：桌面为 Finder 式双栏，手机为文件 App 式分组列表。最近使用和已打开项目点一下即接入；文件夹单击进入，选择器可以浏览任意目录；可在选择器内直接新建文件夹。点选是默认方式，顶部「输入路径」是兜底模式，支持粘贴复杂路径，也可以随时切回浏览。已有目录已关联 Workspace 时，直接切换到原工作区，不要求目录信任；新目录会通过 Herdr 创建 Workspace，首次在未信任目录创建时会进入独立的信任确认步骤，确认后该目录加入信任列表并继续创建。在未信任目录新建文件夹时同样先确认。信任目录和文件预览目录可在设置页「访问」中查看、添加和移除。项目名称在 Herdr 中修改后，Web 端会同步显示。
+2. 「新建项目」是系统风格的文件夹选择器：桌面为 Finder 式双栏，手机为文件 App 式分组列表。最近使用和已打开项目点一下即接入；文件夹单击进入，选择器可以浏览任意目录；可在选择器内直接新建文件夹。点选是默认方式，顶部「输入路径」是兜底模式，支持粘贴复杂路径，也可以随时切回浏览。已有目录已关联 Workspace 时，直接切换到原工作区，不要求目录信任；新目录会通过 Herdr 创建 Workspace，首次在未信任目录创建时会进入独立的信任确认步骤，确认后该目录加入信任列表并继续创建。在未信任目录新建文件夹时同样先确认。信任目录和文件预览目录可在设置页「文件与访问」中查看、添加和移除。项目名称在 Herdr 中修改后，Web 端会同步显示。
 3. 「新建会话」在 Herdr 中创建 Tab。「添加 Agent」在当前 Tab 的可用 Pane 中启动 Agent；需要时由 Herdr 新建 Pane。操作不切换 Herdr 原生界面的焦点。桌面端项目 `⋯` 菜单提供「新建会话」「新建 Worktree」「复制路径」「重命名项目」和「关闭项目」；重命名会调用 Herdr 的 `workspace.rename`，Herdr TUI 和其他客户端同步显示新名称，文件夹、路径和 Git 分支不变。「新建 Worktree」预填一个分支名（可改），通过 Herdr 建独立检出并自动打开；桌面端入口只在 `⋯` 菜单里，手机端仍是 `WORKTREES` 列表末尾的「新建 Worktree」整行（没有 Worktree 时也保留）。同一个仓库的 Worktree 在侧栏归到主项目下的 `WORKTREES` 分组（桌面端有 Worktree 时才显示），每个 Worktree 显示真实分支名和自己的会话；关闭主项目时会一并关闭已打开的 Worktree 工作区（磁盘文件和分支保留）。关闭单个 Worktree 时，可在确认框里打开「同时删除磁盘目录」；目录里未提交的改动会一起删除，Git 分支保留。
 4. 发送消息通过 `agent.prompt` 提交，停止通过 Herdr 的 Agent 按键接口执行。输入框的模型/思考强度选择会转换成原生 Agent 的 `/model`、`/effort`、`/thinking` 命令；Agent 忙碌时先排队，空闲后自动执行，选项只来自本机 CLI 的本地声明。Claude 的原生命令会同时写入其默认配置，Codex 只影响当前会话。输入 `/` 会按当前项目和 Agent 读取本地命令：Claude 的内置安全命令、`.claude/commands`、skills 和已启用插件；Pi 的 prompt templates 和 skills。只在对话内可完成的命令会进入补全；需要终端或对话框才能继续的命令保留给 Herdr。命令不能附带文件上下文，`/clear` 等危险命令发送前会确认。Codex 的命令目录尚未接入。审批与信任仍由原生 Agent 管理。普通消息会要求 Herdr 确认 Agent 已进入 `working`/`blocked` 状态；若 Herdr 报告 `agent_prompt_stalled`，工作台会复核一次实际状态和原生会话，仍未送达就明确提示「结果未确认」，不会把气泡当成已发送。提交超时后先检查 Herdr，工作台不会自动重发。输入框左侧的「+」可以浏览当前项目目录，把文件加入参考上下文；也可以从设备上传图片或任意文件。上传内容保存在项目的 `.herdr-attachments/` 下，消息中以 `@路径` 引用，单个附件上限 20 MB。
 5. 对话中的文件路径可点击，用弹窗预览。右栏支持文件、可交互的远程浏览器（点击、输入、滚动）和 Claude 子代理记录（读取同一会话目录下的真实 `subagents/agent-*.jsonl`）；手机端的子代理入口是顶栏头像簇，只显示当前选中 Agent/标签页的子代理。手机输入区「+」还提供「拍照」，直接调用后置相机上传。
@@ -133,7 +133,7 @@ Herdr 当前 API 主要提供终端与生命周期信息。Claude、Codex、Pi �
 
 ## 预览与限制
 
-文件只读，支持文本/代码、Markdown、HTML、图片/SVG、PDF、音频和视频。PDF 使用本地 PDF.js 绘制。文本超过 2 MiB 时按 256 KiB 分块加载，滚动到底部自动继续加载并显示进度；媒体上限 25 MiB；音视频编码取决于浏览器，Office/压缩包等未支持格式会提示。HTML 在隔离沙箱中预览，脚本可以运行，页面内的相对脚本、样式和图片会按项目路径加载；沙箱页面拿不到工作台的数据与接口。设置页可调整文件预览范围：默认只能打开当前项目内的文件；「允许目录」使用独立的预览允许目录列表，在设置页「访问 → 文件预览目录」中添加和移除，与创建新项目的信任目录分开管理；「任意文件」会放开到服务器账号能读取的所有文件，仅应在完全可信的环境使用。项目内的隐藏文件、`node_modules`、`dist` 等路径在范围内均可预览、列出和搜索。
+文件只读，支持文本/代码、Markdown、HTML、图片/SVG、PDF、音频和视频。PDF 使用本地 PDF.js 绘制。文本超过 2 MiB 时按 256 KiB 分块加载，滚动到底部自动继续加载并显示进度；媒体上限 25 MiB；音视频编码取决于浏览器，Office/压缩包等未支持格式会提示。HTML 在隔离沙箱中预览，脚本可以运行，页面内的相对脚本、样式和图片会按项目路径加载；沙箱页面拿不到工作台的数据与接口。设置页可调整文件预览范围：默认只能打开当前项目内的文件；「允许目录」使用独立的预览允许目录列表，在设置页「文件与访问 → 访问目录」中的文件预览目录里添加和移除，与创建新项目的信任目录分开管理；「任意文件」会放开到服务器账号能读取的所有文件，仅应在完全可信的环境使用。项目内的隐藏文件、`node_modules`、`dist` 等路径在范围内均可预览、列出和搜索。
 
 信任确认只是防止误操作的界面护栏，不是沙箱或强隔离。持有访问令牌的客户端仍可以直接调用 `/api/trusted-roots` 添加信任目录；已有 Herdr 项目始终可以读取，不要求目录信任，信任只限制新建 Workspace、新建文件夹和显式指定 Worktree 目标目录。
 
@@ -151,8 +151,8 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 | `BETTER_HERDR_PATH` | 空 | 额外的 CLI 搜索目录（按系统 PATH 分隔符分隔），放在 PATH 最前；用于 Claude/Codex/Pi/Herdr 装在非标准位置时覆盖自动发现 |
 | `BETTER_HERDR_ORIGINS` | Vite 本机开发来源 | 工作台额外允许的来源 |
 | `BETTER_HERDR_BROWSER_ORIGINS` | 空 | 浏览器预览白名单的首次启动初始值；之后以设置页保存的列表为准 |
-| `BETTER_HERDR_TLS_CERT` | 数据目录下 `tls/server.crt` | HTTPS 服务器证书路径；与私钥同时存在时启用 HTTPS |
-| `BETTER_HERDR_TLS_KEY` | 数据目录下 `tls/server.key` | HTTPS 服务器私钥路径 |
+| `BETTER_HERDR_TLS_CERT` | 数据目录下 `tls/server.crt` | 替换自动生成的服务器证书；显式路径缺失或只配一侧时启动失败 |
+| `BETTER_HERDR_TLS_KEY` | 数据目录下 `tls/server.key` | 替换自动生成的服务器私钥；与证书需成对提供 |
 | `BETTER_HERDR_VAPID_SUBJECT` | `mailto:better-herdr@example.com` | Web Push VAPID 联系地址；必须是 `mailto:` 或 `https:` URL。Apple 会拒绝 `@localhost` 地址，生产环境应配置真实可联系地址 |
 | `BETTER_HERDR_PUSH_HOSTS` | 空 | 追加允许的 Web Push 提供商域名（逗号分隔）；默认只允许 FCM、Mozilla、Apple、Windows 和 Samsung 的推送主机 |
 | `BETTER_HERDR_PUSH_PROXY` | 空 | 推送发送专用的 HTTP 代理（如 `http://127.0.0.1:6152`），走 CONNECT 隧道；不设置时回退到 `HTTPS_PROXY`。只影响推送，其他出站请求不受影响。设置页「通知 → 推送代理」保存的值优先于此变量，并在进程内立即生效 |
@@ -163,7 +163,7 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 
 Windows 上项目路径、文件树、预览和消息里的文件链接都接受盘符与 UNC 路径（`C:\...`、`\\server\share`）；Windows 路径大小写不敏感，项目去重和根目录包含判断按不敏感处理。
 
-默认监听 `0.0.0.0`：开发服务使用 4310，生产/二进制从 5525 开始，端口被占用时顺延到下一个，直到找到可用端口。未配置证书时，本机可访问 `http://127.0.0.1:<端口>/`，其他设备通过 `http://<本机 IP>:<端口>/` 访问；配置证书后使用 `https://<本机 IP>:<端口>/`，旧的 HTTP 地址不再提供服务。只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以数据目录下的 `settings.json` 为准。
+默认监听 `0.0.0.0`：开发服务使用 4310，生产/二进制从 5525 开始，端口被占用时顺延到下一个，直到找到可用端口。首次启动会自动生成 HTTPS 证书，使用 `https://<本机 IP>:<端口>/` 访问；只配置证书或私钥中的一侧、显式路径指向不存在的文件，都会让服务启动失败并指明缺失路径，不会静默降级为 HTTP；自动生成失败时会打印原因并以 HTTP 启动。手动删除数据目录下的 `tls/` 会在下次启动时重新生成证书，已安装根证书的设备需要重新安装。右栏浏览器是服务端隔离 Chromium 的实时投屏，点击、输入和滚动都会转发到真实页面。默认只允许本机地址；其他网站需要在侧边栏底部的「设置 → 浏览器预览」中逐条添加完整 origin（跳转和子资源用到的域名也要添加）。服务仍会拒绝私网解析、云 metadata、工作台 API 端口和代理端口（Vite 前端端口 5173 刻意不在其中，便于预览自己的 dev server）。`BETTER_HERDR_BROWSER_ORIGINS` 只作为首次启动的初始列表，设置页保存后以数据目录下的 `settings.json` 为准。
 
 ## 验证
 

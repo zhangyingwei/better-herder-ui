@@ -1,8 +1,10 @@
 # HTTPS
 
-工作台使用本地 CA 签发的 HTTPS 证书，不需要 Caddy、Nginx 或其他额外应用。Fastify 直接读取证书并在 `4310` 端口提供 TLS。
+工作台使用本地 CA 签发的 HTTPS 证书，不需要 Caddy、Nginx 或 openssl。首次启动时服务端会自动生成一套本机证书，直接以 TLS 监听 `4310` 端口。
 
 ## 当前文件
+
+首次启动后，数据目录下会出现：
 
 ```text
 .better-herdr/tls/
@@ -10,29 +12,38 @@
   ca.key        根证书私钥，必须保密
   server.crt    服务器证书
   server.key    服务器私钥，必须保密
-  server.ext    服务器证书的 SAN 配置
 ```
 
 `.better-herdr/` 已被 `.gitignore` 排除，证书和私钥不会进入 Git。
 
-当前有效期：
+有效期与续期都是自动的：
 
-- 根证书：2026-10-29 → 2036-10-26
-- 服务器证书：2026-10-29 → 2027-11-30
+- 根证书 10 年
+- 服务器证书 397 天（Apple 对服务器证书的上限）
+- 启动时如果服务器证书剩余不足 30 天，或 SAN 缺少当前网络的 IP，服务会自动用同一个根 CA 重签服务器证书。手机上安装的根证书继续有效，不需要重装。
+- 只有根证书或 `ca.key` 缺失时才无法自动重签；此时会打印警告并继续使用现有证书。
 
 ## 访问地址
 
+证书 SAN 自动包含本机所有网卡 IP（局域网、EasyTier、Tailscale 等）、`127.0.0.1`、`::1` 和 `localhost`。启动日志和 `./release/better-herdr url` 会打印当前的访问地址：
+
 ```text
-https://10.222.0.2:4310/       EasyTier
-https://192.168.2.200:4310/    局域网
-https://100.102.150.18:4310/   Tailscale
+https://<本机 IP>:<端口>/
 ```
 
-旧的 `http://...:4310` 地址不再提供服务。证书 SAN 已包含以上三个 IP、`127.0.0.1` 和 `localhost`。
+旧的 `http://...` 地址不再提供服务。
 
 ## 安装根证书
 
-把 `.better-herdr/tls/ca.crt`（桌面已复制一份 `better-herdr-ca.crt`）传到设备。
+新设备不需要再拷贝文件：在工作台「设置 → 文件与访问 → HTTPS 证书」里点「下载」，或直接访问：
+
+```text
+https://<本机 IP>:<端口>/api/ca.crt
+```
+
+这个地址不需要登录，返回的就是 `.better-herdr/tls/ca.crt`（只有公开的根证书，私钥不会外传）。如果浏览器提示证书错误，先选「高级 → 继续前往」，进入后再下载并安装。下载入口里的分平台步骤与下面的说明一致。
+
+也可以直接把 `.better-herdr/tls/ca.crt` 传到设备。
 
 **iPhone**
 
@@ -68,7 +79,7 @@ sudo security add-trusted-cert -d -r trustRoot \
 Import-Certificate -FilePath .\ca.crt -CertStoreLocation Cert:\LocalMachine\Root
 ```
 
-访问地址必须是证书 SAN 里的那三个 IP 之一（见上文「访问地址」）。如果 Windows 用的是别的网卡地址（例如换了 Wi-Fi 网段），即使装了根证书也会报证书错误——要么改用 SAN 内的地址，要么把这个 IP 加进 `server.ext` 后重签服务器证书。
+访问地址必须是证书 SAN 里的 IP 之一。如果 Windows 用的是别的网卡地址（例如换了 Wi-Fi 网段），重启工作台即可：服务会自动把新 IP 加进 SAN 并重签服务器证书，已安装的根证书继续有效。
 
 安装后访问 HTTPS 不应出现证书警告。只有系统完全信任该 CA，浏览器才会把页面视为安全上下文（`window.isSecureContext === true`）。
 
@@ -89,44 +100,26 @@ Chrome 在证书不被信任时会允许「继续前往」，页面照常打开�
 
 ## 续期服务器证书
 
-服务器证书到期前，用同一个根 CA 重签即可。手机上的根证书不需要重装。
+不需要手动操作。启动时如果服务器证书剩余不足 30 天，或 SAN 缺少当前网络的 IP，服务会自动用同一个根 CA 重签 `server.crt` / `server.key`。手机和电脑上已安装的根证书继续有效。
 
-```sh
-cd .better-herdr/tls
+启动时还会校验 `server.crt` 是否确实由 `ca.crt` 签发、`server.key` 是否与证书匹配；不匹配就用现有根 CA 重签，避免数据目录被并发写入或复制残缺后继续提供坏证书。首次生成和重签都持有证书目录锁并采用临时文件替换，两个实例同时启动不会写坏证书。
 
-openssl genrsa -out server.key.new 2048
-openssl req -new -key server.key.new -subj "/CN=better-herdr" -out server.csr
+只有根证书或 `ca.key` 缺失时才无法沿用旧根证书重签；此时服务会重新生成一整套证书，已安装旧根证书的设备需要重新安装。手动删除 `.better-herdr/tls/` 后重启也是同样结果：服务会生成新的 CA 和服务器证书，所有设备需要重新安装根证书。
 
-# 如果 IP 变了，先更新 server.ext 中的 subjectAltName
-openssl x509 -req -in server.csr \
-  -CA ca.crt -CAkey ca.key -CAcreateserial \
-  -out server.crt.new -days 397 -sha256 -extfile server.ext
-
-mv server.key.new server.key
-mv server.crt.new server.crt
-rm -f server.csr
-chmod 600 server.key ca.key
-```
-
-然后重启工作台进程（当前 HTTPS 证书只在启动时读取一次）。
-
-可以用下面的命令检查剩余天数：
+检查剩余天数：
 
 ```sh
 openssl x509 -in .better-herdr/tls/server.crt -noout -enddate
-openssl x509 -checkend 2592000 -noout -in .better-herdr/tls/server.crt
 ```
-
-第二条命令返回 0 表示 30 天内不会过期。
 
 ## 配置
 
-默认自动检测 `.better-herdr/tls/server.crt` 和 `server.key`：两者同时存在时启用 HTTPS，都不存在时使用 HTTP。只存在一侧，或显式配置的路径缺失、不可读时，服务会启动失败并指出缺失文件，不会静默降级为 HTTP。
+默认使用 `<数据目录>/tls/server.crt` 和 `server.key`：首次启动时两者都不存在，服务会自动生成一整套本机证书。只存在一侧、显式配置的路径缺失或不可读时，服务会启动失败并指出缺失文件，不会静默降级为 HTTP。自动生成失败时会打印原因并以 HTTP 启动。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `BETTER_HERDR_TLS_CERT` | 覆盖服务器证书路径 |
-| `BETTER_HERDR_TLS_KEY` | 覆盖服务器私钥路径 |
+| `BETTER_HERDR_TLS_CERT` | 替换自动生成的服务器证书路径 |
+| `BETTER_HERDR_TLS_KEY` | 替换自动生成的服务器私钥路径 |
 
 `npm run dev:web` 的 Vite 代理与 API 服务读取同一份数据目录、`PORT` 和 TLS 配置，自动选择 `https://127.0.0.1:<PORT>` 或 `http://127.0.0.1:<PORT>` 作为代理目标。自定义 `BETTER_HERDR_DATA` 或证书路径不需要再改 `vite.config.ts`。
 
@@ -135,4 +128,4 @@ openssl x509 -checkend 2592000 -noout -in .better-herdr/tls/server.crt
 - `ca.key` 和 `server.key` 权限保持 `0600`，不要外传或提交。
 - 安装根证书意味着持有 `ca.key` 的人可以伪造任意 HTTPS 站点；只在自己的可信设备上安装。
 - 如果根证书私钥泄露，删除整个 `.better-herdr/tls`，重新生成 CA 和服务器证书，并在所有设备重新安装根证书。
-- 如果 EasyTier/Tailscale 地址变化，更新 `server.ext` 的 SAN 后重签服务器证书；根证书和设备信任不受影响。
+- 网络地址变化不需要手动处理：下次启动时服务会自动把新 IP 加进 SAN 并重签服务器证书；根证书和设备信任不受影响。
