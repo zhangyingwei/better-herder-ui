@@ -120,6 +120,10 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
   const [dialogText, setDialogText] = useState('');
   const [chooser, setChooser] = useState<{ multiple: boolean } | null>(null);
   const [fileBusy, setFileBusy] = useState(false);
+  // The upload is async; a newer chooser may replace this one while it runs.
+  // Keep the current chooser in a ref so a stale upload cannot answer it.
+  const chooserRef = useRef(chooser);
+  chooserRef.current = chooser;
   const [fileError, setFileError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -455,6 +459,9 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
   }
 
   function cancelChooser() {
+    // Uploading owns the chooser until it finishes: cancelling now would let a
+    // stale upload answer the next chooser with the previous file list.
+    if (fileBusy) return;
     sendRef.current({ type: 'files', ids: [] });
     setChooser(null);
     setFileError('');
@@ -474,7 +481,8 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
   }
 
   async function pickFiles(files: FileList | null) {
-    if (!chooser) return;
+    const target = chooser;
+    if (!target || fileBusy) return;
     if (!files?.length) {
       // An empty list cancels the browser's file chooser.
       sendRef.current({ type: 'files', ids: [] });
@@ -492,6 +500,9 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
       const result = await api<{ files: { id: string; name: string }[] }>(`/api/browser/${encodeURIComponent(panel.id)}/files`, {
         method: 'POST', body: JSON.stringify({ files: payload }),
       });
+      // The page moved on while we uploaded: drop the result instead of
+      // answering a chooser it was never selected for.
+      if (chooserRef.current !== target) return;
       sendRef.current({ type: 'files', ids: result.files.map(file => file.id) });
       setChooser(null);
     } catch (caught) {
@@ -686,11 +697,12 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
         {fileError && <p className="is-error" role="alert">{fileError}</p>}
         <input ref={fileRef} type="file" multiple={chooser?.multiple} hidden onChange={event => void pickFiles(event.target.files)} />
       </>}
+      dismissible={!fileBusy}
       actions={[
-        { label: '取消', tone: 'cancel', onSelect: cancelChooser },
+        { label: '取消', tone: 'cancel', onSelect: cancelChooser, disabled: fileBusy },
         { label: '选择文件', onSelect: () => fileRef.current?.click(), disabled: fileBusy, busy: fileBusy },
       ]}
-      onClose={cancelChooser}
+      onClose={() => { if (!fileBusy) cancelChooser(); }}
       className="tools-browser-chooser"
     />
     <div className={`tools-browser-canvas${hasFrame ? ' is-live' : ''}`} aria-busy={loading}>

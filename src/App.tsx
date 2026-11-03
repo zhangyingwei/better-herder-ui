@@ -18,7 +18,7 @@ import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttent
 import { sessionActivity, type SessionActivity } from './session-activity';
 import { childrenOf } from './subagents';
 import { modalClassNames, useIsMobile } from './modal';
-import { AlertDialog, Icon, ListRow, Overlay, Popover, Sheet, type IconName } from './ui';
+import { AlertDialog, Icon, ListRow, Overlay, Popover, Sheet, useOverlayOpen, type IconName } from './ui';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
@@ -1086,7 +1086,9 @@ export default function App() {
   }
   // Any mounted dialog/menu/sheet. Every one of them is an Overlay now, so the
   // tools rail must hand focus and Tab back to the stack while one is open.
-  const overlayOpen = Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || settingsOpen || agentPickerOpen || preview || menuProject);
+  // The overlay stack also sees portals outside this component's tree (for
+  // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || settingsOpen || agentPickerOpen || preview || menuProject);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
