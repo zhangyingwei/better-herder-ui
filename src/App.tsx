@@ -1156,6 +1156,7 @@ export default function App() {
       <div className="action-sheet-group">
         <span className="action-sheet-title">{menuTitle}</span>
         <button role="menuitem" onClick={() => void newPanel(target.id)}>新建会话</button>
+        {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
         <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
         <div className="action-sheet-divider" role="separator" />
         <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
@@ -1241,7 +1242,7 @@ export default function App() {
             <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
               {panels.map(renderSessionRow)}
               {mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(p.id)}><Glyph name="plus" size={15} />新建会话</button></div>}
-              {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && <div className="worktree-section">
+              {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && (mobile || group.worktrees.length > 0) && <div className="worktree-section">
                 <div className="worktree-section-head">
                   <span>WORKTREES</span>
                   {group.worktrees.length > 0 && <b>{group.worktrees.length}</b>}
@@ -1270,10 +1271,10 @@ export default function App() {
                       </motion.div>}</AnimatePresence>
                     </div>;
                   })}
-                  <button type="button" className="worktree-new" onClick={() => setWorktreeCreateFor(p)}>
+                  {mobile && <button type="button" className="worktree-new" onClick={() => setWorktreeCreateFor(p)}>
                     <span className="worktree-new-icon" aria-hidden="true"><Glyph name="plus" size={15} /></span>
                     <span className="worktree-new-text"><span>新建 Worktree</span><small>在独立目录里开一个新分支</small></span>
-                  </button>
+                  </button>}
                 </div>
               </div>}
             </motion.div>}</AnimatePresence>
