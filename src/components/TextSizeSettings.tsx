@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { applyTextSize, loadTextSize, saveTextSize, TEXT_SIZE_OPTIONS, type TextScope, type TextSize } from '../text-size';
+import { SegmentedControl } from '../ui';
 import './settings.css';
 
 type ControlProps = {
@@ -22,21 +23,13 @@ function TextSizeControl({ scope, label, hint }: ControlProps) {
       <strong>{label}</strong>
       <small>{hint}</small>
     </span>
-    <div className="settings-segmented" role="radiogroup" aria-label={`${label}文字大小`}>
-      {TEXT_SIZE_OPTIONS.map(option => <label
-        key={option.value}
-        className={`settings-segment${value === option.value ? ' is-selected' : ''}`}
-      >
-        <input
-          type="radio"
-          name={`text-size-${scope}`}
-          value={option.value}
-          checked={value === option.value}
-          onChange={() => choose(option.value)}
-        />
-        <span>{option.label}</span>
-      </label>)}
-    </div>
+    <SegmentedControl
+      value={value}
+      onChange={choose}
+      options={TEXT_SIZE_OPTIONS}
+      label={`${label}文字大小`}
+      name={`text-size-${scope}`}
+    />
   </div>;
 }
 

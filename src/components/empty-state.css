@@ -1,54 +1,42 @@
-/* Shared empty state: icon plate, title, detail and one optional action. */
-.empty-state { display: flex; flex-direction: column; flex: 0 1 auto; align-items: center; max-width: 360px; margin: auto; padding: 30px 20px; color: #85857b; text-align: center; overflow-wrap: anywhere; }
-.empty-state-icon { display: grid; flex: none; place-items: center; width: 52px; height: 52px; margin-bottom: 16px; border-radius: 15px; background: #f3f3ed; color: #96968b; box-shadow: var(--shadow-inset-line); }
-.empty-state-icon svg { width: 23px; height: 23px; }
-.empty-state.is-error .empty-state-icon { background: var(--color-danger-soft); color: #b06553; box-shadow: var(--shadow-inset-danger); }
-.empty-state-copy { display: flex; flex-direction: column; align-items: center; min-width: 0; }
-.empty-state strong { color: var(--color-ink-secondary); font-size: var(--text-lg); font-weight: 600; line-height: 1.5; }
-.empty-state-detail { max-width: 30em; margin-top: 5px; color: #85857b; font-size: calc(11.5px * var(--ui-text-scale)); line-height: 1.7; }
-.empty-state .empty-state-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; margin-top: 16px; padding: 0 14px; border: 1px solid #e0e0d6; border-radius: var(--radius-md); background: var(--color-white); color: #4a4a42; font-size: var(--text-base); font-weight: 500; box-shadow: var(--shadow-raised); }
+/*
+ * EmptyState is now a thin wrapper over the shared `StateView` primitive, so
+ * the `.empty-state` root is kept only for call sites and tests; the plate,
+ * copy, spinner and tone styling live in `src/ui/primitives/state-view.css`.
+ * This file keeps the two pieces StateView does not own: the caller-supplied
+ * action button and the standalone `PanelLoading` spinner row.
+ */
+
+/* A caller passes its own button (`.empty-state-action`); StateView only lays
+   the `.ui-state-action` slot out, so the button keeps its own look here. */
+.empty-state .empty-state-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 16px;
+  padding: 0 14px;
+  border: 1px solid #e0e0d6;
+  border-radius: var(--radius-md);
+  background: var(--color-white);
+  color: #4a4a42;
+  font-size: var(--text-base);
+  font-weight: 500;
+  box-shadow: var(--shadow-raised);
+}
 .empty-state .empty-state-action:hover:not(:disabled) { border-color: #d7d7cb; background: #f7f7f2; }
 .empty-state .empty-state-action:active:not(:disabled) { background: var(--color-fill-hover); }
-.empty-state-spinner { width: 20px; height: 20px; border: 2px solid #e0e0d6; border-top-color: #828277; border-radius: var(--radius-circle); animation: empty-state-spin .8s linear infinite; }
-
-/* Narrow lists (file trees, settings rows, console boxes) keep one compact line. */
-.empty-state.is-inline { flex-direction: row; align-items: flex-start; gap: 8px; max-width: none; margin: 0; padding: 14px 12px; text-align: left; }
-.empty-state.is-inline .empty-state-icon { width: auto; height: auto; margin: 2px 0 0; border-radius: 0; background: none; box-shadow: none; color: #a0a096; }
-.empty-state.is-inline .empty-state-icon svg { width: 15px; height: 15px; }
-.empty-state.is-inline .empty-state-copy { align-items: flex-start; }
-.empty-state.is-inline strong { font-size: var(--text-base); font-weight: 500; }
-.empty-state.is-inline .empty-state-detail { margin-top: 3px; font-size: var(--text-md); line-height: 1.6; }
 .empty-state.is-inline .empty-state-action { flex: none; align-self: center; min-height: 32px; margin: 0 0 0 auto; padding: 0 10px; font-size: var(--text-md); }
-.empty-state.is-inline .empty-state-spinner { width: 14px; height: 14px; border-width: 1.5px; }
-
-/* A tighter plate for console boxes and narrow sidebars. */
-.empty-state.is-compact { max-width: 300px; padding: 20px 14px; }
-.empty-state.is-compact .empty-state-icon { width: 40px; height: 40px; margin-bottom: 12px; border-radius: var(--radius-xl); }
-.empty-state.is-compact .empty-state-icon svg { width: 19px; height: 19px; }
-.empty-state.is-compact strong { font-size: calc(12.5px * var(--ui-text-scale)); }
-.empty-state.is-compact .empty-state-detail { margin-top: 4px; font-size: var(--text-md); }
 
 .panel-loading { display: flex; flex: 1; align-items: center; justify-content: center; gap: 9px; min-height: 0; padding: 24px; color: var(--color-muted); font-size: var(--text-base); }
 .panel-loading-spinner { flex: none; width: 14px; height: 14px; border: 1.5px solid #dfdfd5; border-top-color: #77776e; border-radius: var(--radius-circle); animation: empty-state-spin .8s linear infinite; }
 
-/* Phones read these from arm's length, so the plate, type and action follow the workbench's iOS scale. */
 @media (max-width: 959px) {
-  .empty-state { max-width: 100%; padding: 36px 28px calc(44px + var(--safe-bottom)); }
-  .empty-state-icon { width: 68px; height: 68px; margin-bottom: 20px; border-radius: var(--radius-3xl); }
-  .empty-state-icon svg { width: 28px; height: 28px; }
-  .empty-state strong { color: var(--color-ios-label); font-size: var(--text-4xl); line-height: 1.45; }
-  .empty-state-detail { max-width: 20em; margin-top: 8px; color: var(--color-ios-label-3); font-size: var(--text-2xl); line-height: 1.55; }
   .empty-state .empty-state-action { min-height: 44px; padding: 0 22px; border: 0; border-radius: var(--radius-xl); background: #e8f0e9; color: var(--color-accent-strong); font-size: var(--text-2xl); box-shadow: none; }
   .empty-state .empty-state-action:active:not(:disabled) { background: #dce9de; }
-  .empty-state.is-inline { padding: 14px 12px; }
-  .empty-state.is-inline .empty-state-icon { margin-top: 2px; }
-  .empty-state.is-inline .empty-state-icon svg { width: 16px; height: 16px; }
-  .empty-state.is-inline strong { font-size: var(--text-xl); }
-  .empty-state.is-inline .empty-state-detail { font-size: var(--text-lg); }
   .empty-state.is-inline .empty-state-action { min-height: 40px; padding: 0 14px; border: 1px solid #deded6; background: var(--color-white); color: var(--color-ios-label-2); font-size: var(--text-lg); }
-  .empty-state.is-inline .empty-state-spinner { width: 16px; height: 16px; }
   .panel-loading { font-size: var(--text-2xl); }
   .panel-loading-spinner { width: 18px; height: 18px; border-width: 2px; }
 }
-@media (prefers-reduced-motion: reduce) { .empty-state-spinner, .panel-loading-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .panel-loading-spinner { animation: none; } }
 @keyframes empty-state-spin { to { transform: rotate(360deg); } }

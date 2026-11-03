@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useWakeLock } from '../use-wake-lock';
+import { Switch } from '../ui';
 import './settings.css';
 
 export const WAKE_LOCK_PREFERENCE_KEY = 'better-herdr:wake-lock';
@@ -32,10 +33,14 @@ export function WakeLockSettings() {
 
   return <>
     <div className="settings-card">
-      <button type="button" role="switch" aria-checked={enabled} disabled={!supported} className={`settings-row settings-switch-row${enabled ? ' is-on' : ''}`} onClick={toggle}>
-        <span className="settings-row-copy"><strong>保持屏幕常亮</strong><small>{detail}</small></span>
-        <span className="settings-switch" aria-hidden="true"><i /></span>
-      </button>
+      <Switch
+        checked={enabled}
+        onCheckedChange={() => toggle()}
+        label="保持屏幕常亮"
+        description={detail}
+        disabled={!supported}
+        className="settings-row settings-switch-row"
+      />
     </div>
     {error && <p className="inline-error" role="alert">{error}</p>}
   </>;

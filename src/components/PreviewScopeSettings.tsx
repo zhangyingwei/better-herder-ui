@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import type { PreviewScope } from '../../shared/types';
+import { Icon, ListRow } from '../ui';
 import './settings.css';
 
 type Settings = { previewScope: PreviewScope };
@@ -48,11 +49,18 @@ export function PreviewScopeSettings() {
       : scope === null
         ? <p className="settings-loading" role="status">正在读取设置…</p>
         : <div className="settings-card settings-choice-list" role="radiogroup" aria-label="文件预览范围">
-          {OPTIONS.map(option => <label key={option.value} className={`settings-row settings-choice${scope === option.value ? ' is-selected' : ''}`}>
-            <span className="settings-row-copy"><strong>{option.label}</strong><small>{option.hint}</small></span>
+          {OPTIONS.map(option => <ListRow
+            key={option.value}
+            as="label"
+            role="radio"
+            aria-checked={scope === option.value}
+            className={`settings-row settings-choice${scope === option.value ? ' is-selected' : ''}`}
+            title={option.label}
+            detail={option.hint}
+            trailing={<span className="settings-choice-check" aria-hidden="true"><Icon name="check" size={16} strokeWidth={2} /></span>}
+          >
             <input className="settings-choice-input" type="radio" name="preview-scope" value={option.value} checked={scope === option.value} disabled={busy} onChange={() => void choose(option.value)} />
-            <span className="settings-choice-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6" /></svg></span>
-          </label>)}
+          </ListRow>)}
         </div>}
     {scope === 'any' && <p className="settings-scope-warning" role="note">高风险：任何能访问本服务并持有令牌的人都能读取这些文件。服务默认监听局域网，请只在完全信任的环境使用。</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}

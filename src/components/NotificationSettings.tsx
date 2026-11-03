@@ -6,6 +6,7 @@ import {
   disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, readPushState,
   sendTestNotification, syncPushSubscription, type PushKeyResponse, type PushState,
 } from '../push-client';
+import { Button, Field, ListRow, Switch } from '../ui';
 import './settings.css';
 
 type SettingsSnapshot = { pushProxy: string; pushProxyEnv: string };
@@ -207,13 +208,13 @@ export function NotificationSettings() {
                             <button type="button" className="secondary-button" onClick={() => setReload(value => value + 1)}>重试同步</button>
                           </div>
                           : <div className="settings-card">
-                            <div className={`settings-row settings-switch-row${state.subscribed ? ' is-on' : ''}`}>
-                              <span className="settings-row-copy">
-                                <strong>允许通知</strong>
-                                <small>{busy ? (state.subscribed ? '正在关闭…' : '正在开启…') : state.subscribed ? '已开启，Agent 等待或完成时提醒' : '未开启'}</small>
-                              </span>
-                              <button type="button" role="switch" aria-checked={state.subscribed} aria-label="允许通知" disabled={busy} className="settings-switch" onClick={() => void (state.subscribed ? disable() : enable())}><i aria-hidden="true" /></button>
-                            </div>
+                            <ListRow
+                              as="div"
+                              className={`settings-row settings-switch-row${state.subscribed ? ' is-on' : ''}`}
+                              title="允许通知"
+                              detail={busy ? (state.subscribed ? '正在关闭…' : '正在开启…') : state.subscribed ? '已开启，Agent 等待或完成时提醒' : '未开启'}
+                              trailing={<Switch controlOnly checked={state.subscribed} onCheckedChange={checked => void (checked ? enable() : disable())} label="允许通知" disabled={busy} />}
+                            />
                             {canTest && !busy && <button type="button" className="settings-row settings-card-action" disabled={testing} onClick={() => void testNotification()}>
                               {testing ? '正在发送…' : '发送测试通知'}
                             </button>}
@@ -227,19 +228,21 @@ export function NotificationSettings() {
     {/* The proxy is a server-wide setting: the browser only edits it. */}
     {proxy && <div className="settings-card settings-add-row settings-push-proxy">
       <span className="settings-add-label">推送代理</span>
-      <input
-        type="text"
-        inputMode="url"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        aria-label="推送代理地址"
-        placeholder="http://127.0.0.1:6152"
-        value={proxyDraft}
-        disabled={proxyBusy}
-        onChange={event => { setProxyDraft(event.target.value); setProxyError(''); setProxyResult(''); }}
-      />
-      <button type="button" className="settings-add-button" disabled={proxyBusy} onClick={() => void saveProxy()}>{proxyBusy ? '检查中…' : '保存'}</button>
+      <Field className="settings-add-field">
+        <input
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="推送代理地址"
+          placeholder="http://127.0.0.1:6152"
+          value={proxyDraft}
+          disabled={proxyBusy}
+          onChange={event => { setProxyDraft(event.target.value); setProxyError(''); setProxyResult(''); }}
+        />
+      </Field>
+      <Button variant="plain" className="settings-add-button" disabled={proxyBusy} onClick={() => void saveProxy()}>{proxyBusy ? '检查中…' : '保存'}</Button>
     </div>}
     {proxy && <p className="settings-hint settings-push-proxy-hint">
       留空则使用服务器环境变量{proxy.pushProxyEnv ? `（当前 ${proxy.pushProxyEnv}）` : '（未设置）'}；带用户名密码的代理请配置环境变量。

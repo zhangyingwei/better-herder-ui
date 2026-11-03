@@ -51,6 +51,10 @@
 .settings-nav-item svg { color: var(--color-muted); }
 .settings-nav-item:hover:not(:disabled) { background: #eaeae3; }
 .settings-nav-item:active:not(:disabled) { background: #e3e3db; }
+/* The nav now renders as a ListRow button; outrank `button.ui-row:hover`'s
+   #f5f5f1 with the old source-list hover/press values. */
+button.settings-nav-item.ui-row:hover:not(:disabled) { background: #eaeae3; }
+button.settings-nav-item.ui-row:active:not(:disabled) { background: #e3e3db; }
 .settings-nav-item.is-active { background: #e2e4dc; color: var(--color-ink); font-weight: 500; }
 .settings-nav-item.is-active svg { color: var(--color-accent); }
 
@@ -112,6 +116,10 @@ button.settings-row:disabled .settings-row-copy { opacity: .5; }
 .settings-row-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-row-copy strong { color: var(--color-ink); font-size: var(--text-lg); font-weight: 500; letter-spacing: -.05px; }
 .settings-row-copy small { color: var(--color-muted); font-size: var(--text-md); line-height: 1.5; }
+/* Migrated rows use ListRow, whose title/detail sit in ui-row-* nodes. Keep the
+   old copy rhythm so the connection, switch and choice rows read unchanged. */
+.settings-row .ui-row-title { display: block; overflow: visible; white-space: normal; color: var(--color-ink); font-size: var(--text-lg); font-weight: 500; letter-spacing: -.05px; }
+.settings-row .ui-row-detail { overflow: visible; white-space: normal; color: var(--color-muted); font-size: var(--text-md); line-height: 1.5; }
 .settings-row-value { flex: none; min-width: 0; color: #6c6c63; font-size: var(--text-base); }
 .settings-row-value.is-mono { flex: 1; color: #4a4a42; font: var(--text-base)/1.5 var(--font-mono); overflow-wrap: anywhere; }
 .settings-row-note { flex: none; color: #a0a096; font-size: var(--text-md); }
@@ -193,9 +201,9 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
    The .modal prefix outranks the shared `.modal label` rule, which would
    otherwise turn this label back into a block with form-field margins. */
 .modal .settings-choice { display: flex; margin: 0; font-size: var(--text-lg); font-weight: 400; }
-.modal .settings-choice .settings-row-copy { color: var(--color-ink); font-weight: 400; }
-.modal .settings-choice .settings-row-copy > strong { font-size: var(--text-lg); }
-.modal .settings-choice .settings-row-copy > small { font-size: var(--text-md); }
+.modal .settings-choice .ui-row-copy { color: var(--color-ink); font-weight: 400; }
+.modal .settings-choice .ui-row-title { font-size: var(--text-lg); }
+.modal .settings-choice .ui-row-detail { font-size: var(--text-md); }
 .settings-choice { min-height: 52px; padding-top: 9px; padding-bottom: 9px; cursor: pointer; }
 .settings-choice:hover { background: var(--color-surface); }
 .settings-choice:active { background: var(--color-fill); }
@@ -213,35 +221,14 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
   transition: opacity var(--dur-fast) ease, transform var(--dur-fast) ease;
 }
 .settings-choice.is-selected .settings-choice-check { opacity: 1; transform: scale(1); }
+/* A selected choice row keeps its white card background; only the checkmark
+   marks the selection. Outrank ListRow's `.ui-row.is-selected` fill. */
+.settings-choice.ui-row.is-selected { background: var(--color-white); color: var(--color-ink); }
+.settings-choice.ui-row.is-selected .ui-row-detail { color: var(--color-muted); }
+.settings-choice.ui-row.is-selected:hover { background: var(--color-surface); }
 .settings-choice:has(.settings-choice-input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 
 .settings-switch-row { min-height: 54px; }
-.settings-switch {
-  position: relative;
-  flex: none;
-  width: 40px;
-  height: 24px;
-  border-radius: var(--radius-pill);
-  background: #d8d8d0;
-  padding: 0;
-  cursor: pointer;
-  transition: background var(--dur-slow) ease;
-}
-.settings-switch::after { content: ''; position: absolute; inset: -6px; }
-.settings-switch:disabled { cursor: default; opacity: .5; }
-.settings-switch i {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-circle);
-  background: var(--color-white);
-  box-shadow: 0 1px 2px #20201833;
-  transition: transform var(--dur-slower) var(--ease-pane);
-}
-.settings-switch-row.is-on .settings-switch { background: #5e886c; }
-.settings-switch-row.is-on .settings-switch i { transform: translateX(16px); }
 
 /* Text size is two independent dimensions, so each gets its own segmented
    control. The preview only demonstrates the conversation scale; the workbench
@@ -283,35 +270,6 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
 
 .settings-text-size { display: flex; flex-direction: column; gap: 9px; padding: 11px 14px 13px; }
 .settings-text-size + .settings-text-size { border-top: .5px solid var(--color-ios-separator-soft); }
-.settings-segmented {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 9px;
-  background: rgba(118,118,128,.12);
-}
-.settings-segment {
-  position: relative;
-  display: grid;
-  flex: 1;
-  place-items: center;
-  min-height: 28px;
-  padding: 0 4px;
-  border-radius: 7px;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-base);
-  cursor: pointer;
-  transition: background-color var(--dur-base) ease, box-shadow var(--dur-base) ease, color var(--dur-base) ease;
-}
-.settings-segment input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.settings-segment.is-selected { background: var(--color-white); box-shadow: 0 1px 3px rgba(32,32,24,.14); color: var(--color-ink); font-weight: 500; }
-.settings-segment:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-/* The shared `.modal label` rule turns labels into form fields; a segmented
-   control is a row of labels, so it has to restore its own display and type. */
-.modal .settings-segment { display: grid; margin: 0; font-size: var(--text-base); font-weight: 400; }
-.modal .settings-segment > span { font-size: inherit; color: inherit; font-weight: inherit; }
-.modal .settings-segment.is-selected { font-weight: 500; }
-
 .modal .settings-add-row { display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; }
 .modal .settings-add-row input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--color-ink); font-size: var(--text-lg); }
 .modal .settings-add-row input::placeholder { color: #b0b0a6; }
@@ -320,6 +278,18 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
 .settings-add-button { flex: none; min-height: 30px; padding: 0 12px; border-radius: 7px; color: var(--color-accent); font-size: var(--text-base); font-weight: 500; }
 .settings-add-button:hover:not(:disabled) { background: var(--color-accent-soft); }
 .settings-add-button:active:not(:disabled) { background: #e3ebe5; }
+/* The proxy input now lives in a Field; keep it looking like the old inline
+   row (label left, borderless input, quiet save button on the right). */
+.settings-add-field { flex: 1; min-width: 0; }
+.settings-add-field .ui-field-control { position: static; }
+/* Match field.css's guarded selector specificity ((0,3,1)) so the proxy input
+   stays borderless/transparent inside the inline row. */
+.modal .settings-add-field .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) {
+  width: 100%; height: 34px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--color-ink); font-size: var(--text-lg);
+}
+.modal .settings-add-field .ui-field-control input::placeholder { color: #b0b0a6; }
+.modal .settings-add-field .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])):focus { border: 0; outline: none; background: transparent; box-shadow: none; }
+.settings-add-button.ui-button { gap: 4px; min-height: 30px; line-height: 1.2; border: 0; }
 /* The proxy row follows a notice box, so it needs the gap a second card would get. */
 .settings-push-proxy { margin-top: 8px; }
 .settings-push-proxy-hint { margin-top: 6px; }
@@ -544,6 +514,8 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
 
   .settings-row-copy strong { font-size: var(--text-2xl); font-weight: 400; letter-spacing: 0; }
   .settings-row-copy small { margin-top: 1px; font-size: var(--text-lg); line-height: 1.45; }
+  .settings-row .ui-row-title { font-size: var(--text-2xl); font-weight: 400; letter-spacing: 0; }
+  .settings-row .ui-row-detail { margin-top: 1px; font-size: var(--text-lg); line-height: 1.45; }
   .settings-row-value { font-size: var(--text-xl); }
   .settings-row-value.is-mono { font-size: var(--text-lg); }
   .settings-row-note { font-size: var(--text-lg); }
@@ -557,24 +529,31 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
   .settings-choice:hover { background: transparent; }
   .settings-choice-check { width: 20px; height: 20px; }
   .modal .settings-choice { font-size: var(--text-2xl); }
-  .modal .settings-choice .settings-row-copy > strong { font-size: var(--text-2xl); font-weight: 400; letter-spacing: 0; }
-  .modal .settings-choice .settings-row-copy > small { font-size: var(--text-lg); }
+  .modal .settings-choice .ui-row-title { font-size: var(--text-2xl); font-weight: 400; letter-spacing: 0; }
+  .modal .settings-choice .ui-row-detail { font-size: var(--text-lg); }
 
   .settings-switch-row { min-height: 58px; }
-  .settings-switch { width: 51px; height: 31px; }
-  .settings-switch::after { inset: -8px; }
-  .settings-switch i { width: 27px; height: 27px; }
-  .settings-switch-row.is-on .settings-switch i { transform: translateX(20px); }
+  .settings-switch-row.ui-switch-row { min-height: 58px; }
+  /* Restore the old iOS phone switch geometry (51×31); the primitive's md
+     track (40×24) does not enlarge on phones. */
+  .settings-switch-row .ui-switch { width: 51px; height: 31px; }
+  .settings-switch-row .ui-switch::after { content: ''; position: absolute; inset: -8px; }
+  .settings-switch-row .ui-switch i { width: 27px; height: 27px; }
+  .settings-switch-row .ui-switch.is-on i,
+  .settings-switch-row.ui-switch-row.is-on .ui-switch i { transform: translateX(20px); }
 
   .settings-text-preview { padding: 13px 16px 14px; border: 0; box-shadow: 0 0 0 .5px rgba(60,60,67,.1); }
   .settings-text-preview-body { font-size: calc(16px * var(--cv-text-scale)); }
   .settings-text-size { gap: 10px; padding: 12px 16px 14px; }
-  .settings-segmented { padding: 2px; border-radius: 9px; }
-  .modal .settings-segment { min-height: 34px; border-radius: 7px; font-size: var(--text-xl); }
+  /* Keep the settings text-size segments at the old phone height (34px);
+     the primitive's md size is 32px on phones. */
+  .ui-segmented[data-size="md"] .ui-segment { min-height: 34px; }
 
   .settings-add-row { padding: 4px 6px 4px 16px; }
   .modal .settings-add-row input { height: 46px; font-size: max(16px, var(--text-3xl)); }
+  .modal .settings-add-field .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) { height: 46px; font-size: max(16px, var(--text-3xl)); }
   .settings-add-button { min-height: 38px; padding: 0 14px; font-size: var(--text-2xl); }
+  .settings-add-button.ui-button { min-height: 38px; border: 0; }
   .settings-add-label { font-size: var(--text-2xl); }
 
   .settings-refresh { height: 36px; padding: 0 10px; border-radius: var(--radius-md); font-size: var(--text-lg); }

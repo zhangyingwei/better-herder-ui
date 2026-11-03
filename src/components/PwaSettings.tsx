@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { checkServiceWorkerUpdate, isStandaloneNow } from '../pwa';
+import { ListRow } from '../ui';
 import './settings.css';
 
 /** Install mode and an explicit update check for the mobile PWA. */
@@ -27,15 +28,17 @@ export function PwaSettings() {
 
   return <>
     <div className="settings-card">
-      <div className="settings-row is-static">
-        <span className="settings-row-copy"><strong>运行方式</strong></span>
-        <span className="settings-row-trailing">
+      <ListRow
+        as="div"
+        className="settings-row is-static"
+        title="运行方式"
+        trailing={<span className="settings-row-trailing">
           <span className="settings-row-value">{standalone ? '主屏幕应用' : '浏览器标签页'}</span>
           <button type="button" className="settings-inline-action" disabled={checking} onClick={() => void check()}>
             {checking ? '检查中…' : '检查更新'}
           </button>
-        </span>
-      </div>
+        </span>}
+      />
     </div>
     {message && <p className="settings-footnote" role="status">{message}</p>}
   </>;
