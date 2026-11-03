@@ -48,7 +48,10 @@
 .tools-search input::placeholder { color: #a0a09a; }
 .tools-file-toolbar .tools-icon-button { width: 32px; height: 32px; border-radius: 7px; }
 .tools-file-workspace { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.tools-file-tree { display: flex; flex: none; flex-direction: column; width: 34%; min-width: 108px; max-width: 190px; min-height: 0; border-right: 1px solid var(--color-line); background: #fafaf8; }
+.tools-file-tree { display: flex; flex: none; flex-direction: column; width: 34%; min-width: 108px; max-width: min(190px, calc(100% - 220px)); min-height: 0; border-right: 1px solid var(--color-line); background: #fafaf8; }
+/* The 220px preview minimum mirrors FILE_TREE_VIEWER_MIN_WIDTH in src/file-tree-width.ts. */
+.tools-file-resizer { flex: none; width: 7px; margin-left: -5px; cursor: col-resize; touch-action: none; background: transparent; transition: background .12s ease; }
+.tools-file-resizer:hover, .tools-file-resizer:focus-visible { background: #6d8e7733; }
 .tools-tree-heading { flex: none; height: 31px; padding: 9px 10px 5px; color: #8e8e86; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tools-tree-scroll { flex: 1; overflow: auto; padding: 0 4px 12px; }
 .tools-directory { position: relative; }
@@ -292,6 +295,7 @@
   .tools-file-toolbar .tools-icon-button { width: 44px; height: 44px; }
   .tools-file-workspace { display: block; overflow: hidden; }
   .tools-file-tree { width: 100%; max-width: none; min-width: 0; height: 100%; border-right: 0; background: var(--color-white); }
+  .tools-file-resizer { display: none; }
   .tools-tree-heading { height: auto; padding: 14px 14px 6px; color: var(--color-muted); font-size: var(--text-lg); font-weight: 500; }
   .tools-tree-scroll { padding: 0 0 calc(12px + var(--safe-bottom)); }
   .tools .tools-tree-row { min-height: 48px; gap: 6px; padding-top: 0; padding-bottom: 0; padding-right: 12px; border-radius: 0; color: var(--color-ink); font-size: var(--text-2xl); }

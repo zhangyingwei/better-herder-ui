@@ -13,6 +13,6 @@ test('a file belongs to every directory on its project-relative path', () => {
 });
 
 test('absolute preview paths sit outside the project tree', () => {
-  for (const path of ['/Users/me/a.ts', '~/notes.md', '~/']) assert.equal(isExternalFilePath(path), true, path);
-  for (const path of ['src/App.tsx', './src/App.tsx', '~notes.md', 'file-a.ts']) assert.equal(isExternalFilePath(path), false, path);
+  for (const path of ['/Users/me/a.ts', '~/notes.md', '~/', 'C:\\Users\\me\\a.ts', 'C:/Users/me/a.ts', '\\\\server\\share\\a.ts', '~\\notes.md']) assert.equal(isExternalFilePath(path), true, path);
+  for (const path of ['src/App.tsx', './src/App.tsx', '~notes.md', 'file-a.ts', 'src\\App.tsx']) assert.equal(isExternalFilePath(path), false, path);
 });

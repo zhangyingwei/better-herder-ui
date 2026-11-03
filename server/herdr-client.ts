@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { resolveHerdrSocketPath } from './herdr-socket.js';
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -28,12 +27,16 @@ export class HerdrClient extends EventEmitter {
   private readonly connections = new Set<Connection>();
   private closed = false;
 
-  constructor({ socketPath = join(homedir(), '.config', 'herdr', 'herdr.sock'), timeoutMs = DEFAULT_TIMEOUT_MS }: HerdrClientOptions = {}) {
+  constructor({ socketPath, timeoutMs = DEFAULT_TIMEOUT_MS }: HerdrClientOptions = {}) {
     super();
-    if (typeof socketPath !== 'string' || !socketPath || socketPath.includes('\0') || !validTimeout(timeoutMs)) {
+    if (socketPath !== undefined && typeof socketPath !== 'string') {
       throw new HerdrClientError('invalid_request', 'Invalid Herdr socket path or timeout');
     }
-    this.socketPath = socketPath; this.timeoutMs = timeoutMs;
+    const resolved = resolveHerdrSocketPath({ socketPath });
+    if (!resolved || resolved.includes('\0') || !validTimeout(timeoutMs)) {
+      throw new HerdrClientError('invalid_request', 'Invalid Herdr socket path or timeout');
+    }
+    this.socketPath = resolved; this.timeoutMs = timeoutMs;
   }
 
   /** True while at least one RPC or explicit subscription socket is connected. */

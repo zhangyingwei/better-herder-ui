@@ -5,6 +5,16 @@ import { parsePushProxy } from './push.js';
 
 const PREVIEW_SCOPES: readonly PreviewScope[] = ['project', 'roots', 'any'];
 
+const MAX_ROOT_COUNT = 200;
+const MAX_ROOT_LENGTH = 4096;
+
+/** Accept a canonicalized path list; an empty list is a valid "no roots" value. */
+function pathList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_ROOT_COUNT) return undefined;
+  if (!value.every(item => typeof item === 'string' && item.length >= 1 && item.length <= MAX_ROOT_LENGTH)) return undefined;
+  return [...value];
+}
+
 export interface AppSettings {
   /** Extra origins the read-only browser may open. Missing means "use the launch default". */
   browserOrigins?: string[];
@@ -12,6 +22,10 @@ export interface AppSettings {
   previewScope?: PreviewScope;
   /** HTTP proxy for push delivery only. Missing means "use the environment". */
   pushProxy?: string;
+  /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed it". */
+  trustedRoots?: string[];
+  /** Roots that `previewScope === "roots"` may preview; independent of creation trust. */
+  previewRoots?: string[];
 }
 
 /**
@@ -32,6 +46,8 @@ export class SettingsStore {
       const origins = record.browserOrigins;
       const scope = record.previewScope;
       const proxy = record.pushProxy;
+      const trusted = pathList(record.trustedRoots);
+      const preview = pathList(record.previewRoots);
       this.value = {
         ...(Array.isArray(origins) && origins.every(item => typeof item === 'string') ? { browserOrigins: [...origins] } : {}),
         ...(typeof scope === 'string' && PREVIEW_SCOPES.includes(scope as PreviewScope) ? { previewScope: scope as PreviewScope } : {}),
@@ -39,6 +55,10 @@ export class SettingsStore {
         // proxy and time out on every send, so it is dropped here and the
         // environment default takes over.
         ...(typeof proxy === 'string' && parsePushProxy(proxy) ? { pushProxy: proxy } : {}),
+        // A saved path list — including an empty one — is authoritative and is
+        // never reseeded; a corrupt field is dropped on its own.
+        ...(trusted ? { trustedRoots: trusted } : {}),
+        ...(preview ? { previewRoots: preview } : {}),
       };
     } catch { this.value = {}; }
   }

@@ -100,3 +100,33 @@ test('open projects lead recents, duplicates collapse, and roots filter stored p
   assert.equal(mergeRecentProjects([], [project('/a/1'), project('/a/2'), project('/a/3')], { limit: 2 }).length, 2);
   assert.equal(mergeRecentProjects([], [project('/x', 1, 'Stored name')])[0].name, 'Stored name');
 });
+
+test('an empty roots list never filters recents', () => {
+  const merged = mergeRecentProjects([], [project('/tmp/outside', 3), project('/Users/me/Developer/app', 2)], { roots: [] });
+  assert.deepEqual(merged.map(item => item.path), ['/tmp/outside', '/Users/me/Developer/app']);
+});
+
+test('Windows recents, roots, folder names and breadcrumbs keep working', () => {
+  const store = storage();
+  rememberRecentProject('项目', 'C:\\Users\\me\\Developer\\project', 1, store);
+  rememberLastFolder('C:\\Users\\me\\Developer', store);
+  assert.equal(loadLastFolder(store), 'C:\\Users\\me\\Developer');
+  assert.deepEqual(loadRecentProjects(store).map(item => item.path), ['C:\\Users\\me\\Developer\\project']);
+  assert.equal(folderName('C:\\Users\\me\\Developer\\project\\'), 'project');
+  assert.equal(parentPath('C:\\Users\\me\\Developer\\project'), 'C:\\Users\\me\\Developer');
+  assert.equal(isWithin('C:\\Users\\me', 'c:\\users\\me\\project'), true);
+  assert.equal(isWithin('C:\\Users\\me', 'C:\\Users\\me-other\\project'), false);
+  assert.deepEqual(breadcrumbs('C:\\Users\\me', 'C:\\Users\\me\\project\\src'), [
+    { name: 'project', path: 'C:\\Users\\me\\project' },
+    { name: 'src', path: 'C:\\Users\\me\\project\\src' },
+  ]);
+  const merged = mergeRecentProjects(
+    [{ name: 'Open', path: 'C:\\Users\\me\\Developer\\project' }],
+    [project('c:\\users\\me\\developer\\project', 2), project('C:\\Users\\me\\Developer\\other', 1)],
+    { roots: ['C:\\Users\\me'], activePath: 'c:\\users\\me\\developer\\project' },
+  );
+  assert.deepEqual(merged.map(item => [item.path, item.active]), [
+    ['C:\\Users\\me\\Developer\\project', true],
+    ['C:\\Users\\me\\Developer\\other', false],
+  ]);
+});

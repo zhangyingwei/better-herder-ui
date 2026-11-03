@@ -1,7 +1,6 @@
 import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from './app.js';
 import { resolveRuntimeConfig } from './runtime-config.js';
@@ -52,10 +51,8 @@ export async function startServer(options: StartServerOptions = {}) {
       process.exit(1);
     }
   }
-  // Herdr's default worktree directory sits outside the project roots. It is a
-  // first-class project location for the workbench, so file browsing works there
-  // without asking every user to add it to BETTER_HERDR_ROOTS.
-  const roots = (process.env.BETTER_HERDR_ROOTS ?? [join(homedir(), 'Developer'), join(homedir(), 'projects'), join(homedir(), '.herdr', 'worktrees'), process.cwd()].join(',')).split(',').map(p => resolve(p));
+  // Herdr's default worktree directory is seeded as a preview root by createApp;
+  // trusted roots come from settings.json and no longer from the environment.
   const staticDir = embeddedStatic ? await materializeStatic(embeddedStatic, dataDir) : resolve('dist');
   const variant = options.production ? 'production' : 'development';
   // The dev icon set lives in `public/dev`; a dev server pointed at an old
@@ -63,7 +60,7 @@ export async function startServer(options: StartServerOptions = {}) {
   if (variant === 'development' && !existsSync(join(staticDir, 'dev', 'manifest-dev.webmanifest'))) {
     console.warn('Better Herdr: dist 中缺少研发图标（public/dev），将使用正式图标；请先运行 npm run build。');
   }
-  const { app } = await createApp({ dataDir, token, tls, herdrSocket: process.env.BETTER_HERDR_SOCKET, allowedRoots: roots, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
+  const { app } = await createApp({ dataDir, token, tls, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
   // Production starts on its own port and walks forward when the development
   // server (or another instance) already owns it. Development stays strict so
   // a port mistake is visible immediately.

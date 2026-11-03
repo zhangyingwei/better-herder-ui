@@ -57,3 +57,16 @@ test('plain text extraction keeps source offsets and never harvests paths from U
   assert.deepEqual(findFileReferences('查看 file:///Users/me/file.ts:12。').map(match => match.reference.path), ['/Users/me/file.ts']);
   assert.equal(findFileReferences('file://remote-host/Users/me/file.ts').length, 0);
 });
+
+test('Windows drive, UNC and file URL references resolve without becoming URLs', () => {
+  assert.deepEqual(parseFileReference(String.raw`C:\Users\me\project\file.ts:12:3`), {
+    reference: String.raw`C:\Users\me\project\file.ts:12:3`, path: String.raw`C:\Users\me\project\file.ts`, line: 12, column: 3,
+  });
+  assert.equal(parseFileReference(String.raw`C:\Users\me\project\README.md`)?.path, String.raw`C:\Users\me\project\README.md`);
+  assert.equal(parseFileReference(String.raw`\\server\share\src\main.ts`)?.path, String.raw`\\server\share\src\main.ts`);
+  assert.equal(parseFileReference('file:///C:/Users/me/My%20Project/file.ts#L12')?.path, 'C:/Users/me/My Project/file.ts');
+  assert.equal(parseFileReference('file://localhost/C:/Users/me/file.ts:12')?.line, 12);
+  assert.deepEqual(findFileReferences(String.raw`打开 C:\Users\me\project\file.ts:12`).map(match => match.reference.path), [String.raw`C:\Users\me\project\file.ts`]);
+  assert.equal(parseFileReference('https://example.com/C:/Users/me/file.ts'), null);
+  assert.equal(parseFileReference('C:\\Users\\me\\project\\file.ts?download=1'), null);
+});

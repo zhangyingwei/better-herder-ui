@@ -46,6 +46,6 @@ export type PreviewScope = 'project' | 'roots' | 'any';
 export interface FileContent { path: string; content: string; size: number; language: string; encoding: string }
 export interface FilePreview { path: string; kind: 'text' | 'markdown' | 'html' | 'image' | 'pdf' | 'audio' | 'video' | 'unsupported'; mime: string; size: number; language?: string; encoding?: string; content?: string; reason?: string; /** The content is one chunk of a large text file, not the whole file. */ paged?: boolean; /** Byte offset of the next chunk; absent once the last chunk has been read. */ nextOffset?: number }
 export interface WorkspaceInfo { id: string; name: string; path: string; agents: { id: string; name: string; kind: string; status: Status; tabId?: string }[] }
-export interface DirectoryListing { path: string; parent: string | null; entries: { name: string; path: string }[]; roots: { name: string; path: string }[] }
+export interface DirectoryListing { path: string; parent: string | null; entries: { name: string; path: string }[]; roots: { name: string; path: string; trusted: boolean }[] }
 export const DEFAULT_PANEL_WIDTH = 600;
 export const DEFAULT_PANEL_UI: PanelUi = { toolOpen: false, toolTab: 'browser', toolWidth: DEFAULT_PANEL_WIDTH, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 };

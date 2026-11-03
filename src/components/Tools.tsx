@@ -4,6 +4,10 @@ import { api } from '../api';
 import { orderBackgroundTasks } from '../background-tasks';
 import { downloadProjectPath } from '../download';
 import { fileInsideDirectory } from '../file-tree';
+import {
+  FILE_TREE_DEFAULT_WIDTH, FILE_TREE_KEYBOARD_STEP, FILE_TREE_MAX_WIDTH, FILE_TREE_MIN_WIDTH,
+  FILE_TREE_VIEWER_MIN_WIDTH, clampFileTreeWidth, fileTreeRange,
+} from '../file-tree-width';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT } from '../status-copy';
 import { BackgroundTasksPane } from './BackgroundTasks';
@@ -31,6 +35,9 @@ export interface ToolsProps {
   /** A missing file asked the file panel to search for this name. */
   fileSearch?: { projectId: string; query: string; at: number };
   onFileSearchHandled?: () => void;
+  /** Width of the file tree column; absent until this view drags it. */
+  fileTreeWidth?: number;
+  onFileTreeWidth?: (width: number | undefined) => void;
   ui: PanelUi;
   onUi: (patch: Partial<PanelUi>) => void;
   onClose: () => void;
@@ -63,7 +70,7 @@ function TreeDownloadButton({ projectId, path, label, onError }: { projectId: st
 }
 
 export function Tools(props: ToolsProps) {
-  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled, revealAt, fileSearch, onFileSearchHandled } = props;
+  const { project, panel, agent, agents, messages, ui, onUi, onClose, onOpenFile, mobile, backgroundTasks, focusTask, onFocusHandled, revealAt, fileSearch, onFileSearchHandled, fileTreeWidth, onFileTreeWidth } = props;
   const id = useId();
   const children = agent ? agents.filter(child => child.parentAgentId === agent.id) : [];
   const previousFile = useRef({ panel: panel.id, path: ui.selectedFile });
@@ -119,7 +126,7 @@ export function Tools(props: ToolsProps) {
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
-      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} searchRequest={fileSearch?.projectId === project.id ? fileSearch : undefined} onSearchHandled={onFileSearchHandled} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} />}
+      {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} searchRequest={fileSearch?.projectId === project.id ? fileSearch : undefined} onSearchHandled={onFileSearchHandled} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} fileTreeWidth={fileTreeWidth} onFileTreeWidth={onFileTreeWidth} />}
       {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
       {activeTab === 'background' && (agent ? <div className="tools-background">
         <BackgroundTasksPane tasks={background} agentId={agent.id} emptyText="还没有后台任务" focusTask={focusTask?.agentId === agent.id ? focusTask.taskId : null} onFocusHandled={onFocusHandled} />
@@ -180,13 +187,76 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
   </div>;
 }
 
-function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled, onSelectFile, onOpenFile, mobile }: { project: Project; selectedFile: string; revealAt?: number; searchRequest?: { query: string; at: number }; onSearchHandled?: () => void; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean }) {
+function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled, onSelectFile, onOpenFile, mobile, fileTreeWidth, onFileTreeWidth }: { project: Project; selectedFile: string; revealAt?: number; searchRequest?: { query: string; at: number }; onSearchHandled?: () => void; onSelectFile: (path: string) => void; onOpenFile: (path: string) => void; mobile: boolean; fileTreeWidth?: number; onFileTreeWidth?: (width: number | undefined) => void }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ entries: FileEntry[]; loading: boolean; error: string }>({ entries: [], loading: false, error: '' });
   const [revision, setRevision] = useState(0);
   const [fileRevision, setFileRevision] = useState(0);
   const [downloadError, setDownloadError] = useState('');
   const searching = Boolean(query.trim());
+  const treeRef = useRef<HTMLElement>(null);
+  const [treeWidth, setTreeWidth] = useState(fileTreeWidth ?? FILE_TREE_DEFAULT_WIDTH);
+  // The persisted width is this view's own; the measured default only feeds the handle's value.
+  useEffect(() => { setTreeWidth(fileTreeWidth ?? FILE_TREE_DEFAULT_WIDTH); }, [fileTreeWidth]);
+  const measureTreeWidth = () => {
+    const measured = treeRef.current?.getBoundingClientRect().width;
+    if (measured) setTreeWidth(Math.round(measured));
+  };
+  useEffect(() => { if (!mobile) measureTreeWidth(); }, [mobile, project.id]);
+  /** Dragging is desktop-only: phones keep the full-width tree and hand off to the preview. */
+  function resizeTree(event: React.PointerEvent<HTMLDivElement>) {
+    if (mobile) return;
+    const tree = treeRef.current;
+    const workspace = tree?.parentElement;
+    if (!tree || !workspace) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const target = event.currentTarget;
+    const start = event.clientX;
+    const startWidth = tree.getBoundingClientRect().width;
+    const containerWidth = workspace.getBoundingClientRect().width;
+    let moved = false;
+    let next = Math.round(startWidth);
+    const move = (pointer: PointerEvent) => {
+      if (pointer.clientX === start) return;
+      moved = true;
+      next = clampFileTreeWidth(startWidth + pointer.clientX - start, containerWidth);
+      tree.style.width = `${next}px`;
+      tree.style.maxWidth = `calc(100% - ${FILE_TREE_VIEWER_MIN_WIDTH}px)`;
+    };
+    const end = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', end);
+      target.removeEventListener('pointercancel', end);
+      if (!moved) return;
+      setTreeWidth(next);
+      onFileTreeWidth?.(next);
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+  }
+  function stepTreeWidth(step: number | 'min' | 'max') {
+    const tree = treeRef.current;
+    const workspace = tree?.parentElement;
+    if (!tree || !workspace) return;
+    const containerWidth = workspace.getBoundingClientRect().width;
+    const range = fileTreeRange(containerWidth);
+    const current = tree.getBoundingClientRect().width;
+    const next = step === 'min' ? range.min : step === 'max' ? range.max : clampFileTreeWidth(current + step, containerWidth);
+    tree.style.width = `${next}px`;
+    tree.style.maxWidth = `calc(100% - ${FILE_TREE_VIEWER_MIN_WIDTH}px)`;
+    setTreeWidth(next);
+    onFileTreeWidth?.(next);
+  }
+  function resetTreeWidth() {
+    const tree = treeRef.current;
+    if (!tree) return;
+    tree.style.width = '';
+    tree.style.maxWidth = '';
+    onFileTreeWidth?.(undefined);
+    requestAnimationFrame(measureTreeWidth);
+  }
   // A failed download is actionable in the file panel, so it sits here instead of the
   // app-wide error banner; clear it once it has been read.
   useEffect(() => {
@@ -225,7 +295,7 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
       <button type="button" aria-label="关闭下载错误" onClick={() => setDownloadError('')}><Icon name="close" size={10} /></button>
     </div>}
     <div className="tools-file-workspace">
-      <nav className="tools-file-tree" aria-label="文件目录">
+      <nav ref={treeRef} className="tools-file-tree" style={!mobile && fileTreeWidth !== undefined ? { width: `${fileTreeWidth}px`, maxWidth: `calc(100% - ${FILE_TREE_VIEWER_MIN_WIDTH}px)` } : undefined} aria-label="文件目录">
         <div className="tools-tree-heading" title={searching ? undefined : project.path}>
           <span>{searching ? '搜索结果' : project.name}</span>
           {!searching && <TreeDownloadButton projectId={project.id} path="" label="打包下载项目" onError={setDownloadError} />}
@@ -240,6 +310,26 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
             : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={chooseFile} onDownloadError={setDownloadError} mobile={mobile} initialOpen />}
         </div>
       </nav>
+      {!mobile && <div
+        className="tools-file-resizer"
+        role="separator"
+        aria-label="调整文件树宽度"
+        aria-orientation="vertical"
+        aria-valuemin={FILE_TREE_MIN_WIDTH}
+        aria-valuemax={FILE_TREE_MAX_WIDTH}
+        aria-valuenow={treeWidth}
+        tabIndex={0}
+        onPointerDown={resizeTree}
+        onDoubleClick={resetTreeWidth}
+        onFocus={measureTreeWidth}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          if (event.key === 'Home') stepTreeWidth('min');
+          else if (event.key === 'End') stepTreeWidth('max');
+          else stepTreeWidth(event.key === 'ArrowRight' ? FILE_TREE_KEYBOARD_STEP : -FILE_TREE_KEYBOARD_STEP);
+        }}
+      />}
       {!mobile && <section className="tools-file-view" aria-label="选中文件预览">
         <FileViewer key={fileRevision} project={project} path={selectedFile} compact onOpenFile={onOpenFile} />
       </section>}

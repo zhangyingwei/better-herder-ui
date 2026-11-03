@@ -1,6 +1,6 @@
 # Herdr 实时数据适配
 
-生产入口为 `server/app.ts`。`HerdrClient` 通过 Herdr Unix JSONL API 通信，`HerdrService` 将真实 Workspace、Tab、Pane 和 Agent 投影为界面对象。早期独立 Native CLI fallback 不再参与生产会话路径。
+生产入口为 `server/app.ts`。`HerdrClient` 通过 Herdr 的 JSONL API 通信（Unix 为本机 socket，Windows 为 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；地址由 `server/herdr-socket.ts` 按 Herdr 的规则解析），`HerdrService` 将真实 Workspace、Tab、Pane 和 Agent 投影为界面对象。早期独立 Native CLI fallback 不再参与生产会话路径。
 
 ## 读取与同步
 
@@ -22,7 +22,7 @@ Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.json
 
 关闭项目会调用 `workspace.close`，界面确认明确说明进程终止后果；不删除磁盘文件。不会用 `close_group` 绕过 Herdr 的工作区组保护。若主仓库下面还有已打开的 Worktree，界面会在确认文案里列出数量，并以 `close_group: true` 一起关闭这些工作区；磁盘目录和分支保留。关闭单个 Worktree 工作区只关 Workspace，不删检出。
 
-Worktree 操作直接使用 Herdr 的 `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove`。创建时工作台只传分支名、基线、可选目录和显示名称；目录必须位于 `BETTER_HERDR_ROOTS` 内，分支名交给 `git check-ref-format` 校验。`worktree.remove` 会删除磁盘检出，必须二次确认；有未提交改动时要求显式 `force`。项目是否显示 Worktree 入口由 `git -C <path> worktree list` 是否成功决定，不依赖 Herdr 是否已经记录 `workspace.worktree`；后者只用于已有 Worktree 的分组。侧栏按 `repo_key` 分组，不另外保存映射。默认把 `~/.herdr/worktrees` 加入允许根目录，使 Herdr 默认路径下的检出也能在文件面板中打开。
+Worktree 操作直接使用 Herdr 的 `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove`。创建时工作台只传分支名、基线、可选目录和显示名称；显式指定目录时，目标必须位于 `trustedRoots`（设置页「访问 → 信任目录」中的信任目录）内，否则返回 409 `trust_required`；不指定目录时交给 Herdr 的默认行为。分支名交给 `git check-ref-format` 校验。`worktree.remove` 会删除磁盘检出，必须二次确认；有未提交改动时要求显式 `force`。项目是否显示 Worktree 入口由 `git -C <path> worktree list` 是否成功决定，不依赖 Herdr 是否已经记录 `workspace.worktree`；后者只用于已有 Worktree 的分组。侧栏按 `repo_key` 分组，不另外保存映射。默认信任主目录，Herdr 默认 `~/.herdr/worktrees` 下的检出自然落在信任范围内。
 
 关闭会话中的 Agent 标签页对应 `pane.close`；界面先确认，运行中的 Agent 会提示进程将被终止。每个会话至少保留一个 Agent，关闭当前激活的 Agent 后自动切到同会话的其他 Agent。待发消息随该 Agent 一并丢弃。
 
@@ -32,4 +32,8 @@ Worktree 操作直接使用 Herdr 的 `worktree.list`、`worktree.create`、`wor
 
 「当前看哪个会话 / 哪个 Agent / 右栏开没开」由每个客户端自己决定：服务端那份 `activePanelId`、`panels[id].activeAgentId` 与右栏字段只作为默认值保存，客户端收到远端 `ui` 事件时不会覆盖本机选择。右栏的展开状态、标签、宽度和选中文件按设备记在 localStorage（`better-herdr:tool-ui`，最多 80 个会话）；浏览器 URL、视口和缩放仍共享，因为它们描述的是服务端那一台浏览器。
 
-文件接口仍执行允许根目录、真实路径、符号链接和大小验证。Herdr 元数据可展示工作区身份；这不会扩大文件接口的根目录权限。
+## 信任目录与文件访问
+
+`settings.json` 保存 `trustedRoots`（允许创建 Workspace、新建文件夹和显式指定 Worktree 目标目录的根，包含所有子目录）和 `previewRoots`（`previewScope === "roots"` 时允许预览的绝对路径目录），两者互相独立。空数组是合法值，表示没有信任目录或预览目录。旧环境变量 `BETTER_HERDR_ROOTS` 已弃用：首次启动时，对设置文件里尚未保存的 `trustedRoots` / `previewRoots` 字段分别按逗号一次性导入，并打印弃用提示；某个字段一旦保存，就不再被环境变量覆盖。
+
+文件接口区分三种检查：通过项目 id 取已有 Herdr 项目路径时，只做真实路径、符号链接和大小校验，不检查创建信任，已有 Herdr 项目始终可读；新建 Workspace、新建文件夹和显式指定 Worktree 目标目录时，目标必须位于 `trustedRoots` 内，否则返回 409 `trust_required`；`previewScope === "roots"` 的绝对路径预览只检查 `previewRoots`。目录浏览不设访问边界，任何可读绝对目录都可以列出，`/api/directories` 返回的 `roots` 只是位置快捷入口。Herdr 元数据可展示工作区身份；这不会扩大文件接口的目录权限。

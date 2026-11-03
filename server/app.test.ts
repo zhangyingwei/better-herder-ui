@@ -6,12 +6,14 @@ import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, sep } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { createApp, type AppOptions } from './app.js';
 import { HerdrClientError } from './herdr-client.js';
+import { normalizeRelativePath } from './native-path.js';
+import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
 import type { AgentCapability, Message, SlashCommand, Snapshot } from '../shared/types.js';
@@ -234,7 +236,7 @@ async function setup(t: TestContext, legacy = false, readTranscript: AppOptions[
   };
   let herdr = new FakeHerdr(native);
   const transcriptCalls: unknown[] = [];
-  const options: AppOptions = { dataDir, allowedRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
+  const options: AppOptions = { dataDir, trustedRoots: [root], previewRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
     readTranscript: async input => { transcriptCalls.push(input); return readTranscript!(input); } };
   const peers = new Set<WebSocket>();
   let server: Awaited<ReturnType<typeof createApp>>;
@@ -320,8 +322,9 @@ test('browser preview settings validate, persist and survive restart', async t =
     if (savedEnv.lower !== undefined) process.env.https_proxy = savedEnv.lower;
   });
   const f = await setup(t);
+  const seeded = { trustedRoots: [f.root], previewRoots: [f.root] };
   assert.equal((await f.server.app.inject({ url: '/api/settings' })).statusCode, 401);
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
 
   assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com/path'] })).statusCode, 400);
   assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['http://127.0.0.1:4310'] })).statusCode, 400);
@@ -329,20 +332,20 @@ test('browser preview settings validate, persist and survive restart', async t =
 
   const saved = await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com'] });
   assert.equal(saved.statusCode, 200);
-  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
-  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'] });
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '' });
+  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { ...seeded, browserOrigins: ['https://example.com'] });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
 
   // The preview scope saves independently; a partial update never clears the other section.
   assert.equal((await f.call('PATCH', '/api/settings', { previewScope: 'everything' })).statusCode, 400);
   const scoped = await f.call('PATCH', '/api/settings', { previewScope: 'roots' });
-  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
-  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { browserOrigins: ['https://example.com'], previewScope: 'roots' });
+  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { ...seeded, browserOrigins: ['https://example.com'], previewScope: 'roots' });
   const originsOnly = await f.call('PATCH', '/api/settings', { browserOrigins: [] });
-  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
+  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
 
   await f.restart();
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
 });
 
 test('the push proxy saves to settings and applies to delivery without a restart', async t => {
@@ -604,7 +607,7 @@ test('state uses original Herdr IDs, ignores old SQLite and refreshes only injec
   await f.restart();
   assert.deepEqual(f.server.snapshot().projects.map(project => project.id), [W1, W2]);
   assert.deepEqual(await readFile(join(f.dataDir, 'state.sqlite')), legacy);
-  assert.deepEqual(await dataDirFiles(f.dataDir), ['state.sqlite', 'ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'state.sqlite', 'ui-preferences.json']);
 });
 
 test('Pi trust can be confirmed from the workbench only while Trust is the selected row', async t => {
@@ -764,8 +767,15 @@ test('worktrees are exposed, created, opened and removed through Herdr without l
   });
   assert.equal(opened.json().project.worktree.isLinked, true);
 
+  const outsideOpen = await f.call('POST', `/api/projects/${W1}/worktrees/open`, { path: '/outside-the-roots/checkout' });
+  assert.equal(outsideOpen.statusCode, 409, outsideOpen.body);
+  assert.equal(outsideOpen.json().code, 'trust_required', '未信任的 Worktree 打开目标必须带上 trust_required');
+  assert.equal(f.herdr.callsFor('worktree.open').length, 1, '未信任的目标不能交给 Herdr 打开');
+
   const outside = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/outside', path: '/outside-the-roots/worktree' });
-  assert.equal(outside.statusCode, 403, outside.body);
+  assert.equal(outside.statusCode, 409, outside.body);
+  assert.equal(outside.json().code, 'trust_required', '未信任的 Worktree 目标必须带上 trust_required');
+  assert.equal(f.herdr.callsFor('worktree.create').length, 1, '未信任的目标不能交给 Herdr 创建');
   assert.equal((await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: '../bad' })).statusCode, 400);
 
   const linkedId = created.json().project.id;
@@ -791,7 +801,7 @@ test('worktrees are exposed, created, opened and removed through Herdr without l
   assert.equal((await f.call('POST', `/api/projects/${W2}/worktrees`, { branch: 'feature/x' })).statusCode, 409);
 });
 
-test('creates folders only inside configured roots and surfaces safe errors', async t => {
+test('creates folders only inside trusted roots and surfaces safe errors', async t => {
   const f = await setup(t);
   const created = await f.call('POST', '/api/directories', { path: f.root, name: 'fresh-project' });
   assert.equal(created.statusCode, 200, created.body);
@@ -807,9 +817,182 @@ test('creates folders only inside configured roots and surfaces safe errors', as
   assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: 'a/b' })).statusCode, 400);
   assert.equal((await f.call('POST', '/api/directories', { path: f.root, name: 'x'.repeat(100) })).statusCode, 400);
   const outside = await f.call('POST', '/api/directories', { path: join(f.root, '..'), name: 'escape' });
-  assert.equal(outside.statusCode, 403);
+  assert.equal(outside.statusCode, 409, outside.body);
+  assert.equal(outside.json().code, 'trust_required', '未信任的父目录必须带上 trust_required');
   assert.ok(!outside.json<{ error: string }>().error.includes(f.root), 'errors must not expose absolute paths');
   assert.equal(await stat(join(f.root, 'escape')).catch(() => null), null);
+});
+
+test('trusted and preview roots are seeded from injected options and persisted once', async t => {
+  const f = await setup(t);
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { trustedRoots: [f.root], previewRoots: [f.root] });
+  const settings = (await f.call('GET', '/api/settings')).json();
+  assert.deepEqual(settings.trustedRoots, [f.root], 'snapshot 暴露信任目录');
+  assert.deepEqual(settings.previewRoots, [f.root], 'snapshot 暴露预览目录');
+  const chips = (await f.call('GET', `/api/directories?path=${encodeURIComponent(f.root)}`)).json<{ roots: { name: string; path: string; trusted: boolean }[] }>().roots;
+  assert.deepEqual(chips.find(chip => chip.path === f.root), { name: basename(f.root), path: f.root, trusted: true }, '真实信任根标记为 trusted');
+});
+
+test('a worktree destination through a symlink out of a trusted root is refused', async t => {
+  const f = await setup(t);
+  const outside = await realpath(await mkdtemp(join(tmpdir(), 'bh-wt-outside-')));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(outside, 'existing'));
+  await symlink(outside, join(f.root, 'linked'), 'dir');
+  const attempts = [
+    { url: `/api/projects/${W1}/worktrees`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
+    { url: `/api/projects/${W1}/worktrees/open`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
+  ];
+  for (const { url, targets } of attempts) {
+    for (const target of targets) {
+      const response = await f.call('POST', url, { path: target });
+      assert.equal(response.statusCode, 409, `${url} ${target}: ${response.body}`);
+      assert.equal(response.json().code, 'trust_required', `${url} ${target} 必须带上 trust_required`);
+    }
+  }
+  assert.equal(f.herdr.callsFor('worktree.create').length, 0, '未信任目标不能调用 worktree.create');
+  assert.equal(f.herdr.callsFor('worktree.open').length, 0, '未信任目标不能调用 worktree.open');
+});
+
+test('first launch seeds home for trust and the old preview defaults', async t => {
+  const saved = process.env.BETTER_HERDR_ROOTS;
+  delete process.env.BETTER_HERDR_ROOTS;
+  t.after(() => {
+    if (saved === undefined) delete process.env.BETTER_HERDR_ROOTS;
+    else process.env.BETTER_HERDR_ROOTS = saved;
+  });
+  const f = await setup(t, false, undefined, { trustedRoots: undefined, previewRoots: undefined });
+  const expectedTrusted = await canonicalRoots([homedir()]);
+  const expectedPreview = await canonicalRoots([
+    join(homedir(), 'Developer'),
+    join(homedir(), 'projects'),
+    join(homedir(), '.herdr', 'worktrees'),
+    process.cwd(),
+  ]);
+  assert.deepEqual(f.server.snapshot().runtime.status, 'ready');
+  const settings = (await f.call('GET', '/api/settings')).json();
+  assert.deepEqual(settings.trustedRoots, expectedTrusted, '默认信任 home');
+  assert.deepEqual(settings.previewRoots, expectedPreview, '默认预览沿用旧的预览行为');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { trustedRoots: expectedTrusted, previewRoots: expectedPreview });
+});
+
+test('the legacy BETTER_HERDR_ROOTS list migrates once into both fields', async t => {
+  const legacyRoot = await realpath(await mkdtemp(join(tmpdir(), 'bh-legacy-one-')));
+  const legacyPreview = await realpath(await mkdtemp(join(tmpdir(), 'bh-legacy-two-')));
+  t.after(() => Promise.all([rm(legacyRoot, { recursive: true, force: true }), rm(legacyPreview, { recursive: true, force: true })]));
+  const saved = process.env.BETTER_HERDR_ROOTS;
+  process.env.BETTER_HERDR_ROOTS = ` ${legacyRoot} , ${legacyPreview} `;
+  t.after(() => {
+    if (saved === undefined) delete process.env.BETTER_HERDR_ROOTS;
+    else process.env.BETTER_HERDR_ROOTS = saved;
+  });
+  const f = await setup(t, false, undefined, { trustedRoots: undefined, previewRoots: undefined });
+  const settings = (await f.call('GET', '/api/settings')).json();
+  assert.deepEqual(settings.trustedRoots, [legacyRoot, legacyPreview], '旧变量迁移为信任目录');
+  assert.deepEqual(settings.previewRoots, [legacyRoot, legacyPreview], '旧变量同时迁移为预览目录');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { trustedRoots: [legacyRoot, legacyPreview], previewRoots: [legacyRoot, legacyPreview] });
+  // The migrated roots really allow creation, while an untrusted path still waits for confirmation.
+  assert.equal((await f.call('POST', '/api/projects', { path: legacyRoot })).statusCode, 200);
+  const denied = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
+  assert.equal(denied.statusCode, 409);
+  assert.equal(denied.json().code, 'trust_required');
+});
+
+test('existing Herdr projects stay readable with no trusted roots, while new workspaces need trust', async t => {
+  const f = await setup(t, false, undefined, { trustedRoots: [] });
+  const files = await f.call('GET', `/api/projects/${W1}/files`);
+  assert.equal(files.statusCode, 200, files.body);
+  assert.ok(files.json<{ name: string }[]>().some(entry => entry.name === 'hello.txt'));
+  const existing = await f.call('POST', '/api/projects', { path: join(f.root, 'one') });
+  assert.equal(existing.statusCode, 200, '已有项目直接返回，不做信任检查');
+  assert.equal(existing.json().project.id, W1);
+  assert.equal(f.herdr.callsFor('workspace.create').length, 0);
+
+  const listing = await f.call('GET', `/api/directories?path=${encodeURIComponent(join(f.root, 'two'))}`);
+  assert.equal(listing.statusCode, 200, '未信任目录的浏览不受限');
+  assert.deepEqual(listing.json().roots, [{ name: basename(await realpath(homedir())), path: await realpath(homedir()), trusted: false }], 'trustedRoots 为空时快捷位置只剩未信任的 home');
+
+  const denied = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
+  assert.equal(denied.statusCode, 409, denied.body);
+  assert.equal(denied.json().code, 'trust_required', '未信任创建返回 trust_required');
+  assert.equal(f.herdr.callsFor('workspace.create').length, 0, '未信任时不能调用 workspace.create');
+
+  const trusted = await f.call('POST', '/api/trusted-roots', { path: join(f.root, 'three') });
+  assert.equal(trusted.statusCode, 200, trusted.body);
+  assert.deepEqual(trusted.json().trustedRoots, [join(f.root, 'three')]);
+  const retried = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
+  assert.equal(retried.statusCode, 200, retried.body);
+  assert.match(retried.json().project.id, /^herdr-workspace-created-/);
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).trustedRoots, [join(f.root, 'three')], '新增信任会持久化');
+});
+
+test('folder creation inside an untrusted parent returns trust_required and works after adding it', async t => {
+  const f = await setup(t, false, undefined, { trustedRoots: [] });
+  const parent = join(f.root, 'one');
+  const denied = await f.call('POST', '/api/directories', { path: parent, name: 'made-after-trust' });
+  assert.equal(denied.statusCode, 409, denied.body);
+  assert.equal(denied.json().code, 'trust_required');
+  assert.equal(await stat(join(parent, 'made-after-trust')).catch(() => null), null);
+  assert.equal((await f.call('POST', '/api/trusted-roots', { path: parent })).statusCode, 200);
+  const created = await f.call('POST', '/api/directories', { path: parent, name: 'made-after-trust' });
+  assert.equal(created.statusCode, 200, created.body);
+  assert.equal((await stat(join(parent, 'made-after-trust'))).isDirectory(), true);
+});
+
+test('trusted-roots add and remove merge parents and stay idempotent', async t => {
+  const f = await setup(t, false, undefined, { trustedRoots: [] });
+  const child = join(f.root, 'one'), parent = f.root;
+  const post = async (path: string) => (await f.call('POST', '/api/trusted-roots', { path })).json<{ trustedRoots: string[] }>().trustedRoots;
+  const remove = async (path: string) => (await f.call('DELETE', '/api/trusted-roots', { path })).json<{ trustedRoots: string[] }>().trustedRoots;
+  assert.deepEqual(await post(child), [child]);
+  assert.deepEqual(await post(child), [child], '重复添加是幂等的');
+  assert.deepEqual(await post(parent), [parent], '父根替换被包含的子根');
+  assert.deepEqual(await post(child), [parent], '已有根包含新根时列表不变');
+  assert.deepEqual(await remove(child), [parent], '删除一个未被单独列出的子根保持原样');
+  assert.deepEqual(await remove(parent), []);
+  assert.deepEqual(await remove(parent), [], '重复删除是幂等的');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).trustedRoots, [], '空列表会持久化');
+  assert.equal((await f.call('POST', '/api/trusted-roots', { path: 'relative' })).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/trusted-roots', { path: join(f.root, 'missing') })).statusCode, 400);
+  assert.equal((await f.call('POST', '/api/trusted-roots', {})).statusCode, 400);
+  assert.equal((await f.call('DELETE', '/api/trusted-roots', { path: 'relative' })).statusCode, 400);
+});
+
+test('previewScope roots uses previewRoots independently of creation trust', async t => {
+  const f = await setup(t);
+  const one = join(f.root, 'one'), two = join(f.root, 'two');
+  assert.equal((await f.call('PATCH', '/api/settings', { previewScope: 'roots' })).statusCode, 200);
+
+  for (const invalid of ['/tmp', [42], ['relative'], [join(f.root, 'missing')], Array.from({ length: 201 }, () => one)]) {
+    assert.equal((await f.call('PATCH', '/api/settings', { previewRoots: invalid })).statusCode, 400, `拒绝无效 previewRoots：${String(invalid)}`);
+  }
+  const saved = await f.call('PATCH', '/api/settings', { previewRoots: [one, one] });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(saved.json().previewRoots, [one], '规范化并去重');
+  assert.deepEqual(saved.json().trustedRoots, [f.root], 'PATCH previewRoots 不修改 trustedRoots');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).previewRoots, [one]);
+
+  // Preview roots now admit only `one`.
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 200);
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'preview 不使用 trustedRoots');
+
+  // Trusting `two` for creation must not widen previews.
+  await f.call('POST', '/api/trusted-roots', { path: two });
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'trustedRoots 不参与 previewScope=roots');
+
+  // Adding it to previewRoots is what widens previews.
+  assert.equal((await f.call('PATCH', '/api/settings', { previewRoots: [two] })).statusCode, 200);
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).json().content, 'hello two');
+  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 403, '旧预览根已被整表替换');
+});
+
+test('a restarted server reads the saved lists instead of reseeding', async t => {
+  const f = await setup(t, false, undefined, { trustedRoots: [], previewRoots: [] });
+  await f.call('PATCH', '/api/settings', { previewRoots: [] });
+  await f.restart();
+  const settings = (await f.call('GET', '/api/settings')).json();
+  assert.deepEqual(settings.trustedRoots, [], '空信任列表不会被重新播种');
+  assert.deepEqual(settings.previewRoots, [], '空预览列表不会被重新播种');
 });
 
 test('new panels call tab.create; every Agent selection starts a new tab in the current panel', async t => {
@@ -1182,12 +1365,12 @@ test('picked images and files land beside the project while forged images and na
   const saved = await f.call('POST', `/api/agents/${A1}/attachments`, { name: 'shot.png', content_type: 'image/jpeg', data_base64: png });
   assert.equal(saved.statusCode, 200, saved.body);
   const path = saved.json().path as string;
-  assert.ok(path.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), path);
+  assert.ok(path.startsWith(join(f.root, 'one', '.herdr-attachments') + sep), path);
   assert.match(path, /-shot\.png$/, 'the stored extension follows the signature, not the claim');
   assert.deepEqual(await readFile(path), Buffer.from(png, 'base64'));
   // The composer only ever holds the project-relative path: context validation refuses absolute ones.
   const relativePath = saved.json().relativePath as string;
-  assert.equal(relativePath, path.slice(join(f.root, 'one').length + 1));
+  assert.equal(relativePath, normalizeRelativePath(path.slice(join(f.root, 'one').length + 1)));
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '看看这张图', requestId: 'upload-context', contexts: [relativePath] });
   assert.equal(sent.statusCode, 200, sent.body);
   assert.match(String(f.herdr.callsFor('agent.prompt').at(-1)?.params.text), /项目内参考文件：\n- \.herdr-attachments\/.*-shot\.png$/);
@@ -1196,14 +1379,14 @@ test('picked images and files land beside the project while forged images and na
   const picked = await f.call('POST', `/api/agents/${A1}/attachments`, { name: '发布 说明.md', content_type: 'text/markdown', data_base64: notes.toString('base64') });
   assert.equal(picked.statusCode, 200, picked.body);
   const pickedPath = picked.json().path as string;
-  assert.ok(pickedPath.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), pickedPath);
+  assert.ok(pickedPath.startsWith(join(f.root, 'one', '.herdr-attachments') + sep), pickedPath);
   assert.match(pickedPath, /-发布-说明\.md$/);
   assert.deepEqual(await readFile(pickedPath), notes);
 
   const traversal = await f.call('POST', `/api/agents/${A1}/attachments`, { name: '../../evil.sh', content_type: 'text/x-shellscript', data_base64: notes.toString('base64') });
   assert.equal(traversal.statusCode, 200, traversal.body);
   const escaped = traversal.json().path as string;
-  assert.ok(escaped.startsWith(join(f.root, 'one', '.herdr-attachments') + '/'), escaped);
+  assert.ok(escaped.startsWith(join(f.root, 'one', '.herdr-attachments') + sep), escaped);
   assert.match(escaped, /-evil\.sh$/);
 
   const forged = await f.call('POST', `/api/agents/${A1}/attachments`, { name: 'fake.png', content_type: 'image/png', data_base64: Buffer.from('not an image').toString('base64') });
@@ -1299,7 +1482,7 @@ test('native prompts are idempotent by request ID, validate context files and st
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
   assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
-  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
 });
 
 test('a prompt Herdr reports as stalled is not shown as sent', async t => {
@@ -1689,11 +1872,11 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
   assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
-  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
   await f.restart();
   assert.deepEqual(f.server.snapshot().ui.drafts, {}); assert.deepEqual(f.server.snapshot().messages, []);
   assert.equal(f.server.snapshot().ui.panels[T1].toolWidth, 510);
-  assert.deepEqual(await dataDirFiles(f.dataDir), ['ui-preferences.json']);
+  assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
 });
 
 test('ui patch keeps seen watermarks only up to the current sequence', async t => {

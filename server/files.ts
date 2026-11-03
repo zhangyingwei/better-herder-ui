@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { access, lstat, open, opendir, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../shared/types.js';
+import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, samePath } from './native-path.js';
 import { createZipStream, type ZipEntry } from './zip.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -14,6 +14,8 @@ const MAX_SEARCH_RESULTS = 100;
 const MAX_SCANNED_ENTRIES = 10_000;
 const MAX_SEARCH_DIRECTORIES = 512;
 const MAX_SEARCH_DEPTH = 8;
+// Windows does not implement O_NOFOLLOW/O_NONBLOCK; keep the read flags portable.
+const READ_ONLY_FLAGS = constants.O_RDONLY | (process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
 
 export class FileServiceError extends Error {
   constructor(message: string, public readonly statusCode: number) {
@@ -41,13 +43,12 @@ async function withSafeErrors<T>(action: () => Promise<T>): Promise<T> {
 }
 
 function absolutePath(input: string): string {
-  if (typeof input !== 'string' || !input || input.includes('\0') || input.includes('\\')) {
+  if (typeof input !== 'string' || !input || input.includes('\0')) {
     throw new FileServiceError('请提供有效的项目绝对路径', 400);
   }
-  if (input === '~') input = homedir();
-  else if (input.startsWith('~/')) input = resolve(homedir(), input.slice(2));
-  if (!isAbsolute(input)) throw new FileServiceError('项目路径必须是绝对路径，可使用 ~ 表示主目录', 400);
-  return resolve(input);
+  const expanded = expandHomePath(input);
+  if (!isAbsolutePath(expanded)) throw new FileServiceError('项目路径必须是绝对路径，可使用 ~ 表示主目录', 400);
+  return resolve(expanded);
 }
 
 function isWithin(root: string, target: string): boolean {
@@ -62,7 +63,7 @@ function projectRelative(root: string, path: string): string {
 async function directoryRoot(input: string, requireCanonical = false): Promise<string> {
   const expandedRoot = absolutePath(input);
   const root = await realpath(expandedRoot);
-  if (requireCanonical && root !== expandedRoot) {
+  if (requireCanonical && !samePath(root, expandedRoot)) {
     throw new FileServiceError('项目根目录已变化，请重新接入', 403);
   }
   if (!(await stat(root)).isDirectory()) throw new FileServiceError('项目路径必须是目录', 400);
@@ -71,13 +72,20 @@ async function directoryRoot(input: string, requireCanonical = false): Promise<s
 }
 
 async function targetWithin(root: string, path: string): Promise<string> {
-  if (typeof path !== 'string' || path.includes('\0') || path.includes('\\')) {
+  if (typeof path !== 'string' || path.includes('\0')) {
     throw new FileServiceError('文件相对路径无效', 400);
   }
-  if (isAbsolute(path) || win32.isAbsolute(path) || path.split('/').includes('..')) {
+  // On POSIX a backslash is an ordinary filename character, but the API only
+  // accepts `/`-separated project-relative paths there. Windows treats it as a
+  // separator and normalizes it below.
+  if (process.platform !== 'win32' && path.includes('\\')) {
+    throw new FileServiceError('文件相对路径无效', 400);
+  }
+  const relativePath = normalizeRelativePath(path);
+  if (isAbsolutePath(relativePath) || win32.isAbsolute(relativePath) || relativePath.split('/').includes('..')) {
     throw new FileServiceError('文件路径必须位于项目目录内', 403);
   }
-  const target = await realpath(resolve(root, path));
+  const target = await realpath(resolve(root, relativePath));
   if (!isWithin(root, target)) throw new FileServiceError('文件路径必须位于项目目录内', 403);
   return target;
 }
@@ -89,7 +97,7 @@ export interface FileAccess {
 }
 
 function isAbsoluteInput(path: string): boolean {
-  return path === '~' || path.startsWith('~/') || path.startsWith('/');
+  return isHomePath(path) || isAbsolutePath(path);
 }
 
 /**
@@ -128,6 +136,11 @@ export async function validateProjectFile(root: string, path: string): Promise<v
     const target = await targetWithin(canonicalRoot, path);
     if (!(await stat(target)).isFile()) throw new FileServiceError('只能添加文件作为参考', 400);
   });
+}
+
+/** Resolve an existing project directory without applying a creation-trust boundary. */
+export async function resolveProjectPath(input: string): Promise<string> {
+  return withSafeErrors(() => directoryRoot(input));
 }
 
 export async function validateProjectPath(input: string, allowedRoots: string[]): Promise<string> {
@@ -203,7 +216,7 @@ async function readProjectBytes(root: string, path: string, maxBytes: number, ac
     if (!before.isFile()) throw new FileServiceError('只能读取常规文件', 400);
     if (before.size > maxBytes) throw tooLarge();
     // NOFOLLOW blocks a swapped leaf symlink; NONBLOCK avoids waiting on a swapped FIFO.
-    const file = await open(resolved.target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = await open(resolved.target, READ_ONLY_FLAGS);
     try {
       const info = await file.stat();
       if (!info.isFile()) throw new FileServiceError('只能读取常规文件', 400);
@@ -245,7 +258,7 @@ async function readProjectSlice(root: string, path: string, start: number, maxBy
     const before = await stat(resolved.target);
     if (!before.isFile()) throw new FileServiceError('只能读取常规文件', 400);
     // NOFOLLOW blocks a swapped leaf symlink; NONBLOCK avoids waiting on a swapped FIFO.
-    const file = await open(resolved.target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = await open(resolved.target, READ_ONLY_FLAGS);
     try {
       const info = await file.stat();
       if (!info.isFile()) throw new FileServiceError('只能读取常规文件', 400);
@@ -476,7 +489,7 @@ interface FileIdentity { size: number; dev: number; ino: number }
  * rejects a file that was replaced between the directory listing and this open.
  */
 async function verifiedFileStream(target: string, expected: FileIdentity): Promise<Readable> {
-  const handle: FileHandle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const handle: FileHandle = await open(target, READ_ONLY_FLAGS);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new FileServiceError('只能下载常规文件', 400);

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>信任目录改造原型</title>
+  <link rel="stylesheet" href="prototype.css">
+  <style>
+    html, body { overflow: auto; height: auto; min-height: 100%; }
+    body { background: #f4f3ee; }
+    .index { width: min(920px, calc(100% - 32px)); margin: 0 auto; padding: 46px 0 60px; }
+    .index-eyebrow { margin: 0 0 10px; color: var(--accent); font: 700 10px/1.4 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; }
+    .index h1 { margin: 0; max-width: 18em; font-size: clamp(28px, 5vw, 42px); line-height: 1.15; letter-spacing: -.035em; text-wrap: balance; }
+    .index-lede { max-width: 44em; margin: 14px 0 0; color: var(--ink-secondary); font-size: 16px; line-height: 1.7; }
+    .index-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+    .index-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
+    .index-card { display: block; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-raised); color: inherit; text-decoration: none; box-shadow: 0 1px 2px #24242004; }
+    .index-card:hover { border-color: var(--accent-line); background: var(--white); }
+    .index-card span { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font: 600 10px/1.4 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+    .index-card h2 { margin: 8px 0 5px; font-size: 19px; letter-spacing: -.2px; }
+    .index-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .index-notes { margin-top: 34px; }
+    .index-notes h2 { margin: 0 0 10px; font-size: 17px; letter-spacing: -.1px; }
+    .index-notes ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .index-notes li { display: flex; gap: 9px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); color: var(--ink-soft); font-size: 13px; line-height: 1.6; }
+    .index-notes li::before { content: "✓"; color: var(--accent); font-weight: 700; }
+    .index-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .index-shots img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+    .index-shots figcaption { margin-top: 6px; color: var(--muted); font-size: 11px; }
+    .index-foot { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    @media (max-width: 700px) {
+      .index { width: calc(100% - 36px); padding-top: 30px; }
+      .index-grid, .index-shots { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="index">
+    <p class="index-eyebrow">Prototype · Trusted roots</p>
+    <h1>信任目录改造原型</h1>
+    <p class="index-lede">先确认交互和界面方向，再改实现。两份原型都可以直接点：手机上会自动使用手机布局，桌面上使用桌面弹窗。</p>
+    <div class="index-meta"><span>不修改现有组件</span><span>桌面 / 手机</span><span>可交互</span></div>
+
+    <div class="index-grid">
+      <a class="index-card" href="picker.html">
+        <span>01 · Folder picker</span>
+        <h2>选择文件夹</h2>
+        <p>浏览优先：点位置、点文件夹逐级进入，底部始终可以选当前文件夹；深层路径再切到「输入路径」，支持粘贴。</p>
+      </a>
+      <a class="index-card" href="trust.html">
+        <span>02 · Trust step</span>
+        <h2>信任确认</h2>
+        <p>未信任目录变成一个独立步骤：只保留返回和“信任并接入”，不再和选择器底部的接入按钮打架。</p>
+      </a>
+      <a class="index-card" href="access.html">
+        <span>03 · Access settings</span>
+        <h2>访问设置</h2>
+        <p>信任目录和预览目录拆成两张卡片；添加输入按需展开，移除操作更明确。</p>
+      </a>
+    </div>
+
+    <section class="index-notes">
+      <h2>这一版想确认什么</h2>
+      <ul>
+        <li>手机上默认点选：位置、最近使用、逐级文件夹浏览，不要求先输入长路径。</li>
+        <li>输入是兜底，不是主路径：切到「输入路径」后可以粘贴，并保留返回浏览的入口。</li>
+        <li>信任确认是“步骤”，不是叠在页面上的提示条；一屏只保留一个主操作。</li>
+        <li>信任目录与预览目录分开管理，各自只有一张列表卡片和一次添加入口。</li>
+      </ul>
+    </section>
+
+    <section class="index-notes">
+      <h2>截图</h2>
+      <div class="index-shots">
+        <figure><img src="shots/picker-desktop.png" alt="桌面端文件夹选择"><figcaption>桌面 · 浏览并选择文件夹</figcaption></figure>
+        <figure><img src="shots/picker-mobile.png" alt="手机端文件夹选择"><figcaption>手机 · 浏览并选择文件夹</figcaption></figure>
+        <figure><img src="shots/picker-mobile-locations.png" alt="手机端位置与最近使用"><figcaption>手机 · 位置与最近使用</figcaption></figure>
+        <figure><img src="shots/picker-mobile-input.png" alt="手机端输入路径"><figcaption>手机 · 输入路径兜底</figcaption></figure>
+        <figure><img src="shots/trust-desktop.png" alt="桌面端信任确认步骤"><figcaption>桌面 · 信任确认</figcaption></figure>
+        <figure><img src="shots/trust-mobile.png" alt="手机端信任确认步骤"><figcaption>手机 · 信任确认</figcaption></figure>
+        <figure><img src="shots/access-desktop.png" alt="桌面端访问设置"><figcaption>桌面 · 访问设置</figcaption></figure>
+        <figure><img src="shots/access-mobile.png" alt="手机端访问设置"><figcaption>手机 · 访问设置</figcaption></figure>
+      </div>
+    </section>
+
+    <p class="index-foot">原型文件：<code>prototype/trust-redesign/</code>。确认后再改 <code>src/components/ProjectPicker.tsx</code>、设置页和相关测试。</p>
+  </main>
+</body>
+</html>

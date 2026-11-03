@@ -1,13 +1,14 @@
 import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { homedir } from 'node:os';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HerdrClient, HerdrClientError } from './herdr-client.js';
+import { expandHomePath, normalizeRelativePath, samePath } from './native-path.js';
 import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
@@ -17,14 +18,16 @@ import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
 import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
-import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive } from './files.js';
+import { validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive, resolveProjectPath } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
+import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
 import type { AgentCapability, AgentKind, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
-function fail(message: string, statusCode = 400): never { throw Object.assign(new Error(message), { statusCode, expose: true }); }
+function fail(message: string, statusCode = 400, code?: string): never { throw Object.assign(new Error(message), { statusCode, expose: true, ...(code ? { code } : {}) }); }
+const TRUST_REQUIRED = '此目录尚未信任，请确认后添加信任。';
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容无效'); return value as Record<string, unknown>; }
 function text(value: unknown, max = 10000) { if (typeof value !== 'string' || value.length > max) fail('文本内容无效或过长'); return value; }
@@ -65,8 +68,7 @@ function optionalText(value: unknown, max: number): string {
 }
 /** Destination inputs follow the rest of the app: `~` means the server account's home. */
 function expandHome(value: string): string {
-  if (value === '~') return homedir();
-  return value.startsWith('~/') ? resolve(homedir(), value.slice(2)) : value;
+  return expandHomePath(value);
 }
 function plainObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -84,21 +86,6 @@ function worktreeSummary(value: unknown): WorktreeSummary | null {
     isLinked: item.is_linked_worktree === true, isDetached: item.is_detached === true, isPrunable: item.is_prunable === true,
     ...(openWorkspaceId ? { openWorkspaceId } : {}),
   };
-}
-/** Destination validation happens before Herdr creates the checkout; the directory does not exist yet. */
-async function withinAllowedRoot(path: string, roots: string[]): Promise<boolean> {
-  const target = resolve(path);
-  const contains = (base: string) => {
-    const rest = relative(base, target);
-    return !rest || (!isAbsolute(rest) && rest !== '..' && !rest.startsWith(`..${sep}`));
-  };
-  for (const root of roots) {
-    // Accept both the configured spelling (e.g. /tmp) and its canonical path
-    // (e.g. /private/tmp on macOS), because the destination may not exist yet.
-    if (contains(resolve(root))) return true;
-    try { if (contains(await realpath(root))) return true; } catch { /* Missing root cannot contain it. */ }
-  }
-  return false;
 }
 const execFileAsync = promisify(execFile);
 async function gitBranches(path: string): Promise<{ branches: string[]; current: string }> {
@@ -153,7 +140,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; allowedRoots: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -177,6 +164,39 @@ export async function createApp(options: AppOptions) {
   const app = Fastify({ bodyLimit: 256 * 1024, logger: false, ...(options.tls ? { https: options.tls } : {}) });
   const preferences = new Preferences(join(options.dataDir, 'ui-preferences.json')); await preferences.load();
   const settings = new SettingsStore(join(options.dataDir, 'settings.json')); await settings.load();
+  /**
+   * Trust is a creation boundary, not a read boundary. Seed each field
+   * independently: a saved list (including an empty one) wins, then the
+   * injected options, then the deprecated environment variable, then the
+   * launch default. The seeded lists are written back once so later starts
+   * read the settings file instead of the environment.
+   */
+  const legacyRoots = parseRootList(process.env.BETTER_HERDR_ROOTS);
+  const migrated: string[] = [];
+  let trustedRoots: string[];
+  if (settings.settings.trustedRoots !== undefined) trustedRoots = [...settings.settings.trustedRoots];
+  else if (options.trustedRoots !== undefined) trustedRoots = await canonicalRoots(options.trustedRoots);
+  else if (legacyRoots.length) { trustedRoots = await canonicalRoots(legacyRoots); migrated.push('trustedRoots'); }
+  else trustedRoots = await canonicalRoots([homedir()]);
+  let previewRoots: string[];
+  if (settings.settings.previewRoots !== undefined) previewRoots = [...settings.settings.previewRoots];
+  else if (options.previewRoots !== undefined) previewRoots = await canonicalRoots(options.previewRoots);
+  else if (legacyRoots.length) { previewRoots = await canonicalRoots(legacyRoots); migrated.push('previewRoots'); }
+  else previewRoots = await canonicalRoots([
+    join(homedir(), 'Developer'),
+    join(homedir(), 'projects'),
+    join(homedir(), '.herdr', 'worktrees'),
+    process.cwd(),
+  ]);
+  const seed: AppSettings = {};
+  if (settings.settings.trustedRoots === undefined) seed.trustedRoots = trustedRoots;
+  if (settings.settings.previewRoots === undefined) seed.previewRoots = previewRoots;
+  if (Object.keys(seed).length) await settings.update(seed);
+  if (migrated.length) {
+    console.warn(`Better Herdr: BETTER_HERDR_ROOTS 已弃用，本次已迁移为设置中的 ${migrated.join('、')}；请改用设置页的访问目录。`);
+  } else if (legacyRoots.length) {
+    console.warn('Better Herdr: BETTER_HERDR_ROOTS 已弃用；设置文件中已有 trustedRoots/previewRoots，环境变量被忽略。');
+  }
   // Tests inject a service; production creates one from the data directory. create()
   // never throws, so a broken key file degrades push instead of the whole workbench.
   const savedProxy = settings.settings.pushProxy;
@@ -218,7 +238,6 @@ export async function createApp(options: AppOptions) {
     try { browsers.applyOrigins(browsers.validateOrigins(storedBrowserOrigins)); }
     catch (error) { console.error('browser-origin-settings-invalid', error instanceof Error ? error.message : error); }
   }
-  const roots = await Promise.all(options.allowedRoots.map(p => realpath(p).catch(() => resolve(p))));
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const browserTickets = new Map<string, { expires: number; panelId: string }>();
@@ -588,7 +607,7 @@ export async function createApp(options: AppOptions) {
     }
   });
   app.setErrorHandler((caught, _request, reply) => {
-    const error = caught as Error & { statusCode?: number; expose?: boolean };
+    const error = caught as Error & { statusCode?: number; expose?: boolean; code?: unknown };
     const status = error.statusCode ?? 500;
     const raw = error.message || '';
     const message = status < 500 || error.expose
@@ -598,7 +617,9 @@ export async function createApp(options: AppOptions) {
         : /disconnected|connection failed|socket/i.test(raw)
           ? '连接已断开，请稍后重试。'
           : '操作未完成，请稍后重试。';
-    reply.code(status).send({ error: message });
+    // Only our own stable codes cross the API; filesystem error codes stay internal.
+    const code = error.code === 'trust_required' ? 'trust_required' : undefined;
+    reply.code(status).send({ error: message, ...(code ? { code } : {}) });
   });
   // The workbench snapshot reaches several megabytes; phones on the LAN pay for every byte.
   app.addHook('onSend', async (request, reply, payload) => {
@@ -624,7 +645,21 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；无会话或消息存储' }));
-  /** Push proxy state: the saved value, and what the environment alone would use. */
+  /** Validate a full replacement list for the settings page. */
+  async function rootList(value: unknown): Promise<string[]> {
+    if (!Array.isArray(value)) fail('访问目录必须是字符串数组');
+    if (value.length > 200) fail('访问目录最多 200 个');
+    const roots: string[] = [];
+    for (const item of value) {
+      if (typeof item !== 'string' || !item.length || item.length > 4096) fail('访问目录条目无效');
+      let root: string;
+      try { root = await canonicalDirectory(item); }
+      catch (error) { fail(error instanceof Error ? error.message : '访问目录无效'); }
+      if (!roots.some(existing => samePath(existing, root))) roots.push(root);
+    }
+    return roots;
+  }
+  /** Push proxy state, trust lists, and what the environment alone would use. */
   function settingsSnapshot() {
     const env = defaultPushProxy();
     return {
@@ -632,6 +667,8 @@ export async function createApp(options: AppOptions) {
       previewScope: settings.settings.previewScope ?? 'project',
       pushProxy: settings.settings.pushProxy ?? '',
       pushProxyEnv: env ? `${env.host}:${env.port}` : '',
+      trustedRoots: [...trustedRoots],
+      previewRoots: [...previewRoots],
     };
   }
   app.get('/api/settings', async () => settingsSnapshot());
@@ -641,16 +678,38 @@ export async function createApp(options: AppOptions) {
     const origins = body.browserOrigins === undefined ? undefined : browsers.validateOrigins(body.browserOrigins);
     const scope = body.previewScope === undefined ? undefined : previewScope(body.previewScope);
     const proxy = body.pushProxy === undefined ? undefined : pushProxySetting(body.pushProxy);
+    // Preview roots are a full replacement, independent of creation trust.
+    const preview = body.previewRoots === undefined ? undefined : await rootList(body.previewRoots);
     const patch: AppSettings = {};
     if (origins) patch.browserOrigins = origins;
     if (scope) patch.previewScope = scope;
     // An explicit null removes the key, which restores the environment default.
     if (proxy !== undefined) patch.pushProxy = proxy ?? undefined;
+    if (preview) patch.previewRoots = preview;
     if (Object.keys(patch).length) await settings.update(patch);
+    if (preview) previewRoots = [...preview];
     if (origins) browsers.applyOrigins(origins);
     // Applied in-process: the next notification uses it without a restart.
     if (proxy !== undefined) push.setProxy(proxy ? parsePushProxy(proxy) : defaultPushProxy());
     return settingsSnapshot();
+  });
+  // Trusted roots are added and removed one at a time; reading an existing
+  // Herdr project never consults this list.
+  app.post('/api/trusted-roots', async request => {
+    const body = object(request.body);
+    const path = text(body.path, 4096).trim();
+    if (!path) fail('请提供要信任的目录');
+    trustedRoots = await addTrustedRoot(trustedRoots, path);
+    await settings.update({ trustedRoots });
+    return { trustedRoots: [...trustedRoots] };
+  });
+  app.delete('/api/trusted-roots', async request => {
+    const body = object(request.body);
+    const path = text(body.path, 4096).trim();
+    if (!path) fail('请提供要移除的目录');
+    trustedRoots = await removeTrustedRoot(trustedRoots, path);
+    await settings.update({ trustedRoots });
+    return { trustedRoots: [...trustedRoots] };
   });
   // A probe proves the tunnel before the first real notification discovers it.
   app.post('/api/push/proxy/test', async () => {
@@ -697,14 +756,16 @@ export async function createApp(options: AppOptions) {
     return { capabilities, runtime: snapshot().runtime };
   });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
-  app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, roots));
+  // Browsing is unrestricted; trusted roots and home are only quick-access
+  // locations, and each chip says whether it is a real creation root.
+  app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, [homedir(), ...trustedRoots], trustedRoots));
   app.post('/api/directories', async request => {
     const body = object(request.body);
-    return createDirectory(text(body.path, 4096).trim(), text(body.name, 200), roots);
+    return createDirectory(text(body.path, 4096).trim(), text(body.name, 200), trustedRoots);
   });
   app.get<{ Querystring: { path?: string } }>('/api/project-info', async request => {
-    const path = await validateProjectPath(text(request.query.path, 4096).trim(), roots);
-    const name = snapshot().projects.find(p => p.path === path)?.name || basename(path) || path;
+    const path = await resolveProjectPath(text(request.query.path, 4096).trim());
+    const name = snapshot().projects.find(p => samePath(p.path, path))?.name || basename(path) || path;
     return { path, name };
   });
   function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('项目不存在或已关闭', 404); return value; }
@@ -712,13 +773,16 @@ export async function createApp(options: AppOptions) {
   function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   app.post('/api/projects', async request => {
-    const path = await validateProjectPath(text(object(request.body).path, 4096).trim(), roots); await ready();
-    const existing = snapshot().projects.find(p => p.path === path);
+    // Resolve the path first: an existing Herdr project is readable regardless
+    // of trust, and only a new workspace needs a trusted root.
+    const path = await resolveProjectPath(text(object(request.body).path, 4096).trim()); await ready();
+    const existing = snapshot().projects.find(p => samePath(p.path, path));
     if (existing) {
       const tab = snapshot().panels.find(p => p.id === preferences.ui.lastPanels[existing.id]) ?? snapshot().panels.find(p => p.projectId === existing.id);
       if (tab) await source.updateUi({ activePanelId: tab.id, lastPanels: { [existing.id]: tab.id } });
       return { project: existing, panel: tab };
     }
+    if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     const created = await transport.call<any>('workspace.create', { cwd: path, label: basename(path), focus: false });
     await source.refreshFresh();
     const value = project(created.workspace.workspace_id), tab = panel(created.tab.tab_id);
@@ -750,7 +814,9 @@ export async function createApp(options: AppOptions) {
     if (branch && !(await validBranchName(owner.path, branch))) fail('分支名称无效');
     if (destination) {
       if (!isAbsolute(destination)) fail('Worktree 目录必须是绝对路径');
-      if (!(await withinAllowedRoot(destination, roots))) fail('Worktree 目录必须位于允许访问的目录内', 403);
+      // The checkout does not exist yet, so only containment is checked here;
+      // the trusted roots are already canonical.
+      if (!(await isTrusted(destination, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     }
     const created = await transport.call<any>('worktree.create', {
       workspace_id: owner.id, branch: branch || null, base: base || null,
@@ -762,7 +828,10 @@ export async function createApp(options: AppOptions) {
     await ready(); const owner = project(request.params.id), body = object(request.body);
     const destination = expandHome(optionalText(body.path, 4096)), branch = optionalText(body.branch, 200);
     if (!destination && !branch) fail('请选择一个 Worktree');
-    if (destination && !isAbsolute(destination)) fail('Worktree 目录必须是绝对路径');
+    if (destination) {
+      if (!isAbsolute(destination)) fail('Worktree 目录必须是绝对路径');
+      if (!(await isTrusted(destination, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
+    }
     const opened = await transport.call<any>('worktree.open', {
       workspace_id: owner.id, path: destination || null, branch: branch || null, focus: false,
     }).catch(worktreeFailure);
@@ -999,7 +1068,7 @@ export async function createApp(options: AppOptions) {
     await ready();
     const target = agent(request.params.id);
     const owner = project(panel(target.panelId).projectId);
-    return { commands: await commandsFor(target.kind, await validateProjectPath(owner.path, roots)) };
+    return { commands: await commandsFor(target.kind, await resolveProjectPath(owner.path)) };
   });
   app.post<{ Params: { id: string } }>('/api/agents/:id/messages', async request => {
     const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息内容不能为空');
@@ -1012,12 +1081,12 @@ export async function createApp(options: AppOptions) {
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
       if (paths.length) {
-        const root = await validateProjectPath(owner.path, roots);
+        const root = await resolveProjectPath(owner.path);
         for (const path of paths) await validateProjectFile(root, path);
       }
       if (content.startsWith('/')) {
         if (paths.length) fail('斜杠命令不能附带文件上下文，请先移除附件。');
-        const commands = await commandsFor(target.kind, await validateProjectPath(owner.path, roots));
+        const commands = await commandsFor(target.kind, await resolveProjectPath(owner.path));
         const typed = parseTypedCommand(commands, content);
         if (typed) {
           const form = commandForm(typed.command, typed.argument);
@@ -1310,7 +1379,7 @@ export async function createApp(options: AppOptions) {
     await writeFile(path, data, { mode: 0o600 });
     // The composer references the file by its project-relative path so a message
     // carries it as a context file instead of pasting it into the prompt text.
-    return { ok: true, path, relativePath: relative(owner.path, path) };
+    return { ok: true, path, relativePath: normalizeRelativePath(relative(owner.path, path)) };
   });
   app.post<{ Params: { id: string } }>('/api/runs/:id/stop', async request => {
     const runId = request.params.id;
@@ -1324,8 +1393,9 @@ export async function createApp(options: AppOptions) {
     stoppingRuns.set(runId, { result, expires: Date.now() + 30000 }); return result;
   });
   app.post('/api/runs/:id/retry', async () => fail('请先在 Herdr 中确认上一条消息是否已发送，再决定是否重试。工作台不会自动重发。', 409));
-  async function fileRoot(id: string) { return validateProjectPath(project(id).path, roots); }
-  const fileAccess = () => ({ scope: settings.settings.previewScope ?? 'project', allowedRoots: roots });
+  // Existing Herdr projects are always readable: only the path is resolved here.
+  async function fileRoot(id: string) { return resolveProjectPath(project(id).path); }
+  const fileAccess = () => ({ scope: settings.settings.previewScope ?? 'project', allowedRoots: previewRoots });
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/files', async request => listFiles(await fileRoot(request.params.id), request.query.path ?? ''));
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/file', async request => readProjectFile(await fileRoot(request.params.id), request.query.path ?? '', fileAccess()));
   app.get<{ Params: { id: string }; Querystring: { path?: string; offset?: string } }>('/api/projects/:id/preview', async request => getFilePreview(await fileRoot(request.params.id), request.query.path ?? '', fileAccess(), request.query.offset === undefined ? undefined : Number(request.query.offset)));

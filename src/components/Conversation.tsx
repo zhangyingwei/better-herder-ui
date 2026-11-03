@@ -66,6 +66,13 @@ export function getComposerToken(text: string, caret: number): ComposerToken | n
   return command ? { kind: 'command', query: command[1], start: 0, end } : null;
 }
 
+/** Splits a draft so the leading slash command can render as one highlighted tag.
+ * Only a command at the very start of the message counts; the rest follows verbatim. */
+export function splitCommandHighlight(text: string): { command: string; rest: string } | null {
+  const match = /^\/([^\s/]+)/.exec(text);
+  return match ? { command: match[0], rest: text.slice(match[0].length) } : null;
+}
+
 export function getCommandSuggestions(commands: AgentCapability['commands'], query: string) {
   return commands.filter(({ name }) => {
     const normalized = name.replace(/^\//, '');
@@ -506,6 +513,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
+  const highlightInnerRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const sendingRef = useRef(false);
   const submittedRef = useRef<string | null>(null);
@@ -574,6 +582,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const caps = capability?.kind === agent.kind ? capability : undefined;
   const busy = !!activeRun || isActive(agent.status);
   const fingerprint = JSON.stringify(draft);
+  const commandHighlight = splitCommandHighlight(draft.text);
   const token = focused && !isComposing ? getComposerToken(draft.text, caret) : null;
   const tokenKey = token ? JSON.stringify(token) : '';
   const menuOpen = !!token && tokenKey !== dismissedToken;
@@ -669,6 +678,18 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     // to a temporary maximum. Settle after every measurement so the final layout wins.
     onComposerGrow?.({ wasAtBottom, topBefore });
   }, [draft.text, textareaRef, onComposerGrow]);
+
+  // The highlight backdrop is clipped to the textarea, so it must track the
+  // textarea's scroll offset and content width to stay pixel-aligned with the
+  // visible text. clientWidth excludes any scrollbar gutter, so long lines wrap
+  // at the same point even on browsers where the scrollbar takes layout space.
+  useLayoutEffect(() => {
+    const input = textareaRef.current;
+    const inner = highlightInnerRef.current;
+    if (!input || !inner) return;
+    inner.style.transform = `translateY(${-input.scrollTop}px)`;
+    inner.style.width = `${input.clientWidth}px`;
+  }, [draft.text, textareaRef]);
 
   useEffect(() => {
     if (submittedRef.current !== null && (submittedRef.current !== fingerprint || busy)) {
@@ -999,7 +1020,11 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
         {item.status === 'error' && <span className="cv-attachment-state is-error" role="alert" title={item.error}>!</span>}
         <button type="button" aria-label={`移除 ${item.name}`} onClick={() => removeAttachment(item)}><Icon name="close" /></button>
       </div>)}</div>}
-      <textarea ref={textareaRef} className="cv-textarea" aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
+      <div className="cv-textarea-wrap">
+        <div className="cv-textarea-highlight" aria-hidden="true" style={isComposing ? { display: 'none' } : undefined}>
+          <div className="cv-textarea-highlight-inner" ref={highlightInnerRef}>{commandHighlight ? <><mark className="cv-command-tag">{commandHighlight.command}</mark><span>{commandHighlight.rest}</span></> : draft.text}</div>
+        </div>
+        <textarea ref={textareaRef} className={`cv-textarea${isComposing ? ' is-composing' : ''}`} aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
           onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
           onPointerDown={event => {
@@ -1010,7 +1035,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
               event.currentTarget.focus({ preventScroll: true });
             }
           }}
+          onScroll={event => { const inner = highlightInnerRef.current; if (inner) inner.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`; }}
           onCompositionStart={() => { composing.current = true; setIsComposing(true); }} onCompositionEnd={event => { composing.current = false; setIsComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={onKeyDown} />
+      </div>
       <div className="cv-composer-tools">
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
         {mobileLayout && <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />}

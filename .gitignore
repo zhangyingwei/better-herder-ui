@@ -6,6 +6,7 @@ release/
 *.sqlite*
 .env
 .ovis/
+.weeco/
 .superpowers/
 .herdr-attachments/
 .DS_Store

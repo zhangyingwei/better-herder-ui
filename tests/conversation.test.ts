@@ -219,6 +219,21 @@ test('slash suggestions contain only valid capability commands', () => {
   assert.equal(compiled.exports.getCommandSuggestions(commands, '').length, 2);
 });
 
+test('splitCommandHighlight tags only the leading slash command', () => {
+  assert.equal(typeof compiled.exports.splitCommandHighlight, 'function');
+  const split = compiled.exports.splitCommandHighlight;
+  assert.deepEqual(split('/fix 修复这个 bug'), { command: '/fix', rest: ' 修复这个 bug' });
+  assert.deepEqual(split('/fix'), { command: '/fix', rest: '' });
+  assert.deepEqual(split('/fix --dry-run\n继续'), { command: '/fix', rest: ' --dry-run\n继续' });
+  assert.equal(split(''), null);
+  assert.equal(split('说明 /fix'), null);
+  assert.equal(split('见 /etc/hosts'), null);
+  assert.equal(split('  /fix'), null);
+  assert.equal(split('/'), null);
+  assert.deepEqual(split('/fix/foo bar'), { command: '/fix', rest: '/foo bar' });
+});
+
+
 test('short conversations keep every message without virtual row wrappers', () => {
   const messages = Array.from({ length: 100 }, (_, index) => ({ id: `m-${index}`, panelId: 'p', agentId: 'a', role: 'user' as const, createdAt: '', blocks: [{ type: 'text' as const, text: `message ${index}` }] }));
   const html = render({ messages });

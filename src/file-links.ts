@@ -21,11 +21,14 @@ export function parseFileReference(value: string, options: { explicit?: boolean 
       const url = new URL(source);
       if ((url.hostname && url.hostname !== 'localhost') || url.search) return null;
       source = url.pathname + url.hash;
+      // file:///C:/... leaves a URL slash before the Windows drive letter.
+      if (/^\/[A-Za-z]:[\\/]/.test(source)) source = source.slice(1);
     } catch { return null; }
   }
   let reference: string;
   try { reference = decodeURIComponent(source); } catch { return null; }
-  if (!reference || /[\u0000-\u001f\u007f\\<>|;&`$?!*=\[\]{}]/u.test(reference)) return null;
+  const windowsAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(reference);
+  if (!reference || /[\u0000-\u001f\u007f<>|;&`$?!*=\[\]{}]/u.test(reference)) return null;
   if (/^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|mailto:)/i.test(reference)) return null;
   let path = reference;
   const result: FileReference = { reference, path };
@@ -38,8 +41,10 @@ export function parseFileReference(value: string, options: { explicit?: boolean 
     if (result.endLine !== undefined && result.endLine < result.line) return null;
     path = path.slice(0, suffix.index);
   }
-  if (/[:#%]/u.test(path) || path.includes('//') || !/^[\p{L}\p{N}_./~@+() -]+$/u.test(path)) return null;
-  const segments = path.split('/');
+  const drive = /^[A-Za-z]:[\\/]/.test(path);
+  const body = drive ? path.slice(2) : path;
+  if (/[:#%]/u.test(body) || path.includes('//') || !/^[\p{L}\p{N}_./\\~@+() -]+$/u.test(body)) return null;
+  const segments = path.split(/[\\/]/);
   const basename = segments.at(-1) ?? '';
   if (!basename || basename === '.' || basename === '..') return null;
   if (!options.explicit && !fileExtension.test(basename) && !namedFile.test(basename)) return null;
@@ -47,7 +52,7 @@ export function parseFileReference(value: string, options: { explicit?: boolean 
     if (/[\s@]/u.test(path) || path === 'localhost' || domainSuffix.test(path)) return null;
     // A numeric suffix must not turn an extensionless URI scheme into a file reference.
     if (suffix && !path.includes('.') && !namedFile.test(path)) return null;
-  } else if (!/^(?:\/|\.\.?\/|~\/)/.test(path)) {
+  } else if (!drive && !windowsAbsolute && !/^(?:\/|\.\.?\/|~\/)/.test(path)) {
     // Bare domains and command prefixes are intentionally outside automatic recognition.
     if (/[\s.@]/u.test(segments[0]) || segments[0] === 'localhost') return null;
   }

@@ -14,6 +14,7 @@ import { downloadProjectPath } from '../download';
 import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { isExternalFilePath } from '../file-tree';
+import { folderName } from '../path-utils';
 import { ToolIcon } from './ToolIcon';
 import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 import './file-viewer.css';
@@ -300,7 +301,7 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
         : error ? <ViewerNotice kind="error" role="alert" title="无法预览文件" detail={error} action={state.notFound && onSearchFile
           // A moved or renamed file is still findable by name; offer that instead of a dead end.
           ? <div className="file-viewer-notice-actions">
-            <button type="button" className="file-viewer-notice-action is-primary" onClick={() => onSearchFile(path.split('/').at(-1) || path)}><ToolIcon name="search" size={14} />按文件名搜索</button>
+            <button type="button" className="file-viewer-notice-action is-primary" onClick={() => onSearchFile(folderName(path) || path)}><ToolIcon name="search" size={14} />按文件名搜索</button>
             <ViewerRetry label="重试" onClick={retry} />
           </div>
           : <ViewerRetry label="重试" onClick={retry} />} />
@@ -468,7 +469,7 @@ function HtmlPreview({ project, path }: { project: Project; path: string }) {
     // lives in the URL path; relative resources under the page keep using the same ticket.
     api<{ ticket: string }>(`/api/projects/${encodeURIComponent(project.id)}/site-ticket`, { method: 'POST', body: '{}' })
       .then(({ ticket }) => {
-        if (!cancelled) setSrc(`/api/projects/${encodeURIComponent(project.id)}/site/${ticket}/${path.split('/').map(encodeURIComponent).join('/')}`);
+        if (!cancelled) setSrc(`/api/projects/${encodeURIComponent(project.id)}/site/${ticket}/${path.split(/[\\/]/).map(encodeURIComponent).join('/')}`);
       })
       .catch(cause => { if (!cancelled) setError(userErrorText(cause)); });
     return () => { cancelled = true; };

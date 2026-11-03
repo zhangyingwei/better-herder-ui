@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentCapability, AgentKind, MessageBlock, RuntimeInfo, Status } from '../shared/types.js';
 
@@ -177,7 +177,7 @@ export function buildRuntimeCommand(options: RuntimeOptions): { command: string;
     if (typeof path !== 'string' || path.includes('\0')) throw new Error('上下文文件路径无效。');
     const target = realpathSync(resolve(root, path));
     const rel = relative(root, target);
-    if (rel === '..' || rel.startsWith('../') || isAbsolute(rel) || !statSync(target).isFile()) throw new Error(`上下文文件必须位于项目内：${path}`);
+    if (rel === '..' || rel.split(sep).includes('..') || isAbsolute(rel) || !statSync(target).isFile()) throw new Error(`上下文文件必须位于项目内：${path}`);
   }
   const input = options.contexts.length
     ? `${options.prompt}\n\nUser-selected context files (project-relative paths, read as needed):\n${JSON.stringify(options.contexts)}` : options.prompt;

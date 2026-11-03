@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Agent, BackgroundTask, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
 import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from './diff.js';
+import { samePath } from './native-path.js';
 
 export interface TranscriptInput {
   kind: string;
@@ -69,7 +70,7 @@ function timestamp(value: unknown): string {
   return Number.isFinite(date.getTime()) ? date.toISOString() : '';
 }
 function sameCwd(value: unknown, cwd: string): boolean {
-  return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && resolve(value) === resolve(cwd);
+  return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && samePath(resolve(value), resolve(cwd));
 }
 /** Claude records the cwd of each entry, so an Agent that ran `cd` inside the project must stay readable. */
 function sameCwdOrInside(value: unknown, cwd: string): boolean {

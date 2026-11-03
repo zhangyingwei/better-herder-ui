@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>访问设置 · 原型</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <div class="prototype-bar">
+    <b>PROTOTYPE</b>
+    <span>访问设置</span>
+    <a href="index.html">原型索引</a>
+  </div>
+
+  <div class="mock-app" aria-hidden="true">
+    <aside class="mock-sidebar">
+      <div class="mock-brand">Better <span>Herdr</span></div>
+      <button class="mock-new" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建项目</span><kbd>本地项目</kbd></button>
+      <p class="mock-label">项目</p>
+      <div class="mock-project is-active"><i></i>existing-project</div>
+      <div class="mock-project"><i></i>client-site</div>
+    </aside>
+    <main class="mock-main">
+      <div class="mock-topbar">existing-project <small>main</small></div>
+      <div class="mock-welcome">
+        <p>本地工作台</p>
+        <h2>把项目放在手边，<br>让工作向前。</h2>
+        <p>对话、文件和项目预览，在同一个工作台。</p>
+        <div class="mock-card"><strong>当前会话</strong><span>等待接入新的项目目录。</span></div>
+      </div>
+    </main>
+  </div>
+
+  <div class="scrim" aria-hidden="true"></div>
+
+  <section class="modal-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <header class="modal-head">
+      <h2 id="settings-title">设置</h2>
+      <button class="modal-close" type="button" aria-label="关闭" data-done>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+      <button class="head-action" type="button" data-done>完成</button>
+    </header>
+
+    <div class="settings-page">
+      <nav class="settings-nav" aria-label="设置分类">
+        <button class="nav-item" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7V4h16v3M12 4v16M8.5 20h7"/></svg>外观</button>
+        <button class="nav-item" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h7l5 5v13H6Z"/><path d="M13 3v5h5"/></svg>文件</button>
+        <button class="nav-item is-active" type="button" aria-current="page"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/></svg>访问</button>
+        <button class="nav-item" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>通知</button>
+        <button class="nav-item" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8h18"/></svg>应用</button>
+        <button class="nav-item" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1-1"/></svg>连接</button>
+      </nav>
+
+      <main class="settings-pane">
+        <h2>访问</h2>
+
+        <section class="access-group" aria-labelledby="trusted-title">
+          <div class="group-head">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/></svg>
+            <h3 id="trusted-title">信任目录</h3>
+          </div>
+          <p class="group-hint">允许在这里创建 Workspace、文件夹和 Worktree 目标。已有 Herdr 项目读取不受影响。</p>
+          <div class="settings-card" data-card="trusted">
+            <div class="access-row is-trusted">
+              <span class="row-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/></svg></span>
+              <span class="row-copy"><span class="row-path">~/Developer/my-app</span><span class="row-meta">已信任 · 包含子目录</span></span>
+              <button class="remove" type="button">移除</button>
+            </div>
+            <div class="access-row is-trusted">
+              <span class="row-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/></svg></span>
+              <span class="row-copy"><span class="row-path">~/projects/client-site</span><span class="row-meta">已信任 · 包含子目录</span></span>
+              <button class="remove" type="button">移除</button>
+            </div>
+            <div class="empty-row" hidden>还没有信任目录。首次在未信任目录创建时会先请你确认。</div>
+            <button class="add-row" type="button" data-add="trusted"><span class="plus"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>添加目录</button>
+            <form class="add-form" data-form="trusted" hidden>
+              <input type="text" placeholder="~/Developer/new-project" aria-label="要信任的目录" autocomplete="off" spellcheck="false">
+              <button class="button-primary" type="submit">添加</button>
+              <button class="button-quiet" type="button" data-cancel-form>取消</button>
+            </form>
+          </div>
+        </section>
+
+        <section class="access-group" aria-labelledby="preview-title">
+          <div class="group-head">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <h3 id="preview-title">文件预览目录</h3>
+          </div>
+          <p class="group-hint">只有文件预览范围选「允许目录」时生效。与创建信任分开管理。</p>
+          <div class="settings-card" data-card="preview">
+            <div class="access-row is-preview">
+              <span class="row-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+              <span class="row-copy"><span class="row-path">~/Developer</span><span class="row-meta">仅文件预览</span></span>
+              <button class="remove" type="button">移除</button>
+            </div>
+            <div class="access-row is-preview">
+              <span class="row-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+              <span class="row-copy"><span class="row-path">~/projects/design-assets</span><span class="row-meta">仅文件预览</span></span>
+              <button class="remove" type="button">移除</button>
+            </div>
+            <div class="empty-row" hidden>还没有预览目录。</div>
+            <button class="add-row" type="button" data-add="preview"><span class="plus"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>添加目录</button>
+            <form class="add-form" data-form="preview" hidden>
+              <input type="text" placeholder="~/Developer/design-assets" aria-label="要允许预览的目录" autocomplete="off" spellcheck="false">
+              <button class="button-primary" type="submit">添加</button>
+              <button class="button-quiet" type="button" data-cancel-form>取消</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+  </section>
+
+  <script>
+    const clean = new URLSearchParams(location.search).get('clean') === '1';
+    if (clean) document.body.classList.add('is-clean');
+
+    const icons = {
+      trusted: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/></svg>',
+      preview: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>'
+    };
+
+    function updateEmpty(kind) {
+      const card = document.querySelector(`[data-card="${kind}"]`);
+      const hasRows = Boolean(card.querySelector('.access-row'));
+      card.querySelector('.empty-row').hidden = hasRows;
+    }
+
+    function addRow(kind, path) {
+      const card = document.querySelector(`[data-card="${kind}"]`);
+      const row = document.createElement('div');
+      row.className = `access-row is-${kind}`;
+      row.innerHTML = `<span class="row-icon" aria-hidden="true">${icons[kind]}</span><span class="row-copy"><span class="row-path"></span><span class="row-meta"></span></span><button class="remove" type="button">移除</button>`;
+      row.querySelector('.row-path').textContent = path;
+      row.querySelector('.row-meta').textContent = kind === 'trusted' ? '已信任 · 包含子目录' : '仅文件预览';
+      row.querySelector('.remove').addEventListener('click', () => { row.remove(); updateEmpty(kind); });
+      card.insertBefore(row, card.querySelector('.empty-row'));
+      updateEmpty(kind);
+    }
+
+    document.querySelectorAll('.access-row .remove').forEach(button => {
+      button.addEventListener('click', () => {
+        const row = button.closest('.access-row');
+        const kind = row.closest('[data-card]').dataset.card;
+        row.remove();
+        updateEmpty(kind);
+      });
+    });
+
+    document.querySelectorAll('[data-add]').forEach(button => {
+      button.addEventListener('click', () => {
+        const kind = button.dataset.add;
+        const card = button.closest('[data-card]');
+        const form = card.querySelector(`[data-form="${kind}"]`);
+        button.hidden = true;
+        form.hidden = false;
+        form.querySelector('input').focus();
+      });
+    });
+
+    document.querySelectorAll('[data-cancel-form]').forEach(button => {
+      button.addEventListener('click', () => {
+        const form = button.closest('.add-form');
+        const card = form.closest('[data-card]');
+        form.hidden = true;
+        card.querySelector('.add-row').hidden = false;
+        form.querySelector('input').value = '';
+      });
+    });
+
+    document.querySelectorAll('.add-form').forEach(form => {
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const input = form.querySelector('input');
+        const path = input.value.trim();
+        if (!path) { input.focus(); return; }
+        const kind = form.dataset.form;
+        addRow(kind, path);
+        input.value = '';
+        form.hidden = true;
+        form.closest('[data-card]').querySelector('.add-row').hidden = false;
+      });
+    });
+
+    document.querySelectorAll('[data-done]').forEach(button => button.addEventListener('click', () => {
+      if (history.length > 1) history.back();
+    }));
+
+    updateEmpty('trusted');
+    updateEmpty('preview');
+  </script>
+</body>
+</html>

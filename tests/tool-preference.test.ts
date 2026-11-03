@@ -27,13 +27,17 @@ test('every picked field falls back to a renderable value', () => {
   assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: 0.42 }).toolWidthRatio, 0.42, 'the remembered split ratio survives');
   assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: 4 }).toolWidthRatio, 1, 'a ratio is clamped to its range');
   assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: Number.NaN }).toolWidthRatio, undefined, 'an unusable ratio is dropped, not guessed');
+  assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: 240 }).fileTreeWidth, 240, 'the file tree width survives');
+  assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: 5000 }).fileTreeWidth, 480, 'the file tree width is capped');
+  assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: 10 }).fileTreeWidth, 108, 'the file tree width is floored');
+  assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: Number.NaN }).fileTreeWidth, undefined, 'an unusable file tree width is dropped');
   assert.equal(toolUiView({ toolTab: 'nope' as never }).toolTab, 'browser', 'an unknown tab falls back to the browser');
 });
 
 test('a view remembers its rail across reloads', () => {
   const store = storage();
-  saveToolUi({ 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, selectedFile: 'README.md' } }, store);
-  assert.deepEqual(loadToolUi(store), { 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, selectedFile: 'README.md' } });
+  saveToolUi({ 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, fileTreeWidth: 240, selectedFile: 'README.md' } }, store);
+  assert.deepEqual(loadToolUi(store), { 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, fileTreeWidth: 240, selectedFile: 'README.md' } });
 });
 
 test('damaged or unreadable storage costs the preference, never the app', () => {

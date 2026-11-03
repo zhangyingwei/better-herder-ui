@@ -1,5 +1,6 @@
 import type { PanelUi, ToolTab } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
+import { FILE_TREE_MAX_WIDTH, FILE_TREE_VIEWER_MIN_WIDTH, clampFileTreeWidth } from './file-tree-width';
 
 /**
  * The tool rail belongs to the view, not to the workbench.
@@ -16,10 +17,12 @@ export interface ToolUiView {
   toolWidth: number;
   /** Desktop split position inside the rail's range; absent until a device has measured it. */
   toolWidthRatio?: number;
+  /** File tree width inside the Files tab; absent until this view drags it. */
+  fileTreeWidth?: number;
   selectedFile: string;
 }
 
-export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number };
+export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number; fileTreeWidth?: number };
 
 export const TOOL_UI_KEY = 'better-herdr:tool-ui';
 /** Tab ids outlive their tab, so the stored map is bounded instead of growing forever. */
@@ -39,6 +42,7 @@ export function toolUiView(input: ToolUiInput): ToolUiView {
   const tab = input.toolTab;
   const width = input.toolWidth;
   const ratio = input.toolWidthRatio;
+  const treeWidth = input.fileTreeWidth;
   const file = input.selectedFile;
   const view: ToolUiView = {
     toolOpen: typeof open === 'boolean' ? open : DEFAULT_PANEL_UI.toolOpen,
@@ -47,6 +51,9 @@ export function toolUiView(input: ToolUiInput): ToolUiView {
     selectedFile: typeof file === 'string' ? file.slice(0, 4096) : DEFAULT_PANEL_UI.selectedFile,
   };
   if (typeof ratio === 'number' && Number.isFinite(ratio)) view.toolWidthRatio = Math.min(1, Math.max(0, ratio));
+  // Stored widths share the file tree constants so a damaged entry can never
+  // render a column wider than any live drag would allow.
+  if (typeof treeWidth === 'number' && Number.isFinite(treeWidth)) view.fileTreeWidth = clampFileTreeWidth(treeWidth, FILE_TREE_MAX_WIDTH + FILE_TREE_VIEWER_MIN_WIDTH);
   return view;
 }
 

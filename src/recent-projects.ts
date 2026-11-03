@@ -1,6 +1,10 @@
+import { breadcrumbs, folderName, isAbsolutePath, isWithin, parentPath, pathKey, samePath } from './path-utils';
+
 export interface RecentProject { name: string; path: string; at: number }
 export interface PickerRecent { name: string; path: string; open: boolean; active: boolean }
 export interface OpenProjectRef { name: string; path: string }
+
+export { breadcrumbs, folderName, isWithin, parentPath };
 
 const RECENT_KEY = 'better-herdr:recent-projects';
 const LAST_FOLDER_KEY = 'better-herdr:last-folder';
@@ -15,7 +19,7 @@ function resolveStorage(candidate?: StorageLike): StorageLike | undefined {
   try { return typeof localStorage === 'undefined' ? undefined : localStorage; } catch { return undefined; }
 }
 function usablePath(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith('/') && value.length <= MAX_PATH && !/[\x00-\x1f\x7f]/.test(value);
+  return typeof value === 'string' && isAbsolutePath(value) && value.length <= MAX_PATH && !/[\x00-\x1f\x7f]/.test(value);
 }
 function usableName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
@@ -38,7 +42,7 @@ export function loadRecentProjects(target?: StorageLike): RecentProject[] {
     return parsed
       .filter(isRecent)
       .sort((a, b) => b.at - a.at || a.path.localeCompare(b.path))
-      .filter(item => (seen.has(item.path) ? false : (seen.add(item.path), true)))
+      .filter(item => (seen.has(pathKey(item.path)) ? false : (seen.add(pathKey(item.path)), true)))
       .slice(0, MAX_RECENT);
   } catch { return []; }
 }
@@ -47,7 +51,7 @@ export function loadRecentProjects(target?: StorageLike): RecentProject[] {
 export function rememberRecentProject(name: string, path: string, now = Date.now(), target?: StorageLike): RecentProject[] {
   const store = resolveStorage(target);
   if (!usableName(name) || !usablePath(path)) return loadRecentProjects(store);
-  const next = [{ name: name.trim(), path, at: now }, ...loadRecentProjects(store).filter(item => item.path !== path)].slice(0, MAX_RECENT);
+  const next = [{ name: name.trim(), path, at: now }, ...loadRecentProjects(store).filter(item => pathKey(item.path) !== pathKey(path))].slice(0, MAX_RECENT);
   try { store?.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* Storage is optional. */ }
   return next;
 }
@@ -66,41 +70,6 @@ export function rememberLastFolder(path: string, target?: StorageLike): void {
   try { store?.setItem(LAST_FOLDER_KEY, path); } catch { /* Storage is optional. */ }
 }
 
-/** The folder name Herdr will show for a path. */
-export function folderName(path: string): string {
-  const clean = path.length > 1 ? path.replace(/\/+$/, '') : path;
-  const name = clean.slice(clean.lastIndexOf('/') + 1);
-  return name || clean || path;
-}
-
-export function parentPath(path: string): string {
-  const clean = path.length > 1 ? path.replace(/\/+$/, '') : path;
-  if (clean === '/') return '/';
-  const cut = clean.lastIndexOf('/');
-  return cut <= 0 ? '/' : clean.slice(0, cut);
-}
-
-export function isWithin(root: string, path: string): boolean {
-  if (!usablePath(root) || !usablePath(path)) return false;
-  const base = root === '/' ? '' : root.replace(/\/+$/, '');
-  return path === base || (base === '' ? path.startsWith('/') : path.startsWith(`${base}/`));
-}
-
-/** Path segments below a root, each clickable in the breadcrumb. */
-export function breadcrumbs(root: string, path: string): { name: string; path: string }[] {
-  if (!isWithin(root, path)) return [];
-  const base = root === '/' ? '/' : root.replace(/\/+$/, '');
-  const rest = path.slice(base.length).replace(/^\/+/, '');
-  if (!rest) return [];
-  const result: { name: string; path: string }[] = [];
-  let current = base;
-  for (const part of rest.split('/').filter(Boolean)) {
-    current = current === '/' ? `/${part}` : `${current}/${part}`;
-    result.push({ name: part, path: current });
-  }
-  return result;
-}
-
 /** Open projects lead; stored recents fill the rest unless a root filter excludes them. */
 export function mergeRecentProjects(
   open: OpenProjectRef[],
@@ -110,14 +79,18 @@ export function mergeRecentProjects(
   const result: PickerRecent[] = [];
   const seen = new Set<string>();
   for (const item of open) {
-    if (!usableName(item.name) || !usablePath(item.path) || seen.has(item.path)) continue;
-    seen.add(item.path);
-    result.push({ name: item.name.trim(), path: item.path, open: true, active: item.path === activePath });
+    if (!usableName(item.name) || !usablePath(item.path)) continue;
+    const key = pathKey(item.path);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ name: item.name.trim(), path: item.path, open: true, active: samePath(item.path, activePath) });
   }
   const allowed = (path: string) => !roots.length || roots.some(root => isWithin(root, path));
   for (const item of stored) {
-    if (seen.has(item.path) || !allowed(item.path)) continue;
-    seen.add(item.path);
+    if (!usablePath(item.path) || !allowed(item.path)) continue;
+    const key = pathKey(item.path);
+    if (seen.has(key)) continue;
+    seen.add(key);
     result.push({ name: item.name.trim() || folderName(item.path), path: item.path, open: false, active: false });
   }
   return result.slice(0, Math.max(0, limit));

@@ -21,7 +21,7 @@ class FixtureHerdr extends EventEmitter {
   }
   close() { this.connected = false; }
 }
-const { app } = await createApp({ dataDir: join(root, 'preferences'), allowedRoots: [root], token: 'history-fixture-only', staticDir: resolve('dist'), herdr: new FixtureHerdr(), capabilities: [{ kind: 'claude', name: 'Claude Code', available: true, models: [], reasoning: [], commands: [], supportsSubagents: false }], readTranscript: async () => ({ source: 'native', messages }) });
+const { app } = await createApp({ dataDir: join(root, 'preferences'), trustedRoots: [root], previewRoots: [root], token: 'history-fixture-only', staticDir: resolve('dist'), herdr: new FixtureHerdr(), capabilities: [{ kind: 'claude', name: 'Claude Code', available: true, models: [], reasoning: [], commands: [], supportsSubagents: false }], readTranscript: async () => ({ source: 'native', messages }) });
 await app.listen({ port: 4311, host: '127.0.0.1' });
 console.log('History fixture: http://127.0.0.1:4311/#token=history-fixture-only');
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { void app.close().then(() => rm(root, { recursive: true, force: true })).then(() => process.exit(0)); });

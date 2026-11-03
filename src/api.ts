@@ -23,12 +23,17 @@ export function setAccessToken(value: string) {
 }
 export function getAccessToken() { return accessToken; }
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = 'ApiError'; }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = 'ApiError'; }
+}
+
+/** The server asks the picker to confirm trust before it will create anything here. */
+export function isTrustRequired(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 409 && error.code === 'trust_required';
 }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { credentials: 'omit', ...options, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...options.headers } });
   const body = await response.json().catch(() => ({ error: '服务返回了异常内容，请稍后重试' }));
-  if (!response.ok) throw new ApiError(body.error || '请求失败，请稍后重试', response.status);
+  if (!response.ok) throw new ApiError(body.error || '请求失败，请稍后重试', response.status, typeof body.code === 'string' ? body.code : undefined);
   return body as T;
 }
 export async function apiBlob(path: string, options: RequestInit = {}): Promise<Blob> {

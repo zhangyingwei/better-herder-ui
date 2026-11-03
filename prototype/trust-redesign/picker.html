@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>选择文件夹 · 原型</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <div class="prototype-bar">
+    <b>PROTOTYPE</b>
+    <span>选择文件夹</span>
+    <a href="index.html">原型索引</a>
+  </div>
+
+  <div class="mock-app" aria-hidden="true">
+    <aside class="mock-sidebar">
+      <div class="mock-brand">Better <span>Herdr</span></div>
+      <button class="mock-new" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建项目</span><kbd>本地项目</kbd></button>
+      <p class="mock-label">项目</p>
+      <div class="mock-project is-active"><i></i>existing-project</div>
+      <div class="mock-project"><i></i>client-site</div>
+    </aside>
+    <main class="mock-main">
+      <div class="mock-topbar">existing-project <small>main</small></div>
+      <div class="mock-welcome">
+        <p>本地工作台</p>
+        <h2>把项目放在手边，<br>让工作向前。</h2>
+        <p>对话、文件和项目预览，在同一个工作台。</p>
+        <div class="mock-card"><strong>当前会话</strong><span>等待接入新的项目目录。</span></div>
+      </div>
+    </main>
+  </div>
+
+  <div class="scrim" aria-hidden="true"></div>
+
+  <section class="modal-picker" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+    <header class="modal-head">
+      <button class="head-action" type="button" data-cancel>取消</button>
+      <h2 id="picker-title">选择文件夹</h2>
+      <button class="modal-close" type="button" aria-label="关闭" data-cancel>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+
+    <div class="picker-mode">
+      <div class="segmented" role="tablist" aria-label="选择方式">
+        <button class="segment is-active" type="button" role="tab" aria-selected="true" data-mode="browse">浏览</button>
+        <button class="segment" type="button" role="tab" aria-selected="false" data-mode="input">输入路径</button>
+      </div>
+      <span class="picker-mode-hint">点文件夹浏览，或直接输入路径</span>
+    </div>
+
+    <div class="picker-browse" data-view="browse">
+      <aside class="picker-side" aria-label="位置与最近使用">
+        <section class="picker-side-section">
+          <h3>位置</h3>
+          <button class="picker-side-item" type="button" data-go="~">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></span>
+            <span class="picker-side-copy"><strong>主目录</strong><small>~</small></span>
+          </button>
+          <button class="picker-side-item" type="button" data-go="~/Developer">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+            <span class="picker-side-copy"><strong>Developer</strong><small>~/Developer</small></span>
+          </button>
+          <button class="picker-side-item" type="button" data-go="~/projects">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+            <span class="picker-side-copy"><strong>projects</strong><small>~/projects</small></span>
+          </button>
+          <button class="picker-side-item" type="button" data-go="/">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/></svg></span>
+            <span class="picker-side-copy"><strong>此电脑</strong><small>/</small></span>
+          </button>
+        </section>
+        <section class="picker-side-section">
+          <h3>最近使用</h3>
+          <button class="picker-side-item" type="button" data-go="~/Developer/my-app">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
+            <span class="picker-side-copy"><strong>my-app</strong><small>~/Developer</small></span>
+          </button>
+          <button class="picker-side-item" type="button" data-go="~/projects/client-site">
+            <span class="picker-side-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
+            <span class="picker-side-copy"><strong>client-site</strong><small>~/projects</small></span>
+          </button>
+        </section>
+      </aside>
+
+        <div class="picker-locations-mobile" aria-label="位置与最近使用">
+          <section class="picker-locations-group">
+            <h3>最近使用</h3>
+            <div class="picker-location-card">
+              <button class="picker-location-row" type="button" data-go="~/Developer/my-app">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
+                <span class="picker-location-copy"><strong>my-app</strong><small>~/Developer/my-app</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+              <button class="picker-location-row" type="button" data-go="~/projects/client-site">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
+                <span class="picker-location-copy"><strong>client-site</strong><small>~/projects/client-site</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+            </div>
+          </section>
+          <section class="picker-locations-group">
+            <h3>位置</h3>
+            <div class="picker-location-card">
+              <button class="picker-location-row" type="button" data-go="~">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></span>
+                <span class="picker-location-copy"><strong>主目录</strong><small>~</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+              <button class="picker-location-row" type="button" data-go="~/Developer">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+                <span class="picker-location-copy"><strong>Developer</strong><small>~/Developer</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+              <button class="picker-location-row" type="button" data-go="~/projects">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+                <span class="picker-location-copy"><strong>projects</strong><small>~/projects</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+              <button class="picker-location-row" type="button" data-go="/">
+                <span class="picker-side-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/></svg></span>
+                <span class="picker-location-copy"><strong>此电脑</strong><small>/</small></span>
+                <span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+      <main class="picker-main-pane">
+        <div class="picker-folder-head">
+          <button class="picker-back" type="button" aria-label="返回上一级" data-up>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>
+          </button>
+          <div class="picker-folder-title"><strong data-current-name>Developer</strong><small data-current-count>3 个文件夹</small></div>
+        </div>
+        <div class="picker-folder-list" data-folder-list aria-label="子文件夹"></div>
+        <footer class="picker-browse-foot">
+          <div class="picker-crumbs" data-crumbs aria-label="当前路径"></div>
+          <span class="picker-current-path" data-current-path></span>
+          <div class="picker-foot-actions">
+            <button class="button-secondary" type="button" data-cancel>取消</button>
+            <button class="button-primary" type="button" data-choose>选择此文件夹</button>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <div class="picker-input-view" data-view="input" hidden>
+      <div class="picker-input-card">
+        <h3>输入文件夹路径</h3>
+        <p>支持 ~、绝对路径，也可以直接从剪贴板粘贴。</p>
+        <form data-path-form>
+          <div class="picker-path-input">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+            <input type="text" placeholder="~/Developer/my-app" aria-label="文件夹路径" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-path-input>
+            <button class="picker-paste" type="button" data-paste>粘贴</button>
+          </div>
+          <div class="picker-input-actions">
+            <button class="button-primary" type="submit">前往</button>
+          </div>
+        </form>
+        <p class="picker-input-error" data-input-error hidden role="alert"></p>
+        <p class="picker-input-hint">不知道该填什么？<button type="button" data-mode="browse">切回浏览</button>，按文件夹点选。原型演示路径：<code>~</code>、<code>~/Developer</code>、<code>~/projects</code>、<code>/</code>。</p>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const clean = new URLSearchParams(location.search).get('clean') === '1';
+    if (clean) document.body.classList.add('is-clean');
+
+    const tree = {
+      '/': { name: '此电脑', parent: null, children: ['Users', 'Volumes', 'private'] },
+      '~': { name: '主目录', parent: '/', children: ['Developer', 'projects', 'Documents'] },
+      '~/Developer': { name: 'Developer', parent: '~', children: ['my-app', 'design-assets', 'scratch'] },
+      '~/Developer/my-app': { name: 'my-app', parent: '~/Developer', children: ['src', 'docs', 'scripts'] },
+      '~/Developer/design-assets': { name: 'design-assets', parent: '~/Developer', children: ['icons', 'exports'] },
+      '~/Developer/scratch': { name: 'scratch', parent: '~/Developer', children: [] },
+      '~/projects': { name: 'projects', parent: '~', children: ['client-site', 'api-server'] },
+      '~/projects/client-site': { name: 'client-site', parent: '~/projects', children: ['app', 'public'] },
+      '~/projects/api-server': { name: 'api-server', parent: '~/projects', children: ['src', 'tests'] },
+      '~/Documents': { name: 'Documents', parent: '~', children: ['notes'] },
+      '~/Documents/notes': { name: 'notes', parent: '~/Documents', children: [] },
+    };
+    const childPath = (parent, child) => parent === '/' ? `/${child}` : `${parent}/${child}`;
+    const parentPath = path => tree[path]?.parent ?? null;
+
+    let current = '~/Developer';
+    let history = ['~', '~/Developer'];
+    let mode = 'browse';
+    const mobile = matchMedia('(max-width: 959px)').matches;
+
+    const browse = document.querySelector('[data-view="browse"]');
+    const inputView = document.querySelector('[data-view="input"]');
+    const folderList = document.querySelector('[data-folder-list]');
+    const crumbs = document.querySelector('[data-crumbs]');
+    const currentName = document.querySelector('[data-current-name]');
+    const currentCount = document.querySelector('[data-current-count]');
+    const currentPath = document.querySelector('[data-current-path]');
+    const input = document.querySelector('[data-path-input]');
+    const inputError = document.querySelector('[data-input-error]');
+
+    function segments(next) {
+      mode = next;
+      browse.hidden = next !== 'browse';
+      inputView.hidden = next !== 'input';
+      document.querySelectorAll('[data-mode]').forEach(button => {
+        const active = button.dataset.mode === next;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-selected', String(active));
+      });
+      if (next === 'input') { input.focus(); input.select(); }
+      if (next === 'browse') document.querySelectorAll('[data-mode="browse"]').forEach(button => button.classList.add('is-active'));
+    }
+
+    function setCurrent(path, { push = true, showLocations = false } = {}) {
+      if (!tree[path]) return;
+      current = path;
+      if (push) history.push(path);
+      if (mobile) browse.classList.toggle('is-folder', !showLocations);
+      render();
+    }
+
+    function chain(path) {
+      if (path === '/') return ['/'];
+      if (path === '~') return ['~'];
+      const parts = path.replace(/^~\//, '').split('/');
+      return ['~', ...parts.map((_, index) => `~/${parts.slice(0, index + 1).join('/')}`)];
+    }
+
+    function go(path) {
+      if (!tree[path]) return;
+      current = path;
+      history = chain(path);
+      if (mobile) browse.classList.add('is-folder');
+      render();
+    }
+
+    function render() {
+      const node = tree[current];
+      currentName.textContent = node.name;
+      currentCount.textContent = `${node.children.length} 个文件夹`;
+      currentPath.textContent = current;
+      currentPath.title = current;
+      folderList.replaceChildren();
+      if (!node.children.length) {
+        const empty = document.createElement('div');
+        empty.className = 'picker-empty';
+        empty.textContent = '没有子文件夹。可以直接选择当前文件夹。';
+        folderList.append(empty);
+      } else {
+        for (const name of node.children) {
+          const path = childPath(current, name);
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'picker-folder-row';
+          button.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="picker-folder-name"></span><span class="picker-chevron"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>';
+          button.querySelector('.picker-folder-name').textContent = name;
+          button.addEventListener('click', () => setCurrent(path));
+          folderList.append(button);
+        }
+      }
+
+      crumbs.replaceChildren();
+      const parts = current === '/' ? ['/'] : current.replace(/^~\//, '').split('/');
+      const paths = current === '/' ? ['/'] : ['~', ...parts.map((_, index) => `~/${parts.slice(0, index + 1).join('/')}`)];
+      const names = current === '/' ? ['/'] : ['~', ...parts];
+      paths.forEach((path, index) => {
+        if (index) {
+          const sep = document.createElement('span');
+          sep.className = 'picker-sep';
+          sep.textContent = '/';
+          crumbs.append(sep);
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `picker-crumb${path === current ? ' is-current' : ''}`;
+        button.textContent = names[index];
+        button.disabled = path === current;
+        button.addEventListener('click', () => go(path));
+        crumbs.append(button);
+      });
+
+      document.querySelectorAll('.picker-side-item').forEach(item => {
+        item.classList.toggle('is-active', item.dataset.go === current);
+      });
+      if (mode === 'browse') browse.hidden = false;
+      inputView.hidden = mode !== 'input';
+    }
+
+    document.querySelectorAll('[data-go]').forEach(button => {
+      button.addEventListener('click', () => go(button.dataset.go));
+    });
+
+    document.querySelector('[data-up]').addEventListener('click', () => {
+      if (mobile && !browse.classList.contains('is-folder')) return;
+      if (history.length > 1) {
+        history.pop();
+        current = history[history.length - 1];
+        if (mobile) browse.classList.add('is-folder');
+        render();
+      } else if (mobile) {
+        browse.classList.remove('is-folder');
+      }
+    });
+
+    document.querySelectorAll('[data-mode]').forEach(button => {
+      button.addEventListener('click', () => segments(button.dataset.mode));
+    });
+
+    document.querySelector('[data-path-form]').addEventListener('submit', event => {
+      event.preventDefault();
+      const value = input.value.trim().replace(/\/+$/, '') || '/';
+      if (!tree[value]) {
+        inputError.hidden = false;
+        inputError.textContent = '原型里没有这个目录。试试 ~、~/Developer、~/projects 或 /。';
+        input.focus();
+        return;
+      }
+      inputError.hidden = true;
+      current = value;
+      history = chain(value);
+      if (mobile) browse.classList.add('is-folder');
+      segments('browse');
+      render();
+    });
+
+    document.querySelector('[data-paste]').addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) { input.value = text.trim(); inputError.hidden = true; }
+      } catch {
+        input.focus();
+        inputError.hidden = false;
+        inputError.textContent = '浏览器没有允许读取剪贴板。已聚焦输入框，长按粘贴即可。';
+      }
+    });
+
+    document.querySelector('[data-choose]').addEventListener('click', () => {
+      const suffix = clean ? '&clean=1' : '';
+      location.href = `trust.html?path=${encodeURIComponent(current)}${suffix}`;
+    });
+
+    document.querySelectorAll('[data-cancel]').forEach(button => button.addEventListener('click', () => {
+      if (history.length > 1) history.back();
+    }));
+
+    render();
+    if (mobile) browse.classList.remove('is-folder');
+  </script>
+</body>
+</html>

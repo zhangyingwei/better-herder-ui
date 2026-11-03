@@ -6,7 +6,7 @@ import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { groupProjects, projectBranch, suggestWorktreeBranch } from './worktree';
 import { PermissionPicker } from './components/PermissionPicker';
-import { api, getAccessToken, listAgentCommands, setAccessToken, setCsrf } from './api';
+import { api, getAccessToken, isTrustRequired, listAgentCommands, setAccessToken, setCsrf } from './api';
 import { userErrorText } from './error-copy';
 import { KIND_LABELS } from './agent-kind';
 import { createRequestId } from './id';
@@ -22,6 +22,7 @@ import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
+import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
@@ -29,6 +30,7 @@ import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
 import { folderName, rememberRecentProject } from './recent-projects';
+import { isAbsolutePath, isWindowsPath, isWithin, normalizePath, samePath } from './path-utils';
 import { loadKeepKeyboard, saveKeepKeyboard } from './input-preference';
 import {
   SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
@@ -70,7 +72,9 @@ function Glyph({ name, size = 18 }: { name: string; size?: number }) {
 const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'development']);
 const isWorkBranch = (branch: string) => Boolean(branch) && !quietBranches.has(branch);
 /** Show the project path relative to the home directory, the way a repo list does. */
-const displayProjectPath = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
+const displayProjectPath = (path: string) => path
+  .replace(/^\/(?:Users|home)\/[^/]+/i, '~')
+  .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, '~');
 /** A stable, quiet project tint; the projects themselves have no brand colour. */
 function projectTone(index: number) {
   return `tone-${(index % 3) + 1}`;
@@ -383,6 +387,7 @@ export default function App() {
   const retryingOffline = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const listPageRef = useRef<HTMLElement>(null);
+  const projectListRef = useRef<HTMLElement>(null);
   const listDimRef = useRef<HTMLDivElement>(null);
   const paneSettleTimer = useRef<number | undefined>(undefined);
   const paneOpenRef = useRef(false);
@@ -859,7 +864,11 @@ export default function App() {
       rememberRecentProject(opened.project.name, opened.project.path);
       setCreateOpen(false);
     }
-    catch (e) { setError(userErrorText(e)); } finally { setBusy(false); }
+    catch (e) {
+      // The picker owns the trust confirmation; everything else stays in the shared banner.
+      if (isTrustRequired(e)) throw e;
+      setError(userErrorText(e));
+    } finally { setBusy(false); }
   }
   async function enterWorktree(result: { project: Project; panel?: Panel }) {
     if (result.panel) {
@@ -967,11 +976,23 @@ export default function App() {
     if (!project) return;
     let path = input.replace(/^file:\/\//, '');
     try { path = decodeURIComponent(path); } catch { /* Keep literal file names. */ }
+    // file:///C:/... leaves a URL slash before the drive letter.
+    if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
     const suffix = path.match(/(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+)?|#line=(\d+))$/i);
     const changeLine = change?.located !== false ? change?.hunks.find(hunk => hunk.newStart > 0)?.newStart : undefined;
     const line = suffix ? Number(suffix[1] || suffix[2] || suffix[3]) : changeLine;
     if (suffix) path = path.slice(0, suffix.index);
-    if (path.startsWith(project.path + '/')) path = path.slice(project.path.length + 1);
+    // Windows links use backslashes and drive letters; compare on a normalized
+    // form so an absolute link inside the project becomes project-relative.
+    if (isAbsolutePath(path)) {
+      const root = normalizePath(project.path);
+      const target = normalizePath(path);
+      if (samePath(path, project.path)) path = '';
+      else if (isWithin(project.path, path)) path = target.slice(root.length).replace(/^\/+/, '');
+      else path = target;
+    } else if (isWindowsPath(project.path)) {
+      path = path.replace(/\\/g, '/');
+    }
     // Absolute paths are forwarded to the server, which decides by the preview scope setting.
     // A path with `..` is rejected silently: these links are generated by us, so this only
     // guards against a malformed one and has nowhere useful to report it.
@@ -1198,6 +1219,8 @@ export default function App() {
     return () => window.removeEventListener('resize', dismiss);
   }, [menuProject]);
   useHistoryDismiss(Boolean(panelUi.toolOpen), closeTools);
+  // The project list keeps its scrollbar hidden until the user actually scrolls.
+  useAutoHideScrollbar(projectListRef);
   // The phone conversation page and the list below it stay mounted. The edge
   // drag writes inline transforms on the main thread; release hands the same
   // curve back to CSS, exactly like the old drawer's close gesture.
@@ -1348,7 +1371,7 @@ export default function App() {
         : <div className="brand-line"><Wordmark /></div>}
       {!mobile && <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>}
       {!mobile && <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>}
-      <nav className="project-list" aria-label="项目列表">
+      <nav ref={projectListRef} className="project-list" aria-label="项目列表">
         {projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
@@ -1466,7 +1489,7 @@ export default function App() {
           })}</div>)}
           {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
-        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && !narrowTools && toolsVisible && panel ? panelWidthFromRatio(panelRatio, workspaceWidthRef.current || panelWorkspaceWidth) : 0} onDismiss={dismiss} />
@@ -1474,7 +1497,7 @@ export default function App() {
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
-    {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
+    {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
     {closingProject && <Modal key="close-project" alert title={closingTarget?.worktree?.isLinked ? '关闭 Worktree 工作区' : '关闭项目'} onClose={() => { setClosingProject(''); setDeleteWorktreeOnClose(false); }}>
       <p>{closingTarget?.worktree?.isLinked ? <>将关闭 Worktree「{projectBranch(closingTarget, state?.panels ?? []) || closingTarget.name}」的工作区及其所有会话。</> : closingWorktrees.length > 0 ? <>将关闭项目「{closingTarget?.name}」以及 {closingWorktrees.length} 个 Worktree 工作区及其所有会话。磁盘上的文件和分支会保留。</> : <>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</>}</p>

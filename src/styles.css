@@ -612,3 +612,15 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
   .sidebar-resize-handle:hover,.sidebar-resize-handle:focus-visible{background:#6d8e7755}
   .workbench.is-resizing-sidebar{cursor:col-resize;user-select:none}
 }
+
+/* The left rail's scrollbar appears only while the list scrolls. The 7px gutter
+   stays reserved, so revealing the thumb never shifts the list underneath it. */
+.sidebar .project-list::-webkit-scrollbar-thumb { background: transparent; }
+.sidebar .project-list.is-scrolling::-webkit-scrollbar-thumb { background: #d8d8d2; }
+/* Firefox has no ::-webkit-scrollbar; the standard property covers it there.
+   Chrome ignores the pseudo-elements once the standard property is set, so it
+   stays scoped to browsers that cannot style the WebKit thumb. */
+@supports not selector(::-webkit-scrollbar) {
+  .sidebar .project-list { scrollbar-color: transparent transparent; }
+  .sidebar .project-list.is-scrolling { scrollbar-color: #d8d8d2 transparent; }
+}

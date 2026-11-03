@@ -438,3 +438,14 @@ test('an archive fails cleanly when a file disappears before it is read', async 
     return true;
   });
 });
+
+test('Windows absolute project paths, relative backslashes and external previews are accepted', { skip: process.platform !== 'win32' }, async t => {
+  const { base, root } = await fixture(t);
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src', 'main.ts'), 'export {};');
+  const canonical = await validateProjectPath(root, [base]);
+  assert.equal(canonical, await realpath(root));
+  assert.deepEqual((await listFiles(canonical, 'src')).map(entry => entry.path), ['src/main.ts']);
+  assert.equal((await readProjectFile(canonical, String.raw`src\main.ts`)).content, 'export {};');
+  assert.equal((await readProjectFile(canonical, join(root, 'src', 'main.ts'), { scope: 'roots', allowedRoots: [base] })).content, 'export {};');
+});

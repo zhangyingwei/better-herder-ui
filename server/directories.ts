@@ -1,14 +1,17 @@
 import { constants } from 'node:fs';
 import { access, mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
 import type { DirectoryListing } from '../shared/types.js';
+import { expandHomePath, isAbsolutePath, samePath } from './native-path.js';
+import { isTrusted, isWithinRoot, canonicalRoots } from './trust.js';
 
 const IGNORED = new Set(['node_modules', 'vendor', 'dist', 'build', 'coverage', '__pycache__', 'venv']);
 const MAX_FOLDER_NAME = 80;
+const TRUST_REQUIRED = '此目录尚未信任，请确认后添加信任。';
 
 export class DirectoryServiceError extends Error {
-  constructor(message: string, public readonly statusCode: number) {
+  constructor(message: string, public readonly statusCode: number, public readonly code?: string) {
     super(message);
     this.name = 'DirectoryServiceError';
   }
@@ -26,103 +29,120 @@ function safeError(error: unknown): DirectoryServiceError {
   }
 }
 function absolutePath(input: string): string {
-  if (typeof input !== 'string' || !input || /[\x00-\x1f\x7f\\]/.test(input)) {
+  if (typeof input !== 'string' || !input || /[\x00-\x1f\x7f]/.test(input)) {
     throw new DirectoryServiceError('目录路径无效', 400);
   }
-  if (input === '~') input = homedir();
-  else if (input.startsWith('~/')) input = resolve(homedir(), input.slice(2));
-  if (!isAbsolute(input)) throw new DirectoryServiceError('请提供绝对目录路径，可使用 ~ 表示主目录', 400);
-  return resolve(input);
-}
-function within(root: string, path: string): boolean {
-  const rest = relative(root, path);
-  return !rest || (!isAbsolute(rest) && rest !== '..' && !rest.startsWith(`..${sep}`));
+  const expanded = expandHomePath(input);
+  if (!isAbsolutePath(expanded)) throw new DirectoryServiceError('请提供绝对目录路径，可使用 ~ 表示主目录', 400);
+  return resolve(expanded);
 }
 function ignored(name: string): boolean { return name.startsWith('.') || IGNORED.has(name); }
-function assertVisible(root: string, path: string): void {
-  if (relative(root, path).split(sep).some(ignored)) {
-    throw new DirectoryServiceError('不允许访问隐藏、依赖或构建目录', 403);
-  }
-}
 async function readable(path: string): Promise<void> {
   if (!(await stat(path)).isDirectory()) throw new DirectoryServiceError('路径必须指向目录', 400);
   await access(path, constants.R_OK | constants.X_OK);
 }
 
-interface AllowedRoot { path: string; aliases: string[] }
+interface QuickLocation { name: string; path: string; trusted: boolean }
 
-async function configuredRoots(inputs: string[]): Promise<AllowedRoot[]> {
-  if (!Array.isArray(inputs)) throw new DirectoryServiceError('目录配置无效', 400);
-  const roots: AllowedRoot[] = [];
-  for (const input of inputs) {
+/**
+ * Quick-access entries are not an access boundary. A configured location that
+ * cannot be read is simply not offered, like a missing bookmark. `trusted`
+ * tells the picker whether the entry may act as a creation boundary.
+ */
+async function readableLocations(inputs: string[], trustedRoots: string[]): Promise<QuickLocation[]> {
+  // A caller may pass a trusted root in its alias spelling; compare canonical
+  // paths so the chip marking matches what creation would actually allow.
+  const trust = await canonicalRoots(trustedRoots);
+  const locations: QuickLocation[] = [];
+  for (const input of Array.isArray(inputs) ? inputs : []) {
     try {
-      const alias = absolutePath(input), root = await realpath(alias);
-      await readable(root);
-      const existing = roots.find(item => item.path === root);
-      if (existing) existing.aliases.push(alias);
-      else roots.push({ path: root, aliases: [alias, root] });
-    } catch (error) {
-      if (safeError(error).statusCode >= 500) throw error;
-    }
+      const path = await realpath(absolutePath(input));
+      await readable(path);
+      if (locations.some(item => samePath(item.path, path))) continue;
+      locations.push({ name: basename(path) || path, path, trusted: trust.some(root => samePath(root, path)) });
+    } catch { /* Skip unreadable or missing locations. */ }
   }
-  if (!roots.length) throw new DirectoryServiceError('没有可读取的目录，请检查服务配置', 403);
-  return roots;
+  return locations;
 }
 
-/** Resolve a requested path to a real directory inside the most specific configured root. */
-async function resolveAllowed(path: string | undefined, roots: AllowedRoot[]): Promise<{ root: AllowedRoot; target: string }> {
-  const requested = path === undefined || path === '' ? roots[0].path : absolutePath(path);
-  const candidates = roots.filter(root => root.aliases.some(alias => within(alias, requested)));
-  if (!candidates.length) throw new DirectoryServiceError('目录不在允许访问的范围内', 403);
-  const target = await realpath(requested);
-  const root = candidates.filter(root => within(root.path, target)).sort((a, b) => b.path.length - a.path.length)[0];
-  if (!root) throw new DirectoryServiceError('目录不在允许访问的范围内', 403);
-  const alias = root.aliases.filter(alias => within(alias, requested)).sort((a, b) => b.length - a.length)[0];
-  assertVisible(alias, requested);
-  assertVisible(root.path, target);
-  return { root, target };
-}
-
-export async function listDirectories(path: string | undefined, allowedRoots: string[]): Promise<DirectoryListing> {
+/** Home first, then the first quick location, then the filesystem root of the current path. */
+async function startPath(locations: QuickLocation[]): Promise<string> {
   try {
-    const roots = await configuredRoots(allowedRoots);
-    const { root, target } = await resolveAllowed(path, roots);
+    const home = await realpath(homedir());
+    await readable(home);
+    return home;
+  } catch { /* A missing or unreadable home falls through to the quick locations. */ }
+  if (locations.length) return locations[0].path;
+  return parse(resolve(process.cwd())).root;
+}
+
+/**
+ * Browse any readable absolute directory. `locations` only seeds the default
+ * start path and the quick-access chips; it never limits which paths may be
+ * listed. The third argument marks which chips are real trusted roots.
+ */
+export async function listDirectories(path: string | undefined, locations: string[], trustedRoots: string[] = locations): Promise<DirectoryListing> {
+  try {
+    const roots = await readableLocations(locations, trustedRoots);
+    const target = path === undefined || path === '' ? await startPath(roots) : await realpath(absolutePath(path));
     await readable(target);
     const entries: DirectoryListing['entries'] = [];
     for (const item of await readdir(target, { withFileTypes: true })) {
       if (ignored(item.name) || (!item.isDirectory() && !item.isSymbolicLink())) continue;
       try {
         const child = await realpath(join(target, item.name));
-        if (!within(root.path, child)) continue;
-        assertVisible(root.path, child);
+        // Browsing is unrestricted, but an alias into a hidden or dependency
+        // directory would expose what the entry filters deliberately hide.
+        if (ignored(basename(child))) continue;
         await readable(child);
         entries.push({ name: item.name, path: child });
       } catch (error) {
         if (safeError(error).statusCode >= 500) throw error;
       }
     }
-    return { path: target, parent: target === root.path ? null : dirname(target),
+    const filesystemRoot = parse(target).root;
+    return {
+      path: target,
+      parent: samePath(target, filesystemRoot) ? null : dirname(target),
       entries: entries.sort((a, b) => a.name.localeCompare(b.name, 'en')),
-      roots: roots.map(root => ({ name: basename(root.path) || root.path, path: root.path })) };
+      roots,
+    };
   } catch (error) { throw safeError(error); }
 }
+
+const WINDOWS_RESERVED_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
 
 function folderName(value: string): string {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name || name.length > MAX_FOLDER_NAME || /[\/\\\x00-\x1f\x7f]/.test(name) || name === '.' || name === '..') {
     throw new DirectoryServiceError('文件夹名称无效', 400);
   }
+  // Windows silently rejects these names (and trailing dots/spaces) at mkdir.
+  if (process.platform === 'win32' && (WINDOWS_RESERVED_NAME.test(name) || /[. ]$/.test(name))) {
+    throw new DirectoryServiceError('文件夹名称无效', 400);
+  }
   if (ignored(name)) throw new DirectoryServiceError('不能创建隐藏或依赖目录', 403);
   return name;
 }
 
-/** Create one folder inside an allowed root without opening a broader filesystem boundary. */
-export async function createDirectory(path: string | undefined, name: string, allowedRoots: string[]): Promise<{ name: string; path: string }> {
+/** Create one folder inside a trusted root; browsing itself is not restricted. */
+export async function createDirectory(path: string | undefined, name: string, trustedRoots: string[]): Promise<{ name: string; path: string }> {
   try {
     const folder = folderName(name);
-    const roots = await configuredRoots(allowedRoots);
-    const { target } = await resolveAllowed(path, roots);
+    const target = await realpath(absolutePath(path ?? ''));
     await readable(target);
+    // Accept both a canonical root and an alias spelling (settings stores the
+    // canonical form; a direct caller may still pass the path it was given).
+    const roots = await canonicalRoots(trustedRoots);
+    if (!(await isTrusted(target, roots))) {
+      throw new DirectoryServiceError(TRUST_REQUIRED, 409, 'trust_required');
+    }
+    // The folder name itself is checked above; a hidden or dependency parent
+    // would still make the new folder unreachable through the browser.
+    const root = roots.find(item => isWithinRoot(item, target));
+    if (root && relative(root, target).split(sep).some(ignored)) {
+      throw new DirectoryServiceError('不允许在隐藏、依赖或构建目录中创建文件夹', 403);
+    }
     await access(target, constants.W_OK);
     const created = join(target, folder);
     try {

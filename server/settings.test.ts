@@ -67,6 +67,46 @@ test('corrupt or unexpected settings fall back to launch defaults', async t => {
   assert.deepEqual(wrongStore.settings, {});
 });
 
+test('trusted and preview roots persist independently and an empty list is kept', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bh-settings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'settings.json');
+
+  const store = new SettingsStore(path);
+  await store.load();
+  await store.update({ trustedRoots: ['/code'], previewRoots: ['/preview', '/code'] });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { trustedRoots: ['/code'], previewRoots: ['/preview', '/code'] });
+
+  const reloaded = new SettingsStore(path);
+  await reloaded.load();
+  assert.deepEqual(reloaded.settings, { trustedRoots: ['/code'], previewRoots: ['/preview', '/code'] });
+
+  // An empty list means "no trusted roots" and must survive a reload as an
+  // explicit value rather than being treated as missing and reseeded.
+  await reloaded.update({ trustedRoots: [] });
+  const cleared = new SettingsStore(path);
+  await cleared.load();
+  assert.deepEqual(cleared.settings.trustedRoots, []);
+  assert.deepEqual(cleared.settings.previewRoots, ['/preview', '/code']);
+});
+
+test('a corrupt root field is dropped on its own', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bh-settings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const mixed = join(root, 'mixed.json');
+  await writeFile(mixed, JSON.stringify({ trustedRoots: ['/code', 42], previewRoots: ['/preview'], browserOrigins: ['https://example.com'] }));
+  const mixedStore = new SettingsStore(mixed);
+  await mixedStore.load();
+  assert.deepEqual(mixedStore.settings, { browserOrigins: ['https://example.com'], previewRoots: ['/preview'] });
+
+  const oversized = join(root, 'oversized.json');
+  await writeFile(oversized, JSON.stringify({ trustedRoots: ['/code'], previewRoots: Array.from({ length: 201 }, () => '/preview'), previewScope: 'roots' }));
+  const oversizedStore = new SettingsStore(oversized);
+  await oversizedStore.load();
+  assert.deepEqual(oversizedStore.settings, { previewScope: 'roots', trustedRoots: ['/code'] }, '超过 200 项的列表被丢弃，其他字段保留');
+});
+
 test('preview scope persists independently and invalid values are dropped', async t => {
   const root = await mkdtemp(join(tmpdir(), 'bh-settings-'));
   t.after(() => rm(root, { recursive: true, force: true }));

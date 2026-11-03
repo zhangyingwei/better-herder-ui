@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useIsMobile } from '../modal';
 import type { AgentCapability } from '../../shared/types';
 import { PreviewScopeSettings } from './PreviewScopeSettings';
+import { AccessSettings } from './AccessSettings';
 import { EmptyState } from './EmptyState';
 import { NotificationSettings } from './NotificationSettings';
 import { PwaSettings } from './PwaSettings';
@@ -10,7 +11,7 @@ import { InputSettings } from './InputSettings';
 import { TextSizeSettings } from './TextSizeSettings';
 import './settings.css';
 
-type IconName = 'globe' | 'file' | 'bell' | 'window' | 'link' | 'type' | 'refresh' | 'check' | 'close';
+type IconName = 'globe' | 'file' | 'bell' | 'window' | 'link' | 'type' | 'refresh' | 'check' | 'close' | 'lock';
 
 function SettingsGlyph({ name, size = 16 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -23,6 +24,7 @@ function SettingsGlyph({ name, size = 16 }: { name: IconName; size?: number }) {
     refresh: <><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></>,
     check: <path d="m5 12 4 4L19 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
+    lock: <><path d="M7 10V8a5 5 0 0 1 10 0v2" /><rect x="5" y="10" width="14" height="10" rx="2.5" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -56,11 +58,18 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
       }],
     },
     {
-      id: 'files', label: '文件', icon: 'file' as const, title: '文件预览',
+      id: 'files', label: '文件', icon: 'file' as const, title: '文件',
       sections: [{
-        id: 'files', title: '文件预览',
+        id: 'preview', title: '文件预览',
         hint: '控制对话中点击文件路径时的预览范围，修改后立即生效。',
         body: <PreviewScopeSettings />,
+      }],
+    },
+    {
+      id: 'access', label: '访问', icon: 'lock' as const, title: '访问',
+      sections: [{
+        // Phones stack every pane, so this pane needs its own visible label.
+        id: 'access', title: mobile ? '访问' : '', hint: '', body: <AccessSettings />,
       }],
     },
     {
@@ -140,12 +149,12 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
         hidden={!mobile && active !== pane.id}
       >
         {!mobile && <header className="settings-pane-head"><h2>{pane.title}</h2></header>}
-        {pane.sections.map(section => <section key={section.id} className="settings-section" aria-label={section.title}>
-          <div className="settings-section-head">
+        {pane.sections.map(section => <section key={section.id} className="settings-section" aria-label={section.title || '访问目录'}>
+          {section.title && <div className="settings-section-head">
             <h3>{section.title}</h3>
             {'action' in section && section.action}
-          </div>
-          <p className="settings-hint">{section.hint}</p>
+          </div>}
+          {section.hint && <p className="settings-hint">{section.hint}</p>}
           <div className="settings-section-body">{section.body}</div>
         </section>)}
       </div>)}

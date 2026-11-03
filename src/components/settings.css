@@ -375,6 +375,121 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
 }
 .settings-section .inline-error { margin-top: 10px; }
 
+/* Access folders: two permission lists, each with a collapsed add action until
+   the user asks for it. Trust and preview stay visually independent. */
+.settings-access { display: flex; flex-direction: column; gap: 22px; }
+.settings-access-group { display: flex; flex-direction: column; }
+.settings-access-head { display: flex; align-items: center; gap: 8px; margin: 0 2px 4px; }
+.settings-access-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: var(--radius-circle);
+}
+.settings-access-mark.is-trusted { background: var(--color-accent-soft); color: var(--color-accent); }
+.settings-access-mark.is-preview { background: var(--color-info-soft); color: var(--color-info); }
+.settings-access-head h3 { margin: 0; color: var(--color-ink); font-size: var(--text-lg); font-weight: 600; letter-spacing: -.05px; }
+.settings-access-hint { max-width: 62em; margin: 0 2px 9px; color: var(--color-muted); font-size: var(--text-md); line-height: 1.6; }
+
+.settings-access-row { align-items: flex-start; }
+.settings-access-row-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin-top: 1px;
+  border-radius: var(--radius-circle);
+  background: var(--color-fill);
+  color: var(--color-muted);
+}
+.settings-access-row-mark.is-trusted { background: var(--color-accent-soft); color: var(--color-accent); }
+.settings-access-row-mark.is-preview { background: var(--color-info-soft); color: var(--color-info); }
+.settings-access-copy { gap: 1px; }
+.settings-access-path { min-width: 0; color: var(--color-ink-soft); font: var(--text-base)/1.5 var(--font-mono); overflow-wrap: anywhere; word-break: break-word; }
+.settings-access-copy small { color: var(--color-muted-faint); font-size: var(--text-xs); }
+.settings-access-remove {
+  flex: none;
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--color-danger);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+.settings-access-remove:hover:not(:disabled) { background: var(--color-danger-soft); }
+.settings-access-empty .empty-state.is-inline { padding: 15px 14px; }
+
+.settings-access-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-top: .5px solid var(--color-ios-separator-soft);
+  color: var(--color-accent);
+  font-size: var(--text-base);
+  font-weight: 500;
+  text-align: left;
+}
+.settings-access-add:hover:not(:disabled) { background: var(--color-accent-soft); }
+.settings-access-plus {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--color-accent-line);
+  border-radius: var(--radius-circle);
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+
+.settings-access-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-top: .5px solid var(--color-ios-separator-soft);
+  background: #fbfbf7;
+}
+.settings-access-form input {
+  min-width: 0;
+  flex: 1;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid #deded3;
+  border-radius: var(--radius-sm);
+  background: var(--color-white);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+}
+.settings-access-form input::placeholder { color: var(--color-placeholder); }
+.settings-access-form input:focus { outline: none; border-color: var(--color-focus-accent); box-shadow: 0 0 0 3px #3f725414; }
+.settings-access-form-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.settings-access-submit {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-white);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+.settings-access-submit:hover:not(:disabled) { background: var(--color-accent-strong); }
+.settings-access-submit:disabled { background: #c7d2c5; }
+.settings-access-cancel {
+  min-height: 36px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  font-size: var(--text-md);
+}
+.settings-access-cancel:hover:not(:disabled) { background: var(--color-fill); color: var(--color-ink-soft); }
+.settings-access-group .inline-error { margin-top: 8px; }
+
 /* On a single-section pane the side action belongs in the title row, like a
    System Settings toolbar button, instead of floating above the description. */
 @media (min-width: 960px) {
@@ -473,6 +588,27 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
   .settings-scope-warning { padding: 12px 14px; font-size: var(--text-lg); }
   .settings-status { font-size: var(--text-xl); }
   .settings-status i { width: 7px; height: 7px; }
+
+  .settings-access { gap: 28px; }
+  .settings-access-group { display: flex; flex-direction: column; }
+  .settings-access-head { order: 1; margin: 0 2px 8px; }
+  .settings-access-head h3 { color: var(--color-muted); font-size: var(--text-lg); font-weight: 400; letter-spacing: 0; }
+  .settings-access-mark { width: 22px; height: 22px; }
+  .settings-access-hint { order: 3; margin: 8px 2px 0; font-size: var(--text-lg); line-height: 1.55; }
+  .settings-access-group .settings-card { order: 2; }
+  .settings-access-group .inline-error { order: 4; margin-top: 10px; font-size: var(--text-lg); }
+  .settings-access-row { min-height: 52px; padding: 9px 16px; gap: 11px; }
+  .settings-access-row-mark { width: 30px; height: 30px; }
+  .settings-access-path { font-size: var(--text-lg); }
+  .settings-access-copy small { font-size: var(--text-base); }
+  .settings-access-remove { min-height: 44px; padding: 0 8px; font-size: var(--text-lg); }
+  .settings-access-add { min-height: 50px; padding: 0 16px; font-size: var(--text-2xl); }
+  .settings-access-form { flex-wrap: wrap; padding: 9px 16px; }
+  .settings-access-form input { flex-basis: 100%; height: 44px; font-size: 16px; border-radius: var(--radius-lg); }
+  .settings-access-form-actions { width: 100%; justify-content: flex-end; }
+  .settings-access-submit { min-height: 44px; font-size: var(--text-lg); }
+  .settings-access-cancel { min-height: 44px; font-size: var(--text-lg); }
+  .settings-access-empty .empty-state.is-inline { padding: 16px; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
