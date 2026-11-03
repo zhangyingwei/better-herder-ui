@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useDragControls, useMotionValue, useReducedMotion, useTransform, type PanInfo } from 'motion/react';
+import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
 import type { Agent, AgentCapability, FileChange, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
@@ -18,8 +17,8 @@ import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { sessionActivity, type SessionActivity } from './session-activity';
 import { childrenOf } from './subagents';
-import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
+import { AlertDialog, Icon, ListRow, Overlay, Popover, Sheet, type IconName } from './ui';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
@@ -55,18 +54,19 @@ const Tools = lazy(() => import('./components/Tools').then(module => ({ default:
 
 type Draft = { text: string; contexts: string[] };
 const emptyDraft: Draft = { text: '', contexts: [] };
-function Glyph({ name, size = 18 }: { name: string; size?: number }) {
-  const paths: Record<string, ReactNode> = {
-    plus: <path d="M12 5v14M5 12h14" />, close: <path d="m6 6 12 12M18 6 6 18" />, menu: <path d="M4 6h16M4 12h16M4 18h16" />,
-    back: <path d="m15 6-6 6 6 6" />,
-    folder: <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z" />,
-    folderOpen: <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />, chevron: <path d="m9 6 6 6-6 6" />,
-    panel: <><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M15 3v18" /></>, branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7a8 8 0 0 1-8 8H6" /></>,
-    more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>, check: <path d="m5 12 4 4L19 6" />, alert: <><path d="M12 7.5v5.4" /><path d="M12 16.6h.01" /></>, arrow: <path d="M7 17 17 7M7 7h10v10" />,
-    gear: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>,
-    refresh: <><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></>,
-  };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.plus}</svg>;
+/**
+ * App's 15 line icons now render from the shared registry. The local names and
+ * the 18px default stay so no call site changes; `folderOpen` is the one name
+ * the shared set spells with a dash. Geometry is identical (see icon.tsx).
+ */
+const GLYPH_ICONS: Record<'plus' | 'close' | 'menu' | 'back' | 'folder' | 'folderOpen' | 'chevron' | 'panel' | 'branch' | 'more' | 'check' | 'alert' | 'arrow' | 'gear' | 'refresh', IconName> = {
+  plus: 'plus', close: 'close', menu: 'menu', back: 'back', folder: 'folder', folderOpen: 'folder-open',
+  chevron: 'chevron', panel: 'panel', branch: 'branch', more: 'more', check: 'check', alert: 'alert',
+  arrow: 'arrow', gear: 'gear', refresh: 'refresh',
+};
+type GlyphName = keyof typeof GLYPH_ICONS;
+function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
+  return <Icon name={GLYPH_ICONS[name]} size={size} />;
 }
 // 主干分支保持安静，工作分支才需要在顶栏和侧栏里被一眼看到。
 const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'development']);
@@ -94,65 +94,57 @@ const IOS_PAGE_PUSH = { duration: MOTION_DURATION.pane, ease: MOTION_EASE.pane }
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
 const PANE_EASE = cssEase(MOTION_EASE.pane);
 
+/** Keep the last non-empty value so a confirmation can still describe what it
+ *  is closing while its exit animation runs (the state is already cleared). */
+function useRetained<T>(value: T | undefined): T | undefined {
+  const ref = useRef(value);
+  if (value !== undefined) ref.current = value;
+  return value ?? ref.current;
+}
+
+/**
+ * The shared dialog is now a thin presentation map over the overlay engine.
+ * Its signature and `modalClassNames` output are unchanged for this stage, so
+ * call sites, CSS hooks and tests keep working while the engine owns history,
+ * Esc, the Tab trap, sheet dragging and focus restore.
+ *
+ * Presentation follows the viewport, so no call site can forget the phone
+ * layout: a desktop card, an ordinary phone sheet, or the wide/settings
+ * full-screen page (which is the same card size on the desktop).
+ */
 function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const dismiss = useScrimDismiss(onClose);
-  const dragControls = useDragControls();
-  const reducedMotion = useReducedMotion();
-  // A dialog only mounts while it is open, so it always owns a history entry.
-  useHistoryDismiss(true, onClose);
-  // Presentation follows the viewport, so no call site can forget the phone layout.
   const mobile = useIsMobile();
-  const closeRef = useRef(onClose); closeRef.current = onClose;
+  // Call sites render the dialog conditionally. AnimatePresence keeps this
+  // component mounted for the exit; the engine animates once `open` drops, and
+  // the outer presence is released after the longest surface exit so the
+  // portal does not linger (it is already empty by then).
+  const [isPresent, safeToRemove] = usePresence();
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input,textarea,select,[tabindex="0"]') ?? [])];
-    // On phones, focusing a field would raise the keyboard before the user asks for it.
-    // The picker has no first field; focus the dialog itself rather than the close button.
-    if (mobile || picker) ref.current?.focus({ preventScroll: true });
-    else ((focusInput ? focusable().find(el => el.tagName === 'INPUT') : undefined) ?? focusable()[0])?.focus();
-    function key(event: KeyboardEvent) {
-      if (event.key === 'Escape') closeRef.current();
-      if (event.key !== 'Tab') return;
-      const items = focusable(); const first = items[0]; const last = items.at(-1);
-      if (!ref.current?.contains(document.activeElement) || document.activeElement === ref.current) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
-      else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-    document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('keydown', key); previous?.focus(); };
-  }, []);
-  // On phones a dialog rises from the bottom edge instead of scaling in. Alerts stay centered.
-  const sheet = mobile && !alert;
-  const draggableSheet = sheet && !wide;
-  const sheetDrag = draggableSheet ? {
-    drag: 'y' as const,
-    dragControls,
-    dragListener: false,
-    dragSnapToOrigin: true,
-    dragConstraints: { top: 0, bottom: 0 },
-    dragElastic: { top: 0, bottom: 0.35 },
-    onDragEnd: (_: unknown, info: PanInfo) => {
-      if (info.offset.y > 90 || info.velocity.y > 600) onClose();
-    },
-  } : {};
-  const enter = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .97, y: 10 };
-  const exit = sheet ? { opacity: 0, y: '100%' } : { opacity: 0, scale: .98, y: 6 };
-  // The scrim keeps catching taps until AnimatePresence unmounts it, so the
-  // release that closes it can never reach the content underneath.
-  // iPhones put Cancel on the leading edge of a sheet and Done on the trailing edge of a full-screen view.
-  // The desktop card keeps its corner close button.
-  const headerAction = mobile
-    ? sheet && !wide
-      ? <button type="button" className="modal-nav-action is-leading" onClick={onClose}>取消</button>
-      : !alert && <button type="button" className="modal-nav-action is-trailing" onClick={onClose}>完成</button>
-    : <button className="icon-button" aria-label="关闭对话框" onClick={onClose}><Glyph name="close" /></button>;
-  // Full-screen phone pages read as a navigation push, not a card or sheet:
-  // a fixed 420ms decelerating slide. Draggable sheets keep the interruptible spring.
-  const pageTransition = mobile && wide && !alert
-    ? (reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH)
-    : { type: 'spring' as const, stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 };
-  return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={pageTransition} className={modalClassNames({ mobile, wide, alert, picker, settings })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2>{headerAction}</header>{children}</motion.div></motion.div>;
+    if (isPresent) return;
+    const timer = window.setTimeout(() => safeToRemove?.(), 600);
+    return () => window.clearTimeout(timer);
+  }, [isPresent, safeToRemove]);
+  const presentation = settings || wide ? 'fullscreen' : alert ? 'alert' : 'dialog';
+  // The picker's Finder-sized card is a desktop shape; phones use the sheet.
+  const size = settings ? 'settings' : picker && !mobile && !wide && !alert ? 'picker' : undefined;
+  // The old rules: phones and the picker focus the dialog itself (no keyboard
+  // before the user asks for it), a form starts in its first field, and a
+  // no-input dialog starts on its first control.
+  const initialFocus = mobile || picker ? 'self' : focusInput ? 'auto' : 'first';
+  return <Overlay
+    open={isPresent}
+    presentation={presentation}
+    size={size}
+    title={title}
+    onClose={onClose}
+    className={modalClassNames({ mobile, wide, alert, picker, settings })}
+    scrimClassName="modal-scrim"
+    // The desktop card keeps its corner close button (and the settings/picker
+    // header rules keyed on .icon-button); phones get Cancel/Done from the engine.
+    navTrailing={mobile ? undefined : <button type="button" className="icon-button ui-overlay-close" aria-label="关闭对话框" onClick={onClose}><Icon name="close" size={18} /></button>}
+    initialFocus={initialFocus}
+    description={alert ? children : undefined}
+  >{children}</Overlay>;
 }
 
 /** The Herdr workspace label is the project's only name, so every client sees the same rename. */
@@ -352,9 +344,9 @@ export default function App() {
   // Desktop only: null keeps the responsive CSS default, a number is this device's drag.
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  // The menu is portalled out of the sidebar, so it anchors to the button's viewport rect.
-  // It opens downward unless the button is close to the bottom edge, then flips up.
-  const [menuAnchor, setMenuAnchor] = useState<{ top?: number; bottom?: number; right: number }>();
+  // The menu is portalled and anchored to the button's viewport rect, so the
+  // popover engine can own placement, the outside click and the focus trap.
+  const [menuAnchor, setMenuAnchor] = useState<{ top: number; bottom: number; left: number; right: number; width: number; height: number }>();
   const [closingProject, setClosingProject] = useState('');
   const [renamingProject, setRenamingProject] = useState<Project>();
   const [deleteWorktreeOnClose, setDeleteWorktreeOnClose] = useState(false);
@@ -507,12 +499,16 @@ export default function App() {
   // is reflected on every worktree of that repo.
   const projectRepo = project?.worktree ? state?.projects.find(item => item.worktree?.repoKey === project.worktree!.repoKey && !item.worktree.isLinked) : undefined;
   const projectGroups = useMemo(() => groupProjects(state?.projects ?? []), [state?.projects]);
-  const closingTarget = state?.projects.find(item => item.id === closingProject);
+  const shownClosingProject = useRetained(closingProject || undefined);
+  const closingTarget = state?.projects.find(item => item.id === shownClosingProject);
   // A main checkout closes together with the worktree workspaces Herdr grouped with it.
   const closingWorktrees = closingTarget?.worktree && !closingTarget.worktree.isLinked
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === closingTarget.worktree!.repoKey)
     : [];
-  const closingProjectIds = new Set([closingProject, ...closingWorktrees.map(item => item.id)]);
+  const closingProjectIds = new Set([shownClosingProject ?? '', ...closingWorktrees.map(item => item.id)]);
+  // The panel/agent confirmations keep their subject while animating out.
+  const shownClosingPanel = useRetained(closingPanel);
+  const shownClosingAgent = useRetained(closingAgent);
   // The rail is this view's own too: a panel opens with the default rail here, and
   // only this device's own remembered choice changes it. The live browser's
   // url/viewport/zoom stay shared because they describe one server-side page.
@@ -1088,27 +1084,33 @@ export default function App() {
     const next = saveSidebarWidth(current + (event.key === 'ArrowRight' ? 16 : -16));
     setSidebarWidth(next);
   }
+  // Any mounted dialog/menu/sheet. Every one of them is an Overlay now, so the
+  // tools rail must hand focus and Tab back to the stack while one is open.
+  const overlayOpen = Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpenRef = useRef(overlayOpen);
+  overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
   useEffect(() => {
-    if (!mobile || !panelUi.toolOpen || createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
+    if (!mobile || !panelUi.toolOpen || overlayOpenRef.current) return;
     const overlay = rightRef.current;
     if (!overlay) return;
     const previous = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => overlay.querySelector<HTMLElement>('button:not(:disabled)')?.focus());
     return () => { cancelAnimationFrame(frame); if (previous?.isConnected) previous.focus(); };
-  }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
+  }, [mobile, panelUi.toolOpen]);
   useEffect(() => {
     const trap = (event: KeyboardEvent) => {
-      if (createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
+      // Whether an overlay is open changes without this listener re-binding;
+      // read it live so a dialog always keeps the keyboard.
+      if (overlayOpenRef.current) return;
       const overlay = mobile && panelUi.toolOpen ? rightRef.current : null;
       if (!overlay || event.key !== 'Tab') return;
       const items = [...overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,[tabindex="0"]')]; const first = items[0], last = items.at(-1);
       if (!overlay.contains(document.activeElement) || (!event.shiftKey && document.activeElement === last)) { event.preventDefault(); first?.focus(); } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
-  }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
+  }, [mobile, panelUi.toolOpen]);
   const toolsVisible = panelUi.toolOpen;
-  const overlayOpen = Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
   const conversationOpen = mobile && mobilePane === 'conversation';
   paneOpenRef.current = conversationOpen;
   function blurActiveElement() {
@@ -1205,11 +1207,10 @@ export default function App() {
       clearPaneDrag();
     }, PANE_SETTLE_MS);
   }
-  // System back closes the topmost overlay instead of leaving the app. These
-  // run before the early returns so the hook order stays stable while loading.
-  useHistoryDismiss(Boolean(menuProject), () => setMenuProject(''));
-  // The conversation page owns one entry below any overlay, so system back
-  // closes sheets first and then returns to the project list.
+  // System back closes the topmost overlay instead of leaving the app. The
+  // project menu now owns its entry through the overlay engine; the
+  // conversation page owns one below any overlay, so system back closes sheets
+  // first and then returns to the project list.
   useHistoryDismiss(conversationOpen, closeConversationFromHistory, PANE_SETTLE_MS + 20);
   // The portalled menu is anchored to a viewport rect; a resize would leave it detached.
   useEffect(() => {
@@ -1309,9 +1310,7 @@ export default function App() {
   function openProjectMenu(projectId: string, trigger: HTMLElement) {
     if (menuProject === projectId) { setMenuProject(''); return; }
     const rect = trigger.getBoundingClientRect();
-    const right = window.innerWidth - rect.right;
-    const room = window.innerHeight - rect.bottom;
-    setMenuAnchor(room < 180 ? { bottom: window.innerHeight - rect.top + 4, right } : { top: rect.bottom + 4, right });
+    setMenuAnchor({ top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height });
     setCopiedProject('');
     setMenuProject(projectId);
   }
@@ -1319,18 +1318,24 @@ export default function App() {
     if (!state) return null;
     const linked = Boolean(target.worktree?.isLinked);
     const menuTitle = linked ? (projectBranch(target, state.panels) || target.name) : target.name;
-    return createPortal(<><button className="menu-scrim" aria-label="关闭项目菜单" onClick={() => setMenuProject('')} /><div className="project-menu" role="menu" aria-label={`${menuTitle} 项目操作`} style={mobile ? undefined : { top: menuAnchor?.top, bottom: menuAnchor?.bottom, right: menuAnchor?.right }}>
-      <div className="action-sheet-group">
-        <span className="action-sheet-title">{menuTitle}</span>
-        <button role="menuitem" onClick={() => void newPanel(target.id)}>新建会话</button>
-        {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
-        <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
-        <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>
-        <div className="action-sheet-divider" role="separator" />
-        <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
-      </div>
-      <button className="action-sheet-cancel" role="menuitem" onClick={() => setMenuProject('')}>取消</button>
-    </div></>, document.body);
+    const close = () => setMenuProject('');
+    // The group/title/divider classes stay as the compatibility hooks; the
+    // sheet header carries the title and the leading Cancel on phones.
+    const items = <div className="action-sheet-group">
+      <span className="action-sheet-title">{menuTitle}</span>
+      <button role="menuitem" onClick={() => void newPanel(target.id)}>新建会话</button>
+      {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
+      <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
+      <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>
+      <div className="action-sheet-divider" role="separator" />
+      <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
+    </div>;
+    // The engine owns the scrim, placement, Esc and the system-back entry.
+    // On phones the Sheet itself is the material; `.project-menu` moves to the
+    // inner list so the old row hooks survive without fighting the sheet shell.
+    return mobile
+      ? <Sheet open onClose={close} title={menuTitle} role="menu" mobile navAction="cancel"><div className="project-menu is-overlay">{items}</div></Sheet>
+      : <Popover open onClose={close} title={`${menuTitle} 项目操作`} role="menu" header={false} anchor={menuAnchor ?? null} align="end" width={216} gap={4} minSpace={180} className="project-menu is-overlay">{items}</Popover>;
   }
   function renderSessionRow(item: Panel) {
     if (!state) return null;
@@ -1499,17 +1504,49 @@ export default function App() {
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
     {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
-    {closingProject && <Modal key="close-project" alert title={closingTarget?.worktree?.isLinked ? '关闭 Worktree 工作区' : '关闭项目'} onClose={() => { setClosingProject(''); setDeleteWorktreeOnClose(false); }}>
-      <p>{closingTarget?.worktree?.isLinked ? <>将关闭 Worktree「{projectBranch(closingTarget, state?.panels ?? []) || closingTarget.name}」的工作区及其所有会话。</> : closingWorktrees.length > 0 ? <>将关闭项目「{closingTarget?.name}」以及 {closingWorktrees.length} 个 Worktree 工作区及其所有会话。磁盘上的文件和分支会保留。</> : <>将关闭项目「{state?.projects.find(p => p.id === closingProject)?.name}」及其所有会话。磁盘上的文件会保留。</>}</p>
-      {closingTarget?.worktree?.isLinked && <label className={`ios-option-row${deleteWorktreeOnClose ? ' is-destructive' : ''}`}>
-        <span className="ios-option-text"><span>同时删除磁盘目录</span><small>未提交的改动会一起丢失，Git 分支会保留。</small></span>
-        <input type="checkbox" role="switch" checked={deleteWorktreeOnClose} onChange={event => setDeleteWorktreeOnClose(event.target.checked)} />
-      </label>}
-      {liveRuns.some(r => state?.panels.some(p => p.id === r.panelId && closingProjectIds.has(p.projectId))) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}
-      <div className="modal-actions"><button className="secondary-button" onClick={() => { setClosingProject(''); setDeleteWorktreeOnClose(false); }}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeProject(true, closingWorktrees.length > 0)}>{busy ? '处理中…' : closingTarget?.worktree?.isLinked ? (deleteWorktreeOnClose ? '删除并关闭' : '关闭工作区') : '关闭项目'}</button></div>
-    </Modal>}
-    {closingPanel && <Modal key="close-panel" alert title="关闭会话" onClose={() => setClosingPanel(undefined)}><p>将关闭会话「{closingPanel.title}」，其中的终端和 Agent 也会一并关闭。</p>{state?.agents.some(a => a.panelId === closingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingPanel(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closePanel(true)}>{busy ? '关闭中…' : '关闭会话'}</button></div></Modal>}
-    {closingAgent && <Modal key="close-agent" alert title={mobile ? '关闭 Agent' : '关闭 Agent 标签页'} onClose={() => setClosingAgent(undefined)}><p>将关闭「{closingAgent.name}」，它的终端进程也会结束。</p>{['running', 'queued'].includes(state?.agents.find(a => a.id === closingAgent.id)?.status ?? closingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}<div className="modal-actions"><button className="secondary-button" onClick={() => setClosingAgent(undefined)}>取消</button><button className="danger-button" disabled={busy} onClick={() => void closeAgent()}>{busy ? '关闭中…' : mobile ? '关闭 Agent' : '关闭标签页'}</button></div></Modal>}
+    <AlertDialog
+      open={Boolean(closingProject)}
+      title={closingTarget?.worktree?.isLinked ? '关闭 Worktree 工作区' : '关闭项目'}
+      onClose={() => { setClosingProject(''); setDeleteWorktreeOnClose(false); }}
+      message={<div className="alert-confirm-copy">
+        <p>{closingTarget?.worktree?.isLinked ? <>将关闭 Worktree「{projectBranch(closingTarget, state?.panels ?? []) || closingTarget.name}」的工作区及其所有会话。</> : closingWorktrees.length > 0 ? <>将关闭项目「{closingTarget?.name}」以及 {closingWorktrees.length} 个 Worktree 工作区及其所有会话。磁盘上的文件和分支会保留。</> : <>将关闭项目「{state?.projects.find(p => p.id === shownClosingProject)?.name}」及其所有会话。磁盘上的文件会保留。</>}</p>
+        {closingTarget?.worktree?.isLinked && <label className={`ios-option-row${deleteWorktreeOnClose ? ' is-destructive' : ''}`}>
+          <span className="ios-option-text"><span>同时删除磁盘目录</span><small>未提交的改动会一起丢失，Git 分支会保留。</small></span>
+          <input type="checkbox" role="switch" checked={deleteWorktreeOnClose} onChange={event => setDeleteWorktreeOnClose(event.target.checked)} />
+        </label>}
+        {liveRuns.some(r => state?.panels.some(p => p.id === r.panelId && closingProjectIds.has(p.projectId))) && <p className="inline-warning">关闭项目会立即终止仍在运行的 Agent。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => { setClosingProject(''); setDeleteWorktreeOnClose(false); } },
+        { label: busy ? '处理中…' : closingTarget?.worktree?.isLinked ? (deleteWorktreeOnClose ? '删除并关闭' : '关闭工作区') : '关闭项目', tone: 'destructive' as const, busy, onSelect: () => void closeProject(true, closingWorktrees.length > 0) },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(closingPanel)}
+      title="关闭会话"
+      onClose={() => setClosingPanel(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>将关闭会话「{shownClosingPanel?.title}」，其中的终端和 Agent 也会一并关闭。</p>
+        {shownClosingPanel && state?.agents.some(a => a.panelId === shownClosingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingPanel(undefined) },
+        { label: busy ? '关闭中…' : '关闭会话', tone: 'destructive' as const, busy, onSelect: () => void closePanel(true) },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(closingAgent)}
+      title={mobile ? '关闭 Agent' : '关闭 Agent 标签页'}
+      onClose={() => setClosingAgent(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>将关闭「{shownClosingAgent?.name}」，它的终端进程也会结束。</p>
+        {shownClosingAgent && ['running', 'queued'].includes(state?.agents.find(a => a.id === shownClosingAgent.id)?.status ?? shownClosingAgent.status) && <p className="inline-warning">这个 Agent 正在运行，关闭会立即终止它。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingAgent(undefined) },
+        { label: busy ? '关闭中…' : mobile ? '关闭 Agent' : '关闭标签页', tone: 'destructive' as const, busy, onSelect: () => void closeAgent() },
+      ]}
+    />
     {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage connected={connected} capabilities={state?.capabilities ?? []} runningCount={liveRuns.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} keepKeyboardOpen={keepKeyboardOpen} onKeepKeyboardChange={changeKeepKeyboard} /></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
@@ -1529,9 +1566,13 @@ function SessionRow({ panel, selected, activity, unread, attention, canClose, mo
   return <div className={`panel-item ${selected ? 'selected' : ''}`}>
     {canClose && <div className="panel-swipe-action"><button type="button" aria-label={`关闭 ${panel.title}`} onClick={onClose} onFocus={() => { if (!open) onOpenChange(true); }}>关闭</button></div>}
     <motion.div className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => { draggedAt.current = Date.now(); onOpenChange(info.offset.x < -36 || info.velocity.x < -420); }}>
-      <button className={`panel-row ${selected ? 'selected' : ''}`} aria-current={selected ? 'page' : undefined} onClick={() => { if (Date.now() - draggedAt.current < 220) return; if (mobile && open) { onOpenChange(false); return; } onSelect(); }}>
-        <span className={`panel-state${activity === 'running' ? ' spinning' : activity === 'waiting' ? ' waiting' : ''}`} role="img" aria-label={activity === 'running' ? '进行中' : activity === 'waiting' ? '等待你的回答' : '已完成'}>{activity === 'waiting' ? <Glyph name="alert" size={9} /> : activity === 'idle' ? <Glyph name="check" size={9} /> : null}</span>
-        <span className="panel-text">
+      <ListRow
+        className={`panel-row ${selected ? 'selected' : ''}`}
+        aria-current={selected ? 'page' : undefined}
+        // display:contents in styles.css flattens ListRow's copy wrappers, so
+        // .panel-text keeps the exact two-line grid the row had before.
+        leading={<span className={`panel-state${activity === 'running' ? ' spinning' : activity === 'waiting' ? ' waiting' : ''}`} role="img" aria-label={activity === 'running' ? '进行中' : activity === 'waiting' ? '等待你的回答' : '已完成'}>{activity === 'waiting' ? <Glyph name="alert" size={9} /> : activity === 'idle' ? <Glyph name="check" size={9} /> : null}</span>}
+        title={<span className="panel-text">
           <span className="panel-title-line">
             <span className="panel-name">{panel.title}</span>
             {attention && <i className="attention-dot" role="img" aria-label="等待你的回答" />}
@@ -1542,8 +1583,9 @@ function SessionRow({ panel, selected, activity, unread, attention, canClose, mo
             {isWorkBranch(panel.branch) && <span className="panel-branch" title={`Git 分支：${panel.branch}`}><Glyph name="branch" size={10} /><span className="panel-branch-name">{panel.branch}</span></span>}
             <span className="panel-time">{time}</span>
           </span>
-        </span>
-      </button>
+        </span>}
+        onClick={() => { if (Date.now() - draggedAt.current < 220) return; if (mobile && open) { onOpenChange(false); return; } onSelect(); }}
+      />
       {canClose && <button type="button" className="panel-close" aria-label={`关闭 ${panel.title}`} title="关闭会话" onClick={onClose}><Glyph name="close" size={12} /></button>}
     </motion.div>
   </div>;
@@ -1556,7 +1598,16 @@ function AgentChoices({ capabilities, busy, launching, error, onChoose, permissi
 }) {
   // Model and effort are chosen after launch, from the composer's picker; the permission mode is launch-only.
   function choice(cap: AgentCapability, className?: string) {
-    return <button className={className} disabled={!cap.available || busy} data-launching={launching === cap.kind || undefined} title={cap.reason} onClick={() => onChoose(cap.kind, cap.kind === 'claude' ? permissionMode : undefined)}><span className={`agent-choice-mark ${cap.kind}`}><AgentMark kind={cap.kind} size={20} /></span><span><strong>{cap.name}</strong><small>{launching === cap.kind ? '正在启动…' : cap.available ? '启动新对话' : cap.reason || '当前不可用'}</small></span><span>{launching === cap.kind ? <span className="notice-spinner" role="status" aria-label={`正在启动 ${cap.name}`} /> : '→'}</span></button>;
+    return <ListRow
+      className={className}
+      disabled={!cap.available || busy}
+      data-launching={launching === cap.kind || undefined}
+      leading={<span className={`agent-choice-mark ${cap.kind}`}><AgentMark kind={cap.kind} size={20} /></span>}
+      title={<strong>{cap.name}</strong>}
+      detail={<small>{launching === cap.kind ? '正在启动…' : cap.available ? '启动新对话' : cap.reason || '当前不可用'}</small>}
+      trailing={<span>{launching === cap.kind ? <span className="notice-spinner" role="status" aria-label={`正在启动 ${cap.name}`} /> : '→'}</span>}
+      onClick={() => onChoose(cap.kind, cap.kind === 'claude' ? permissionMode : undefined)}
+    />;
   }
   return <div className="agent-choices">{capabilities.map(cap => <div className="agent-choice-row" key={cap.kind}>
     {/* The permission mode belongs to Claude Code alone; other Agent kinds never show or receive it. */}
