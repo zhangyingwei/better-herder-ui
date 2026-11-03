@@ -15,6 +15,7 @@ import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { isExternalFilePath } from '../file-tree';
 import { folderName } from '../path-utils';
+import { Button, IconButton, SegmentedControl, type SegmentedOption } from '../ui';
 import { ToolIcon } from './ToolIcon';
 import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 import './file-viewer.css';
@@ -40,10 +41,6 @@ type View = 'change' | 'preview' | 'source';
 
 function sizeLabel(size: number) {
   return size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : size >= 1024 ? `${(size / 1024).toFixed(1)} KB` : `${size} B`;
-}
-
-function FitGlyph() {
-  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" /></svg>;
 }
 
 function PreviewGlyph() {
@@ -274,22 +271,26 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
   }
   const paged = preview?.paged === true;
   const hasSource = preview?.kind === 'markdown' || preview?.kind === 'html';
+  // Same options the old buttons offered: the edit diff, one plain-file view
+  // when there is no source to render, and preview/source for rendered files.
+  const modeOptions: SegmentedOption<View>[] = [];
+  if (change) {
+    modeOptions.push({ value: 'change', label: <><span className="file-viewer-mode-icon"><DiffGlyph /></span><span className="file-viewer-mode-label">更改</span></> });
+    if (!hasSource) modeOptions.push({ value: 'preview', label: <><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">文件</span></> });
+  }
+  if (preview && !error && hasSource && !paged) {
+    modeOptions.push({ value: 'preview', label: <><span className="file-viewer-mode-icon"><PreviewGlyph /></span><span className="file-viewer-mode-label">预览</span></> });
+    modeOptions.push({ value: 'source', label: <><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">源码</span></> });
+  }
   return <section className={`file-viewer${compact ? ' is-compact' : ''}`} aria-label="文件预览" aria-busy={state.loading}>
     <header className="file-viewer-header">
       {!!path && <ToolIcon name="file" size={14} className="file-viewer-kind-icon" />}
       <span className="file-viewer-path" title={path}>{path || '选择文件'}</span>
       {!!path && <span className="file-viewer-readonly" role="img" aria-label="只读" title="只读"><ToolIcon name="lock" size={13} /></span>}
-      {(change || (preview && !error && hasSource && !paged)) && <div className="file-viewer-modes" role="group" aria-label="显示方式">
-        {change && <button type="button" className="file-viewer-button" aria-label="更改" title="本次编辑的更改" aria-pressed={view === 'change'} onClick={() => setView('change')}><span className="file-viewer-mode-icon"><DiffGlyph /></span><span className="file-viewer-mode-label">更改</span></button>}
-        {change && !hasSource && <button type="button" className="file-viewer-button" aria-label="文件" title="文件" aria-pressed={view !== 'change'} onClick={() => setView('preview')}><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">文件</span></button>}
-        {preview && !error && hasSource && !paged && <>
-          <button type="button" className="file-viewer-button" aria-label="预览" title="预览" aria-pressed={view === 'preview'} onClick={() => setView('preview')}><span className="file-viewer-mode-icon"><PreviewGlyph /></span><span className="file-viewer-mode-label">预览</span></button>
-          <button type="button" className="file-viewer-button" aria-label="源码" title="源码" aria-pressed={view === 'source'} onClick={() => setView('source')}><span className="file-viewer-mode-icon"><SourceGlyph /></span><span className="file-viewer-mode-label">源码</span></button>
-        </>}
-      </div>}
-      {!!path && !compact && onRevealInTools && <button type="button" className="file-viewer-button file-viewer-reveal" aria-label="在文件面板中打开" title="在文件面板中打开" onClick={() => onRevealInTools(path)}><ToolIcon name="panel" size={16} /></button>}
+      {(change || (preview && !error && hasSource && !paged)) && <SegmentedControl size="sm" className="file-viewer-modes" label="显示方式" value={view} onChange={setView} options={modeOptions} />}
+      {!!path && !compact && onRevealInTools && <IconButton icon="panel" label="在文件面板中打开" size="md" expandedHitArea={false} className="file-viewer-button file-viewer-reveal" onClick={() => onRevealInTools(path)} />}
       {!!path && !isExternalFilePath(path) && <button type="button" className="file-viewer-button file-viewer-download" aria-label="下载文件" title="下载文件" disabled={downloading} onClick={() => void download()}>{downloading ? <span className="file-viewer-download-spinner" aria-hidden="true" /> : <ToolIcon name="download" size={16} />}</button>}
-      {!!path && <button type="button" className="file-viewer-button file-viewer-refresh" aria-label="重新加载文件" title="重新加载文件" onClick={retry}><ToolIcon name="refresh" size={16} /></button>}
+      {!!path && <IconButton icon="refresh" label="重新加载文件" size="md" expandedHitArea={false} className="file-viewer-button file-viewer-refresh" onClick={retry} />}
     </header>
     {downloadError && <div className="file-viewer-download-error" role="alert">
       <span>{downloadError}</span>
@@ -330,10 +331,10 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
               {preview.kind === 'image' && state.url && <div className="file-viewer-image-wrap">
                 <div className={`file-viewer-image-stage${zoom ? ' is-zoomed' : ''}${imageDragging ? ' is-dragging' : ''}`} ref={imageStage} tabIndex={0} aria-label="图片预览，可缩放、拖动与滚动" onTouchStart={startImagePinch} onTouchMove={moveImagePinch} onTouchEnd={endImagePinch} onTouchCancel={endImagePinch} onPointerDown={startImageDrag} onPointerMove={moveImageDrag} onPointerUp={endImageDrag} onPointerCancel={endImageDrag}><img ref={imageRef} src={state.url} alt={path} draggable={false} style={zoom && imageSize.width ? { width: imageSize.width * zoom / 100, height: imageSize.height * zoom / 100 } : undefined} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setMediaError('图片无法解码或格式不受浏览器支持。')} /></div>
                 <div className="file-viewer-pill" role="group" aria-label="图片缩放">
-                  <button type="button" className="file-viewer-button" aria-label="缩小图片" disabled={zoom > 0 && zoom <= 25} onClick={() => zoomTo(Math.max(25, (zoom || 100) - 25))}>−</button>
+                  <Button variant="ghost" size="sm" className="file-viewer-button" aria-label="缩小图片" disabled={zoom > 0 && zoom <= 25} onClick={() => zoomTo(Math.max(25, (zoom || 100) - 25))}>−</Button>
                   <span aria-live="polite">{zoom ? `${zoom}%` : '适应'}</span>
-                  <button type="button" className="file-viewer-button" aria-label="放大图片" disabled={zoom >= 400} onClick={() => zoomTo(Math.min(400, (zoom || 100) + 25))}>+</button>
-                  <button type="button" className="file-viewer-button" aria-label="适应画布" title="适应画布" aria-pressed={zoom === 0} onClick={() => zoomTo(0)}><FitGlyph /></button>
+                  <IconButton icon="plus" label="放大图片" size="md" className="file-viewer-button" disabled={zoom >= 400} onClick={() => zoomTo(Math.min(400, (zoom || 100) + 25))} />
+                  <IconButton icon="fit" label="适应画布" size="md" className="file-viewer-button" active={zoom === 0} onClick={() => zoomTo(0)} />
                 </div>
               </div>}
               {preview.kind === 'pdf' && state.url && <Suspense fallback={<ViewerNotice kind="loading" role="status" detail="正在加载 PDF 阅读器…" />}><PdfPreview url={state.url} title={path} onRetry={retry} /></Suspense>}

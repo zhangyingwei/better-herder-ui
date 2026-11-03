@@ -5,6 +5,7 @@ import { BROWSER_LIMITS } from '../../shared/browser';
 import type { Panel, PanelUi, Project } from '../../shared/types';
 import { api, apiBlob, ApiError } from '../api';
 import { userErrorText } from '../error-copy';
+import { AlertDialog, Button, Field, Icon, IconButton } from '../ui';
 import { EmptyState } from './EmptyState';
 import { InlineNotice } from './Notices';
 
@@ -14,22 +15,7 @@ const DEFAULT_VIEWPORT = VIEWPORTS[0];
 const RECONNECT_MAX = 10_000;
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
 
-type BrowserIconName = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'globe' | 'lock' | 'chevron';
 type Connection = 'connecting' | 'loading' | 'idle' | 'error';
-
-function BrowserIcon({ name, size = 15 }: { name: BrowserIconName; size?: number }) {
-  const paths: Record<BrowserIconName, string> = {
-    back: 'm14 6-6 6 6 6',
-    forward: 'm10 6 6 6-6 6',
-    reload: 'M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 19.8 11M4.2 13A8 8 0 0 0 17.9 17.9',
-    stop: 'M7 7h10v10H7z',
-    go: 'M5 12h14m-6-6 6 6-6 6',
-    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c2.5 2.4 4 5.5 4 9s-1.5 6.6-4 9c-2.5-2.4-4-5.5-4-9s1.5-6.6 4-9Z',
-    lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
-    chevron: 'm6 9 6 6 6-6',
-  };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
 
 export interface LiveBrowserProps {
   project: Project;
@@ -112,7 +98,7 @@ function Notice({ children, error = false, loading = false, retry }: { children:
   return <InlineNotice tone={error ? 'error' : 'info'} loading={loading} retry={retry}>{children}</InlineNotice>;
 }
 
-export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
+export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserProps) {
   const viewport = parseViewport(ui.viewport);
   const zoom = ZOOMS.includes(ui.zoom) ? ui.zoom : 100;
   const initialUrl = ui.browserUrl || project.browserUrl || '';
@@ -140,6 +126,7 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
   const keysRef = useRef<HTMLTextAreaElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const promptRef = useRef<HTMLInputElement>(null);
   const addressFocused = useRef(false);
   const sendRef = useRef<(command: BrowserCommand) => boolean>(() => false);
   const viewportRef = useRef(viewport);
@@ -164,6 +151,25 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
   useEffect(() => {
     if (!addressFocused.current) setAddress(serverUrl || initialUrl);
   }, [serverUrl, initialUrl]);
+
+  // A browser prompt holds the keyboard in its input; a confirm/alert defaults
+  // to the accept action, matching the old in-panel card. Phones keep the
+  // primitive's own focus so a prompt never raises the keyboard unasked. The
+  // remote page's own keyboard proxy (keysRef) is untouched.
+  useEffect(() => {
+    if (!dialog || mobile) return;
+    const frame = requestAnimationFrame(() => {
+      if (dialog.dialogType === 'prompt') {
+        const input = promptRef.current;
+        if (!input) return;
+        input.focus({ preventScroll: true });
+        input.select();
+        return;
+      }
+      document.querySelector<HTMLButtonElement>('.tools-browser-dialog .ui-overlay-actions .ui-button:last-child')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialog?.id, dialog?.dialogType, mobile]);
 
   useEffect(() => {
     if (!started) return;
@@ -448,6 +454,12 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
     setDialog(null);
   }
 
+  function cancelChooser() {
+    sendRef.current({ type: 'files', ids: [] });
+    setChooser(null);
+    setFileError('');
+  }
+
   function switchPage(id: string) {
     if (!id || id === activePageId) return;
     setActivePageId(id);
@@ -638,62 +650,70 @@ export function LiveBrowser({ project, panel, ui, onUi }: LiveBrowserProps) {
 
   return <div className="tools-browser" aria-label="远程浏览器">
     <form className="tools-browser-address" onSubmit={navigate}>
-      <BrowserIcon name="globe" size={14} />
-      <input ref={addressRef} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="项目预览地址" placeholder="http://localhost:3000" value={address}
-        onChange={event => { setAddress(event.target.value); setAddressError(''); setError(''); }} onFocus={() => { addressFocused.current = true; }} onBlur={() => { addressFocused.current = false; }} />
-      <button type="submit" className="tools-icon-button" aria-label="打开地址" title="打开地址"><BrowserIcon name="go" size={14} /></button>
+      <Icon name="globe" size={14} strokeWidth={1.5} />
+      <Field className="tools-browser-address-field">
+        <input ref={addressRef} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="项目预览地址" placeholder="http://localhost:3000" value={address}
+          onChange={event => { setAddress(event.target.value); setAddressError(''); setError(''); }} onFocus={() => { addressFocused.current = true; }} onBlur={() => { addressFocused.current = false; }} />
+      </Field>
+      <Button type="submit" variant="ghost" size="sm" className="tools-icon-button" aria-label="打开地址" title="打开地址"><Icon name="go" size={14} strokeWidth={1.5} /></Button>
     </form>
     {addressError && <p className="tools-browser-address-error" role="alert">{addressError}</p>}
     <div className="tools-browser-controls">
       <div className="tools-browser-nav" role="group" aria-label="页面导航">
-        <button type="button" className="tools-icon-button" aria-label="后退" title="后退" disabled={!canGoBack} onClick={() => history('back')}><BrowserIcon name="back" /></button>
-        <button type="button" className="tools-icon-button" aria-label="前进" title="前进" disabled={!canGoForward} onClick={() => history('forward')}><BrowserIcon name="forward" /></button>
-        <button type="button" className="tools-icon-button" aria-label="刷新" title="刷新" onClick={() => history('reload')}><BrowserIcon name="reload" /></button>
-        <button type="button" className="tools-icon-button" aria-label="停止加载" title="停止加载" disabled={status !== 'loading'} onClick={() => history('stop')}><BrowserIcon name="stop" /></button>
+        <IconButton icon="back" label="后退" size="sm" expandedHitArea={false} className="tools-icon-button" disabled={!canGoBack} onClick={() => history('back')} />
+        <IconButton icon="forward" label="前进" size="sm" expandedHitArea={false} className="tools-icon-button" disabled={!canGoForward} onClick={() => history('forward')} />
+        <IconButton icon="reload" label="刷新" size="sm" expandedHitArea={false} className="tools-icon-button" onClick={() => history('reload')} />
+        <IconButton icon="stop" label="停止加载" size="sm" expandedHitArea={false} className="tools-icon-button" disabled={status !== 'loading'} onClick={() => history('stop')} />
       </div>
-      <label className="tools-browser-select" title="预览视口">
-        <span className="tools-browser-select-label">视口</span>
+      <Field className="tools-browser-select" label="视口" title="预览视口" action={<Icon name="chevron-down" size={11} strokeWidth={1.5} />}>
         <select aria-label="预览视口" value={ui.viewport} onChange={event => { onUi({ viewport: event.target.value }); setFrameSize(parseViewport(event.target.value)); }}>{VIEWPORTS.map(value => <option key={value} value={value}>{value.replace('x', ' × ')}</option>)}</select>
-        <BrowserIcon name="chevron" size={11} />
-      </label>
-      <label className="tools-browser-select" title="预览缩放">
-        <span className="tools-browser-select-label">缩放</span>
+      </Field>
+      <Field className="tools-browser-select" label="缩放" title="预览缩放" action={<Icon name="chevron-down" size={11} strokeWidth={1.5} />}>
         <select aria-label="预览缩放" value={zoom} onChange={event => onUi({ zoom: Number(event.target.value) })}>{ZOOMS.map(value => <option key={value} value={value}>{value}%</option>)}</select>
-        <BrowserIcon name="chevron" size={11} />
-      </label>
-      {pages.length > 1 && <label className="tools-browser-select" title="预览窗口">
-        <span className="tools-browser-select-label">窗口</span>
+      </Field>
+      {pages.length > 1 && <Field className="tools-browser-select" label="窗口" title="预览窗口" action={<Icon name="chevron-down" size={11} strokeWidth={1.5} />}>
         <select aria-label="预览窗口" value={activePageId} onChange={event => switchPage(event.target.value)}>{pages.map(item => <option key={item.id} value={item.id}>{item.title || item.url || item.id}</option>)}</select>
-        <BrowserIcon name="chevron" size={11} />
-      </label>}
+      </Field>}
       {pages.length > 1 && activePageId !== 'main' && <button type="button" className="tools-browser-window-close" onClick={closePage}>关闭窗口</button>}
       {(status !== 'idle' || !connected) && <span className={`tools-browser-status is-${status}`} role="status">{statusText}</span>}
     </div>
     {started && error && <div className="tools-browser-error-row"><Notice error retry={retry}>{error}</Notice></div>}
-    {chooser && <div className="tools-browser-chooser" role="dialog" aria-label="页面请求选择文件">
-      <span>{fileBusy ? '正在上传…' : `页面请求选择文件${chooser.multiple ? '（可多选）' : ''}`}</span>
-      <button type="button" disabled={fileBusy} onClick={() => fileRef.current?.click()}>选择文件</button>
-      <button type="button" disabled={fileBusy} onClick={() => { sendRef.current({ type: 'files', ids: [] }); setChooser(null); }}>取消</button>
-      <input ref={fileRef} type="file" multiple={chooser.multiple} hidden onChange={event => void pickFiles(event.target.files)} />
-      {fileError && <span className="is-error">{fileError}</span>}
-    </div>}
+    <AlertDialog
+      open={Boolean(chooser)}
+      title="页面请求选择文件"
+      message={<>
+        <p>{fileBusy ? '正在上传…' : `选择一个文件发送给页面${chooser?.multiple ? '（可多选）' : ''}。`}</p>
+        {fileError && <p className="is-error" role="alert">{fileError}</p>}
+        <input ref={fileRef} type="file" multiple={chooser?.multiple} hidden onChange={event => void pickFiles(event.target.files)} />
+      </>}
+      actions={[
+        { label: '取消', tone: 'cancel', onSelect: cancelChooser },
+        { label: '选择文件', onSelect: () => fileRef.current?.click(), disabled: fileBusy, busy: fileBusy },
+      ]}
+      onClose={cancelChooser}
+      className="tools-browser-chooser"
+    />
     <div className={`tools-browser-canvas${hasFrame ? ' is-live' : ''}`} aria-busy={loading}>
       {title && started && <div className="tools-browser-title" title={serverUrl || address}>{title}</div>}
       {started ? device : <EmptyState icon="browser" title="在右栏浏览项目" detail="在上方输入项目地址，按 Enter 直接浏览并操作页面。" />}
     </div>
-    {dialog && <div className="tools-browser-dialog-backdrop">
-      <div className="tools-browser-dialog" role="dialog" aria-modal="true" aria-label="页面弹窗">
-        <p>{dialog.message || (dialog.dialogType === 'beforeunload' ? '确定要离开此页面吗？' : '页面弹窗')}</p>
-        {dialog.dialogType === 'prompt' && <input autoFocus value={dialogText} onChange={event => setDialogText(event.target.value)} onKeyDown={event => {
+    <AlertDialog
+      open={Boolean(dialog)}
+      title={dialog ? (dialog.message || (dialog.dialogType === 'beforeunload' ? '确定要离开此页面吗？' : '页面弹窗')) : ''}
+      message={dialog?.dialogType === 'prompt'
+        ? <input ref={promptRef} autoFocus value={dialogText} onChange={event => setDialogText(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter') { event.preventDefault(); answerDialog(true); }
           if (event.key === 'Escape') { event.preventDefault(); answerDialog(false); }
-        }} />}
-        <div className="tools-browser-dialog-actions">
-          {dialog.dialogType !== 'alert' && <button type="button" onClick={() => answerDialog(false)}>{dialog.dialogType === 'beforeunload' ? '留在页面' : '取消'}</button>}
-          <button type="button" autoFocus={dialog.dialogType !== 'prompt'} onClick={() => answerDialog(true)}>{dialog.dialogType === 'beforeunload' ? '离开' : '确定'}</button>
-        </div>
-      </div>
-    </div>}
-    <div className="tools-browser-footer"><BrowserIcon name="lock" size={11} /><span>远程浏览器 · 可直接点击、输入和滚动</span></div>
+        }} />
+        : undefined}
+      actions={dialog ? [
+        ...(dialog.dialogType !== 'alert' ? [{ label: dialog.dialogType === 'beforeunload' ? '留在页面' : '取消', tone: 'cancel' as const, onSelect: () => answerDialog(false) }] : []),
+        { label: dialog.dialogType === 'beforeunload' ? '离开' : '确定', onSelect: () => answerDialog(true) },
+      ] : []}
+      onClose={() => answerDialog(false)}
+      dismissible={dialog?.dialogType !== 'alert'}
+      className="tools-browser-dialog"
+    />
+    <div className="tools-browser-footer"><Icon name="lock" size={11} strokeWidth={1.5} /><span>远程浏览器 · 可直接点击、输入和滚动</span></div>
   </div>;
 }

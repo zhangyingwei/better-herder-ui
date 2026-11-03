@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { ToolIcon } from './ToolIcon';
+import { IconButton } from '../ui';
 import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -209,9 +209,9 @@ export function PdfPreview({ url, title, onRetry }: { url: string; title: string
       <canvas ref={canvas} role="img" aria-label={`${title}，第 ${page} 页`} style={{ visibility: error || busy ? 'hidden' : 'visible' }} />
     </div>
     {document && <div className="file-viewer-pill" role="group" aria-label="PDF 翻页">
-      <button type="button" className="file-viewer-button" aria-label="PDF 上一页" disabled={busy || page <= 1} onClick={() => setPage(value => value - 1)}><ToolIcon name="chevron" size={16} className="file-viewer-pill-back" /></button>
+      <IconButton icon="back" label="PDF 上一页" size="md" expandedHitArea={false} className="file-viewer-button" disabled={busy || page <= 1} onClick={() => setPage(value => value - 1)} />
       <span aria-live="polite" aria-label={`第 ${page} 页，共 ${document.numPages} 页`}>{page} / {document.numPages}</span>
-      <button type="button" className="file-viewer-button" aria-label="PDF 下一页" disabled={busy || page >= document.numPages} onClick={() => setPage(value => value + 1)}><ToolIcon name="chevron" size={16} /></button>
+      <IconButton icon="chevron" label="PDF 下一页" size="md" expandedHitArea={false} className="file-viewer-button" disabled={busy || page >= document.numPages} onClick={() => setPage(value => value + 1)} />
     </div>}
   </div>;
 }

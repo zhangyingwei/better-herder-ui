@@ -210,7 +210,7 @@ test('the live browser opens a socket, forwards input and follows server navigat
     assert.equal(await page.locator('canvas').count(), 1, 'the canvas stays mounted on failure');
     assert.equal(await page.locator('input[aria-label="项目预览地址"]').inputValue(), 'http://127.0.0.1:3000/next');
 
-    // JavaScript dialogs render inside the panel and are answered over the socket.
+    // JavaScript dialogs use the shared AlertDialog shell and are answered over the socket.
     await page.evaluate(`window.__sockets[0].emit({ type: 'dialog', id: 7, dialogType: 'prompt', message: 'Name?', defaultValue: 'guest' })`);
     await page.locator('.tools-browser-dialog').waitFor();
     assert.equal(await page.locator('.tools-browser-dialog input').inputValue(), 'guest');
@@ -218,10 +218,10 @@ test('the live browser opens a socket, forwards input and follows server navigat
     await page.getByRole('button', { name: '确定' }).click();
     await page.waitForFunction(`window.__sent.some(message => message.type === 'dialog' && message.accept === true && message.text === 'Ada')`);
 
-    // File chooser requests surface a row; cancelling answers with an empty list.
+    // File chooser requests surface a dialog; cancelling answers with an empty list.
     await page.evaluate(`window.__sockets[0].emit({ type: 'filechooser', multiple: false })`);
     await page.locator('.tools-browser-chooser').waitFor();
-    await page.getByRole('button', { name: '取消' }).click();
+    await page.locator('.tools-browser-chooser').getByRole('button', { name: '取消' }).click();
     await page.waitForFunction(`window.__sent.some(message => message.type === 'files' && message.ids.length === 0)`);
 
     // target=_blank windows become switchable instead of replacing the page.

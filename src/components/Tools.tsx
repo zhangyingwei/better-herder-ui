@@ -10,6 +10,7 @@ import {
 } from '../file-tree-width';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT } from '../status-copy';
+import { Button, Field, IconButton, ListRow } from '../ui';
 import { BackgroundTasksPane } from './BackgroundTasks';
 import { EmptyState } from './EmptyState';
 import { FileViewer } from './FileViewer';
@@ -121,8 +122,8 @@ export function Tools(props: ToolsProps) {
       </div>
       {/* iPhone navigation bars dismiss a full-screen tool with a trailing Done action, not a corner close glyph. */}
       {mobile
-        ? <button type="button" className="tools-nav-done" aria-label="完成，关闭工具面板" onClick={onClose}>完成</button>
-        : <button type="button" className="tools-icon-button tools-close-button" onClick={onClose} aria-label="关闭工具栏" title="关闭工具栏"><Icon name="close" /></button>}
+        ? <Button variant="plain" size="md" className="tools-nav-done" aria-label="完成，关闭工具面板" onClick={onClose}>完成</Button>
+        : <IconButton icon="close" label="关闭工具栏" size="sm" expandedHitArea={false} className="tools-icon-button tools-close-button" onClick={onClose} />}
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
@@ -170,7 +171,7 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
   const guideLeft = folderLeft + (mobile ? 6 : 5);
   return <div className="tools-directory">
     {label && <div className="tools-tree-item">
-      <button type="button" className="tools-tree-row tools-folder" style={{ paddingLeft: folderLeft }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={path}><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={14} /><span>{label}</span></button>
+      <ListRow size="sm" className="tools-tree-row tools-folder" style={{ paddingLeft: folderLeft }} aria-expanded={open} onClick={() => setOpen(value => !value)} title={<span title={path}>{label}</span>} leading={<><span className={`tools-chevron${open ? ' is-open' : ''}`}><Icon name="chevron" size={11} /></span><Icon name="folder" size={14} /></>} />
       <TreeDownloadButton projectId={projectId} path={path} label={`打包下载 ${label}`} onError={onDownloadError} />
     </div>}
     {label && open && <span className="tools-tree-guide" aria-hidden="true" style={{ left: guideLeft }} />}
@@ -180,7 +181,7 @@ function Directory({ projectId, path, depth, label, selectedFile, revealAt, onOp
         : entries.length === 0 ? <EmptyState style={indent} icon="folder" role="status" variant={mobile ? 'panel' : 'inline'} title="这个目录是空的" detail={mobile ? '这里还没有文件。' : undefined} /> : entries.map(entry => entry.type === 'directory'
         ? <Directory key={entry.path} projectId={projectId} path={entry.path} depth={label ? depth + 1 : depth} label={entry.name} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={onOpenFile} onDownloadError={onDownloadError} mobile={mobile} />
         : <div key={entry.path} className={`tools-tree-item${selectedFile === entry.path ? ' is-selected' : ''}`}>
-          <button type="button" className={`tools-tree-row${selectedFile === entry.path ? ' is-selected' : ''}`} style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 37 : 24) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} onClick={() => onOpenFile(entry.path)} title={`${entry.path} · ${fileSize(entry.size)}`}><Icon name="file" size={14} /><span>{entry.name}</span></button>
+          <ListRow size="sm" className="tools-tree-row" style={{ paddingLeft: mobile ? 30 + depth * 16 : (label ? 37 : 24) + depth * 13 }} aria-current={selectedFile === entry.path ? 'true' : undefined} selected={selectedFile === entry.path} onClick={() => onOpenFile(entry.path)} title={<span title={`${entry.path} · ${fileSize(entry.size)}`}>{entry.name}</span>} leading={<Icon name="file" size={14} />} />
           <TreeDownloadButton projectId={projectId} path={entry.path} label={`下载 ${entry.name}`} onError={onDownloadError} />
         </div>)}
     </div>}
@@ -287,8 +288,10 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
   }, [project.id, query, revision]);
   return <div className="tools-files">
     <div className="tools-file-toolbar">
-      <label className="tools-search"><Icon name="search" size={14} /><input type="search" aria-label="搜索项目文件" placeholder="搜索文件…" value={query} onChange={event => setQuery(event.target.value)} />{!!query && <button type="button" className="tools-search-clear" aria-label="清除搜索" onClick={() => setQuery('')}><Icon name="close" size={9} /></button>}</label>
-      <button type="button" className="tools-icon-button" aria-label="刷新文件" title="刷新文件" onClick={() => { setRevision(value => value + 1); setFileRevision(value => value + 1); }}><Icon name="refresh" size={14} /></button>
+      <Field className="tools-search" action={query ? <button type="button" className="tools-search-clear" aria-label="清除搜索" onClick={() => setQuery('')}><Icon name="close" size={9} /></button> : undefined}>
+        <input type="search" aria-label="搜索项目文件" placeholder="搜索文件…" value={query} onChange={event => setQuery(event.target.value)} />
+      </Field>
+      <IconButton icon="refresh" label="刷新文件" size="sm" className="tools-icon-button" onClick={() => { setRevision(value => value + 1); setFileRevision(value => value + 1); }} />
     </div>
     {downloadError && <div className="tools-download-error" role="alert">
       <span>{downloadError}</span>
@@ -304,7 +307,7 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
           {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : search.entries.map(entry => entry.type === 'directory'
             ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} onDownloadError={setDownloadError} mobile={mobile} />
             : <div key={entry.path} className={`tools-tree-item${selectedFile === entry.path ? ' is-selected' : ''}`}>
-              <button type="button" className={`tools-tree-row tools-search-result${selectedFile === entry.path ? ' is-selected' : ''}`} title={entry.path} onClick={() => chooseFile(entry.path)}><Icon name="file" size={14} /><span>{entry.name}<small>{entry.path}</small></span></button>
+              <ListRow size="sm" className="tools-tree-row tools-search-result" selected={selectedFile === entry.path} onClick={() => chooseFile(entry.path)} title={<><span title={entry.path}>{entry.name}</span><small>{entry.path}</small></>} leading={<Icon name="file" size={14} />} />
               <TreeDownloadButton projectId={project.id} path={entry.path} label={`下载 ${entry.name}`} onError={setDownloadError} />
             </div>)
             : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={chooseFile} onDownloadError={setDownloadError} mobile={mobile} initialOpen />}
