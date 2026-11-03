@@ -776,3 +776,10 @@ Codex 审计发现并已修复：
 - 3.6 App：共享 `Modal` 内部改为 `Overlay`（签名与 `modalClassNames` 不变），项目菜单 → 桌面 `Popover` / 手机 `Sheet`，`SessionRow`/`AgentChoices` → `ListRow`，关闭项目/会话/Agent → `AlertDialog`。接受差异：桌面关闭确认改为 340px AlertDialog 造型（无 X）；手机菜单由底部独立取消块改为 Sheet 导航栏取消。
 - 验证（隔离 worktree）：`npm run check` exit 0；`npm test` 900 项、896 通过、0 失败、4 跳过；`npm run build` exit 0；Playwright 双端覆盖新建项目、添加 Agent、设置、项目菜单、三个关闭确认、嵌套 Esc、959/960、手机全屏页/Sheet/工具抽屉，未在真实输入框输入或发送。截图在 `/private/tmp/bh-stage3/screens/{3.2,3.4,3.5,3.6}/`。
 - 未验证：iOS 真机安全区/键盘/返回手势；运行中的 4310 服务仍是旧构建，`/api/directories` 缺少新 `roots`，新建项目截图使用测试路由补齐，正式验收前需用最新源码重建并重启服务。
+
+### 17.9 阶段 3 收口与审计（2026-11-03）
+
+- 上游并发提交已吸收部分迁移：`fbb2911` 带入 3.4 Conversation，`c852272` 在新版跨平台位置选择器上带入 3.1b/3.2 的原语外壳，`fd83b65` 带入 HTTPS 证书设置。分支 rebase 到 `fd83b65` 后自动丢弃重复补丁，仅保留 3.5、3.6、文档与审计修复。
+- Codex 最终只读审计首轮发现三项：R1 上传中取消后旧结果可能落到下一次 chooser；R2 手机工具抽屉的 Tab trap 与 LiveBrowser portal AlertDialog 争抢；R3 ≤220px 文件预览模式 radio 丢失可访问名称。修复后复核通过：取消/关闭在上传中禁用、上传结果按 chooser 身份丢弃；App 改用 `useOverlayOpen` 让出键盘；窄模式标签改为视觉隐藏。
+- 负责人环境（rebase 后）：`npm run check` exit 0；`npm test` 929 项、925 通过、0 失败、4 跳过；`npm run build` exit 0。双端截图覆盖设置、选择器、对话、工具与 App 弹层。
+- 未验证：iOS/Android 真机安全区、键盘、系统返回手势、触摸左滑；真实远程页面文件上传与原生文件选择；生产发布流程。审计方沙箱无 Chromium，浏览器证据来自其隔离模拟页面与负责人 Playwright。
