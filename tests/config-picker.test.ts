@@ -97,7 +97,8 @@ test('the trigger shortens provider prefixes and hides a redundant default effor
 
 test('the desktop panel lists models and reasoning levels in one place', () => {
   const html = render({ defaultOpen: true });
-  assert.match(html, /class="cv-config-pop" role="dialog" aria-label="模型与思考强度"/);
+  assert.match(html, /class="ui-overlay ui-overlay--popover cv-config-pop" role="dialog" aria-labelledby="[^"]+"/);
+  assert.match(html, /<h2 class="ui-overlay-title"[^>]*>模型与思考强度<\/h2>/);
   assert.doesNotMatch(html, /cv-config-sheet/);
   assert.match(html, /placeholder="搜索模型"/);
   const models = html.match(/<div role="radiogroup" aria-labelledby="[^"]+" class="cv-config-models">[\s\S]*?<\/div>/)?.[0] ?? '';
@@ -107,10 +108,11 @@ test('the desktop panel lists models and reasoning levels in one place', () => {
   assert.equal((models.match(/role="radio"/g) ?? []).length, 2);
   assert.equal((models.match(/aria-checked="true"/g) ?? []).length, 1);
   assert.match(models, /aria-checked="true"[^>]*>[\s\S]*?Model A|is-selected[^>]*>[\s\S]*?Model A/);
-  const levels = html.match(/<div role="radiogroup" aria-labelledby="[^"]+" class="cv-config-levels">[\s\S]*?<\/div>/)?.[0] ?? '';
-  assert.equal((levels.match(/role="radio"/g) ?? []).length, 2, 'the empty level is not offered');
+  const levels = html.match(/<div class="ui-segmented" role="radiogroup" aria-label="思考强度"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.equal((levels.match(/type="radio"/g) ?? []).length, 2, 'the empty level is not offered');
+  assert.equal((levels.match(/checked=""/g) ?? []).length, 1, 'exactly one effort level is selected');
   assert.doesNotMatch(levels, />默认</);
-  for (const level of ['low', 'high']) assert.ok(levels.includes(`>${level}</button>`), level);
+  for (const level of ['low', 'high']) assert.ok(levels.includes(`>${level}</span>`), level);
   // A pick applies itself; there is no second confirmation step to forget.
   assert.doesNotMatch(html, /class="cv-config-apply"/);
   assert.doesNotMatch(html, /修改后点/);
@@ -150,11 +152,11 @@ test('each model row shows its vendor mark, and the trigger repeats the current 
 
 test('the effort scale is one segmented track with a sliding thumb', () => {
   const selected = render({ defaultOpen: true, reasoning: 'high' });
-  assert.match(selected, /class="cv-config-level-track" style="--cv-levels:2"/);
-  assert.match(selected, /class="cv-config-level-thumb" aria-hidden="true" style="--cv-level-index:1"/);
+  assert.match(selected, /class="ui-segmented" role="radiogroup" aria-label="思考强度"[^>]*style="--ui-seg-count:2;--ui-seg-index:1"/);
+  assert.match(selected, /class="ui-segmented-thumb" aria-hidden="true"/);
   assert.match(selected, /cv-config-level-hint[^>]*>更深入推理，适合复杂任务</);
   const unset = render({ defaultOpen: true, reasoning: '', model: 'model-a' });
-  assert.match(unset, /cv-config-level-thumb is-hidden/);
+  assert.match(unset, /ui-segmented-thumb is-hidden/);
   assert.match(unset, /未选择时由 CLI 决定/);
   assert.equal(compiled.exports.levelHint('ultra'), '最高强度，并可自动拆分任务');
   assert.equal(compiled.exports.levelHint('unknown-level'), '');
@@ -162,11 +164,11 @@ test('the effort scale is one segmented track with a sliding thumb', () => {
 
 test('mobile renders an iOS sheet whose done action only closes it', () => {
   const html = render({ mobile: true, defaultOpen: true });
-  assert.match(html, /class="cv-sheet-layer"/);
-  assert.match(html, /class="cv-config-sheet" role="dialog" aria-modal="true"/);
-  assert.match(html, /cv-config-grabber/);
-  assert.match(html, /<h2>模型与思考强度<\/h2>/);
-  assert.match(html, /class="cv-sheet-done">完成</);
+  assert.match(html, /class="ui-overlay-scrim is-dim" data-kind="sheet"/);
+  assert.match(html, /cv-config-sheet" role="dialog" aria-modal="true"/);
+  assert.match(html, /ui-overlay-grabber/);
+  assert.match(html, /<h2 class="ui-overlay-title"[^>]*>模型与思考强度<\/h2>/);
+  assert.match(html, /class="ui-overlay-nav-action is-trailing">完成</);
   assert.doesNotMatch(html, /cv-sheet-cancel/);
   assert.match(html, /Model A/);
   assert.match(html, /Model B/);

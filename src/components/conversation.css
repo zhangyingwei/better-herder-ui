@@ -263,11 +263,10 @@
 .cv-config-trigger-sep { flex: none; color: #b5b5ad; }
 .cv-config-trigger-reasoning { flex: none; color: var(--color-muted-mid); }
 .cv-config-trigger > svg { width: 12px; height: 12px; flex: none; color: #b1b1a8; }
-.cv-config-pop { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 7; display: flex; flex-direction: column; width: min(380px, calc(100vw - 32px)); max-height: min(460px, 64vh); overflow: hidden; border: 1px solid var(--color-fill-selected); border-radius: 14px; background: var(--color-white); box-shadow: 0 12px 40px #00000016; }
-.cv-config-head { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 13px 14px 9px; }
-.cv-config-head strong { color: #30302c; font-size: var(--text-lg); font-weight: 600; }
-.cv-config-close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-circle); color: #8f8f87; }
-.cv-config-close:hover { background: var(--color-fill); }
+/* The primitive popover scrolls as a whole; here the model list scrolls inside a
+   fixed-height panel so the effort scale stays pinned in the footer (unchanged). */
+.ui-overlay--popover.cv-config-pop { max-height: min(460px, 64vh); overflow: hidden; }
+.ui-overlay--popover.cv-config-pop .ui-overlay-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .cv-config-body { flex: 1; min-height: 0; padding: 0 10px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .cv-config-search { display: block; padding: 0 4px 8px; }
 .cv-config-search input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid #e4e4dd; border-radius: 9px; background: var(--color-surface); color: #3c3c37; font-size: var(--text-base); line-height: 1; font-family: inherit; }
@@ -276,9 +275,8 @@
 .cv-config-models { display: flex; flex-direction: column; gap: 1px; }
 .cv-config-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px; border-radius: 7px; color: #3d3d38; font-size: var(--text-base); text-align: left; }
 .cv-config-option:hover:not(:disabled) { background: #f5f5f1; }
-.cv-config-option:disabled, .cv-config-level:disabled { cursor: default; }
+.cv-config-option:disabled { cursor: default; }
 .cv-config-option.is-selected { background: #f0f4ec; color: #2f4a37; }
-.cv-config-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .cv-config-option-icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
 .cv-config-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-config-option-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a3a39a; font-size: var(--text-sm); }
@@ -288,21 +286,30 @@
 /* The effort scale stays pinned: the model list scrolls, this control never hides. */
 .cv-config-effort { flex: none; padding: 2px 10px 4px; border-top: 1px solid var(--color-fill-hover); background: #fcfcfa; }
 .cv-config-effort .cv-config-section h3 { margin: 7px 4px 4px; }
-.cv-config-levels { padding: 2px 4px 2px; }
-/* iOS segmented control: one flat track, one white thumb that slides between segments. */
-.cv-config-level-track { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 9px; background: #f1f1ec; isolation: isolate; }
-.cv-config-level-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; z-index: -1; width: calc((100% - 4px) / var(--cv-levels)); border-radius: 7px; background: var(--color-white); box-shadow: 0 1px 2.5px #1a1a140f, 0 0 0 .5px #1a1a1410; transform: translateX(calc(var(--cv-level-index) * 100%)); transition: transform .3s var(--ease-pane), opacity var(--dur-base) ease; }
-.cv-config-level-thumb.is-hidden { opacity: 0; }
-.cv-config-level { position: relative; z-index: 1; min-height: 26px; padding: 0 3px; border: 0; border-radius: 7px; background: transparent; color: #7c7c73; font-size: var(--text-md); font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color var(--dur-slower) ease, transform var(--dur-instant) ease-out; }
-.cv-config-level:hover:not(:disabled) { color: #45453f; }
-.cv-config-level:active { transform: scale(.96); }
-.cv-config-level.is-selected { color: #24241f; font-weight: 600; }
-.cv-config-level:focus-visible { outline: 2px solid #9fb294; outline-offset: -2px; }
 .cv-config-level-hint { min-height: 14px; margin: 3px 6px 4px; color: #a3a39a; font-size: var(--text-sm); letter-spacing: .01em; }
 .cv-config-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; border-top: 1px solid #eeeeea; background: #fcfcfa; }
 .cv-config-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-mid); font-size: var(--text-sm); }
 .cv-config-apply { min-height: 30px; padding: 0 13px; border-radius: var(--radius-md); background: #373734; color: var(--color-white); font-size: var(--text-md); }
 .cv-config-apply:hover { background: #50504a; }
+/* PermissionPicker 危险确认框：还原基线 300px iOS 文字按钮卡片，双端左右并排（取消 | 启用）+ 竖向分隔线。 */
+.ui-overlay--alert.permission-confirm { width: min(300px, calc(100vw - 48px)); }
+.ui-overlay--alert.permission-confirm .ui-overlay-title { font-size: var(--text-3xl); }
+.ui-overlay--alert.permission-confirm .ui-overlay-actions { justify-content: stretch; gap: 0; padding: 0; }
+.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button { flex: 1; width: auto; min-height: 45px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; font-size: var(--text-3xl); font-weight: 400; }
+.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button--secondary { color: var(--color-accent); }
+.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button--danger { border-left: .5px solid var(--color-ios-separator-strong); color: var(--color-ios-red); font-weight: 600; }
+/* 手机覆盖原语 alert 的 column-reverse 堆叠：保持左右并排，去掉首行 border-top。 */
+@media (max-width: 959px) {
+  .ui-overlay--alert.permission-confirm .ui-overlay-actions { flex-direction: row; }
+  .ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button:first-child { border-top: 0; }
+}
+/* PermissionPicker 手机 sheet 行高/分隔线/字号还原（旧 .permission-sheet 作用域收口到原语 sheet）。 */
+@media (max-width: 959px) {
+  .ui-overlay--sheet .permission-row { min-height: 50px; padding: 0 16px; gap: 12px; }
+  .ui-overlay--sheet .permission-row::after { left: 16px; }
+  .ui-overlay--sheet .permission-row-label { font-size: var(--text-2xl); }
+  .ui-overlay--sheet .permission-row-check { width: 18px; height: 18px; }
+}
 .cv-send { margin-left: auto; width: 33px; height: 33px; display: grid; place-items: center; flex: none; border-radius: var(--radius-circle); background: #373734; color: var(--color-white); }
 .cv-send:hover:not(:disabled) { background: #50504a; }
 .cv-send:disabled { background: #dcdcd5; color: var(--color-white); opacity: 1; }
@@ -576,9 +583,13 @@
   .cv-command-confirm { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 6px; }
   .cv-command-confirm-actions { justify-content: flex-end; }
   .cv-command-confirm-actions button { min-height: 44px; }
-  .cv-config-sheet { display: flex; flex-direction: column; width: 100%; max-height: min(78vh, 640px); overflow: hidden; border-radius: 16px 16px 0 0; background: var(--color-white); font-family: var(--font-ios); animation: cv-sheet-up .32s var(--ease-pane) both; }
-  .cv-config-grabber { flex: none; width: 36px; height: 5px; margin: 7px auto 2px; border-radius: var(--radius-pill); background: var(--color-ios-grabber); }
-  .cv-config-sheet .cv-sheet-nav { background: rgba(250, 250, 248, .98); }
+  /* 手机 sheet 外壳：恢复旧的 flex column —— body 独立滚动、effort footer 固定不重叠。 */
+  .ui-overlay--sheet.cv-config-sheet { max-height: min(78vh, 640px); overflow: hidden; padding: 0; background: var(--color-white); }
+  .ui-overlay--sheet.cv-config-sheet .ui-overlay-head { margin-left: 0; margin-right: 0; }
+  .ui-overlay--sheet.cv-config-sheet .ui-overlay-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .ui-overlay--sheet.cv-config-sheet .ui-overlay-foot { margin-top: 0; }
+  /* 思考强度分段手机恢复旧 32px 段高（桌面保持 26px）。 */
+  .cv-config-sheet .ui-segmented[data-size="sm"] .ui-segment { min-height: 32px; padding: 0 2px; }
   .cv-config-sheet .cv-config-body { flex: 1; min-height: 0; padding: 4px 16px calc(var(--safe-bottom) + 16px); overflow-y: auto; overscroll-behavior: contain; }
   .cv-config-sheet .cv-config-search { padding: 8px 0 6px; }
   .cv-config-sheet .cv-config-search input { height: 36px; border: 0; border-radius: var(--radius-lg); background: var(--color-ios-fill); font-size: var(--text-2xl); }
@@ -596,10 +607,6 @@
   .cv-config-sheet .cv-config-empty, .cv-config-sheet .cv-config-note { margin: 6px 2px; font-size: var(--text-base); }
   .cv-config-sheet .cv-config-effort { flex: none; padding: 0 16px calc(var(--safe-bottom) + 8px); border-top: .5px solid var(--color-ios-separator-soft); background: var(--color-white); }
   .cv-config-sheet .cv-config-effort .cv-config-section h3 { margin: 12px 0 5px; }
-  .cv-config-sheet .cv-config-levels { padding: 2px 0 4px; }
-  .cv-config-sheet .cv-config-level-track { padding: 2px; border-radius: 11px; background: var(--color-ios-fill); }
-  .cv-config-sheet .cv-config-level-thumb { top: 2px; bottom: 2px; border-radius: 9px; box-shadow: 0 3px 8px #0000001f, 0 0 0 .5px #0000000a; }
-  .cv-config-sheet .cv-config-level { min-height: 32px; padding: 0 2px; font-size: calc(11.5px * var(--cv-text-scale)); }
   .cv-config-sheet .cv-config-level-hint { margin: 4px 2px 6px; font-size: var(--text-base); }
   .cv-config-sheet-status { display: flex; flex: none; align-items: center; justify-content: center; gap: 10px; margin: 0; padding: 10px 16px calc(var(--safe-bottom) + 12px); border-top: .5px solid var(--color-ios-separator-soft); color: var(--color-muted); font-size: var(--text-base); text-align: center; }
   .cv-config-sheet-retry { flex: none; min-height: 30px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-white); font-size: var(--text-base); font-weight: 600; }
