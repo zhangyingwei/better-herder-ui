@@ -20,6 +20,7 @@ import { sessionActivity, type SessionActivity } from './session-activity';
 import { childrenOf } from './subagents';
 import { useScrimDismiss } from './scrim';
 import { modalClassNames, useIsMobile } from './modal';
+import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
@@ -85,11 +86,9 @@ function timeAgo(timestamp: number) {
   const days = Math.floor(hours / 24);
   return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
-const IOS_PAGE_PUSH = { duration: .42, ease: [.32, .72, 0, 1] as [number, number, number, number] };
+const IOS_PAGE_PUSH = { duration: MOTION_DURATION.pane, ease: MOTION_EASE.pane };
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
-const PANE_EASE = 'cubic-bezier(.32,.72,0,1)';
-/** The pane transition is 420ms; keep inline cleanup and history cleanup after it. */
-const PANE_SETTLE_MS = 460;
+const PANE_EASE = cssEase(MOTION_EASE.pane);
 
 function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -366,7 +365,7 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [keepKeyboardOpen, setKeepKeyboardOpen] = useState(loadKeepKeyboard);
   function changeKeepKeyboard(next: boolean) { setKeepKeyboardOpen(next); saveKeepKeyboard(next); }
-  const [mobile, setMobile] = useState(window.innerWidth < 960);
+  const mobile = useIsMobile();
   // Phones are a two-page navigation stack: the project list is home, the
   // conversation is pushed on top. Desktop keeps the two-pane workbench.
   const [mobilePane, setMobilePane] = useState<MobilePane>(() => initialMobilePane(typeof window === 'undefined' ? '' : location.search));
@@ -402,7 +401,6 @@ export default function App() {
   // A full-screen panel is navigation, so it uses the same push curve as wide dialogs.
   const pageTransition = reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH;
   const toolsX = useMotionValue(window.innerWidth);
-  useEffect(() => { const m = matchMedia('(max-width: 959px)'); const resize = () => setMobile(m.matches); m.addEventListener('change', resize); return () => m.removeEventListener('change', resize); }, []);
   // A brief drop should not flash a bar; a sustained one should be unmistakable.
   useEffect(() => {
     if (connected || !authenticated) { setOfflineVisible(false); return; }
@@ -1245,12 +1243,12 @@ export default function App() {
     const main = mainRef.current, list = listPageRef.current, dim = listDimRef.current;
     if (!main || !list) return;
     const width = main.offsetWidth || window.innerWidth || 1;
-    main.style.transition = `transform .42s ${PANE_EASE}`;
-    list.style.transition = `transform .42s ${PANE_EASE}`;
+    main.style.transition = `transform ${MOTION_DURATION.pane}s ${PANE_EASE}`;
+    list.style.transition = `transform ${MOTION_DURATION.pane}s ${PANE_EASE}`;
     main.style.transform = open ? 'translate3d(0, 0, 0)' : `translate3d(${width}px, 0, 0)`;
     list.style.transform = open ? 'translate3d(-28%, 0, 0)' : 'translate3d(0, 0, 0)';
     if (dim) {
-      dim.style.transition = `opacity .42s ${PANE_EASE}`;
+      dim.style.transition = `opacity ${MOTION_DURATION.pane}s ${PANE_EASE}`;
       dim.style.opacity = open ? '1' : '0';
     }
     cancelPaneSettle();
