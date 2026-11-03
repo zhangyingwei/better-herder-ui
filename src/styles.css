@@ -553,7 +553,8 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .project-status .project-time{color:#aaa99f;font-variant-numeric:tabular-nums}
 .project-sep{color:#c6c6bc;flex:none;transition:opacity .1s ease}
 .project-status .project-count,.project-status .project-time{transition:opacity .1s ease}
-.project-row-actions{display:flex;align-items:center;flex:none;margin-right:-3px;opacity:0;pointer-events:none;transition:opacity .12s ease}
+/* Keep the action inside the list: a negative offset makes the rail scroll sideways by 1px. */
+.project-row-actions{display:flex;align-items:center;flex:none;margin-right:0;opacity:0;pointer-events:none;transition:opacity .12s ease}
 .project-heading:hover .project-row-actions,.project-heading:focus-within .project-row-actions{opacity:1;pointer-events:auto}
 .project-row-actions .project-action{width:32px;height:32px;border-radius:50%;background:#f0f0ea;color:#8e8e93}
 .project-row-actions .project-action:hover{background:#e5e5de;color:#3c3c36}
@@ -602,4 +603,12 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 /* Touch-only desktops (tablets at >=960px) have no hover to reveal the row actions. */
 @media (min-width:960px) and (hover:none){
   .project-row-actions{opacity:1;pointer-events:auto}
+}
+
+/* Desktop project rail resize handle. Phones keep their full-width list page. */
+@media (min-width:960px){
+  .sidebar{position:relative}
+  .sidebar-resize-handle{position:absolute;top:0;right:-4px;bottom:0;width:8px;z-index:6;cursor:col-resize;touch-action:none;background:transparent;border-radius:4px}
+  .sidebar-resize-handle:hover,.sidebar-resize-handle:focus-visible{background:#6d8e7755}
+  .workbench.is-resizing-sidebar{cursor:col-resize;user-select:none}
 }

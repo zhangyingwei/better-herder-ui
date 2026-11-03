@@ -27,8 +27,12 @@ import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
-import { rememberRecentProject } from './recent-projects';
+import { folderName, rememberRecentProject } from './recent-projects';
 import { loadKeepKeyboard, saveKeepKeyboard } from './input-preference';
+import {
+  SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+  clampSidebarWidth, clearSidebarWidth, loadSidebarWidth, saveSidebarWidth,
+} from './sidebar-width';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { AgentSwitcher } from './components/AgentSwitcher';
@@ -142,6 +146,48 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
     ? (reducedMotion ? { duration: 0 } : IOS_PAGE_PUSH)
     : { type: 'spring' as const, stiffness: sheet ? 330 : 420, damping: sheet ? 36 : 34 };
   return <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}><motion.div initial={enter} animate={{ opacity: 1, scale: 1, y: 0 }} exit={exit} transition={pageTransition} className={modalClassNames({ mobile, wide, alert, picker, settings })} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} {...sheetDrag}><header>{draggableSheet && <div className="modal-sheet-grabber" aria-hidden="true" onPointerDown={event => dragControls.start(event)} />}<h2>{title}</h2>{headerAction}</header>{children}</motion.div></motion.div>;
+}
+
+/** The Herdr workspace label is the project's only name, so every client sees the same rename. */
+function RenameProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+  const mobile = useIsMobile();
+  const [name, setName] = useState(project.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const folder = folderName(project.path);
+  async function rename(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (!name.trim()) { setError('名称不能为空'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ project: Project }>(`/api/projects/${project.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) });
+      // The recent list lives in this browser; keep it in step for when the project is closed.
+      rememberRecentProject(result.project.name, project.path);
+      onClose();
+    } catch (caught) {
+      setError(userErrorText(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title="重命名项目" onClose={onClose}>
+    <p className="form-description">会修改 Herdr 中的 Workspace 名称，Herdr 和其他客户端会同步显示。文件夹、路径和 Git 分支不会变动。</p>
+    <form onSubmit={rename}>
+      <label htmlFor="project-display-name">Workspace 名称</label>
+      <div className="field-with-action">
+        <input id="project-display-name" value={name} maxLength={80} autoComplete="off" spellCheck={false} placeholder={folder} onChange={event => { setName(event.target.value); setError(''); }} />
+        <button type="button" className="field-action" title={`使用文件夹名「${folder}」`} aria-label={`使用文件夹名「${folder}」`} onClick={() => { setName(folder); setError(''); }}><Glyph name="folder" size={14} /></button>
+      </div>
+      <p className="field-hint">名称会直接写入 Herdr；右侧文件夹按钮可恢复为目录名。</p>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        {!mobile && <button type="button" className="secondary-button" onClick={onClose}>取消</button>}
+        <button type="submit" className="primary-button" disabled={busy || !name.trim()}>{busy ? '保存中…' : '保存'}</button>
+      </div>
+    </form>
+  </Modal>;
 }
 
 function WorktreeCreateDialog({ project, panels, onClose, onEnter }: {
@@ -296,10 +342,14 @@ export default function App() {
   const [localAgents, setLocalAgents] = useState<Record<string, string>>({});
   // The rail (open, tab, width, file) is per device and survives a reload.
   const [localToolUi, setLocalToolUi] = useState<Record<string, ToolUiView>>(loadToolUi);
+  // Desktop only: null keeps the responsive CSS default, a number is this device's drag.
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSidebarWidth());
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   // The menu is portalled out of the sidebar, so it anchors to the button's viewport rect.
   // It opens downward unless the button is close to the bottom edge, then flips up.
   const [menuAnchor, setMenuAnchor] = useState<{ top?: number; bottom?: number; right: number }>();
   const [closingProject, setClosingProject] = useState('');
+  const [renamingProject, setRenamingProject] = useState<Project>();
   const [deleteWorktreeOnClose, setDeleteWorktreeOnClose] = useState(false);
   const [worktreeCreateFor, setWorktreeCreateFor] = useState<Project>();
   /** A worktree row follows the active project by default; tapping it records an explicit choice. */
@@ -923,6 +973,43 @@ export default function App() {
     const end = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); patchPanelUi({ toolWidth: next }); };
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
   }
+  /** Desktop sidebar drag: the width belongs to this device and never reaches the server. */
+  function resizeSidebar(event: React.PointerEvent<HTMLDivElement>) {
+    if (mobile) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = listPageRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH;
+    const target = event.currentTarget;
+    let next = startWidth, moved = false;
+    setResizingSidebar(true);
+    const move = (e: PointerEvent) => {
+      moved = true;
+      next = clampSidebarWidth(startWidth + e.clientX - startX);
+      setSidebarWidth(next);
+    };
+    const end = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', end);
+      target.removeEventListener('pointercancel', end);
+      setResizingSidebar(false);
+      if (moved) saveSidebarWidth(next);
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+  }
+  function resetSidebarWidth() {
+    clearSidebarWidth();
+    setSidebarWidth(null);
+  }
+  function nudgeSidebarWidth(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const current = listPageRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH;
+    const next = saveSidebarWidth(current + (event.key === 'ArrowRight' ? 16 : -16));
+    setSidebarWidth(next);
+  }
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen || createOpen || closingProject || settingsOpen || agentPickerOpen || preview) return;
@@ -943,7 +1030,7 @@ export default function App() {
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
   }, [mobile, panelUi.toolOpen, createOpen, closingProject, settingsOpen, agentPickerOpen, preview]);
   const toolsVisible = panelUi.toolOpen;
-  const overlayOpen = Boolean(createOpen || closingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpen = Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || settingsOpen || agentPickerOpen || preview || menuProject);
   const conversationOpen = mobile && mobilePane === 'conversation';
   paneOpenRef.current = conversationOpen;
   function blurActiveElement() {
@@ -1158,6 +1245,7 @@ export default function App() {
         <button role="menuitem" onClick={() => void newPanel(target.id)}>新建会话</button>
         {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
         <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
+        <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>
         <div className="action-sheet-divider" role="separator" />
         <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
       </div>
@@ -1176,8 +1264,22 @@ export default function App() {
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
   // Authenticated but the first snapshot has not arrived yet.
   if (!state) return <Startup />;
-  return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className={`workbench${conversationOpen ? ' is-conversation' : ''}`}>
-    <aside ref={listPageRef} className={`sidebar${mobile ? ' mobile-list-page' : ''}`} aria-label="项目与会话" inert={mobile && mobilePane === 'conversation'} aria-hidden={mobile && mobilePane === 'conversation' ? true : undefined}>
+  return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className={`workbench${conversationOpen ? ' is-conversation' : ''}${resizingSidebar ? ' is-resizing-sidebar' : ''}`}>
+    <aside ref={listPageRef} className={`sidebar${mobile ? ' mobile-list-page' : ''}`} aria-label="项目与会话" inert={mobile && mobilePane === 'conversation'} aria-hidden={mobile && mobilePane === 'conversation' ? true : undefined} style={!mobile && sidebarWidth !== null ? { width: sidebarWidth, flexBasis: sidebarWidth } : undefined}>
+      {!mobile && <div
+        className="sidebar-resize-handle"
+        role="separator"
+        aria-label="调整项目栏宽度"
+        aria-orientation="vertical"
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        aria-valuenow={Math.round(sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH)}
+        tabIndex={0}
+        title="拖动调整宽度，双击复位"
+        onPointerDown={resizeSidebar}
+        onDoubleClick={resetSidebarWidth}
+        onKeyDown={nudgeSidebarWidth}
+      />}
       {mobile
         ? <div className="list-heading">
             <div className="list-title-row">
@@ -1313,6 +1415,7 @@ export default function App() {
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && toolsVisible && panel ? panelUi.toolWidth : 0} onDismiss={dismiss} />
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
+    {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
     {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
     {preview && <Modal key="file-preview" wide title={preview.path.split('/').at(-1) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
