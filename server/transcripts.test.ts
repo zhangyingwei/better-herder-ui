@@ -134,6 +134,27 @@ test('a task notification never turns a foreground tool into a background task',
   assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'tool', id: 'fg-1', name: 'Bash', target: 'npm test', status: 'done' }]);
 });
 
+test('Claude task notifications stay out of the message flow', async t => {
+  const f = await fixture(t);
+  const notification = '<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>bg-1</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>';
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'u1', message: { role: 'user', content: 'Hi' } }),
+    f.claude('user', { uuid: 'n1', origin: { kind: 'task-notification', producer: 'session-task' }, promptSource: 'system', message: { role: 'user', content: notification } }),
+  ]);
+  const result = await f.read(f.input);
+  assert.deepEqual(result.messages.map(message => message.id), ['u1']);
+  assert.deepEqual(result.messages[0].blocks, [{ type: 'text', text: 'Hi' }]);
+});
+
+test('a pasted member brief loses its transport wrapper', async t => {
+  const f = await fixture(t);
+  const brief = 'weeco run r-1; member backend; role: 实现接口; turn: 1; level: mid; model: -\n\nRead your task: /tmp/task.md';
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'u1', message: { role: 'user', content: `\n\n<pasted_content id="4fac">\n${brief}\n</pasted_content id="4fac">\n` } }),
+  ]);
+  assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'text', text: brief }]);
+});
+
 test('Claude edit results carry the native structured patch on the file card', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), [
@@ -620,7 +641,10 @@ test('concurrent polls share one read, while agent/panel association remains exa
 
 test('native logs expose the latest model and effort, while user-facing commands become chips', async t => {
   const f = await fixture(t);
-  const command = (name: string, args: string) => f.claude('user', { uuid: `${name}-${args}`, message: { role: 'user', content: `<command-name>/${name}</command-name>             <command-message>${name}</command-message>             <command-args>${args}</command-args>` } });
+  // Current Claude logs lead with <command-message>; older ones lead with <command-name>.
+  const command = (name: string, args: string, legacy = false) => f.claude('user', { uuid: `${name}-${args}${legacy ? 'legacy' : ''}`, message: { role: 'user', content: legacy
+    ? `<command-name>/${name}</command-name>             <command-message>${name}</command-message>             <command-args>${args}</command-args>`
+    : `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>` } });
   const stdout = (text: string) => f.claude('user', { uuid: `stdout-${text}`, message: { role: 'user', content: `<local-command-stdout>${text}</local-command-stdout>` } });
   await jsonl(f.claudePath(), [
     f.claude('user', { uuid: 'u1', message: { role: 'user', content: 'Hi' } }),
@@ -628,11 +652,13 @@ test('native logs expose the latest model and effort, while user-facing commands
     command('compact', ''),
     command('model', 'sonnet'), stdout('Set model to `GPT-5.6-Sol · Codex` and saved as your default for new sessions'),
     command('effort', 'low'), stdout('Set effort level to low (saved as your default for new sessions): Quick'),
+    command('clear', '', true),
   ]);
   const claude = await f.read(f.input);
   assert.equal(claude.source, 'native');
-  assert.deepEqual(claude.messages.map(message => message.id), ['u1', 'a1', 'compact-']);
+  assert.deepEqual(claude.messages.map(message => message.id), ['u1', 'a1', 'compact-', 'clear-legacy']);
   assert.deepEqual(claude.messages[2]?.blocks, [{ type: 'command', name: '/compact' }]);
+  assert.deepEqual(claude.messages[3]?.blocks, [{ type: 'command', name: '/clear' }]);
   assert.equal(claude.model, 'sonnet');
   assert.equal(claude.reasoning, 'low');
 

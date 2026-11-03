@@ -234,6 +234,22 @@ test('splitCommandHighlight tags only the leading slash command', () => {
 });
 
 
+test('weeco member briefs fold into a task card', () => {
+  assert.equal(typeof compiled.exports.parseTaskBrief, 'function');
+  const text = 'weeco run r-1; member backend; role: 实现服务端位置模型与接口; turn: 1; level: mid; model: -\nRead your task: /tmp/task.md';
+  assert.deepEqual(compiled.exports.parseTaskBrief(text), { run: 'r-1', member: 'backend', role: '实现服务端位置模型与接口', turn: '1', level: 'mid', model: '-' });
+  assert.equal(compiled.exports.parseTaskBrief('hello'), null);
+  assert.equal(compiled.exports.parseTaskBrief('weeco run r-1; member backend; turn: 1'), null);
+  const html = render({ messages: [{ id: 'm', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text }] }] });
+  assert.match(html, /cv-task-brief/);
+  assert.match(html, /任务指派 · backend/);
+  assert.match(html, /实现服务端位置模型与接口/);
+  assert.match(html, /turn 1 · mid/);
+  assert.match(html, /Read your task: <button[^>]*>\/tmp\/task\.md/, 'the full brief stays available when expanded');
+  assert.doesNotMatch(html, /cv-user-text/);
+});
+
+
 test('short conversations keep every message without virtual row wrappers', () => {
   const messages = Array.from({ length: 100 }, (_, index) => ({ id: `m-${index}`, panelId: 'p', agentId: 'a', role: 'user' as const, createdAt: '', blocks: [{ type: 'text' as const, text: `message ${index}` }] }));
   const html = render({ messages });
@@ -482,14 +498,14 @@ test('phones use an iOS action sheet and a full page picker instead of popovers'
     await sheet.waitFor();
     assert.equal(await app.page.locator('.cv-add-menu').count(), 0, 'the desktop popover stays off phones');
     assert.deepEqual(await sheet.getByRole('menuitem').allInnerTexts(), ['项目文件', '拍照', '上传图片', '上传文件']);
-    assert.match(await sheet.locator('.cv-action-sheet-title').innerText(), /添加附件/);
+    assert.match(await sheet.locator('.ui-overlay-title').innerText(), /添加附件/);
     assert.ok(await sheet.getByRole('button', { name: '取消' }).isVisible());
 
     await sheet.getByRole('menuitem', { name: '项目文件' }).click();
     const picker = app.page.locator('.cv-picker-sheet');
     await picker.waitFor();
     assert.equal(await app.page.locator('.cv-project-picker').count(), 0);
-    assert.match(await picker.locator('.cv-sheet-nav h2').innerText(), /项目文件/);
+    assert.match(await picker.locator('.ui-overlay-title').innerText(), /项目文件/);
     await picker.locator('.cv-picker-list').getByRole('button', { name: /src/ }).click();
     await picker.locator('.cv-picker-list').getByRole('button', { name: /main\.ts/ }).click();
     assert.equal(await picker.locator('.cv-popup-option[aria-pressed="true"]').count(), 1, 'a phone row shows a round selection mark');

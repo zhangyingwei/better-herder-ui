@@ -440,12 +440,17 @@ function claudeAssociation(records: RecordLine[], input: TranscriptInput): boole
   return associated;
 }
 
-const COMMAND_NAME = /^<command-name>([\s\S]*?)<\/command-name>/;
+// Claude 2.1.312 puts <command-message> first; older logs lead with <command-name>.
+const COMMAND_ROW = /^\s*<command-(?:name|message)>/;
+const COMMAND_NAME = /<command-name>([\s\S]*?)<\/command-name>/;
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+/** Claude Code wraps pasted input in this tag; it marks transport, not message content. */
+const PASTED_CONTENT = /^\s*<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>\s*$/;
 const LOCAL_STDOUT = /^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
 const LOCAL_COMMAND_META = /^<local-command-(?:caveat|stderr)>/;
 /** Claude records slash commands as user rows; they are UI output, not conversation messages. */
 function claudeCommand(raw: string): { name: string; args: string } | null {
+  if (!COMMAND_ROW.test(raw)) return null;
   const name = COMMAND_NAME.exec(raw)?.[1]?.trim();
   if (!name) return null;
   return { name, args: COMMAND_ARGS.exec(raw)?.[1]?.trim() ?? '' };
@@ -469,6 +474,9 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
     if (payload.role !== data.type) { unknown++; continue; }
     recognized++;
     if (data.isMeta === true || (!includeSidechain && data.isSidechain === true)) continue;
+    // A finished background task is also recorded as a system user row; the queue row above
+    // already updated its tool block, and this row would render as a raw <task-notification>.
+    if (data.type === 'user' && text(object(data.origin).kind) === 'task-notification') continue;
     if (data.type === 'user' && typeof payload.content === 'string') {
       const raw = payload.content;
       const command = claudeCommand(raw);
@@ -492,7 +500,10 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
       if (text(payload.model)) actualModel = text(payload.model);
       if (text(data.effort)) actualReasoning = text(data.effort);
     }
-    out.content(row, data.type, data.type === 'assistant' ? payload.id || data.uuid : data.uuid || payload.id, payload.content);
+    const userText = data.type === 'user' && typeof payload.content === 'string'
+      ? PASTED_CONTENT.exec(payload.content)?.[1]?.trim() ?? payload.content
+      : payload.content;
+    out.content(row, data.type, data.type === 'assistant' ? payload.id || data.uuid : data.uuid || payload.id, userText);
   }
   if (mustAssociate && !associated) fail('Claude 原生日志缺少可靠的会话 ID');
   if (unknown && !recognized) fail('无法识别 Claude 原生会话日志格式');

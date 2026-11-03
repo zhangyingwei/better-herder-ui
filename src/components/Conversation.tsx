@@ -12,12 +12,13 @@ import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
-import { useScrimDismiss } from '../scrim';
 import { useHistoryDismiss } from '../use-history-dismiss';
 import { useIsMobile } from '../modal';
 import { activitySummary, foldProcessRows, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
+import { FullscreenPage, Icon as SharedIcon, Popover, Sheet } from '../ui';
+import type { IconName } from '../ui';
 import './conversation.css';
 
 export interface ConversationProps {
@@ -80,6 +81,25 @@ export function getCommandSuggestions(commands: AgentCapability['commands'], que
   });
 }
 
+export interface TaskBrief { run: string; member: string; role: string; turn: string; level: string; model: string }
+
+/** weeco starts a member with one header line; that line becomes the folded card summary. */
+export function parseTaskBrief(text: string): TaskBrief | null {
+  const header = text.split('\n', 1)[0].trim();
+  const match = /^weeco run (\S+); (.+)$/.exec(header);
+  if (!match) return null;
+  const fields = new Map<string, string>();
+  for (const part of match[2].split(/;\s+/)) {
+    const at = part.indexOf(':');
+    if (at > 0) fields.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+  }
+  // The member alias is the one field without a colon: "member backend".
+  const member = /(?:^|;\s*)member\s+([^;]+)/.exec(match[2])?.[1]?.trim();
+  const role = fields.get('role'), turn = fields.get('turn');
+  if (!member || !role || !turn) return null;
+  return { run: match[1], member, role, turn, level: fields.get('level') ?? '', model: fields.get('model') ?? '' };
+}
+
 const isActive = (status: Status) => status === 'running' || status === 'queued';
 
 /** Only a finished run with real timestamps gets a duration in the folded row. */
@@ -93,29 +113,22 @@ const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0]
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function Icon({ name, className = '' }: { name: 'file' | 'send' | 'stop' | 'down' | 'up' | 'close' | 'plus' | 'spark' | 'brain' | 'tool' | 'terminal' | 'retry' | 'folder' | 'check' | 'image' | 'upload' | 'camera' | 'chevron'; className?: string }) {
-  const paths = {
-    file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
-    send: 'M12 19V5m-6 6 6-6 6 6',
-    stop: 'M7 7h10v10H7z',
-    down: 'M12 4v16m-6-6 6 6 6-6',
-    up: 'M12 20V4m-6 6 6-6 6 6',
-    close: 'm6 6 12 12M6 18 18 6',
-    plus: 'M12 5v14M5 12h14',
-    spark: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',
-    // Brain outline from Lucide (ISC).
-    brain: 'M12 18V5M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294M17.996 5.125a4 4 0 0 1 2.526 5.77M18 18a4 4 0 0 0 2-7.465M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517M6 18a4 4 0 0 1-2-7.465M6.004 5.125a4 4 0 0 0-2.526 5.77',
-    tool: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
-    terminal: 'M4 5h16v14H4zM8 10l3 3-3 3M13 16h4',
-    retry: 'M4 11a8 8 0 1 1 2 7M4 4v7h7',
-    folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z',
-    check: 'm5 12 4 4L19 6',
-    image: 'M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5',
-    upload: 'M12 16V4m-5 5 5-5 5 5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2',
-    camera: 'M4 8h3l2-2h6l2 2h3v11H4zM9 13a3 3 0 1 0 6 0 3 3 0 0 0-6 0',
-    chevron: 'm9 6 6 6-6 6',
-  };
-  return <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+/**
+ * The shared registry covers 15 of this file's 18 names. Three keep their
+ * local geometry because the shared shape differs visibly (the shared `file`
+ * is a folded-corner page, `tool` is a wrench, `terminal` has rounded corners):
+ * replacing them would change the transcript's look, not just its shell.
+ */
+const LOCAL_ICON_PATHS: Partial<Record<IconName, string>> = {
+  file: 'M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3M8 15h8M8 18h5',
+  tool: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
+  terminal: 'M4 5h16v14H4zM8 10l3 3-3 3M13 16h4',
+};
+
+function Icon({ name, className = '' }: { name: IconName; className?: string }) {
+  const path = LOCAL_ICON_PATHS[name];
+  if (!path) return <SharedIcon name={name} size={18} strokeWidth={1.5} className={className} />;
+  return <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
 }
 
 function FileLink({ reference, change, children, onOpenFile }: { reference: string; change?: FileChange; children: ReactNode; onOpenFile: ConversationProps['onOpenFile'] }) {
@@ -221,9 +234,27 @@ function BackgroundAnchor({ block, backgroundTasks, onOpen }: { block: Extract<M
   </button>;
 }
 
+/** The member bootstrap prompt is still the first user turn; only its header stays visible. */
+function TaskBriefCard({ brief, text, onOpenFile }: { brief: TaskBrief; text: string; onOpenFile: ConversationProps['onOpenFile'] }) {
+  return <details className="cv-task-brief">
+    <summary>
+      <Icon name="task" />
+      <span className="cv-task-brief-lead">任务指派 · {brief.member}</span>
+      <span className="cv-task-brief-role">{brief.role}</span>
+      <span className="cv-task-brief-meta">turn {brief.turn}{brief.level ? ` · ${brief.level}` : ''}</span>
+      <Icon name="chevron" className="cv-task-brief-chevron" />
+    </summary>
+    <div className="cv-task-brief-body"><FileText text={text} onOpenFile={onOpenFile} /></div>
+  </details>;
+}
+
 function Block({ block, user, changes, onOpenFile, onOpenBackgroundTask, backgroundTasks }: { block: MessageBlock; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[] }) {
   switch (block.type) {
-    case 'text': return user ? <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div> : <Markdown text={block.text} onOpenFile={onOpenFile} />;
+    case 'text': {
+      if (!user) return <Markdown text={block.text} onOpenFile={onOpenFile} />;
+      const brief = parseTaskBrief(block.text);
+      return brief ? <TaskBriefCard brief={brief} text={block.text} onOpenFile={onOpenFile} /> : <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div>;
+    }
     case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
     case 'tool': {
       if (block.background) return <BackgroundAnchor block={block} backgroundTasks={backgroundTasks} onOpen={onOpenBackgroundTask} />;
@@ -276,14 +307,6 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
   const [menuOpen, setMenuOpen] = useState(false);
   const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'discard' | null>(null);
   const statusRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: Event) => { if (!statusRef.current?.contains(event.target as Node)) setMenuOpen(false); };
-    const escape = (event: Event) => { if ((event as globalThis.KeyboardEvent).key === 'Escape') setMenuOpen(false); };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [menuOpen]);
   // A retry that succeeds turns into a spinner and an upserted error removes the menu anyway.
   useEffect(() => { if (delivery !== 'error') setMenuOpen(false); }, [delivery]);
   async function runDeliveryAction(action: 'retry' | 'discard') {
@@ -314,10 +337,10 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
           <button type="button" className="cv-send-failed" aria-label="发送失败，点击重新发送" title={message.deliveryError || '发送失败'} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
             {deliveryBusy === 'retry' ? <span className="cv-spinner" /> : '!'}
           </button>
-          {menuOpen && !mobile && <div className="cv-send-menu" role="menu" aria-label="发送失败">
+          {menuOpen && !mobile && <Popover open onClose={() => setMenuOpen(false)} title="发送失败" role="menu" header={false} anchor={statusRef.current} align="end" width={120} className="cv-send-menu is-overlay">
             <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>
             <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
-          </div>}
+          </Popover>}
         </>}
     </div>}
   </article>;
@@ -547,10 +570,10 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const [addMenu, setAddMenu] = useState<'menu' | 'project' | null>(null);
   const [picker, setPicker] = useState<Picker>({ path: '', entries: null, selected: [], status: 'loading', error: '' });
   const [pickerRevision, setPickerRevision] = useState(0);
+  // Desktop popovers inherit the composer's width, the way the old in-flow
+  // popups did; a layout effect keeps the anchor and its width in step.
+  const [composerWidth, setComposerWidth] = useState<number>();
   const addMenuRef = useRef<HTMLDivElement>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const dismissSheet = useScrimDismiss(() => setAddMenu(null));
   // Phones get iOS action sheets and page sheets instead of popovers above the composer.
   const mobileLayout = useIsMobile();
   const browseRef = useRef(listProjectFiles);
@@ -598,10 +621,23 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const canSend = caps?.available !== false && !!draft.text.trim() && !uploading && !sending && !submitted;
   const pickerOpen = addMenu === 'project';
   const pickerSegments = picker.path ? picker.path.split('/') : [];
-  // Composer sheets are overlays too: the system back gesture must close the
-  // picker or the slash-menu instead of leaving the workbench.
-  useHistoryDismiss(addMenu !== null, () => setAddMenu(null));
-  useHistoryDismiss(menuOpen, () => setDismissedToken(tokenKey));
+  // The desktop menus and sheets own their history entry through the shared
+  // overlay engine. Only the phone's inline autocomplete is still local UI, so
+  // it keeps its own entry: Back closes the menu instead of leaving the workbench.
+  useHistoryDismiss(menuOpen && mobileLayout, () => setDismissedToken(tokenKey));
+
+  // Desktop popovers anchored to the composer take its width, like the old
+  // in-flow popups did. ResizeObserver keeps that true when the pane resizes.
+  useLayoutEffect(() => {
+    const form = composerRef.current;
+    if (!form || (!menuOpen && !pickerOpen)) return;
+    const update = () => setComposerWidth(form.getBoundingClientRect().width);
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update);
+    observer?.observe(form);
+    window.addEventListener('resize', update);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+  }, [menuOpen, pickerOpen]);
 
   function writeDraft(next: { text: string; contexts: string[] }) {
     draftRef.current = next;
@@ -769,23 +805,6 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     return () => { cancelled = true; };
   }, [pickerOpen, picker.path, pickerRevision, connected]);
 
-  useEffect(() => {
-    if (!addMenu) return;
-    function close(event: Event) {
-      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') setAddMenu(null); return; }
-      const target = event.target instanceof Node ? event.target : null;
-      if (addMenuRef.current?.contains(target) || pickerRef.current?.contains(target) || sheetRef.current?.contains(target)) return;
-      // Phone sheets close on their own click. Closing on pointerdown would
-      // remove the sheet before the click is dispatched, so the tap would land
-      // on the composer underneath.
-      if (target instanceof Element && target.closest('.cv-sheet-layer')) return;
-      setAddMenu(null);
-    }
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
-  }, [addMenu]);
-
   function openDirectory(path: string) {
     setPicker(current => ({ ...current, path, entries: null, status: 'loading', error: '' }));
   }
@@ -938,8 +957,14 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       return;
     }
     if (menuOpen && optionCount > 0 && !event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
-      event.preventDefault(); chooseOption(selectedIndex); return;
+      // Tab picks here; the overlay's Tab trap must not see the same key and
+      // move focus into the closing popover.
+      event.preventDefault(); event.stopPropagation(); chooseOption(selectedIndex); return;
     }
+    // The autocomplete lives while the field has focus. Moving focus into the
+    // popover (the overlay's backward Tab) would blur the field and tear the
+    // list down, so a backward Tab is held at the field instead.
+    if (menuOpen && event.key === 'Tab' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); return; }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); }
   }
 
@@ -967,6 +992,22 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   </>;
   if (queueLive) queueRows.current = liveRows;
   const showQueue = queueLive || !queueSettled;
+  // One list renders in the inline popup (phones) and in the shared Popover
+  // (desktop); role=listbox and aria-activedescendant stay on the textarea.
+  const suggestions = <>
+    <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
+    <div ref={popupRef} id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
+      {token?.kind === 'file' ? <>
+        {(fileSearch.query !== fileQuery || fileSearch.status === 'loading') && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在搜索文件…</p>}
+        {fileSearch.query === fileQuery && fileSearch.status === 'error' && <div className="cv-popup-state" role="alert"><span>文件搜索失败：{fileSearch.error}</span><button type="button" className="cv-text-button" disabled={!connected} onMouseDown={event => event.preventDefault()} onClick={() => setSearchRevision(value => value + 1)}>重新搜索</button></div>}
+        {fileSearch.query === fileQuery && fileSearch.status === 'done' && !files.length && <p className="cv-popup-state" role="status">没有找到可添加的文件。</p>}
+        {files.map((file, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={file.path} title={file.path} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="file" /><span><strong>{file.name}</strong><small>{file.path}</small></span></button>)}
+      </> : <>
+        {!commands.length && <p className="cv-popup-state" role="status">{commandStatus === 'loading' ? '正在加载命令…' : commandStatus === 'error' ? '命令加载失败，可以直接输入命令。' : '没有匹配的可用命令。'}</p>}
+        {commands.map((command, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={command.name} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="tool" /><span><strong>/{command.name.replace(/^\//, '')}</strong><small>{commandScope(command)}{command.argumentHint ? `${command.argumentHint} · ` : ''}{command.description}</small></span></button>)}
+      </>}
+    </div>
+  </>;
   return <div className="cv-composer-area">
     {confirmCommand && <div className="cv-command-confirm" role="alert">
       <div><strong>运行 /{confirmCommand.name}？</strong><span>{commandWarning(confirmCommand.name)}</span></div>
@@ -977,40 +1018,25 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     </div>}
     {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
     <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
-      {menuOpen && <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} ref={popupRef} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>
-        <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
-        <div id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
-          {token?.kind === 'file' ? <>
-            {(fileSearch.query !== fileQuery || fileSearch.status === 'loading') && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在搜索文件…</p>}
-            {fileSearch.query === fileQuery && fileSearch.status === 'error' && <div className="cv-popup-state" role="alert"><span>文件搜索失败：{fileSearch.error}</span><button type="button" className="cv-text-button" disabled={!connected} onMouseDown={event => event.preventDefault()} onClick={() => setSearchRevision(value => value + 1)}>重新搜索</button></div>}
-            {fileSearch.query === fileQuery && fileSearch.status === 'done' && !files.length && <p className="cv-popup-state" role="status">没有找到可添加的文件。</p>}
-            {files.map((file, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={file.path} title={file.path} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="file" /><span><strong>{file.name}</strong><small>{file.path}</small></span></button>)}
-          </> : <>
-            {!commands.length && <p className="cv-popup-state" role="status">{commandStatus === 'loading' ? '正在加载命令…' : commandStatus === 'error' ? '命令加载失败，可以直接输入命令。' : '没有匹配的可用命令。'}</p>}
-            {commands.map((command, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={command.name} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="tool" /><span><strong>/{command.name.replace(/^\//, '')}</strong><small>{commandScope(command)}{command.argumentHint ? `${command.argumentHint} · ` : ''}{command.description}</small></span></button>)}
-          </>}
-        </div>
-      </div>}
+      {/* A phone keeps the autocomplete inline above the keyboard: a modal
+          sheet would cover the keyboard and lose the caret. Desktop uses the
+          shared anchored layer, which owns Esc, the outside click and Tab. */}
+      {menuOpen && (mobileLayout
+        ? <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>{suggestions}</div>
+        : <Popover open onClose={() => setDismissedToken(tokenKey)} title={token?.kind === 'file' ? '文件搜索结果' : '命令建议'} header={false} anchor={composerRef.current} placement="above" gap={8} width={composerWidth ?? 640} className={`cv-composer-popup is-overlay${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} initialFocus="none" restoreFocus={false}>{suggestions}</Popover>)}
       {pickerOpen && (mobileLayout
-        ? <div className="cv-sheet-layer is-picker" role="presentation">
-          <div className="cv-picker-sheet" role="dialog" aria-modal="true" aria-label="选择项目文件" ref={pickerRef}>
-            <header className="cv-sheet-nav">
-              <button type="button" className="cv-sheet-cancel" onClick={() => setAddMenu(null)}>取消</button>
-              <h2>项目文件</h2>
-              <button type="button" className="cv-sheet-done" disabled={!picker.selected.length} onClick={addPickedFiles}>添加{picker.selected.length ? ` (${picker.selected.length})` : ''}</button>
-            </header>
-            {pickerCrumbs}
-            {pickerList}
-          </div>
-        </div>
-        : <div className="cv-composer-popup cv-project-picker" role="dialog" aria-label="选择项目文件" ref={pickerRef}>
+        ? <FullscreenPage open onClose={() => setAddMenu(null)} title="项目文件" mobile navAction="cancel" className="cv-picker-sheet is-overlay" scrimClassName="cv-sheet-layer is-picker" navTrailing={<button type="button" className="ui-overlay-nav-action cv-picker-done" disabled={!picker.selected.length} onClick={addPickedFiles}>添加{picker.selected.length ? ` (${picker.selected.length})` : ''}</button>}>
+          {pickerCrumbs}
+          {pickerList}
+        </FullscreenPage>
+        : <Popover open onClose={() => setAddMenu(null)} title="选择项目文件" header={false} anchor={composerRef.current} placement="above" gap={8} width={composerWidth ?? 640} className="cv-composer-popup cv-project-picker is-overlay">
           {pickerCrumbs}
           {pickerList}
           <div className="cv-picker-footer">
             <span role="status">{picker.selected.length ? `已选择 ${picker.selected.length} 个文件` : '选择要参考的文件'}</span>
             <button type="button" className="cv-picker-add" disabled={!picker.selected.length} onClick={addPickedFiles}>添加</button>
           </div>
-        </div>)}
+        </Popover>)}
       {!!visibleContexts.length && <div className="cv-context-chips" aria-label="已添加的文件">{visibleContexts.map((path, index) => <span className="cv-context-chip" key={`${path}-${index}`} title={path}>
         <Icon name="file" /><span>{path}</span><button type="button" aria-label={`移除 ${path}`} onClick={() => onDraft({ ...draft, contexts: draft.contexts.filter(context => context !== path) })}><Icon name="close" /></button>
       </span>)}</div>}
@@ -1044,9 +1070,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
         <input ref={fileInputRef} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
         <div className="cv-add" ref={addMenuRef}>
           <button type="button" className="cv-icon-button" aria-label="添加附件" title="添加项目文件或上传附件" aria-haspopup="menu" aria-expanded={!!addMenu} onClick={() => { if (!addMenu && mobileLayout) textareaRef.current?.blur(); setAddMenu(value => value ? null : 'menu'); }}><Icon name="plus" /></button>
-          {addMenu === 'menu' && !mobileLayout && <div className="cv-add-menu" role="menu" aria-label="添加附件">
+          {addMenu === 'menu' && !mobileLayout && <Popover open onClose={() => setAddMenu(null)} title="添加附件" role="menu" header={false} anchor={addMenuRef.current} placement="above" gap={6} width={240} className="cv-add-menu is-overlay">
             {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}><Icon name={option.icon} /><span><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}
-          </div>}
+          </Popover>}
         </div>
         {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={patch => { setConfigApplyError(''); void onConfigure(patch).catch(error => setConfigApplyError(userErrorText(error))); }} />}
         <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend} onPointerDown={event => {
@@ -1055,15 +1081,11 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
           if (mobileLayout && keepKeyboardOpen) event.preventDefault();
         }}><Icon name="send" /></button>
       </div>
-      {addMenu === 'menu' && mobileLayout && <div className="cv-sheet-layer" role="presentation" {...dismissSheet}>
-        <div className="cv-action-sheet" role="menu" aria-label="添加附件" ref={sheetRef}>
-          <p className="cv-action-sheet-title">添加附件</p>
-          <div className="cv-action-group">
-            {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}>{option.title}</button>)}
-          </div>
-          <button type="button" className="cv-action-cancel" onClick={() => setAddMenu(null)}>取消</button>
+      {addMenu === 'menu' && mobileLayout && <Sheet open onClose={() => setAddMenu(null)} title="添加附件" role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+        <div className="cv-action-group">
+          {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}>{option.title}</button>)}
         </div>
-      </div>}
+      </Sheet>}
     </form>
     {(sendError || configApplyError || configError) && <p className="cv-composer-error" role="alert">{sendError || configApplyError || configError}</p>}
     <div className="cv-composer-hint" id={hintId}>
@@ -1158,9 +1180,9 @@ function ConversationContent(props: ConversationProps) {
   const loadingEarlier = useRef(false);
   const [pendingActions, setPendingActions] = useState<Record<string, 'stop' | 'retry'>>({});
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
-  // A failed send is retried from beside its bubble; phones confirm through an action sheet.
+  // A failed send is retried from beside its bubble; phones confirm through a
+  // shared Sheet, desktop through an anchored Popover.
   const [sendMenu, setSendMenu] = useState<Message | null>(null);
-  const dismissSendSheet = useScrimDismiss(() => setSendMenu(null));
   // Functions in a ref keep MessageView memoized; the props themselves are rebuilt each render.
   const deliveryActions = useRef({ send: props.onPendingSend, discard: props.onPendingDiscard });
   deliveryActions.current = { send: props.onPendingSend, discard: props.onPendingDiscard };
@@ -1721,16 +1743,12 @@ function ConversationContent(props: ConversationProps) {
       </nav>}
     </div>
     </div>
-    {mobile && sendMenu && <div className="cv-sheet-layer" role="presentation" {...dismissSendSheet}>
-      <div className="cv-action-sheet" role="menu" aria-label="发送失败">
-        <p className="cv-action-sheet-title">发送失败</p>
-        <div className="cv-action-group">
-          <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>
-          <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
-        </div>
-        <button type="button" className="cv-action-cancel" onClick={() => setSendMenu(null)}>取消</button>
+    {mobile && sendMenu && <Sheet open onClose={() => setSendMenu(null)} title="发送失败" role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+      <div className="cv-action-group">
+        <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>
+        <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
       </div>
-    </div>}
+    </Sheet>}
     <Composer {...props} inputRef={inputRef} activeRun={activeRun} onComposerGrow={onComposerGrow} />
   </section>;
 }
