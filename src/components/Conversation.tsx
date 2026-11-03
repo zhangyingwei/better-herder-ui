@@ -544,14 +544,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const sheetRef = useRef<HTMLDivElement>(null);
   const dismissSheet = useScrimDismiss(() => setAddMenu(null));
   // Phones get iOS action sheets and page sheets instead of popovers above the composer.
-  const [mobileLayout, setMobileLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 959px)').matches);
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 959px)');
-    const sync = () => setMobileLayout(media.matches);
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
+  const mobileLayout = useIsMobile();
   const browseRef = useRef(listProjectFiles);
   browseRef.current = listProjectFiles;
   const mounted = useRef(true);
@@ -1012,7 +1005,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
           onPointerDown={event => {
             // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
             // Focus without scrolling on touch layouts so the header never moves.
-            if (window.matchMedia('(max-width: 959px)').matches && document.activeElement !== event.currentTarget) {
+            if (mobileLayout && document.activeElement !== event.currentTarget) {
               event.preventDefault();
               event.currentTarget.focus({ preventScroll: true });
             }
@@ -1100,6 +1093,7 @@ type RailTick = { index: number; id: string; top: number; snippet: string };
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions, keepKeyboardOpen } = props;
   const mobile = useIsMobile();
+  const mobileRef = useRef(mobile); mobileRef.current = mobile;
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1237,7 +1231,7 @@ function ConversationContent(props: ConversationProps) {
     // Claude Code do; on a phone it springs up from the composer, the way Messages does.
     const last = listRef.current[listRef.current.length - 1]?.id === id;
     if (following.current && node.classList.contains('cv-message-user') && last) {
-      if (!reducedMotion() && window.matchMedia('(max-width: 959px)').matches) node.classList.add('cv-message-sent');
+      if (!reducedMotion() && mobileRef.current) node.classList.add('cv-message-sent');
       return;
     }
     if (following.current && !reducedMotion()) node.classList.add('cv-message-enter');

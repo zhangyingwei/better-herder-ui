@@ -20,7 +20,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: startup-enter .45s cubic-bezier(.22, 1, .36, 1) both;
+  animation: startup-enter .45s var(--ease-out) both;
 }
 
 .startup-mark {
@@ -34,7 +34,7 @@
   content: '';
   position: absolute;
   inset: -75% -30%;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: radial-gradient(closest-side, #4a7c5c26, #4a7c5c00 72%);
   opacity: .55;
   animation: startup-breathe 5.6s ease-in-out infinite;
@@ -70,7 +70,7 @@
 
 .startup-label {
   margin: 0;
-  font-size: calc(13px * var(--ui-text-scale));
+  font-size: var(--text-lg);
   line-height: 1.6;
   letter-spacing: .02em;
   color: #99998d;
@@ -124,5 +124,5 @@
 
   .startup-wave i { width: 2.5px; }
 
-  .startup-label { font-size: calc(13px * var(--ui-text-scale)); }
+  .startup-label { font-size: var(--text-lg); }
 }

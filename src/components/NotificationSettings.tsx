@@ -1,16 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
+import { isStandaloneNow } from '../pwa';
 import {
   disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, readPushState,
   sendTestNotification, syncPushSubscription, type PushKeyResponse, type PushState,
 } from '../push-client';
 import './settings.css';
-
-function isStandaloneNow(): boolean {
-  try { if (window.matchMedia('(display-mode: standalone)').matches) return true; } catch { /* Older browsers lack the query. */ }
-  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
-}
 
 type SettingsSnapshot = { pushProxy: string; pushProxyEnv: string };
 type ProxyCheck = { ok: boolean; mode: 'proxy' | 'direct'; target: string; error?: string };

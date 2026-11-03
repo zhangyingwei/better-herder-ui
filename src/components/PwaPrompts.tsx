@@ -9,6 +9,8 @@ import {
   shouldShowInstallGuide,
   type TextEntryLike,
 } from '../pwa';
+import { DISPLAY_MODE_QUERY, MOBILE_QUERY } from '../breakpoints';
+import { useMediaQuery } from '../modal';
 import { parseAgentDeepLink } from '../deep-link';
 import {
   PENDING_CLICK_KEY,
@@ -36,8 +38,6 @@ interface ServiceWorkerMessage {
   panelId?: unknown;
 }
 
-const PHONE_QUERY = '(max-width: 959px)';
-
 function readDismissedAt(): number | null {
   try {
     const saved = window.localStorage.getItem(INSTALL_DISMISSED_AT_KEY);
@@ -53,19 +53,6 @@ function rememberDismissal(at: number): void {
   } catch {
     // Private mode or a full quota: the guide simply may return next visit.
   }
-}
-
-function useMediaMatch(query: string): boolean {
-  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const media = window.matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, [query]);
-  return matches;
 }
 
 function RefreshGlyph() {
@@ -95,8 +82,8 @@ function CloseGlyph() {
  * Neither ever reloads or navigates on its own.
  */
 export function PwaPrompts() {
-  const phone = useMediaMatch(PHONE_QUERY);
-  const displayModeStandalone = useMediaMatch('(display-mode: standalone)');
+  const phone = useMediaQuery(MOBILE_QUERY);
+  const displayModeStandalone = useMediaQuery(DISPLAY_MODE_QUERY);
   const [standalone, setStandalone] = useState(isStandaloneNow);
   const [iosSafari] = useState(isIosSafariNow);
   const [dismissedAt, setDismissedAt] = useState<number | null>(() => (

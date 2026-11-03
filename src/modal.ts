@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { MOBILE_QUERY } from './breakpoints';
 
-export const MOBILE_QUERY = '(max-width: 959px)';
+export { MOBILE_QUERY } from './breakpoints';
 
 /** Subscribe to a media query; dialogs switch presentation on rotation and resize. */
 export function useMediaQuery(query: string): boolean {

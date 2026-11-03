@@ -4,6 +4,8 @@
  * the only functions that read `window` / `navigator`.
  */
 
+import { DISPLAY_MODE_QUERY } from './breakpoints';
+
 /** Browsers get one prompt per month after the user closes the install guide. */
 export const INSTALL_GUIDE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -256,11 +258,14 @@ export interface StandaloneSnapshot {  displayModeMatches?: boolean;
 
 /** Browser-side read of the standalone state, injectable for tests. */
 export function isStandaloneNow(snapshot: StandaloneSnapshot = {}): boolean {
-  const displayModeMatches = snapshot.displayModeMatches ?? (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(display-mode: standalone)').matches
-      : false
-  );
+  const displayModeMatches = snapshot.displayModeMatches ?? (() => {
+    try {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+      return window.matchMedia(DISPLAY_MODE_QUERY).matches;
+    } catch {
+      return false;
+    }
+  })();
   const iosStandalone = snapshot.iosStandalone ?? (
     typeof navigator !== 'undefined'
       && Boolean((navigator as Navigator & { standalone?: boolean }).standalone)

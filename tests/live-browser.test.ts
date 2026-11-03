@@ -134,10 +134,11 @@ test('the live browser opens a socket, forwards input and follows server navigat
     },
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' },
   });
+  const tokens = readFileSync(new URL('../src/ui/tokens.css', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/components/tools.css', import.meta.url), 'utf8');
   const server = createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${tokens}${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ headless: true });

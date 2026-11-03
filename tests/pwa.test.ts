@@ -35,6 +35,49 @@ test('standalone comes from either the display mode or the iOS flag', () => {
   assert.equal(isStandaloneNow({ displayModeMatches: false, iosStandalone: false }), false);
 });
 
+function withGlobals<T>(
+  input: { matchMedia?: (query: string) => { matches: boolean }; standalone?: boolean },
+  run: () => T,
+): T {
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: input.matchMedia ? { matchMedia: input.matchMedia } : undefined,
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { standalone: input.standalone },
+    });
+    return run();
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+    else delete (globalThis as { window?: unknown }).window;
+    if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+}
+
+test('standalone detection survives a throwing matchMedia', () => {
+  const throwing = () => { throw new Error('matchMedia blocked'); };
+  withGlobals({ matchMedia: throwing, standalone: true }, () => {
+    assert.equal(isStandaloneNow(), true, 'the iOS standalone flag wins when matchMedia throws');
+  });
+  withGlobals({ matchMedia: throwing, standalone: false }, () => {
+    assert.equal(isStandaloneNow(), false, 'a throwing matchMedia is treated as not standalone');
+  });
+});
+
+test('standalone detection reads display-mode when matchMedia works', () => {
+  withGlobals({ matchMedia: () => ({ matches: true }), standalone: false }, () => {
+    assert.equal(isStandaloneNow(), true, 'a matching display-mode is standalone');
+  });
+  withGlobals({ matchMedia: () => ({ matches: false }), standalone: false }, () => {
+    assert.equal(isStandaloneNow(), false, 'a non-matching display-mode is not standalone');
+  });
+});
+
 test('iOS Safari detection covers iPhone, iPad and iPadOS desktop UAs', () => {
   assert.equal(isIosSafari(IPHONE_SAFARI), true);
   assert.equal(isIosSafari(IPAD_SAFARI), true);

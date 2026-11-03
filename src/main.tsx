@@ -5,6 +5,7 @@ import { PwaPrompts } from './components/PwaPrompts';
 import { Wordmark } from './components/Wordmark';
 import { applyStoredTextSizes } from './text-size';
 import { installAnimationResume } from './animation-resume';
+import './ui/tokens.css';
 import './styles.css';
 
 // Apply before the first paint so a stored text size never flashes the default.
