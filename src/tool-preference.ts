@@ -14,8 +14,12 @@ export interface ToolUiView {
   toolOpen: boolean;
   toolTab: ToolTab;
   toolWidth: number;
+  /** Desktop split position inside the rail's range; absent until a device has measured it. */
+  toolWidthRatio?: number;
   selectedFile: string;
 }
+
+export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number };
 
 export const TOOL_UI_KEY = 'better-herdr:tool-ui';
 /** Tab ids outlive their tab, so the stored map is bounded instead of growing forever. */
@@ -30,17 +34,20 @@ function resolveStorage(candidate?: StorageLike): StorageLike | undefined {
 }
 
 /** Pick the fields a view owns and make every one of them safe to render. */
-export function toolUiView(input: Partial<PanelUi>): ToolUiView {
+export function toolUiView(input: ToolUiInput): ToolUiView {
   const open = input.toolOpen;
   const tab = input.toolTab;
   const width = input.toolWidth;
+  const ratio = input.toolWidthRatio;
   const file = input.selectedFile;
-  return {
+  const view: ToolUiView = {
     toolOpen: typeof open === 'boolean' ? open : DEFAULT_PANEL_UI.toolOpen,
     toolTab: toolTabs.includes(tab as ToolTab) ? tab as ToolTab : DEFAULT_PANEL_UI.toolTab,
     toolWidth: typeof width === 'number' && Number.isFinite(width) ? Math.min(720, Math.max(280, width)) : DEFAULT_PANEL_UI.toolWidth,
     selectedFile: typeof file === 'string' ? file.slice(0, 4096) : DEFAULT_PANEL_UI.selectedFile,
   };
+  if (typeof ratio === 'number' && Number.isFinite(ratio)) view.toolWidthRatio = Math.min(1, Math.max(0, ratio));
+  return view;
 }
 
 /** A damaged entry is dropped, not repaired into a wrong-looking rail. */

@@ -12,7 +12,7 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-const closed = { toolOpen: false, toolTab: 'browser' as const, toolWidth: 420, selectedFile: '' };
+const closed = { toolOpen: false, toolTab: 'browser' as const, toolWidth: 600, selectedFile: '' };
 
 test('only the fields a view owns are taken from the panel state', () => {
   const view = toolUiView({ ...DEFAULT_PANEL_UI, toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt', browserUrl: 'https://x.test/', viewport: '800x600', zoom: 150 });
@@ -23,14 +23,17 @@ test('every picked field falls back to a renderable value', () => {
   assert.deepEqual(toolUiView({}), closed, 'an empty panel state opens closed on the browser tab');
   assert.equal(toolUiView({ toolWidth: 5000 }).toolWidth, 720, 'width is clamped to the handle range');
   assert.equal(toolUiView({ toolWidth: 10 }).toolWidth, 280);
-  assert.equal(toolUiView({ toolWidth: Number.NaN }).toolWidth, 420, 'a non-number width falls back to the default');
+  assert.equal(toolUiView({ toolWidth: Number.NaN }).toolWidth, 600, 'a non-number width falls back to the default');
+  assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: 0.42 }).toolWidthRatio, 0.42, 'the remembered split ratio survives');
+  assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: 4 }).toolWidthRatio, 1, 'a ratio is clamped to its range');
+  assert.equal(toolUiView({ toolWidth: 510, toolWidthRatio: Number.NaN }).toolWidthRatio, undefined, 'an unusable ratio is dropped, not guessed');
   assert.equal(toolUiView({ toolTab: 'nope' as never }).toolTab, 'browser', 'an unknown tab falls back to the browser');
 });
 
 test('a view remembers its rail across reloads', () => {
   const store = storage();
-  saveToolUi({ 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, selectedFile: 'README.md' } }, store);
-  assert.deepEqual(loadToolUi(store), { 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, selectedFile: 'README.md' } });
+  saveToolUi({ 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, selectedFile: 'README.md' } }, store);
+  assert.deepEqual(loadToolUi(store), { 'wY:tR': { toolOpen: true, toolTab: 'files', toolWidth: 640, toolWidthRatio: 0.35, selectedFile: 'README.md' } });
 });
 
 test('damaged or unreadable storage costs the preference, never the app', () => {

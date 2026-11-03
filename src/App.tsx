@@ -13,7 +13,7 @@ import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
 import { applyEvent } from './state';
 import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
-import { loadToolUi, saveToolUi, toolUiView, type ToolUiView } from './tool-preference';
+import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView } from './tool-preference';
 import { STATUS_TEXT } from './status-copy';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { sessionActivity, type SessionActivity } from './session-activity';
@@ -33,6 +33,10 @@ import {
   SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
   clampSidebarWidth, clearSidebarWidth, loadSidebarWidth, saveSidebarWidth,
 } from './sidebar-width';
+import {
+  PANEL_KEYBOARD_STEP, PANEL_OVERLAY_BREAKPOINT,
+  clampPanelWidth, defaultPanelRatio, panelWidthFromRatio, panelWidthRange, ratioFromPanelWidth,
+} from './panel-width';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { AgentSwitcher } from './components/AgentSwitcher';
@@ -388,6 +392,11 @@ export default function App() {
   const paneDraggingRef = useRef(false);
   const paneOffsetRef = useRef(0);
   const rightRef = useRef<HTMLElement>(null);
+  /** Width of the sidebar-free workspace, kept out of state so sidebar drags stay smooth. */
+  const workspaceWidthRef = useRef(0);
+  const [workspaceMeasured, setWorkspaceMeasured] = useState(0);
+  /** Too narrow for the rail and a readable conversation side by side: the rail overlays. */
+  const [narrowTools, setNarrowTools] = useState(false);
   const closingTools = useRef(false);
   const reducedMotion = useReducedMotion();
   // A full-screen panel is navigation, so it uses the same push curve as wide dialogs.
@@ -483,7 +492,7 @@ export default function App() {
     void connect(); return () => { disposed = true; clearTimeout(timer); socket?.close(); window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
   }, [authenticated]);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSwipedPanel(''); if (mobile) patchPanelUi({ toolOpen: false }); } };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSwipedPanel(''); if (mobile || narrowTools) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   });
   // The shared ui state is the default a new view opens at, not a cursor that drags
@@ -513,6 +522,42 @@ export default function App() {
     setLocalToolUi(previous => previous[panel.id] ? previous : { ...previous, [panel.id]: toolUiView(DEFAULT_PANEL_UI) });
   }, [panel?.id]);
   useEffect(() => { saveToolUi(localToolUi); }, [localToolUi]);
+  // The rail's range follows the workspace, not the viewport: the sidebar can be
+  // dragged at any time. Phones keep their full-screen drawer and never ask this.
+  useEffect(() => {
+    if (mobile) { setNarrowTools(false); return; }
+    const node = mainRef.current;
+    if (!node) return;
+    const sync = (width: number) => {
+      workspaceWidthRef.current = width;
+      const narrow = width > 0 && width < PANEL_OVERLAY_BREAKPOINT;
+      setNarrowTools(previous => previous === narrow ? previous : narrow);
+    };
+    const initial = node.getBoundingClientRect().width;
+    sync(initial);
+    if (initial > 0) setWorkspaceMeasured(previous => previous || initial);
+    const observer = new ResizeObserver(entries => sync(entries[0].contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [mobile, panel?.id, loading, state !== null]);
+  const localToolEntry = panel ? localToolUi[panel.id] : undefined;
+  const localToolRatio = localToolEntry?.toolWidthRatio;
+  // A rail remembered as pixels (an older build, or the shared default) is converted
+  // once. After that the ratio is what survives window and sidebar resizing.
+  useEffect(() => {
+    if (mobile || !panel || workspaceMeasured <= 0 || localToolRatio !== undefined) return;
+    const ratio = ratioFromPanelWidth(localToolEntry?.toolWidth ?? panelUi.toolWidth, workspaceMeasured);
+    setLocalToolUi(previous => {
+      const entry = previous[panel.id];
+      if (!entry || entry.toolWidthRatio !== undefined) return previous;
+      return { ...previous, [panel.id]: { ...entry, toolWidthRatio: ratio } };
+    });
+  }, [mobile, panel?.id, workspaceMeasured, localToolRatio, localToolEntry?.toolWidth, panelUi.toolWidth]);
+  // Before the first measurement (and before the migration effect lands) the same
+  // pixel width still renders, so the rail never jumps on open.
+  const panelWorkspaceWidth = workspaceMeasured
+    || (typeof window === 'undefined' ? 0 : Math.max(0, window.innerWidth - (sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH)));
+  const panelRatio = localToolRatio ?? ratioFromPanelWidth(panelUi.toolWidth, panelWorkspaceWidth);
   // The first snapshot seeds this view; after that its selection is its own.
   const seededPanel = useRef(false);
   useEffect(() => {
@@ -604,7 +649,7 @@ export default function App() {
     setState(s => s ? { ...s, ui: { ...s.ui, ...patch, panels: { ...s.ui.panels, ...patch.panels }, drafts: { ...s.ui.drafts, ...patch.drafts }, lastPanels: { ...s.ui.lastPanels, ...patch.lastPanels }, completionSeen: { ...s.ui.completionSeen, ...patch.completionSeen }, attentionSeen: { ...s.ui.attentionSeen, ...patch.attentionSeen } } } : s);
     try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch { /* Local state already shows the change; the next edit retries the save. */ }
   }
-  function patchPanelUi(patch: Partial<PanelUi>) {
+  function patchPanelUi(patch: ToolUiInput) {
     if (!panel) return;
     // The rail moves here first. The shared copy of these fields is kept in step for
     // older tabs still running the previous build, but this view never reads it back.
@@ -962,15 +1007,29 @@ export default function App() {
       return { ...current, messages, agents: current.agents.map(item => item.id === agentId ? { ...item, history: { cursor: page.cursor, hasMore: page.hasMore } } : item) };
     });
   }
+  /** Store the rail as a position inside the room it shares with the conversation. */
+  function commitPanelWidth(width: number, containerWidth: number) {
+    const { min, max } = panelWidthRange(containerWidth);
+    const span = max - min;
+    const next = clampPanelWidth(width, containerWidth);
+    patchPanelUi({ toolWidth: next, toolWidthRatio: span > 0 ? (next - min) / span : 0 });
+  }
   function resizeRight(event: React.PointerEvent<HTMLDivElement>) {
-    if (mobile) return;
+    if (mobile || narrowTools) return;
     event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
-    const start = event.clientX, width = rightRef.current?.getBoundingClientRect().width ?? panelUi.toolWidth;
+    const start = event.clientX;
+    const width = rightRef.current?.getBoundingClientRect().width ?? panelWidthFromRatio(panelRatio, workspaceWidthRef.current);
     const target = event.currentTarget;
-    const maxWidth = () => Math.max(280, Math.min(720, (mainRef.current?.getBoundingClientRect().width ?? 1140) - 420));
+    const containerWidth = () => mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current;
     let next = width;
-    const move = (e: PointerEvent) => { next = Math.max(280, Math.min(maxWidth(), width + start - e.clientX)); rightRef.current?.style.setProperty('--tool-width', `${next}px`); };
-    const end = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); patchPanelUi({ toolWidth: next }); };
+    const move = (e: PointerEvent) => {
+      const available = containerWidth();
+      const range = panelWidthRange(available);
+      const span = range.max - range.min;
+      next = clampPanelWidth(width + start - e.clientX, available);
+      rightRef.current?.style.setProperty('--panel-ratio', String(span > 0 ? (next - range.min) / span : 0));
+    };
+    const end = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); commitPanelWidth(next, containerWidth()); };
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
   }
   /** Desktop sidebar drag: the width belongs to this device and never reaches the server. */
@@ -1395,11 +1454,11 @@ export default function App() {
       {mobile && <div ref={listDimRef} className="mobile-list-dim" aria-hidden="true" />}
     </aside>
     <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
-      <header className="topbar" inert={mobile && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="title-meta"><span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>{project?.worktree?.isLinked && <><span className="worktree-badge">worktree</span>{(projectRepo?.name || project.worktree.repoName) && <span className="worktree-repo">{projectRepo?.name || project.worktree.repoName}</span>}</>}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="title-meta"><span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>{project?.worktree?.isLinked && <><span className="worktree-badge">worktree</span>{(projectRepo?.name || project.worktree.repoName) && <span className="worktree-repo">{projectRepo?.name || project.worktree.repoName}</span>}</>}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
-        <section className="conversation-column" aria-label="Agent 对话" inert={mobile && panelUi.toolOpen}>
+        <section className="conversation-column" aria-label="Agent 对话" inert={(mobile || narrowTools) && panelUi.toolOpen}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {peers.length > 1 && (mobile ? <AgentSwitcher key={panel?.id} agents={peers} activeId={agent?.id ?? ''} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => chooseAgent(id)} onCloseAgent={item => setClosingAgent(item)} /> : <div className="agent-tabs" role="tablist" aria-label="Agent" data-edge-swipe="ignore">{peers.map(a => {
             const unread = isUnread(a, completionSeen);
@@ -1409,10 +1468,10 @@ export default function App() {
           })}</div>)}
           {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
-        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className="right-tools" role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}><div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={panelUi.toolWidth} onPointerDown={resizeRight} onDoubleClick={() => patchPanelUi({ toolWidth: 420 })} onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } }} />{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
-    <NoticeStack notices={notices} mobile={mobile} inset={!mobile && toolsVisible && panel ? panelUi.toolWidth : 0} onDismiss={dismiss} />
+    <NoticeStack notices={notices} mobile={mobile} inset={!mobile && !narrowTools && toolsVisible && panel ? panelWidthFromRatio(panelRatio, workspaceWidthRef.current || panelWorkspaceWidth) : 0} onDismiss={dismiss} />
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
