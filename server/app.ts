@@ -20,6 +20,7 @@ import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive, resolveProjectPath } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
+import { listLocations } from './locations.js';
 import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
@@ -756,9 +757,10 @@ export async function createApp(options: AppOptions) {
     return { capabilities, runtime: snapshot().runtime };
   });
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
-  // Browsing is unrestricted; trusted roots and home are only quick-access
-  // locations, and each chip says whether it is a real creation root.
-  app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path, [homedir(), ...trustedRoots], trustedRoots));
+  // Browsing is unrestricted; the picker's sidebar asks /api/locations for
+  // places, drives and volumes, and the trusted roots separately.
+  app.get('/api/locations', async () => listLocations(trustedRoots));
+  app.get<{ Querystring: { path?: string } }>('/api/directories', async request => listDirectories(request.query.path));
   app.post('/api/directories', async request => {
     const body = object(request.body);
     return createDirectory(text(body.path, 4096).trim(), text(body.name, 200), trustedRoots);

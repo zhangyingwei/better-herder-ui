@@ -11,7 +11,7 @@ import './icon.css';
  */
 export const ICON_NAMES = [
   'alert', 'alert-circle', 'arrow', 'back', 'bell', 'brain', 'branch', 'browser',
-  'camera', 'check', 'chevron', 'chevron-down', 'clock', 'close', 'diff', 'down',
+  'camera', 'check', 'chevron', 'chevron-down', 'clock', 'close', 'diff', 'disk', 'down',
   'file', 'fit', 'folder', 'folder-open', 'folder-plus', 'forward', 'gear', 'globe',
   'go', 'image', 'install', 'link', 'lock', 'menu', 'more', 'panel', 'plus',
   'preview', 'refresh', 'reload', 'retry', 'search', 'send', 'source', 'spark',
@@ -48,6 +48,7 @@ const PATHS: Record<IconName, ReactNode> = {
 
   // ProjectPicker
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
+  disk: <><rect x="3" y="5" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="6" rx="2" /><path d="M7 8.5h.01M7 16h.01" /></>,
   'folder-plus': <><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12H3Z" /><path d="M12 11v6M9 14h6" /></>,
   go: <path d="M4 12h15M13 6l6 6-6 6" />,
 

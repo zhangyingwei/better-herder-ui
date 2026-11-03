@@ -110,6 +110,28 @@
   white-space: nowrap;
 }
 
+/* Locations that failed to load stay in place with a retry, never blocking browse. */
+.picker-side-error {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 4px 10px;
+  padding: 8px 9px;
+  border: 1px solid var(--color-danger-line);
+  border-radius: var(--radius-sm);
+  background: #f7eae5;
+  color: #9d5045;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.picker-side-error button {
+  align-self: flex-start;
+  color: #8e463c;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+}
+
 /* Main folder pane. */
 .picker-main {
   flex: 1;
@@ -516,6 +538,14 @@
   text-decoration: underline;
 }
 
+/* A phone browse failure keeps retry and adds the way back to the locations page. */
+.picker-banner-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 /* Trust is a step, not a banner inside the picker: one folder, one decision. */
 .project-picker.is-trust-step {
   display: flex;
@@ -609,6 +639,19 @@
   font-size: var(--text-xs);
   line-height: 1.5;
   white-space: nowrap;
+}
+
+/* Trusting a whole drive is a wider promise than trusting one project folder. */
+.picker-trust-scope {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid #e5d8bf;
+  border-radius: var(--radius-md);
+  background: #fbf4e7;
+  color: #8a6b3f;
+  font-size: var(--text-md);
+  line-height: 1.55;
+  text-align: left;
 }
 
 .picker-trust-permissions {
@@ -921,3 +964,97 @@
 .picker-list > .empty-state { min-height: 100%; justify-content: center; }
 .picker-side-section .empty-state.is-inline { padding: 8px 8px 10px; }
 .picker-card .empty-state.is-inline { padding: 12px 14px; }
+
+/* Shared primitives take over the shells while each control keeps its old
+   geometry. Field wraps the two path inputs, ListRow the sidebar/recent/folder
+   rows, Button the actions. These rules outrank field.css, list-row.css and
+   button.css with the values the picker already had. */
+.picker-path-field { flex: 1; min-width: 0; }
+.picker-inline-field { min-width: 0; }
+
+.project-picker .picker-path-input .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) {
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: var(--text-base) var(--font-mono);
+}
+.project-picker .picker-path-input .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])):focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.project-picker .picker-inline-bar .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #d9dfd2;
+  border-radius: var(--radius-sm);
+  background: var(--color-white);
+  font-size: var(--text-base);
+}
+.project-picker .picker-inline-bar .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])):focus {
+  outline: none;
+  border-color: var(--color-focus-accent);
+  box-shadow: var(--ring-accent);
+}
+
+.picker-paste.ui-button { min-height: 28px; padding: 0 8px; }
+.picker-paste.ui-button:hover:not(:disabled) { background: var(--color-accent-soft); color: var(--color-accent); }
+.picker-inline-button.ui-button { min-height: 30px; }
+.picker-inline-cancel.ui-button,
+.picker-back.ui-button,
+.picker-icon-button.ui-button { min-height: 0; padding: 0; }
+.picker-inline-cancel.ui-button:hover:not(:disabled) { background: #e3e9de; color: #4e5a49; }
+.picker-back.ui-button:hover:not(:disabled) { background: #efefe9; color: #3d3d35; }
+.picker-icon-button.ui-button:hover:not(:disabled) { background: #eef2ea; color: #4c5b47; }
+.picker-quiet-button.ui-button { min-height: 28px; padding: 0 8px; }
+.picker-quiet-button.ui-button:hover:not(:disabled) { background: #eef2ea; color: #4c5b47; }
+.picker-trust-back.ui-button:hover:not(:disabled) { background: var(--color-fill); color: var(--color-ink-soft); }
+
+.picker-side-item .ui-row-title {
+  overflow: hidden;
+  font-size: calc(11.5px * var(--ui-text-scale));
+  font-weight: 500;
+  color: #3d3d36;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-side-item .ui-row-detail { font: var(--text-xs) var(--font-mono); color: #a0a093; }
+.picker-row .ui-row-title { font-size: var(--text-3xl); font-weight: 400; color: var(--color-ink); }
+.picker-row .ui-row-detail { font-size: calc(11.5px * var(--ui-text-scale)); color: #a0a093; }
+.picker-folder-row .ui-row-title { font-size: var(--text-base); color: #3b3b34; }
+
+@media (max-width: 959px) {
+  .project-picker .picker-path-input .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) {
+    height: 46px;
+    font-size: 16px;
+  }
+  .project-picker .picker-inline-bar .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"])) {
+    height: 44px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: max(16px, var(--text-3xl));
+  }
+  .picker-paste.ui-button { min-height: 34px; }
+  .picker-back.ui-button:hover:not(:disabled),
+  .picker-icon-button.ui-button:hover:not(:disabled) { background: transparent; color: var(--color-accent); }
+  /* At a drive root the back button reads "‹ 位置" and returns to the locations page. */
+  .picker-back.is-locations {
+    width: max-content;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px 0 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--color-accent);
+    font-size: var(--text-lg);
+    white-space: nowrap;
+  }
+  .picker-trust-scope { font-size: var(--text-lg); }
+  .picker-folder-row .ui-row-title { font-size: var(--text-3xl); }
+}

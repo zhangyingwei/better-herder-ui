@@ -16,7 +16,7 @@ import { normalizeRelativePath } from './native-path.js';
 import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
-import type { AgentCapability, Message, SlashCommand, Snapshot } from '../shared/types.js';
+import type { AgentCapability, LocationsResponse, Message, SlashCommand, Snapshot } from '../shared/types.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
 process.env.BETTER_HERDR_PUSH_HOSTS = 'push.example.com';
@@ -829,8 +829,12 @@ test('trusted and preview roots are seeded from injected options and persisted o
   const settings = (await f.call('GET', '/api/settings')).json();
   assert.deepEqual(settings.trustedRoots, [f.root], 'snapshot 暴露信任目录');
   assert.deepEqual(settings.previewRoots, [f.root], 'snapshot 暴露预览目录');
-  const chips = (await f.call('GET', `/api/directories?path=${encodeURIComponent(f.root)}`)).json<{ roots: { name: string; path: string; trusted: boolean }[] }>().roots;
-  assert.deepEqual(chips.find(chip => chip.path === f.root), { name: basename(f.root), path: f.root, trusted: true }, '真实信任根标记为 trusted');
+  const listing = (await f.call('GET', `/api/directories?path=${encodeURIComponent(f.root)}`)).json<Record<string, unknown>>();
+  assert.equal('roots' in listing, false, '目录响应不再携带快捷位置');
+  const locations = (await f.call('GET', '/api/locations')).json<LocationsResponse>();
+  const expectedPlatform = process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux' ? process.platform : 'other';
+  assert.equal(locations.platform, expectedPlatform, '位置响应带平台标识');
+  assert.deepEqual(locations.locations.find(entry => entry.path === f.root), { name: basename(f.root), path: f.root, group: 'trusted', kind: 'trusted', trusted: true }, '真实信任根出现在已信任目录并标记为 trusted');
 });
 
 test('a worktree destination through a symlink out of a trusted root is refused', async t => {
@@ -910,7 +914,9 @@ test('existing Herdr projects stay readable with no trusted roots, while new wor
 
   const listing = await f.call('GET', `/api/directories?path=${encodeURIComponent(join(f.root, 'two'))}`);
   assert.equal(listing.statusCode, 200, '未信任目录的浏览不受限');
-  assert.deepEqual(listing.json().roots, [{ name: basename(await realpath(homedir())), path: await realpath(homedir()), trusted: false }], 'trustedRoots 为空时快捷位置只剩未信任的 home');
+  assert.equal('roots' in listing.json<Record<string, unknown>>(), false, '目录响应不再包含快捷位置');
+  const noTrust = (await f.call('GET', '/api/locations')).json<LocationsResponse>();
+  assert.equal(noTrust.locations.some(entry => entry.group === 'trusted'), false, '没有信任根时已信任目录分组为空');
 
   const denied = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
   assert.equal(denied.statusCode, 409, denied.body);
@@ -920,6 +926,8 @@ test('existing Herdr projects stay readable with no trusted roots, while new wor
   const trusted = await f.call('POST', '/api/trusted-roots', { path: join(f.root, 'three') });
   assert.equal(trusted.statusCode, 200, trusted.body);
   assert.deepEqual(trusted.json().trustedRoots, [join(f.root, 'three')]);
+  const regrouped = (await f.call('GET', '/api/locations')).json<LocationsResponse>();
+  assert.deepEqual(regrouped.locations.filter(entry => entry.group === 'trusted').map(entry => entry.path), [join(f.root, 'three')], '新增信任后位置重新分组');
   const retried = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
   assert.equal(retried.statusCode, 200, retried.body);
   assert.match(retried.json().project.id, /^herdr-workspace-created-/);

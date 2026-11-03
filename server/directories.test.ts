@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, parse, relative, sep } from 'node:path';
+import { dirname, join, parse, relative, sep } from 'node:path';
 import { createDirectory, listDirectories } from './directories.js';
 
 async function fixture(t: TestContext) {
@@ -31,56 +31,45 @@ test('starts at home by default and lists sorted real directories only', async t
     .map(name => mkdir(join(root, name))));
   await writeFile(join(root, 'file.txt'), 'not a directory');
   const home = await realpath(homedir());
-  const result = await listDirectories(undefined, [join(root, 'missing'), root, root]);
+  const result = await listDirectories(undefined);
   assert.equal(result.path, home, '不传 path 时从 home 开始');
   assert.equal(result.parent, home === parse(home).root ? null : dirname(home));
-  assert.equal((await listDirectories('', [root])).path, home, '空字符串等同于未传 path');
-  // Quick locations are readable canonical directories without duplicates.
-  const listing = await listDirectories(root, [join(root, 'missing'), root, root]);
+  assert.equal((await listDirectories('')).path, home, '空字符串等同于未传 path');
+  const listing = await listDirectories(root);
   assert.deepEqual(listing, { path: root, parent: dirname(root),
-    entries: [{ name: 'alpha', path: join(root, 'alpha') }, { name: 'zeta', path: join(root, 'zeta') }],
-    roots: [{ name: basename(root), path: root, trusted: true }] });
+    entries: [{ name: 'alpha', path: join(root, 'alpha') }, { name: 'zeta', path: join(root, 'zeta') }] },
+  '目录列表不再携带快捷位置');
 });
 
-test('browses any readable directory, not only the quick locations', async t => {
+test('browses any readable directory, not only listed locations', async t => {
   const { root, outside } = await fixture(t);
   await mkdir(join(outside, 'nested'));
-  const listing = await listDirectories(outside, [root]);
+  const listing = await listDirectories(outside);
   assert.equal(listing.path, outside, '未列为快捷位置的目录也可以浏览');
   assert.deepEqual(listing.entries, [{ name: 'nested', path: join(outside, 'nested') }]);
-  assert.deepEqual(listing.roots, [{ name: basename(root), path: root, trusted: true }], 'roots 只是快捷入口');
-  assert.equal((await listDirectories(join(outside, 'nested'), [])).path, join(outside, 'nested'), '没有快捷位置也能浏览');
-});
-
-test('marks each quick location by real trust instead of listing alone', async t => {
-  const { root, outside } = await fixture(t);
-  assert.deepEqual((await listDirectories(root, [root, outside], [root])).roots, [
-    { name: basename(root), path: root, trusted: true },
-    { name: basename(outside), path: outside, trusted: false },
-  ], '未列入 trustedRoots 的快捷位置标记为未信任');
-  assert.deepEqual((await listDirectories(root, [root, outside])).roots.map(entry => entry.trusted), [true, true], '省略第三个参数时快捷位置按信任处理');
+  assert.equal((await listDirectories(join(outside, 'nested'))).path, join(outside, 'nested'), '没有快捷位置也能浏览');
 });
 
 test('parent navigation continues to the filesystem root', async t => {
   const { root } = await fixture(t);
   const child = join(root, 'src'), nested = join(child, 'nested');
   await mkdir(nested, { recursive: true });
-  assert.equal((await listDirectories(nested, [root])).parent, child);
-  assert.equal((await listDirectories(child, [root])).parent, root);
-  assert.equal((await listDirectories(root, [root])).parent, dirname(root), '根目录之外仍可继续返回');
+  assert.equal((await listDirectories(nested)).parent, child);
+  assert.equal((await listDirectories(child)).parent, root);
+  assert.equal((await listDirectories(root)).parent, dirname(root), '根目录之外仍可继续返回');
   const filesystemRoot = parse(root).root;
-  assert.equal((await listDirectories(filesystemRoot, [root])).parent, null, '文件系统根没有 parent');
+  assert.equal((await listDirectories(filesystemRoot)).parent, null, '文件系统根没有 parent');
 });
 
 test('rejects malformed and missing paths but allows traversal that resolves to a real directory', async t => {
   const { base, root } = await fixture(t);
-  assert.equal((await listDirectories(join(root, '..'), [root])).path, base, '.. 现在可以正常浏览');
+  assert.equal((await listDirectories(join(root, '..'))).path, base, '.. 现在可以正常浏览');
   for (const path of ['relative', '~other', 'bad\0path', '..\\escape']) {
-    await rejectsSafely(() => listDirectories(path, [root]), 400, base);
+    await rejectsSafely(() => listDirectories(path), 400, base);
   }
-  await rejectsSafely(() => listDirectories(join(root, 'missing'), [root]), 404, base);
+  await rejectsSafely(() => listDirectories(join(root, 'missing')), 404, base);
   await writeFile(join(root, 'file.txt'), 'text');
-  await rejectsSafely(() => listDirectories(join(root, 'file.txt'), [root]), 400, base);
+  await rejectsSafely(() => listDirectories(join(root, 'file.txt')), 400, base);
 });
 
 test('opens hidden directories directly but still hides hidden, dependency and aliased entries', async t => {
@@ -90,50 +79,37 @@ test('opens hidden directories directly but still hides hidden, dependency and a
   await symlink(join(root, '.private'), join(root, 'hidden-alias'), 'dir');
   await symlink(join(root, 'node_modules'), join(root, 'dependency-alias'), 'dir');
   await symlink(outside, join(root, 'escape'), 'dir');
-  assert.deepEqual((await listDirectories(root, [root])).entries.map(e => e.name), ['alias', 'escape', 'src'], '指向隐藏/依赖目录的别名仍然隐藏，指向外部目录的别名可见');
-  assert.equal((await listDirectories(join(root, 'alias'), [root])).path, join(root, 'src'));
-  assert.equal((await listDirectories(join(root, '.private'), [root])).path, join(root, '.private'), '直接打开隐藏目录允许');
-  assert.equal((await listDirectories(join(root, 'escape'), [root])).path, outside, '浏览不再受信任边界限制');
+  assert.deepEqual((await listDirectories(root)).entries.map(e => e.name), ['alias', 'escape', 'src'], '指向隐藏/依赖目录的别名仍然隐藏，指向外部目录的别名可见');
+  assert.equal((await listDirectories(join(root, 'alias'))).path, join(root, 'src'));
+  assert.equal((await listDirectories(join(root, '.private'))).path, join(root, '.private'), '直接打开隐藏目录允许');
+  assert.equal((await listDirectories(join(root, 'escape'))).path, outside, '浏览不再受信任边界限制');
 });
 
-test('canonicalizes quick location aliases', async t => {
+test('canonicalizes a browsed directory alias', async t => {
   const { base, root } = await fixture(t);
   const alias = join(base, 'allowed-alias');
   await symlink(root, alias, 'dir');
-  const result = await listDirectories(alias, [alias]);
+  const result = await listDirectories(alias);
   assert.equal(result.path, root);
-  assert.deepEqual(result.roots, [{ name: basename(root), path: root, trusted: true }]);
 });
 
 test('expands tilde paths', async t => {
   const base = await mkdtemp(join(homedir(), 'better-herder-directories-test-'));
   t.after(() => rm(base, { recursive: true, force: true }));
   const short = `~/${relative(homedir(), base).split(sep).join('/')}`;
-  const result = await listDirectories(short, [short]);
+  const result = await listDirectories(short);
   assert.equal(result.path, await realpath(base));
-  assert.equal(result.roots[0].name, basename(base));
 });
 
-test('empty or unusable quick locations never block browsing', async t => {
-  const { base, root } = await fixture(t);
-  await writeFile(join(root, 'file.txt'), 'text');
-  for (const roots of [[], [join(root, 'missing'), join(root, 'file.txt')]]) {
-    const listing = await listDirectories(root, roots);
-    assert.equal(listing.path, root);
-    assert.deepEqual(listing.roots, []);
-  }
-});
-
-test('unreadable quick locations are omitted and explicit reads return 403', async t => {
+test('unreadable directories are omitted and explicit reads return 403', async t => {
   if (process.getuid?.() === 0) { t.skip('root bypasses filesystem permission checks'); return; }
   const { root, outside } = await fixture(t);
   const locked = join(root, 'locked');
   await mkdir(locked);
   await Promise.all([chmod(locked, 0), chmod(outside, 0)]);
   try {
-    assert.deepEqual((await listDirectories(root, [outside, root])).roots, [{ name: basename(root), path: root, trusted: true }]);
-    assert.deepEqual((await listDirectories(root, [root])).entries, []);
-    await rejectsSafely(() => listDirectories(locked, [root]), 403, root);
+    assert.deepEqual((await listDirectories(root)).entries, []);
+    await rejectsSafely(() => listDirectories(locked), 403, root);
   } finally {
     await Promise.all([chmod(locked, 0o700), chmod(outside, 0o700)]);
   }
@@ -144,7 +120,7 @@ test('creates one visible folder inside a trusted root', async t => {
   const created = await createDirectory(root, '新项目', [root]);
   assert.deepEqual(created, { name: '新项目', path: join(root, '新项目') });
   assert.equal((await stat(created.path)).isDirectory(), true);
-  assert.deepEqual((await listDirectories(root, [root])).entries.map(entry => entry.name), ['新项目']);
+  assert.deepEqual((await listDirectories(root)).entries.map(entry => entry.name), ['新项目']);
 });
 
 test('trims folder names and keeps the canonical path through a root alias', async t => {
@@ -210,7 +186,7 @@ test('Windows absolute roots and nested paths are accepted', { skip: process.pla
   t.after(() => rm(base, { recursive: true, force: true }));
   const child = join(base, '中文项目');
   await mkdir(child);
-  const listing = await listDirectories(base, [base]);
+  const listing = await listDirectories(base);
   assert.equal(listing.path, base);
   assert.deepEqual(listing.entries.map(entry => entry.name), ['中文项目']);
   assert.equal((await createDirectory(base, '新项目', [base])).path, join(base, '新项目'));

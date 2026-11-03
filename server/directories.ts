@@ -42,49 +42,24 @@ async function readable(path: string): Promise<void> {
   await access(path, constants.R_OK | constants.X_OK);
 }
 
-interface QuickLocation { name: string; path: string; trusted: boolean }
-
-/**
- * Quick-access entries are not an access boundary. A configured location that
- * cannot be read is simply not offered, like a missing bookmark. `trusted`
- * tells the picker whether the entry may act as a creation boundary.
- */
-async function readableLocations(inputs: string[], trustedRoots: string[]): Promise<QuickLocation[]> {
-  // A caller may pass a trusted root in its alias spelling; compare canonical
-  // paths so the chip marking matches what creation would actually allow.
-  const trust = await canonicalRoots(trustedRoots);
-  const locations: QuickLocation[] = [];
-  for (const input of Array.isArray(inputs) ? inputs : []) {
-    try {
-      const path = await realpath(absolutePath(input));
-      await readable(path);
-      if (locations.some(item => samePath(item.path, path))) continue;
-      locations.push({ name: basename(path) || path, path, trusted: trust.some(root => samePath(root, path)) });
-    } catch { /* Skip unreadable or missing locations. */ }
-  }
-  return locations;
-}
-
-/** Home first, then the first quick location, then the filesystem root of the current path. */
-async function startPath(locations: QuickLocation[]): Promise<string> {
+/** Home first, then the filesystem root of the current path when home is unreadable. */
+async function startPath(): Promise<string> {
   try {
     const home = await realpath(homedir());
     await readable(home);
     return home;
-  } catch { /* A missing or unreadable home falls through to the quick locations. */ }
-  if (locations.length) return locations[0].path;
+  } catch { /* A missing or unreadable home falls through to the filesystem root. */ }
   return parse(resolve(process.cwd())).root;
 }
 
 /**
- * Browse any readable absolute directory. `locations` only seeds the default
- * start path and the quick-access chips; it never limits which paths may be
- * listed. The third argument marks which chips are real trusted roots.
+ * Browse any readable absolute directory. Locations are not part of the
+ * listing: the picker asks `/api/locations` for places, volumes and trusted
+ * roots separately, and browsing itself is unrestricted.
  */
-export async function listDirectories(path: string | undefined, locations: string[], trustedRoots: string[] = locations): Promise<DirectoryListing> {
+export async function listDirectories(path: string | undefined): Promise<DirectoryListing> {
   try {
-    const roots = await readableLocations(locations, trustedRoots);
-    const target = path === undefined || path === '' ? await startPath(roots) : await realpath(absolutePath(path));
+    const target = path === undefined || path === '' ? await startPath() : await realpath(absolutePath(path));
     await readable(target);
     const entries: DirectoryListing['entries'] = [];
     for (const item of await readdir(target, { withFileTypes: true })) {
@@ -105,7 +80,6 @@ export async function listDirectories(path: string | undefined, locations: strin
       path: target,
       parent: samePath(target, filesystemRoot) ? null : dirname(target),
       entries: entries.sort((a, b) => a.name.localeCompare(b.name, 'en')),
-      roots,
     };
   } catch (error) { throw safeError(error); }
 }
