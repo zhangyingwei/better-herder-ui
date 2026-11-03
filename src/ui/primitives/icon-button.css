@@ -1,0 +1,41 @@
+/* IconButton: mirrors .icon-button (32px), the 40px sheet header button and
+   the settings row action. #929287 is the B-batch icon tone. */
+.ui-icon-button {
+  --ui-icon: #929287;
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ui-icon);
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.ui-icon-button:hover:not(:disabled),
+.ui-icon-button.is-active { background: #efefea; color: #44443c; }
+.ui-icon-button:disabled { cursor: default; opacity: .45; }
+
+.ui-icon-button--sm { width: 28px; height: 28px; }
+.ui-icon-button--md { width: 32px; height: 32px; }
+.ui-icon-button--lg { width: 40px; height: 40px; }
+
+.ui-icon-button--muted { color: var(--color-muted); }
+.ui-icon-button--accent { color: var(--color-accent); }
+.ui-icon-button--danger { color: var(--color-danger); }
+
+/* Same trick as .settings-switch::after: enlarge the hit target, not the visual. */
+.is-expanded-hit::after {
+  content: '';
+  position: absolute;
+  inset: var(--ui-hit-inset, -6px);
+}
+.ui-icon-button--sm.is-expanded-hit { --ui-hit-inset: -8px; }
+.ui-icon-button--lg.is-expanded-hit { --ui-hit-inset: -2px; }
+
+@media (max-width: 959px) {
+  .ui-icon-button--sm.is-expanded-hit { --ui-hit-inset: -4px; }
+  .ui-icon-button--md.is-expanded-hit { --ui-hit-inset: -6px; }
+}

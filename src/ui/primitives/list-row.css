@@ -1,0 +1,60 @@
+/* ListRow: 32/44/52 row heights plus per-call minHeight overrides for the
+   38/46/48/60 one-offs. Hover/selected/ink values are B-batch local vars. */
+.ui-row {
+  --ui-row-hover: #f5f5f1;
+  --ui-row-selected: #f0f4ec;
+  --ui-row-selected-ink: #2f4a37;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  text-align: left;
+}
+
+.ui-row--sm { min-height: var(--ui-row-min, 32px); gap: 8px; padding: 6px 8px; }
+.ui-row--md { min-height: var(--ui-row-min, var(--row-control)); gap: 12px; padding: 0 14px; font-size: var(--text-lg); }
+.ui-row--lg { min-height: var(--ui-row-min, var(--row-list)); gap: 10px; padding: 6px 8px; font-size: var(--text-lg); }
+
+button.ui-row { cursor: pointer; }
+button.ui-row:hover:not(:disabled) { background: var(--ui-row-hover); }
+.ui-row:disabled,
+.ui-row.is-disabled { cursor: default; opacity: .45; }
+
+.ui-row.is-selected { background: var(--ui-row-selected); color: var(--ui-row-selected-ink); }
+.ui-row.is-danger { color: var(--color-danger); }
+.ui-row.is-danger .ui-row-title { color: var(--color-danger); }
+
+.ui-row-leading,
+.ui-row-trailing { display: flex; flex: none; align-items: center; }
+.ui-row-copy { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.ui-row-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: inherit;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-row-detail {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-row.is-selected .ui-row-detail { color: #6f8574; }
+
+@media (max-width: 959px) {
+  /* .cv-config-option goes 32 → 46 on phones; an explicit minHeight still wins. */
+  .ui-row--sm { min-height: var(--ui-row-min, 46px); }
+}

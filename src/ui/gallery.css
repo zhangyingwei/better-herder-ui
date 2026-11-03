@@ -1,0 +1,57 @@
+html, body, #gallery {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--color-chrome);
+  color: var(--color-ink);
+  font: 13px/1.5 var(--font-sans);
+}
+.gallery {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 28px 24px 80px;
+}
+.gallery h1 {
+  margin: 0 0 4px;
+  font-size: var(--text-display);
+}
+.gallery > p {
+  margin: 0 0 24px;
+  color: var(--color-muted);
+}
+.gallery-section {
+  margin: 0 0 24px;
+  padding: 18px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+.gallery-section h2 {
+  margin: 0 0 12px;
+  font-size: var(--text-4xl);
+}
+.gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.gallery-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 8px;
+}
+.gallery-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.gallery-anchor {
+  display: inline-flex;
+}

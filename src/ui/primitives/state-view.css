@@ -1,0 +1,106 @@
+/* StateView: icon plate + copy + one action, following .empty-state,
+   .empty-state.is-inline and .panel-loading. Plate/icon colours are B-batch
+   values kept local. */
+.ui-state {
+  --ui-state-plate: #f3f3ed;
+  --ui-state-icon: #96968b;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  max-width: 360px;
+  margin: auto;
+  padding: 30px 20px;
+  color: #85857b;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.ui-state-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 16px;
+  border-radius: 15px;
+  background: var(--ui-state-plate);
+  color: var(--ui-state-icon);
+  box-shadow: var(--shadow-inset-line);
+}
+.ui-state-icon svg { width: 23px; height: 23px; }
+.ui-state.is-error .ui-state-icon {
+  background: var(--color-danger-soft);
+  color: #b06553;
+  box-shadow: var(--shadow-inset-danger);
+}
+
+.ui-state-copy { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.ui-state-copy strong { color: var(--color-ink-secondary); font-size: var(--text-lg); font-weight: 600; line-height: 1.5; }
+.ui-state-detail {
+  max-width: 30em;
+  margin-top: 5px;
+  color: #85857b;
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  line-height: 1.7;
+}
+.ui-state-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 16px; }
+
+.ui-state-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid #e0e0d6;
+  border-top-color: #828277;
+  border-radius: var(--radius-circle);
+  animation: ui-state-spin .8s linear infinite;
+}
+
+/* Narrow lists (file trees, settings rows, console boxes) keep one compact line. */
+.ui-state.is-inline {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: none;
+  margin: 0;
+  padding: 14px 12px;
+  text-align: left;
+}
+.ui-state.is-inline .ui-state-icon {
+  width: auto;
+  height: auto;
+  margin: 2px 0 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: #a0a096;
+}
+.ui-state.is-inline .ui-state-icon svg { width: 15px; height: 15px; }
+.ui-state.is-inline .ui-state-copy { align-items: flex-start; }
+.ui-state.is-inline .ui-state-copy strong { font-size: var(--text-base); font-weight: 500; }
+.ui-state.is-inline .ui-state-detail { margin-top: 3px; font-size: var(--text-md); line-height: 1.6; }
+.ui-state.is-inline .ui-state-action { flex: none; align-self: center; margin: 0 0 0 auto; }
+.ui-state.is-inline .ui-state-spinner { width: 14px; height: 14px; border-width: 1.5px; }
+
+/* A tighter plate for console boxes and narrow sidebars. */
+.ui-state.is-compact { max-width: 300px; padding: 20px 14px; }
+.ui-state.is-compact .ui-state-icon { width: 40px; height: 40px; margin-bottom: 12px; border-radius: var(--radius-xl); }
+.ui-state.is-compact .ui-state-icon svg { width: 19px; height: 19px; }
+.ui-state.is-compact .ui-state-copy strong { font-size: calc(12.5px * var(--ui-text-scale, 1)); }
+.ui-state.is-compact .ui-state-detail { margin-top: 4px; font-size: var(--text-md); }
+
+@media (max-width: 959px) {
+  .ui-state.is-panel { max-width: 100%; padding: 36px 28px calc(44px + var(--safe-bottom)); }
+  .ui-state.is-panel .ui-state-icon { width: 68px; height: 68px; margin-bottom: 20px; border-radius: var(--radius-3xl); }
+  .ui-state.is-panel .ui-state-icon svg { width: 28px; height: 28px; }
+  .ui-state.is-panel .ui-state-copy strong { color: var(--color-ios-label); font-size: var(--text-4xl); line-height: 1.45; }
+  .ui-state.is-panel .ui-state-detail { max-width: 20em; margin-top: 8px; color: var(--color-ios-label-3); font-size: var(--text-2xl); line-height: 1.55; }
+  .ui-state.is-inline .ui-state-icon svg { width: 16px; height: 16px; }
+  .ui-state.is-inline .ui-state-copy strong { font-size: var(--text-xl); }
+  .ui-state.is-inline .ui-state-detail { font-size: var(--text-lg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-state-spinner { animation: none; }
+}
+
+@keyframes ui-state-spin { to { transform: rotate(360deg); } }

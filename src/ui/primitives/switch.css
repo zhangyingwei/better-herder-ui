@@ -1,0 +1,79 @@
+/* Switch: row form from .settings-switch-row/.settings-switch (settings.css),
+   standalone track for NotificationSettings, and the size="lg" track from
+   .ios-option-row input (styles.css). Off/on/danger colours are B-batch
+   values kept local until tokens exist. */
+.ui-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.ui-switch-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.ui-switch-copy strong { color: var(--color-ink); font-size: var(--text-lg); font-weight: 500; line-height: 1.35; }
+.ui-switch-copy small { color: var(--color-muted); font-size: var(--text-md); line-height: 1.5; }
+.ui-switch-row:disabled { cursor: default; }
+.ui-switch-row:disabled .ui-switch-copy { opacity: .5; }
+
+.ui-switch {
+  --ui-switch-off: #d8d8d0;
+  --ui-switch-on: #5e886c;
+  --ui-switch-danger: #b05045;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ui-switch-off);
+  cursor: pointer;
+  transition: background var(--dur-slow) ease;
+}
+.ui-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-circle);
+  background: var(--color-white);
+  box-shadow: 0 1px 2px #20201833;
+  transition: transform var(--dur-slower) var(--ease-pane);
+}
+
+/* controlOnly roots and the track inside a row share the same on-state. */
+.ui-switch.is-on,
+.ui-switch-row.is-on .ui-switch { background: var(--ui-switch-on); }
+.ui-switch.is-on i,
+.ui-switch-row.is-on .ui-switch i { transform: translateX(16px); }
+.ui-switch.ui-switch--danger.is-on,
+.ui-switch-row.ui-switch--danger.is-on .ui-switch { background: var(--ui-switch-danger); }
+
+.ui-switch:disabled { cursor: default; opacity: .5; }
+
+.ui-switch[data-size="lg"],
+.ui-switch-row[data-size="lg"] .ui-switch { width: 48px; height: 28px; }
+.ui-switch[data-size="lg"] i,
+.ui-switch-row[data-size="lg"] .ui-switch i { width: 24px; height: 24px; }
+.ui-switch[data-size="lg"].is-on i,
+.ui-switch-row[data-size="lg"].is-on .ui-switch i { transform: translateX(20px); }
+
+/* .ios-option-row: a filled option card that can be tapped anywhere. */
+.ui-switch-row[data-size="lg"] {
+  min-height: 60px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--color-fill);
+}
+.ui-switch-row[data-size="lg"].is-danger { background: #f8eeec; }
+
+@media (max-width: 959px) {
+  .ui-switch-row { min-height: 60px; }
+}

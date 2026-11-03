@@ -1,0 +1,7 @@
+/* Icon: geometry only. Size and stroke come from props; colour is inherited. */
+.ui-icon {
+  flex: none;
+  display: block;
+  color: inherit;
+  overflow: visible;
+}

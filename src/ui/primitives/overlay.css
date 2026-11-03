@@ -1,0 +1,527 @@
+/* Overlay surfaces: dialog, sheet, fullscreen, alert and popover.
+   One file, five shapes, tokens only. Sizes that phase 1 has not tokenised
+   (the 13px card corner, the dialog scrim tone) use a local --ui-* variable
+   with a comment; phase 1's B batch can promote them later.
+
+   No keyframes live here on purpose: entry/exit is driven by motion presets
+   in overlay-motion.ts, so prefers-reduced-motion can drop transform and
+   scale in one place. */
+
+.ui-overlay-scrim {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  /* #29292144 is the old modal scrim; not tokenised yet (phase 1 B batch). */
+  --ui-scrim-dialog: #29292144;
+  background: var(--ui-scrim-dialog);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.ui-overlay-scrim.is-clear {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* A sheet hugs the bottom edge; every other kind is centred. */
+.ui-overlay-scrim[data-kind='sheet'] {
+  align-items: flex-end;
+  /* The 22px bottom gap belongs to the surface margin; avoid doubling it. */
+  padding-bottom: 0;
+}
+
+/* ── Surface base ─────────────────────────────────────────────────────────── */
+
+.ui-overlay {
+  /* Phase 1 has no tokens for the 13/14px card corners or the translucent
+     iOS surfaces; they stay local to the primitive until the B batch. */
+  --ui-overlay-radius: 13px;
+  --ui-overlay-radius-popover: 14px;
+  --ui-overlay-surface-translucent: rgba(252, 252, 248, .98);
+  --ui-overlay-head-translucent: rgba(250, 250, 248, .94);
+  --ui-sheet-head-height: 60px;
+  --ui-fullscreen-head-height: 49px;
+  --ui-fullscreen-nav-height: 50px;
+  --ui-alert-action-height: 47px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 430px;
+  max-width: 100%;
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 21px 23px 23px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--ui-overlay-radius);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-modal);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  line-height: 1.8;
+}
+
+.ui-overlay:focus,
+.ui-overlay:focus-visible {
+  outline: none;
+}
+
+.ui-overlay-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex-shrink: 0;
+  margin-bottom: 15px;
+}
+
+.ui-overlay-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-4xl);
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-overlay-nav {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ui-overlay-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+
+.ui-overlay-close:hover {
+  background: var(--color-fill);
+  color: var(--color-ink-soft);
+}
+
+.ui-overlay-nav-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-control);
+  padding: 0 var(--space-lg);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--text-3xl);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -.2px;
+}
+
+.ui-overlay-nav-action:active:not(:disabled) {
+  background: var(--color-press);
+}
+
+.ui-overlay-nav-action.is-leading {
+  color: var(--color-ios-label-2);
+  font-weight: 400;
+}
+
+/* Draggable sheets expose the grabber on desktop too: it is the only drag
+   origin (dragListener:false), so hiding it would make the desktop sheet
+   undraggable. The handle sits in the header's top padding. */
+.ui-overlay-grabber {
+  display: block;
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  z-index: 3;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ios-grabber);
+  touch-action: none;
+}
+
+.ui-overlay-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.ui-overlay-foot {
+  flex-shrink: 0;
+  margin-top: 23px;
+}
+
+/* ── Sheet ──────────────────────────────────────────────────────────────────
+   Desktop: a bottom-anchored card (no desktop call site yet; visual review
+   pending). Phone: the familiar full-width bottom sheet. */
+
+.ui-overlay--sheet {
+  width: min(560px, calc(100vw - 44px));
+  margin-bottom: 22px;
+}
+
+/* Room for the desktop drag handle above the title row. The phone rule below
+   overrides this padding with its 60px header. */
+.ui-overlay--sheet .ui-overlay-head {
+  padding-top: var(--space-xl);
+}
+
+@media (max-width: 959px) {
+  .ui-overlay-scrim[data-kind='sheet'] {
+    top: var(--app-top, 0px);
+    bottom: auto;
+    height: var(--app-height, 100dvh);
+    padding: 0;
+    background: var(--color-scrim);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
+
+  .ui-overlay--sheet {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(var(--app-height, 100dvh) - var(--safe-top) - 8px);
+    margin: 0;
+    padding: 0 var(--space-5xl) calc(var(--safe-bottom) + var(--space-3xl));
+    border: 0;
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-sheet);
+    font-size: var(--text-2xl);
+    line-height: 1.65;
+  }
+
+  .ui-overlay--sheet .ui-overlay-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: block;
+    height: var(--ui-sheet-head-height);
+    margin: 0 calc(var(--space-5xl) * -1);
+    padding: var(--space-3xl) var(--space-md) 0;
+    border-bottom: .5px solid var(--color-ios-separator);
+    background: var(--ui-overlay-head-translucent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
+
+  .ui-overlay--sheet .ui-overlay-title {
+    position: absolute;
+    top: var(--space-3xl);
+    right: 64px;
+    left: 64px;
+    height: var(--row-control);
+    overflow: hidden;
+    font-size: var(--text-3xl);
+    font-weight: 600;
+    line-height: var(--row-control);
+    letter-spacing: -.2px;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-overlay--sheet .ui-overlay-nav.is-leading {
+    position: absolute;
+    top: 16px;
+    left: 6px;
+    z-index: 3;
+  }
+
+  .ui-overlay--sheet .ui-overlay-nav.is-trailing {
+    position: absolute;
+    top: 16px;
+    right: 6px;
+    z-index: 3;
+  }
+
+  /* Only the grabber starts a drag, so scrolling the body never closes it. */
+  .ui-overlay--sheet .ui-overlay-grabber {
+    display: block;
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    z-index: 3;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ios-grabber);
+    touch-action: none;
+  }
+}
+
+/* ── Fullscreen page ────────────────────────────────────────────────────────
+   Desktop: a large card. Phone: a pushed full-screen page with safe areas. */
+
+.ui-overlay--fullscreen {
+  width: min(1080px, calc(100vw - 44px));
+  height: min(820px, calc(100dvh - 44px));
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ui-overlay--fullscreen.ui-overlay--settings {
+  width: min(880px, calc(100vw - 44px));
+  height: min(660px, calc(100dvh - 44px));
+}
+
+.ui-overlay--fullscreen .ui-overlay-head {
+  min-height: var(--ui-fullscreen-head-height);
+  margin: 0;
+  padding: 0 var(--space-md) 0 var(--space-3xl);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.ui-overlay--fullscreen .ui-overlay-title {
+  font-size: var(--text-xl);
+  font-weight: 560;
+}
+
+.ui-overlay--fullscreen .ui-overlay-body {
+  overflow-y: auto;
+}
+
+.ui-overlay--picker {
+  width: min(760px, calc(100vw - 44px));
+  height: min(600px, calc(100dvh - 44px));
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ui-overlay--picker .ui-overlay-body {
+  overflow-y: auto;
+}
+
+@media (max-width: 959px) {
+  .ui-overlay-scrim[data-kind='fullscreen'] {
+    align-items: stretch;
+    padding: 0;
+    background: var(--color-scrim);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .ui-overlay--fullscreen {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    background: var(--color-white);
+    box-shadow: none;
+    padding: 0;
+  }
+
+  /* The desktop settings size is two classes deep; repeat it here so it
+     cannot outrank the phone's full-viewport width/height. */
+  .ui-overlay--fullscreen.ui-overlay--settings {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-head {
+    position: relative;
+    flex: none;
+    height: calc(var(--ui-fullscreen-nav-height) + var(--safe-top));
+    margin: 0;
+    padding: var(--safe-top) var(--space-lg) 0;
+    border-bottom: .5px solid var(--color-ios-separator);
+    background: var(--ui-overlay-head-translucent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-title {
+    position: absolute;
+    top: var(--safe-top);
+    right: 64px;
+    left: 64px;
+    height: var(--ui-fullscreen-nav-height);
+    font-size: var(--text-3xl);
+    font-weight: 600;
+    line-height: var(--ui-fullscreen-nav-height);
+    letter-spacing: -.2px;
+    text-align: center;
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-nav {
+    position: absolute;
+    top: var(--safe-top);
+    z-index: 3;
+    height: var(--ui-fullscreen-nav-height);
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-nav.is-leading {
+    left: 6px;
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-nav.is-trailing {
+    right: 6px;
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-nav-action {
+    height: var(--ui-fullscreen-nav-height);
+  }
+
+  .ui-overlay--fullscreen .ui-overlay-body {
+    padding-bottom: var(--safe-bottom);
+  }
+}
+
+/* ── Alert ──────────────────────────────────────────────────────────────────
+   iOS-style card: centred, no X, no grabber, actions stacked on phones. */
+
+.ui-overlay--alert {
+  width: min(340px, calc(100vw - 48px));
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--ui-overlay-surface-translucent);
+  box-shadow: var(--shadow-alert);
+  text-align: center;
+}
+
+.ui-overlay--alert .ui-overlay-head {
+  display: block;
+  margin: 0;
+  padding: 19px var(--space-4xl) 0;
+}
+
+.ui-overlay--alert .ui-overlay-title {
+  font-size: var(--text-4xl);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -.2px;
+  text-align: center;
+  white-space: normal;
+}
+
+.ui-overlay--alert .ui-overlay-body {
+  flex: none;
+  margin: 7px var(--space-4xl) var(--space-4xl);
+  color: var(--color-ios-label-2);
+  font-size: var(--text-lg);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ui-overlay--alert .ui-overlay-foot {
+  margin: 0;
+  border-top: .5px solid var(--color-ios-separator-strong);
+}
+
+.ui-overlay-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-md);
+  padding: var(--space-3xl) var(--space-4xl);
+}
+
+.ui-overlay-actions .ui-button {
+  flex: 1;
+  font-size: var(--text-lg);
+}
+
+@media (max-width: 959px) {
+  .ui-overlay--alert .ui-overlay-actions {
+    flex-direction: column-reverse;
+    gap: 0;
+    padding: 0;
+  }
+
+  /* Alert actions are plain rows, not filled buttons. */
+  .ui-overlay--alert .ui-overlay-actions .ui-button {
+    flex: none;
+    width: 100%;
+    min-height: var(--ui-alert-action-height);
+    padding: 0 var(--space-3xl);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: var(--text-4xl);
+    font-weight: 400;
+  }
+
+  .ui-overlay--alert .ui-overlay-actions .ui-button--secondary {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .ui-overlay--alert .ui-overlay-actions .ui-button--danger {
+    color: var(--color-ios-red);
+  }
+
+  /* DOM order is [cancel, destructive]; column-reverse puts destructive on
+     top, so the separator belongs to the cancel row's top edge. */
+  .ui-overlay--alert .ui-overlay-actions .ui-button:first-child {
+    border-top: .5px solid var(--color-ios-separator-strong);
+  }
+
+  .ui-overlay--alert .ui-overlay-actions .ui-button:active:not(:disabled) {
+    background: var(--color-press);
+  }
+}
+
+/* ── Popover ────────────────────────────────────────────────────────────────
+   Desktop only; phones resolve to a sheet (see resolveOverlay). Positioning
+   comes from placePopover and lands in the inline style. */
+
+.ui-overlay--popover {
+  position: fixed;
+  width: 280px;
+  max-height: calc(100dvh - 24px);
+  padding: var(--space-md) 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-ios-separator-soft);
+  border-radius: var(--ui-overlay-radius-popover);
+  background: var(--ui-overlay-surface-translucent);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-ios);
+}
+
+.ui-overlay--popover .ui-overlay-head {
+  margin: 0;
+  padding: var(--space-lg) var(--space-2xl) var(--space-md);
+}
+
+.ui-overlay--popover .ui-overlay-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -.1px;
+}
+
+.ui-overlay--popover .ui-overlay-body {
+  flex: none;
+}
+
+/* ── Reduced motion ─────────────────────────────────────────────────────────
+   Motion presets already drop transform/scale and disable drag; this only
+   stops any CSS transition from reintroducing movement. */
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-overlay,
+  .ui-overlay-scrim {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .ui-overlay-grabber {
+    touch-action: auto;
+  }
+}

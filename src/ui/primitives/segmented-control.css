@@ -1,0 +1,64 @@
+/* SegmentedControl: the shared visual of .settings-segmented and
+   .cv-config-level-track — one flat track, one white thumb that slides.
+   Track/thumb colours and the thumb shadow are B-batch values kept local. */
+.ui-segmented {
+  --ui-segment-track: rgba(118, 118, 128, .12);
+  --ui-segment-thumb: #fff;
+  --ui-segment-shadow: 0 1px 3px rgba(32, 32, 24, .14);
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--ui-segment-track);
+  isolation: isolate;
+}
+
+.ui-segmented-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  z-index: -1;
+  width: calc((100% - 4px) / var(--ui-seg-count, 1));
+  border-radius: 7px;
+  background: var(--ui-segment-thumb);
+  box-shadow: var(--ui-segment-shadow);
+  transform: translateX(calc(var(--ui-seg-index, 0) * 100%));
+  transition: transform .3s var(--ease-pane), opacity var(--dur-base) ease;
+}
+.ui-segmented-thumb.is-hidden { opacity: 0; }
+
+.ui-segment {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  padding: 0 4px;
+  border-radius: 7px;
+  color: var(--color-ink-secondary);
+  font-size: var(--text-base);
+  cursor: pointer;
+  transition: color var(--dur-base) ease;
+}
+
+/* Visually hidden but still focusable, so native radio keys keep working. */
+.ui-segment input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ui-segment.is-selected { color: var(--color-ink); font-weight: 500; }
+.ui-segment:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+.ui-segmented[data-size="sm"] .ui-segment { min-height: 26px; padding: 0 3px; font-size: var(--text-md); }
+
+@media (max-width: 959px) {
+  .ui-segmented[data-size="md"] { border-radius: 11px; }
+  .ui-segmented[data-size="md"] .ui-segment { min-height: 32px; border-radius: 9px; }
+}

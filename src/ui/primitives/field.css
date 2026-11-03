@@ -1,0 +1,64 @@
+/* Field: label + control + hint + error + one in-control action.
+   Values follow .modal label/input/.field-hint/.inline-error/.field-action. */
+.ui-field { display: flex; flex-direction: column; }
+
+.ui-field-label {
+  display: block;
+  margin: 0 0 7px;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+.ui-field-optional { margin-left: 4px; color: #aaa99b; font-size: var(--text-sm); font-weight: 400; }
+
+.ui-field-control { position: relative; }
+.ui-field-control :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  display: block;
+  width: 100%;
+  height: 39px;
+  padding: 0 10px;
+  border: 1px solid #deded3;
+  border-radius: var(--radius-sm);
+  background: var(--color-white);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--text-base);
+}
+.ui-field-control textarea { height: auto; min-height: 88px; padding: 8px 10px; line-height: 1.6; }
+.ui-field-control :is(input, select, textarea):focus {
+  border-color: var(--color-focus-accent);
+  outline: none;
+  box-shadow: var(--ring-accent);
+}
+.ui-field-control.has-action :is(input, select, textarea) { padding-right: 44px; }
+
+.ui-field-action {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+
+.ui-field-hint { margin: 8px 0 0; color: #a4a395; font-size: var(--text-sm); line-height: 1.7; }
+.ui-field-error {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-danger-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+  color: #9d5045;
+  font-size: var(--text-md);
+  line-height: 1.7;
+}
+
+@media (max-width: 959px) {
+  .ui-field-control :is(input:not([type="checkbox"]):not([type="radio"]), select) { height: 44px; }
+  .ui-field-control :is(input, select, textarea) {
+    /* iOS zooms the page when a focused field is under 16px. */
+    font-size: max(16px, calc(16px * var(--ui-text-scale, 1)));
+  }
+  .ui-field-action { right: 2px; }
+  .ui-field-action > button { width: 40px; height: 34px; }
+}
