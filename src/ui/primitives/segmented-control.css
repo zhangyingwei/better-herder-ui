@@ -30,6 +30,17 @@
 }
 .ui-segmented-thumb.is-hidden { opacity: 0; }
 
+/* styles.css's `.modal label` rule turns every label into a form field and
+   outranks the primitive's own label, so segmented controls inside dialogs
+   would lose their grid layout, centering and type. Restore them here. */
+.modal .ui-segment {
+  display: grid;
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+.modal .ui-segment > span { font-size: inherit; color: inherit; font-weight: inherit; }
+
 .ui-segment {
   position: relative;
   display: grid;

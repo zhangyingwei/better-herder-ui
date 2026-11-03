@@ -573,7 +573,11 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
   .settings-text-size { gap: 10px; padding: 12px 16px 14px; }
   /* Keep the settings text-size segments at the old phone height (34px);
      the primitive's md size is 32px on phones. */
-  .ui-segmented[data-size="md"] .ui-segment { min-height: 34px; }
+  .modal .settings-text-size .ui-segment {
+    min-height: 34px;
+    border-radius: 7px;
+    font-size: var(--text-xl);
+  }
 
   .settings-add-row { padding: 4px 6px 4px 16px; }
   .modal .settings-add-row input { height: 46px; font-size: max(16px, var(--text-3xl)); }
