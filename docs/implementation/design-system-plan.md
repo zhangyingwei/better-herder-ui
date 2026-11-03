@@ -764,3 +764,15 @@ Codex 审计发现并已修复：
 - 验证：`npm run check` exit 0；`npm test` 831 项、829 通过、0 失败、2 跳过；`npm run build` exit 0；双端实拍无 console/pageerror。历史行为实测：确认框打开时一次 Esc 只关顶层，初始焦点在“取消”，关闭后焦点回触发器。
 - 接受的轻微差异：Sheet 标题栏 60px vs 基线 50px、grabber 4px vs 5px（原语既定外壳）；通知六类状态提示与 `ViewerNotice` 因 `StateView` tone/类名不匹配保留旧标记，未强行替换。
 - 暂缓：PR 3.2 ProjectPicker 依赖并发会话未提交的 `src/path-utils.ts` 与 `ProjectPicker.tsx` 改动，待其提交后再迁移；PR 3.4 Conversation、3.5 Tools/FileViewer/LiveBrowser、3.6 App 共享 Modal 与 action sheet 未开始。真机 iOS 安全区/键盘/返回手势仍待验证。
+
+### 17.8 阶段 3 第二波：对话、工具、App 弹层（2026-11-03）
+
+在 `feat/design-system-stage3b` 分支（基于 5b29f71）完成 3.1b、3.2、3.4、3.5、3.6。因另一会话同时在改 HTTPS 证书与 `AccessSettings`，本波先在独立 worktree 验证，待其提交后再 rebase 合入。
+
+- 3.1b AccessSettings：路径行/添加表单/移除/添加/取消 → `ListRow`/`Field`/`Button`，保留分组、文案、错误与 busy 逻辑。
+- 3.2 ProjectPicker：本地图标 → 共享 `Icon`；输入条 → `Field`；按钮 → `Button`；侧栏/最近/位置/子目录行 → `ListRow`，保留新改版的浏览/输入路径、信任步骤与手机两页导航；行内 `title` 以标题 span 恢复路径 tooltip。
+- 3.4 Conversation：桌面斜杠/文件候选、`+` 菜单、项目文件与发送失败菜单 → `Popover`；手机附件/发送失败 → `Sheet`，项目文件页 → `FullscreenPage`；删除业务侧 history/Esc/遮罩，手机内联自动补全刻意保留。接受差异：桌面候选 popover 的透明遮罩会先关闭菜单再落光标；手机附件菜单改为标准 Sheet 导航。
+- 3.5 Tools/FileViewer/LiveBrowser：文件树行/搜索/关闭/刷新 → `ListRow`/`Field`/`IconButton`；FileViewer 模式 → `SegmentedControl`，缩放/翻页 → `IconButton`；LiveBrowser 导航/地址/原生 select 外壳与页面弹窗 → `IconButton`/`Field`/`AlertDialog`。接受差异：LiveBrowser 弹窗由面板内小卡片变为 app 级 AlertDialog，文件选择改为模态。
+- 3.6 App：共享 `Modal` 内部改为 `Overlay`（签名与 `modalClassNames` 不变），项目菜单 → 桌面 `Popover` / 手机 `Sheet`，`SessionRow`/`AgentChoices` → `ListRow`，关闭项目/会话/Agent → `AlertDialog`。接受差异：桌面关闭确认改为 340px AlertDialog 造型（无 X）；手机菜单由底部独立取消块改为 Sheet 导航栏取消。
+- 验证（隔离 worktree）：`npm run check` exit 0；`npm test` 900 项、896 通过、0 失败、4 跳过；`npm run build` exit 0；Playwright 双端覆盖新建项目、添加 Agent、设置、项目菜单、三个关闭确认、嵌套 Esc、959/960、手机全屏页/Sheet/工具抽屉，未在真实输入框输入或发送。截图在 `/private/tmp/bh-stage3/screens/{3.2,3.4,3.5,3.6}/`。
+- 未验证：iOS 真机安全区/键盘/返回手势；运行中的 4310 服务仍是旧构建，`/api/directories` 缺少新 `roots`，新建项目截图使用测试路由补齐，正式验收前需用最新源码重建并重启服务。
