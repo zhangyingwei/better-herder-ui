@@ -1,10 +1,12 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listFiles, readProjectFile, searchFiles, validateProjectPath } from './files.js';
+import type { Readable } from 'node:stream';
+import { inflateRawSync } from 'node:zlib';
+import { createProjectArchive, describeProjectDownload, listFiles, openProjectDownload, readProjectFile, searchFiles, validateProjectPath } from './files.js';
 
 async function fixture(t: TestContext) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'better-herder-files-')));
@@ -332,4 +334,107 @@ test('invalid runtime HTTP input shapes fail with client errors', async t => {
   await rejectsSafely(() => listFiles(root, invalid), 400);
   await rejectsSafely(() => readProjectFile(root, invalid), 400);
   await rejectsSafely(() => searchFiles(root, invalid), 400);
+});
+
+async function streamBytes(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  return Buffer.concat(chunks);
+}
+
+/** Minimal central-directory reader; the test asserts the archive format, not a library. */
+function readZip(buffer: Buffer): Map<string, Buffer> {
+  const eocd = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(eocd >= 0, 'ZIP has an end-of-central-directory record');
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  const entries = new Map<string, Buffer>();
+  for (let index = 0; index < count; index++) {
+    assert.equal(buffer.readUInt32LE(offset), 0x02014b50, 'central directory header');
+    const flags = buffer.readUInt16LE(offset + 8);
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
+    assert.ok(flags & 0x0800, `${name} is marked as UTF-8`);
+    const localNameLength = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLength = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const data = buffer.subarray(dataStart, dataStart + compressedSize);
+    entries.set(name, method === 8 ? inflateRawSync(data) : data);
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+test('downloads a project file without the preview size cap', async t => {
+  const { base, root, outside } = await fixture(t);
+  const canonical = await validateProjectPath(root, [base]);
+  const large = Buffer.alloc(3 * 1024 * 1024, 7);
+  await writeFile(join(root, 'large.bin'), large);
+  const description = await describeProjectDownload(canonical, 'large.bin');
+  assert.equal(description.directory, false);
+  assert.equal(description.name, 'large.bin');
+  assert.equal(description.display, 'large.bin');
+  const download = await openProjectDownload(canonical, 'large.bin');
+  assert.equal(download.name, 'large.bin');
+  assert.equal(download.size, large.length);
+  assert.deepEqual(await streamBytes(download.stream), large);
+
+  await symlink(join(outside, 'secret.txt'), join(root, 'outside.txt'));
+  await rejectsSafely(() => openProjectDownload(canonical, 'outside.txt'), 403, base);
+});
+
+test('archives folders with hidden files, empty directories and no symlinks', async t => {
+  const { base, root, outside } = await fixture(t);
+  const canonical = await validateProjectPath(root, [base]);
+  await mkdir(join(root, 'src', 'empty'), { recursive: true });
+  await writeFile(join(root, 'src', 'index.ts'), 'export const one = 1;\n');
+  await writeFile(join(root, 'src', '.env.local'), 'SECRET=1');
+  await symlink(join(outside, 'secret.txt'), join(root, 'src', 'outside.txt'));
+  await symlink(join(root, 'src', 'index.ts'), join(root, 'src', 'alias.ts'));
+
+  const archive = await createProjectArchive(canonical, 'src');
+  assert.equal(archive.name, 'src.zip');
+  assert.equal(archive.entries, 4, 'src/, empty/, index.ts and .env.local');
+  const entries = readZip(await streamBytes(archive.stream));
+  assert.deepEqual([...entries.keys()].sort(), ['src/', 'src/.env.local', 'src/empty/', 'src/index.ts']);
+  assert.equal(entries.get('src/index.ts')?.toString(), 'export const one = 1;\n');
+  assert.equal(entries.get('src/.env.local')?.toString(), 'SECRET=1');
+  assert.equal(entries.get('src/empty/')?.length, 0);
+  assert.equal(entries.has('src/outside.txt'), false, 'a symlink cannot leak an outside file');
+  assert.equal(entries.has('src/alias.ts'), false, 'symlinks inside the project are skipped too');
+
+  const whole = await createProjectArchive(canonical);
+  assert.equal(whole.name, 'project.zip');
+  assert.ok(readZip(await streamBytes(whole.stream)).has('project/src/index.ts'));
+  await rejectsSafely(() => createProjectArchive(canonical, '../project-other'), 403, base);
+  await rejectsSafely(() => createProjectArchive(canonical, 'src/index.ts'), 400);
+});
+
+test('refuses an archive larger than the byte limit before streaming', async t => {
+  const { base, root } = await fixture(t);
+  const canonical = await validateProjectPath(root, [base]);
+  const handle = await open(join(root, 'huge.bin'), 'w');
+  await handle.truncate(2 * 1024 * 1024 * 1024 + 1);
+  await handle.close();
+  await rejectsSafely(() => createProjectArchive(canonical), 413);
+});
+
+test('an archive fails cleanly when a file disappears before it is read', async t => {
+  const { base, root } = await fixture(t);
+  const canonical = await validateProjectPath(root, [base]);
+  // The first file fills the output buffer, so the second is not opened until consumption.
+  await writeFile(join(root, 'first.txt'), Buffer.alloc(1024 * 1024, 1));
+  await writeFile(join(root, 'gone.txt'), 'gone');
+  const archive = await createProjectArchive(canonical);
+  await rm(join(root, 'gone.txt'));
+  await assert.rejects(streamBytes(archive.stream), (error: unknown) => {
+    assert.equal((error as { statusCode?: number }).statusCode, 404);
+    assert.match((error as Error).message, /不存在/);
+    return true;
+  });
 });

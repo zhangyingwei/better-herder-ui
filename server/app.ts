@@ -17,7 +17,7 @@ import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
 import { commandForm, parseTypedCommand } from '../shared/commands.js';
 import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
-import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile } from './files.js';
+import { validateProjectPath, validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
@@ -31,6 +31,13 @@ function text(value: unknown, max = 10000) { if (typeof value !== 'string' || va
 function previewScope(value: unknown): PreviewScope {
   if (value === 'project' || value === 'roots' || value === 'any') return value;
   return fail('文件预览范围设置无效');
+}
+/** Attachment names survive non-ASCII files through RFC 5987 while keeping an ASCII fallback. */
+function attachmentDisposition(name: string): string {
+  const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').replace(/["\\]/g, '_').trim() || 'download';
+  const fallback = clean.replace(/[^\x20-\x7e]/g, '_').slice(0, 150) || 'download';
+  const encoded = encodeURIComponent(clean).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 /** Herdr's native worktree errors are codes; the interface needs a sentence and a stable status. */
 const worktreeErrors: Record<string, string> = {
@@ -573,6 +580,9 @@ export async function createApp(options: AppOptions) {
       if (request.url.split('?')[0] === '/api/auth') return;
       // The site route authenticates its own path ticket; an iframe cannot send headers.
       if (request.routeOptions?.url === '/api/projects/:id/site/:ticket/*') return;
+      // Download tickets are short-lived and bound to one project; the browser navigates
+      // to the URL directly so the file can stream to disk instead of page memory.
+      if (request.routeOptions?.url === '/api/projects/:id/download/:ticket') return;
       if (!equal(request.headers.authorization ?? '', `Bearer ${token}`)) fail('请使用本地访问令牌登录', 401);
       if (!['GET', 'HEAD'].includes(request.method) && !equal(String(request.headers['x-csrf-token'] ?? ''), csrf)) fail('请求校验失败，请刷新后重试', 403);
     }
@@ -1344,6 +1354,34 @@ export async function createApp(options: AppOptions) {
     return reply.header('X-Frame-Options', 'SAMEORIGIN').header('Content-Security-Policy', sitePolicy).header('X-Content-Type-Options', 'nosniff').header('Cache-Control', 'no-store').type(site.mime).send(site.buffer);
   });
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/projects/:id/search', async request => searchFiles(await fileRoot(request.params.id), request.query.q ?? ''));
+  // A browser download cannot send the Authorization header. Mint a short-lived ticket
+  // bound to one path so the browser can stream the file or ZIP straight to disk.
+  const downloadTickets = new Map<string, { projectId: string; path: string; directory: boolean; expires: number }>();
+  app.post<{ Params: { id: string } }>('/api/projects/:id/download-ticket', async request => {
+    const id = request.params.id;
+    const input = object(request.body);
+    const path = input.path === undefined ? '' : text(input.path, 4096);
+    const described = await describeProjectDownload(await fileRoot(id), path);
+    for (const [key, entry] of downloadTickets) if (entry.expires <= Date.now()) downloadTickets.delete(key);
+    if (downloadTickets.size >= 64) fail('下载请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    downloadTickets.set(ticket, { projectId: id, path, directory: described.directory, expires: Date.now() + 5 * 60 * 1000 });
+    return { url: `/api/projects/${encodeURIComponent(id)}/download/${ticket}`, name: described.directory ? `${described.name}.zip` : described.name };
+  });
+  app.get<{ Params: { id: string; ticket: string } }>('/api/projects/:id/download/:ticket', async (request, reply) => {
+    const entry = downloadTickets.get(request.params.ticket);
+    if (!entry || entry.projectId !== request.params.id || entry.expires <= Date.now()) {
+      downloadTickets.delete(request.params.ticket);
+      fail('下载链接已失效，请重试', 410);
+    }
+    const root = await fileRoot(entry.projectId);
+    if (entry.directory) {
+      const archive = await createProjectArchive(root, entry.path);
+      return reply.header('Content-Disposition', attachmentDisposition(archive.name)).type('application/zip').send(archive.stream);
+    }
+    const file = await openProjectDownload(root, entry.path);
+    return reply.header('Content-Disposition', attachmentDisposition(file.name)).header('Content-Length', String(file.size)).type('application/octet-stream').send(file.stream);
+  });
   app.post<{ Params: { id: string } }>('/api/browser/:id/ticket', async request => {
     panel(request.params.id);
     for (const [key, entry] of browserTickets) if (entry.expires <= Date.now()) browserTickets.delete(key);

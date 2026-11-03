@@ -1,8 +1,10 @@
 import { constants } from 'node:fs';
-import { access, open, opendir, realpath, stat } from 'node:fs/promises';
+import { access, lstat, open, opendir, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, extname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
+import type { Readable } from 'node:stream';
 import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../shared/types.js';
+import { createZipStream, type ZipEntry } from './zip.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
@@ -442,6 +444,144 @@ export async function readProjectSiteFile(root: string, path: string, access?: F
   const extension = typeof path === 'string' ? extname(path).toLowerCase() : '';
   const { buffer, ...metadata } = await readProjectBytes(root, path, MAX_ASSET_BYTES, access);
   return { ...metadata, mime: SITE_TEXT_MIME[extension] ?? MEDIA_FORMATS[extension]?.mime ?? 'application/octet-stream', buffer };
+}
+
+export interface ProjectDownloadTarget {
+  directory: boolean;
+  /** Folder or file name used for the attachment. */
+  name: string;
+  /** Project-relative spelling, for messages and diagnostics. */
+  display: string;
+}
+
+/** Resolve a download request without applying the preview size limits. */
+export async function describeProjectDownload(root: string, path = ''): Promise<ProjectDownloadTarget> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    const info = await stat(target);
+    if (!info.isFile() && !info.isDirectory()) throw new FileServiceError('只能下载常规文件或文件夹', 400);
+    return {
+      directory: info.isDirectory(),
+      name: basename(target),
+      display: projectRelative(canonicalRoot, resolve(canonicalRoot, path)),
+    };
+  });
+}
+
+interface FileIdentity { size: number; dev: number; ino: number }
+
+/**
+ * Open a file for download without following a swapped leaf symlink. The identity check
+ * rejects a file that was replaced between the directory listing and this open.
+ */
+async function verifiedFileStream(target: string, expected: FileIdentity): Promise<Readable> {
+  const handle: FileHandle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new FileServiceError('只能下载常规文件', 400);
+    if (info.size !== expected.size || info.dev !== expected.dev || info.ino !== expected.ino) {
+      throw new FileServiceError('文件在下载期间已变化，请重试', 409);
+    }
+    return handle.createReadStream({ autoClose: true });
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
+  }
+}
+
+export interface ProjectFileDownload {
+  name: string;
+  size: number;
+  stream: Readable;
+}
+
+/** Stream one project file as-is, with no preview size cap. */
+export async function openProjectDownload(root: string, path: string): Promise<ProjectFileDownload> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    const info = await stat(target);
+    if (!info.isFile()) throw new FileServiceError('只能下载常规文件', 400);
+    return { name: basename(target), size: info.size, stream: await verifiedFileStream(target, info) };
+  });
+}
+
+export interface ProjectArchiveDownload {
+  name: string;
+  entries: number;
+  stream: Readable;
+}
+
+const MAX_ARCHIVE_ENTRIES = 20_000;
+const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_ARCHIVE_DEPTH = 64;
+
+/** The selected folder itself becomes the archive root, so extracting it keeps its name. */
+function archivePrefix(path: string, target: string): string {
+  const requested = path.split(/[\\/]/).filter(segment => segment && segment !== '.').at(-1) ?? basename(target);
+  const cleaned = requested.replace(/[\u0000-\u001f\u007f/\\]/g, '').trim();
+  return cleaned || 'archive';
+}
+
+/**
+ * Zip a directory as a stream. Symlinks and special files are skipped so the archive can
+ * never read outside the project or loop, and a bounded walk keeps one request from
+ * consuming the whole machine.
+ */
+export async function createProjectArchive(root: string, path = ''): Promise<ProjectArchiveDownload> {
+  return withSafeErrors(async () => {
+    const canonicalRoot = await directoryRoot(root, true);
+    const target = await targetWithin(canonicalRoot, path);
+    const info = await stat(target);
+    if (!info.isDirectory()) throw new FileServiceError('只能打包下载文件夹', 400);
+    const prefix = archivePrefix(path, target);
+    const entries: ZipEntry[] = [];
+    let totalBytes = 0;
+    const push = (entry: ZipEntry) => {
+      if (entries.length >= MAX_ARCHIVE_ENTRIES) throw new FileServiceError('文件夹包含的条目过多，无法打包下载（最多 20000 项）', 413);
+      totalBytes += entry.size;
+      if (totalBytes > MAX_ARCHIVE_BYTES) throw new FileServiceError('文件夹超过 2 GiB，无法打包下载', 413);
+      entries.push(entry);
+    };
+    async function walk(directory: string, zipDirectory: string, depth: number): Promise<void> {
+      if (depth > MAX_ARCHIVE_DEPTH) throw new FileServiceError('文件夹层级过深，无法打包下载', 413);
+      const directoryInfo = await stat(directory);
+      push({ name: `${zipDirectory}/`, mtime: directoryInfo.mtime, size: 0, directory: true });
+      const items = await readdir(directory, { withFileTypes: true });
+      items.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+      for (const item of items) {
+        if (item.isSymbolicLink()) continue;
+        const absolute = join(directory, item.name);
+        let entryInfo;
+        try { entryInfo = await lstat(absolute); }
+        catch (error) {
+          if (sanitizedError(error).statusCode === 404) continue;
+          throw error;
+        }
+        if (entryInfo.isSymbolicLink()) continue;
+        if (entryInfo.isDirectory()) {
+          // Re-resolve directories: a plain entry can still be swapped for a symlink.
+          const canonical = await realpath(absolute);
+          if (!isWithin(canonicalRoot, canonical)) continue;
+          await walk(canonical, `${zipDirectory}/${item.name}`, depth + 1);
+        } else if (entryInfo.isFile()) {
+          const expected: FileIdentity = { size: entryInfo.size, dev: entryInfo.dev, ino: entryInfo.ino };
+          push({
+            name: `${zipDirectory}/${item.name}`, mtime: entryInfo.mtime, size: entryInfo.size,
+            open: callback => {
+              void verifiedFileStream(absolute, expected).then(
+                stream => callback(null, stream),
+                error => callback(sanitizedError(error)),
+              );
+            },
+          });
+        }
+      }
+    }
+    await walk(target, prefix, 0);
+    return { name: `${prefix}.zip`, entries: entries.length, stream: createZipStream(entries) };
+  });
 }
 
 export async function searchFiles(root: string, query: string): Promise<FileEntry[]> {

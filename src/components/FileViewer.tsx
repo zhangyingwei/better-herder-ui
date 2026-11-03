@@ -10,12 +10,14 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { DiffHunk, FileChange, FilePreview, Project } from '../../shared/types';
 import { ApiError, api, apiBlob } from '../api';
+import { downloadProjectPath } from '../download';
 import { userErrorText } from '../error-copy';
 import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-markdown';
 import { isExternalFilePath } from '../file-tree';
 import { ToolIcon } from './ToolIcon';
 import { ViewerNotice, ViewerRetry } from './ViewerNotice';
 import './file-viewer.css';
+import './download.css';
 
 const PdfPreview = lazy(() => import('./PdfPreview').then(module => ({ default: module.PdfPreview })));
 
@@ -83,6 +85,13 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
   previewKeyRef.current = previewKey;
   const [view, setView] = useState<View>(change ? 'change' : 'preview');
   const [mediaError, setMediaError] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  useEffect(() => {
+    if (!downloadError) return;
+    const timer = window.setTimeout(() => setDownloadError(''), 8000);
+    return () => window.clearTimeout(timer);
+  }, [downloadError]);
   const [zoom, setZoom] = useState(0);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [imageDragging, setImageDragging] = useState(false);
@@ -254,6 +263,14 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
   const preview = state.preview;
   const error = state.error || mediaError;
   const retry = () => setRevision(value => value + 1);
+  async function download() {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadError('');
+    try { await downloadProjectPath(project.id, path); }
+    catch (error) { setDownloadError(userErrorText(error, '下载失败，请重试。')); }
+    finally { setDownloading(false); }
+  }
   const paged = preview?.paged === true;
   const hasSource = preview?.kind === 'markdown' || preview?.kind === 'html';
   return <section className={`file-viewer${compact ? ' is-compact' : ''}`} aria-label="文件预览" aria-busy={state.loading}>
@@ -270,8 +287,13 @@ function Viewer({ project, path, line, change, onOpenFile, onRevealInTools, onSe
         </>}
       </div>}
       {!!path && !compact && onRevealInTools && <button type="button" className="file-viewer-button file-viewer-reveal" aria-label="在文件面板中打开" title="在文件面板中打开" onClick={() => onRevealInTools(path)}><ToolIcon name="panel" size={16} /></button>}
+      {!!path && !isExternalFilePath(path) && <button type="button" className="file-viewer-button file-viewer-download" aria-label="下载文件" title="下载文件" disabled={downloading} onClick={() => void download()}>{downloading ? <span className="file-viewer-download-spinner" aria-hidden="true" /> : <ToolIcon name="download" size={16} />}</button>}
       {!!path && <button type="button" className="file-viewer-button file-viewer-refresh" aria-label="重新加载文件" title="重新加载文件" onClick={retry}><ToolIcon name="refresh" size={16} /></button>}
     </header>
+    {downloadError && <div className="file-viewer-download-error" role="alert">
+      <span>{downloadError}</span>
+      <button type="button" aria-label="关闭下载错误" onClick={() => setDownloadError('')}><ToolIcon name="close" size={11} /></button>
+    </div>}
     <div className="file-viewer-body" key={`${path}:${revision}`}>
       {!path ? <ViewerNotice kind="empty" role="status" title="选择一个文件" detail="从左侧目录选择文件，或点击消息中的文件链接。" />
         : view === 'change' && change ? <DiffView change={change} />

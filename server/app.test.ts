@@ -1631,6 +1631,50 @@ test('HTML site preview uses a path ticket so scripts and relative resources loa
   noNativeMutation(f.herdr);
 });
 
+test('download tickets stream files and folder archives, but stay bound to one project and path', async t => {
+  const f = await setup(t), folder = join(f.root, 'one');
+  await mkdir(join(folder, 'nested', 'empty'), { recursive: true });
+  await writeFile(join(folder, 'note.txt'), 'download me');
+  await writeFile(join(folder, '中文.txt'), '中文内容');
+  await writeFile(join(folder, 'nested', 'inner.txt'), 'inside');
+  await writeFile(join(folder, 'huge.bin'), Buffer.alloc(3 * 1024 * 1024, 5));
+
+  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${W1}/download-ticket`, payload: { path: 'note.txt' } })).statusCode, 401);
+  const ticket = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'note.txt' });
+  assert.equal(ticket.statusCode, 200, ticket.body);
+  assert.equal(ticket.json().name, 'note.txt');
+  const file = await f.server.app.inject({ url: ticket.json().url });
+  assert.equal(file.statusCode, 200, file.body);
+  assert.equal(file.rawPayload.toString(), 'download me');
+  assert.match(String(file.headers['content-disposition']), /^attachment; filename="note\.txt"; filename\*=UTF-8''note\.txt/);
+
+  const chinese = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: '中文.txt' });
+  const chineseFile = await f.server.app.inject({ url: chinese.json().url });
+  assert.equal(chineseFile.rawPayload.toString(), '中文内容');
+  assert.match(String(chineseFile.headers['content-disposition']), /filename\*=UTF-8''%E4%B8%AD%E6%96%87\.txt/);
+
+  // Downloads bypass the 2 MiB preview limit.
+  const huge = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'huge.bin' });
+  assert.equal((await f.server.app.inject({ url: huge.json().url })).rawPayload.length, 3 * 1024 * 1024);
+
+  const archive = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'nested' });
+  assert.equal(archive.statusCode, 200, archive.body);
+  assert.equal(archive.json().name, 'nested.zip');
+  const zip = await f.server.app.inject({ url: archive.json().url });
+  assert.equal(zip.statusCode, 200, zip.body);
+  assert.match(String(zip.headers['content-type']), /^application\/zip/);
+  assert.equal(zip.rawPayload.subarray(0, 2).toString(), 'PK');
+
+  // A ticket only unlocks its own project and was validated before it was issued.
+  const foreign = String(archive.json().url).replace(`/api/projects/${W1}/`, `/api/projects/${W2}/`);
+  assert.equal((await f.server.app.inject({ url: foreign })).statusCode, 410);
+  assert.equal((await f.server.app.inject({ url: '/api/projects/' + W1 + '/download/forged' })).statusCode, 410);
+  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: '../two/hello.txt' })).statusCode, 403);
+  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'missing.txt' })).statusCode, 404);
+  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, {})).statusCode, 200, 'the project root archives as a folder');
+  noNativeMutation(f.herdr);
+});
+
 test('only layout reaches ui-preferences.json; drafts and terminal content remain in memory and disappear on restart', async t => {
   const f = await setup(t);
   f.herdr.output.set(A1, 'TERMINAL-ONLY-IN-MEMORY'); f.herdr.native.panes[0].revision = 1; await f.server.source.refresh();
