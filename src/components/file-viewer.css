@@ -150,7 +150,19 @@
   .file-viewer-modes.ui-segmented { padding: 1px; }
   .file-viewer-modes .ui-segment { min-width: 26px; min-height: 24px; padding: 2px; }
   .file-viewer-mode-icon { display: inline-flex; }
-  .file-viewer-mode-label { display: none; }
+  /* Keep the text in the accessibility tree when the label visually collapses
+     to an icon: display:none would leave the radio with no accessible name. */
+  .file-viewer-mode-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 @keyframes file-viewer-enter { from { opacity: .4; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes file-viewer-spin { to { transform: rotate(360deg); } }
