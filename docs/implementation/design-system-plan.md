@@ -753,3 +753,14 @@ Codex 审计发现并已修复：
 - 构建：`npm run build` 通过；画廊未进入 `dist`。
 
 本轮未做：阶段 3 业务迁移、B 批视觉统一、图标线宽统一、旧 keyframes 删除。桌面 `Sheet` 视觉、iOS 真机安全区/键盘/手势仍需实施时验证。
+
+### 17.7 阶段 3 第一波：设置系列与选择器（2026-11-03）
+
+已完成 PR 3.1（设置系列）与 3.3（ConfigPicker / PermissionPicker），在隔离 worktree `feat/design-system-stage3` 上实施，避免与并发会话的下载/Windows 路径改动混合。
+
+- PR 3.1：`SettingsPage`、`TextSizeSettings`、`PreviewScopeSettings`、`WakeLockSettings`、`InputSettings`、`PwaSettings`、`NotificationSettings`、`EmptyState`、`ViewerNotice` 迁移到 `Icon/Button/Switch/SegmentedControl/ListRow/Field/StateView`；`settings.css`、`empty-state.css` 收口。`EmptyState` 输出与 `StateView` 同构的 DOM，保留旧导出、props、兼容类与“无默认 role”行为。
+- PR 3.3：`ConfigPicker` / `PermissionPicker` 删除各自的 `useHistoryDismiss`、Esc、遮罩与锚点逻辑，交给 `Popover` / `Sheet` / `AlertDialog`；模型与权限行改用 `ListRow` radio，思考强度改用 `SegmentedControl`，危险确认由 `AlertDialog` 接管。`tests/config-picker.test.ts` 仅同步结构断言，行为断言全部保留。
+- 等价性：以 `screens/baseline/` 的桌面 1440×900 与手机 390×844 截图为基线逐项对照；修复了代理输入边框、字号分段高度、导航 hover、选中行底色、手机 Config sheet footer 重叠、权限行底色、手机确认框布局等回归。桌面通知代理行、设置行高、开关尺寸、权限 popover 与危险确认框均已恢复基线外观。
+- 验证：`npm run check` exit 0；`npm test` 831 项、829 通过、0 失败、2 跳过；`npm run build` exit 0；双端实拍无 console/pageerror。历史行为实测：确认框打开时一次 Esc 只关顶层，初始焦点在“取消”，关闭后焦点回触发器。
+- 接受的轻微差异：Sheet 标题栏 60px vs 基线 50px、grabber 4px vs 5px（原语既定外壳）；通知六类状态提示与 `ViewerNotice` 因 `StateView` tone/类名不匹配保留旧标记，未强行替换。
+- 暂缓：PR 3.2 ProjectPicker 依赖并发会话未提交的 `src/path-utils.ts` 与 `ProjectPicker.tsx` 改动，待其提交后再迁移；PR 3.4 Conversation、3.5 Tools/FileViewer/LiveBrowser、3.6 App 共享 Modal 与 action sheet 未开始。真机 iOS 安全区/键盘/返回手势仍待验证。
