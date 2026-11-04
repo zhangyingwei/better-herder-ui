@@ -383,45 +383,46 @@
 }
 
 /* ── Alert ──────────────────────────────────────────────────────────────────
-   iOS-style card: centred, no X, no grabber, actions stacked on phones. */
+   No X, no grabber. Desktop: a compact dialog with left-aligned copy and
+   right-aligned actions. Phone: the familiar centred iOS alert with stacked
+   action rows. */
 
 .ui-overlay--alert {
-  width: min(340px, calc(100vw - 48px));
-  padding: 0;
+  width: min(420px, calc(100vw - 48px));
+  padding: var(--space-5xl) var(--space-6xl) var(--space-4xl);
   overflow: hidden;
   border-radius: var(--radius-xl);
-  background: var(--ui-overlay-surface-translucent);
-  box-shadow: var(--shadow-alert);
-  text-align: center;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-modal-strong);
+  text-align: left;
 }
 
 .ui-overlay--alert .ui-overlay-head {
   display: block;
   margin: 0;
-  padding: 19px var(--space-4xl) 0;
+  padding: 0;
 }
 
 .ui-overlay--alert .ui-overlay-title {
-  font-size: var(--text-4xl);
+  font-size: var(--text-3xl);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   letter-spacing: -.2px;
-  text-align: center;
+  text-align: left;
   white-space: normal;
 }
 
 .ui-overlay--alert .ui-overlay-body {
   flex: none;
-  margin: 7px var(--space-4xl) var(--space-4xl);
-  color: var(--color-ios-label-2);
+  margin: var(--space-md) 0 0;
+  color: var(--color-ink-secondary);
   font-size: var(--text-lg);
-  line-height: 1.55;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .ui-overlay--alert .ui-overlay-foot {
-  margin: 0;
-  border-top: .5px solid var(--color-ios-separator-strong);
+  margin: var(--space-5xl) 0 0;
 }
 
 .ui-overlay-actions {
@@ -436,17 +437,73 @@
   font-size: var(--text-lg);
 }
 
+/* Alert actions sit right-aligned and compact on desktop; the shared row's
+   full-width buttons read as a phone action sheet. */
+.ui-overlay--alert .ui-overlay-actions {
+  justify-content: flex-end;
+  gap: var(--space-md);
+  padding: 0;
+}
+
+.ui-overlay--alert .ui-overlay-actions .ui-button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 76px;
+  min-height: 34px;
+  padding: 0 var(--space-2xl);
+  font-size: var(--text-base);
+}
+
 @media (max-width: 959px) {
+  /* Phone keeps the centred iOS alert card. */
+  .ui-overlay--alert {
+    width: min(340px, calc(100vw - 48px));
+    padding: 0;
+    border-radius: var(--radius-xl);
+    background: var(--ui-overlay-surface-translucent);
+    box-shadow: var(--shadow-alert);
+    text-align: center;
+  }
+
+  .ui-overlay--alert .ui-overlay-head {
+    display: block;
+    margin: 0;
+    padding: 19px var(--space-4xl) 0;
+  }
+
+  .ui-overlay--alert .ui-overlay-title {
+    font-size: var(--text-4xl);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -.2px;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .ui-overlay--alert .ui-overlay-body {
+    margin: 7px var(--space-4xl) var(--space-4xl);
+    color: var(--color-ios-label-2);
+    font-size: var(--text-lg);
+    line-height: 1.55;
+  }
+
+  .ui-overlay--alert .ui-overlay-foot {
+    margin: 0;
+    border-top: .5px solid var(--color-ios-separator-strong);
+  }
+
+  /* Two actions share one row, divided by a hairline, as iOS does. */
   .ui-overlay--alert .ui-overlay-actions {
-    flex-direction: column-reverse;
+    flex-direction: row;
     gap: 0;
     padding: 0;
   }
 
   /* Alert actions are plain rows, not filled buttons. */
   .ui-overlay--alert .ui-overlay-actions .ui-button {
-    flex: none;
-    width: 100%;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
     min-height: var(--ui-alert-action-height);
     padding: 0 var(--space-3xl);
     border: 0;
@@ -465,10 +522,10 @@
     color: var(--color-ios-red);
   }
 
-  /* DOM order is [cancel, destructive]; column-reverse puts destructive on
-     top, so the separator belongs to the cancel row's top edge. */
-  .ui-overlay--alert .ui-overlay-actions .ui-button:first-child {
-    border-top: .5px solid var(--color-ios-separator-strong);
+  /* DOM order is [cancel, destructive]; the divider belongs to the second
+     action's left edge. */
+  .ui-overlay--alert .ui-overlay-actions .ui-button + .ui-button {
+    border-left: .5px solid var(--color-ios-separator-strong);
   }
 
   .ui-overlay--alert .ui-overlay-actions .ui-button:active:not(:disabled) {

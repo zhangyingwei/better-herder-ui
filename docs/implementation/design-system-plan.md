@@ -400,7 +400,7 @@ grep -rhoE "calc\([0-9.]+px\s*\*\s*var\(--(ui|cv)-text-scale" src --include='*.c
 | `dialog` | 居中卡片 | 底部 sheet | 右上 X | 左上取消 | 手机是 |
 | `sheet` | 底部贴边卡片（待视觉确认） | 底部 sheet | 右上 X | 右上完成 | 两侧是 |
 | `fullscreen` | 宽卡片 1080×820 / 设置 880×660 | 全屏页 | 右上 X | 右上完成 | 否 |
-| `alert` | 居中 alert | 居中 iOS alert | 无 | 无 | 否 |
+| `alert` | 紧凑对话框，文案左对齐、动作右下 | 居中 iOS alert，双动作左右并排 | 无 | 无 | 否 |
 | `popover` | 锚定浮层 | 底部 sheet | 右上 X | 右上完成 | 否 |
 
 ### 8.3 Overlay 行为

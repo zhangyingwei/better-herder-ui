@@ -5,8 +5,8 @@ import { Overlay } from './overlay';
 
 /**
  * Destructive confirmations. The DOM order is the caller's order — usually
- * [cancel, dangerous] — while phones use column-reverse so the dangerous
- * action sits on top and cancel at the bottom, matching iOS.
+ * [cancel, dangerous]. Desktop renders compact right-aligned buttons; phones
+ * keep the same order as two side-by-side iOS action rows.
  */
 
 export interface AlertAction {
