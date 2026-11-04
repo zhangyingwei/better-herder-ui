@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, samePath } from './native-path.js';
+import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, restoreWindowsRoot, samePath } from './native-path.js';
 
 const winHome = String.raw`C:\Users\me`;
 
@@ -20,6 +20,14 @@ test('absolute detection follows the platform', () => {
   assert.equal(isAbsolutePath('/project', true), true);
   assert.equal(isAbsolutePath(String.raw`C:\project`, false), false);
   assert.equal(isAbsolutePath('/project', false), true);
+});
+
+test('a Windows drive root always regains its trailing separator', () => {
+  assert.equal(restoreWindowsRoot('D:', true), 'D:\\');
+  assert.equal(restoreWindowsRoot('d:', true), 'd:\\');
+  assert.equal(restoreWindowsRoot('D:\\', true), 'D:\\');
+  assert.equal(restoreWindowsRoot('\\\\server\\share', true), '\\\\server\\share');
+  assert.equal(restoreWindowsRoot('D:', false), 'D:', 'POSIX keeps the spelling untouched');
 });
 
 test('relative results leave the server with forward slashes', () => {

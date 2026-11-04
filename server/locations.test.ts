@@ -71,6 +71,19 @@ test('Windows falls back to the home drive when SystemDrive is missing', async (
   assert.deepEqual(result.locations.filter(entry => entry.group === 'volumes').map(entry => entry.path), ['C:\\']);
 });
 
+test('Windows realpath drive roots regain their separator', async () => {
+  // Node's realpath returns `D:` for `D:\` on Windows; the picker must still
+  // receive an absolute root or the next browse request is rejected.
+  const fs = fakeFs({ 'D:\\': 'D:', 'C:\\Users\\me': 'C:\\Users\\me' });
+  const result = await listLocations([], {
+    platform: 'win32', home: 'C:\\Users\\me', systemDrive: 'D:',
+    canonicalRoots: async roots => roots, isTrusted: posixTrust(true), readMounts: async () => { throw new Error('no mounts'); }, ...fs,
+  });
+  assert.deepEqual(result.locations.filter(entry => entry.group === 'volumes').map(entry => [entry.name, entry.path]), [
+    ['D:', 'D:\\'],
+  ]);
+});
+
 test('macOS lists the startup disk and real /Volumes directories once', async () => {
   const fs = fakeFs({
     '/': '/',

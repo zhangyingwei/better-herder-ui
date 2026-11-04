@@ -3,7 +3,7 @@ import { access, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, posix, win32, type PlatformPath } from 'node:path';
 import type { DirectoryPlatform, LocationKind, LocationsResponse, PickerLocation } from '../shared/types.js';
-import { samePath } from './native-path.js';
+import { restoreWindowsRoot, samePath } from './native-path.js';
 import { canonicalRoots as canonicalizeRoots, isTrusted as pathIsTrusted } from './trust.js';
 
 /**
@@ -57,7 +57,7 @@ function directoryPlatform(value: string): DirectoryPlatform {
 
 async function readableDirectory(path: string): Promise<string | null> {
   try {
-    const canonical = await realpath(path);
+    const canonical = restoreWindowsRoot(await realpath(path));
     if (!(await stat(canonical)).isDirectory()) return null;
     await access(canonical, constants.R_OK | constants.X_OK);
     return canonical;
@@ -259,9 +259,10 @@ export async function listLocations(trustedRoots: string[], deps: LocationDeps =
     try { return await trusted(path, roots); } catch { return false; }
   };
   const add = async (entry: { name: string; path: string; group: PickerLocation['group']; kind: LocationKind }): Promise<void> => {
-    if (seen.some(item => samePath(item, entry.path, windows))) return;
-    seen.push(entry.path);
-    locations.push({ name: entry.name, path: entry.path, group: entry.group, kind: entry.kind, trusted: await trustOf(entry.path) });
+    const path = restoreWindowsRoot(entry.path, windows);
+    if (seen.some(item => samePath(item, path, windows))) return;
+    seen.push(path);
+    locations.push({ name: entry.name, path, group: entry.group, kind: entry.kind, trusted: await trustOf(path) });
   };
 
   for (const spec of await placeSpecs(probes)) {

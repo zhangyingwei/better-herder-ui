@@ -67,6 +67,7 @@ test('isWithinRoot compares whole path segments on every platform', () => {
   assert.equal(isWithinRoot('C:\\Code', 'c:/code/app', true), true);
   assert.equal(isWithinRoot('C:\\Code', 'C:\\Coder\\app', true), false);
   assert.equal(isWithinRoot('C:\\Code', 'D:\\Code\\app', true), false, '不同盘符不算包含');
+  assert.equal(isWithinRoot('D:', String.raw`D:\Projects`, true), true, 'realpath 返回的盘根没有尾斜杠时仍按盘根处理');
 });
 
 test('isTrusted accepts an existing directory and a not-yet-created worktree destination', async t => {

@@ -3,7 +3,7 @@ import { access, mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
 import type { DirectoryListing } from '../shared/types.js';
-import { expandHomePath, isAbsolutePath, samePath } from './native-path.js';
+import { expandHomePath, isAbsolutePath, restoreWindowsRoot, samePath } from './native-path.js';
 import { isTrusted, isWithinRoot, canonicalRoots } from './trust.js';
 
 const IGNORED = new Set(['node_modules', 'vendor', 'dist', 'build', 'coverage', '__pycache__', 'venv']);
@@ -32,7 +32,7 @@ function absolutePath(input: string): string {
   if (typeof input !== 'string' || !input || /[\x00-\x1f\x7f]/.test(input)) {
     throw new DirectoryServiceError('目录路径无效', 400);
   }
-  const expanded = expandHomePath(input);
+  const expanded = restoreWindowsRoot(expandHomePath(input));
   if (!isAbsolutePath(expanded)) throw new DirectoryServiceError('请提供绝对目录路径，可使用 ~ 表示主目录', 400);
   return resolve(expanded);
 }
@@ -45,7 +45,7 @@ async function readable(path: string): Promise<void> {
 /** Home first, then the filesystem root of the current path when home is unreadable. */
 async function startPath(): Promise<string> {
   try {
-    const home = await realpath(homedir());
+    const home = restoreWindowsRoot(await realpath(homedir()));
     await readable(home);
     return home;
   } catch { /* A missing or unreadable home falls through to the filesystem root. */ }
@@ -59,13 +59,13 @@ async function startPath(): Promise<string> {
  */
 export async function listDirectories(path: string | undefined): Promise<DirectoryListing> {
   try {
-    const target = path === undefined || path === '' ? await startPath() : await realpath(absolutePath(path));
+    const target = path === undefined || path === '' ? await startPath() : restoreWindowsRoot(await realpath(absolutePath(path)));
     await readable(target);
     const entries: DirectoryListing['entries'] = [];
     for (const item of await readdir(target, { withFileTypes: true })) {
       if (ignored(item.name) || (!item.isDirectory() && !item.isSymbolicLink())) continue;
       try {
-        const child = await realpath(join(target, item.name));
+        const child = restoreWindowsRoot(await realpath(join(target, item.name)));
         // Browsing is unrestricted, but an alias into a hidden or dependency
         // directory would expose what the entry filters deliberately hide.
         if (ignored(basename(child))) continue;
@@ -103,7 +103,7 @@ function folderName(value: string): string {
 export async function createDirectory(path: string | undefined, name: string, trustedRoots: string[]): Promise<{ name: string; path: string }> {
   try {
     const folder = folderName(name);
-    const target = await realpath(absolutePath(path ?? ''));
+    const target = restoreWindowsRoot(await realpath(absolutePath(path ?? '')));
     await readable(target);
     // Accept both a canonical root and an alias spelling (settings stores the
     // canonical form; a direct caller may still pass the path it was given).

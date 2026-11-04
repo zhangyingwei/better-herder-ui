@@ -99,7 +99,7 @@ Linux 挂载过滤规则：
 - `/proc/self/mounts` 读取失败时，退回 `/`、`/mnt/*`、`/media/*`、`/run/media/*`。
 - 按真实路径去重。
 
-Windows 探测使用 `Promise.race` 加超时；断开的网络映射盘不会阻塞列表。未超时的探测即使稍后返回也直接丢弃。
+Windows 探测使用 `Promise.race` 加超时；断开的网络映射盘不会阻塞列表。未超时的探测即使稍后返回也直接丢弃。Windows 的 `fs.realpath` 会把盘根 `D:\` 返回成 `D:`，服务端在返回前统一补回尾部分隔符，保证路径仍是绝对路径。
 
 ### 4.3 已信任目录（group: `trusted`）
 

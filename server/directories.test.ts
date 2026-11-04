@@ -190,4 +190,10 @@ test('Windows absolute roots and nested paths are accepted', { skip: process.pla
   assert.equal(listing.path, base);
   assert.deepEqual(listing.entries.map(entry => entry.name), ['中文项目']);
   assert.equal((await createDirectory(base, '新项目', [base])).path, join(base, '新项目'));
+  // realpath returns a drive root without its trailing separator; the listing
+  // must still be absolute so the picker can browse it again.
+  const drive = `${process.env.SystemDrive ?? 'C:'}\\`;
+  const root = await listDirectories(drive);
+  assert.equal(root.path, drive);
+  assert.equal(root.parent, null);
 });

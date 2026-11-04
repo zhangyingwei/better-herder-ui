@@ -25,6 +25,15 @@ export function isAbsolutePath(value: string, windows = isWindowsPlatform()): bo
   return (windows ? win32 : posix).isAbsolute(value);
 }
 
+/**
+ * Windows `fs.realpath` returns a drive root as `D:` without its trailing
+ * separator. Node then treats that spelling as drive-relative, not absolute,
+ * so every canonical path must restore `D:\` before it is browsed or trusted.
+ */
+export function restoreWindowsRoot(value: string, windows = isWindowsPlatform()): string {
+  return windows && /^[A-Za-z]:$/.test(value) ? `${value}\\` : value;
+}
+
 /** Project-relative paths always leave the server with forward slashes. */
 export function normalizeRelativePath(value: string, windows = isWindowsPlatform()): string {
   return windows ? value.replace(/\\/g, '/') : value;

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
-import { expandHomePath, isAbsolutePath, isWindowsPlatform, samePath } from './native-path.js';
+import { expandHomePath, isAbsolutePath, isWindowsPlatform, restoreWindowsRoot, samePath } from './native-path.js';
 
 /**
  * Trust is a creation boundary, not a read boundary: a trusted root allows
@@ -38,10 +38,10 @@ export async function canonicalDirectory(input: string): Promise<string> {
   if (typeof input !== 'string' || !input.trim() || /[\x00-\x1f\x7f]/.test(input)) {
     throw new TrustError('目录路径无效', 400);
   }
-  const expanded = expandHomePath(input.trim());
+  const expanded = restoreWindowsRoot(expandHomePath(input.trim()));
   if (!isAbsolutePath(expanded)) throw new TrustError('请提供绝对目录路径，可使用 ~ 表示主目录', 400);
   try {
-    const canonical = await realpath(expanded);
+    const canonical = restoreWindowsRoot(await realpath(expanded));
     if (!(await stat(canonical)).isDirectory()) throw new TrustError('路径必须指向目录', 400);
     await access(canonical, constants.R_OK | constants.X_OK);
     return canonical;
@@ -66,7 +66,7 @@ export async function canonicalRoots(inputs: string[]): Promise<string[]> {
 /** Containment comparison without touching the filesystem, so a missing worktree destination still works. */
 export function isWithinRoot(root: string, path: string, windows = isWindowsPlatform()): boolean {
   const impl = windows ? win32 : posix;
-  const rest = impl.relative(impl.resolve(root), impl.resolve(path));
+  const rest = impl.relative(impl.resolve(restoreWindowsRoot(root, windows)), impl.resolve(restoreWindowsRoot(path, windows)));
   return !rest || (!impl.isAbsolute(rest) && rest !== '..' && !rest.startsWith(`..${impl.sep}`));
 }
 
@@ -77,12 +77,12 @@ export function isWithinRoot(root: string, path: string, windows = isWindowsPlat
  */
 async function canonicalTarget(path: string): Promise<string> {
   const impl = isWindowsPlatform() ? win32 : posix;
-  const target = impl.resolve(expandHomePath(path));
+  const target = impl.resolve(restoreWindowsRoot(expandHomePath(path)));
   let prefix = target;
   const missing: string[] = [];
   for (;;) {
     try {
-      const canonical = await realpath(prefix);
+      const canonical = restoreWindowsRoot(await realpath(prefix));
       return missing.length ? impl.join(canonical, ...missing) : canonical;
     } catch {
       const parent = impl.dirname(prefix);
@@ -117,10 +117,10 @@ export async function removeTrustedRoot(roots: string[], input: string): Promise
   if (typeof input !== 'string' || !input.trim() || /[\x00-\x1f\x7f]/.test(input)) {
     throw new TrustError('目录路径无效', 400);
   }
-  const expanded = expandHomePath(input.trim());
+  const expanded = restoreWindowsRoot(expandHomePath(input.trim()));
   if (!isAbsolutePath(expanded)) throw new TrustError('请提供绝对目录路径，可使用 ~ 表示主目录', 400);
   const target = (isWindowsPlatform() ? win32 : posix).resolve(expanded);
   let canonical = target;
-  try { canonical = await realpath(target); } catch { /* Removing a missing root is still a success. */ }
+  try { canonical = restoreWindowsRoot(await realpath(target)); } catch { /* Removing a missing root is still a success. */ }
   return roots.filter(root => !samePath(root, target) && !samePath(root, canonical));
 }

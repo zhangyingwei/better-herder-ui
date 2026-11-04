@@ -3,7 +3,7 @@ import { access, lstat, open, opendir, readdir, realpath, stat, type FileHandle 
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../shared/types.js';
-import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, samePath } from './native-path.js';
+import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, restoreWindowsRoot, samePath } from './native-path.js';
 import { createZipStream, type ZipEntry } from './zip.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -46,7 +46,7 @@ function absolutePath(input: string): string {
   if (typeof input !== 'string' || !input || input.includes('\0')) {
     throw new FileServiceError('请提供有效的项目绝对路径', 400);
   }
-  const expanded = expandHomePath(input);
+  const expanded = restoreWindowsRoot(expandHomePath(input));
   if (!isAbsolutePath(expanded)) throw new FileServiceError('项目路径必须是绝对路径，可使用 ~ 表示主目录', 400);
   return resolve(expanded);
 }
@@ -62,7 +62,7 @@ function projectRelative(root: string, path: string): string {
 
 async function directoryRoot(input: string, requireCanonical = false): Promise<string> {
   const expandedRoot = absolutePath(input);
-  const root = await realpath(expandedRoot);
+  const root = restoreWindowsRoot(await realpath(expandedRoot));
   if (requireCanonical && !samePath(root, expandedRoot)) {
     throw new FileServiceError('项目根目录已变化，请重新接入', 403);
   }
@@ -85,7 +85,7 @@ async function targetWithin(root: string, path: string): Promise<string> {
   if (isAbsolutePath(relativePath) || win32.isAbsolute(relativePath) || relativePath.split('/').includes('..')) {
     throw new FileServiceError('文件路径必须位于项目目录内', 403);
   }
-  const target = await realpath(resolve(root, relativePath));
+  const target = restoreWindowsRoot(await realpath(resolve(root, relativePath)));
   if (!isWithin(root, target)) throw new FileServiceError('文件路径必须位于项目目录内', 403);
   return target;
 }
@@ -113,7 +113,7 @@ async function resolveTarget(root: string, path: string, access?: FileAccess): P
   }
   const scope = access?.scope ?? 'project';
   if (scope === 'project') throw new FileServiceError('文件路径必须位于项目目录内', 403);
-  const target = await realpath(absolutePath(path));
+  const target = restoreWindowsRoot(await realpath(absolutePath(path)));
   if (scope === 'roots') {
     for (const input of access?.allowedRoots ?? []) {
       let allowed: string;
@@ -575,7 +575,7 @@ export async function createProjectArchive(root: string, path = ''): Promise<Pro
         if (entryInfo.isSymbolicLink()) continue;
         if (entryInfo.isDirectory()) {
           // Re-resolve directories: a plain entry can still be swapped for a symlink.
-          const canonical = await realpath(absolute);
+          const canonical = restoreWindowsRoot(await realpath(absolute));
           if (!isWithin(canonicalRoot, canonical)) continue;
           await walk(canonical, `${zipDirectory}/${item.name}`, depth + 1);
         } else if (entryInfo.isFile()) {

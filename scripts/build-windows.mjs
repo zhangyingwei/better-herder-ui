@@ -18,7 +18,7 @@ const README = `Better Herdr（Windows）
 3. 数据保存在 %USERPROFILE%\\.better-herdr，可用 BETTER_HERDR_DATA 指定其他目录。
 4. 需要本机运行 Herdr。默认连接 %APPDATA%\\herdr\\herdr.sock 对应的命名管道；命名会话或自定义位置时，用 BETTER_HERDR_SOCKET 指向「herdr status」输出的 socket（裸路径会自动补 \\\\.\\pipe\\ 前缀）。
 5. 如果浏览器没有自动打开，用托盘菜单「复制访问地址」粘贴到浏览器。
-6. 首次启动会在数据目录生成 HTTPS 证书；其他设备访问时，在工作台「设置 → 访问 → HTTPS 证书」下载根证书并安装。
+6. 首次启动会在数据目录生成 HTTPS 证书；其他设备访问时，在工作台「设置 → 文件与访问 → HTTPS 证书」下载根证书并安装。
 `;
 
 const root = process.cwd();
