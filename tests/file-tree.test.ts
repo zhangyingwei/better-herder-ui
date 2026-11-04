@@ -16,3 +16,7 @@ test('absolute preview paths sit outside the project tree', () => {
   for (const path of ['/Users/me/a.ts', '~/notes.md', '~/', 'C:\\Users\\me\\a.ts', 'C:/Users/me/a.ts', '\\\\server\\share\\a.ts', '~\\notes.md']) assert.equal(isExternalFilePath(path), true, path);
   for (const path of ['src/App.tsx', './src/App.tsx', '~notes.md', 'file-a.ts', 'src\\App.tsx']) assert.equal(isExternalFilePath(path), false, path);
 });
+
+test('parent-relative previews are outside the project tree', () => {
+  for (const path of ['../other/a.ts', '..\\other\\a.ts', 'src/../README.md']) assert.equal(isExternalFilePath(path), true, path);
+});

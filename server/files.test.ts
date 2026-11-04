@@ -52,8 +52,11 @@ test('external previews follow the configured scope', async t => {
   assert.equal((await readProjectFile(canonicalRoot, hidden, { scope: 'roots', allowedRoots: [base] })).content, 'hidden secret');
   assert.equal((await readProjectFile(canonicalRoot, hidden, { scope: 'any', allowedRoots: [] })).content, 'hidden secret');
 
-  // Relative paths never escape the project, whichever scope is selected.
-  await rejectsSafely(() => readProjectFile(canonicalRoot, '../project-other/secret.txt', { scope: 'any', allowedRoots: [base] }), 403, base);
+  // Parent-relative paths follow the same scope as absolute paths.
+  await rejectsSafely(() => readProjectFile(canonicalRoot, '../project-other/secret.txt'), 403, base);
+  await rejectsSafely(() => readProjectFile(canonicalRoot, '../project-other/secret.txt', { scope: 'roots', allowedRoots: [root] }), 403, base);
+  assert.equal((await readProjectFile(canonicalRoot, '../project-other/secret.txt', { scope: 'roots', allowedRoots: [base] })).content, 'outside secret');
+  assert.equal((await readProjectFile(canonicalRoot, '../project-other/secret.txt', { scope: 'any', allowedRoots: [] })).content, 'outside secret');
 });
 
 test('validates an existing project and canonicalizes a root alias', async t => {

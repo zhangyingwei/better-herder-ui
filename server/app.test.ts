@@ -1017,6 +1017,20 @@ test('previewScope roots uses previewRoots independently of creation trust', asy
   assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 403, '旧预览根已被整表替换');
 });
 
+test('parent-relative previews follow the saved preview scope', async t => {
+  const f = await setup(t);
+  const two = join(f.root, 'two');
+  const request = () => f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent('../two/hello.txt')}`);
+
+  assert.equal((await request()).statusCode, 403, 'project scope keeps ../ outside the project');
+  await f.call('PATCH', '/api/settings', { previewScope: 'roots', previewRoots: [] });
+  assert.equal((await request()).statusCode, 403, 'roots scope needs the target directory');
+  await f.call('PATCH', '/api/settings', { previewRoots: [two] });
+  assert.equal((await request()).json().content, 'hello two');
+  await f.call('PATCH', '/api/settings', { previewScope: 'any' });
+  assert.equal((await request()).json().content, 'hello two');
+});
+
 test('a restarted server reads the saved lists instead of reseeding', async t => {
   const f = await setup(t, false, undefined, { trustedRoots: [], previewRoots: [] });
   await f.call('PATCH', '/api/settings', { previewRoots: [] });

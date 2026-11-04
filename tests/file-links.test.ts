@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findFileReferences, parseFileReference } from '../src/file-links.js';
+import { findFileReferences, parseFileReference, previewReference } from '../src/file-links.js';
 
 test('local references preserve the reference and separate line and column suffixes', () => {
   assert.deepEqual(parseFileReference('/Users/me/project/file.ts:12:3'), {
@@ -56,6 +56,14 @@ test('plain text extraction keeps source offsets and never harvests paths from U
   assert.equal(findFileReferences('ordinary words example.com me@example.com').length, 0);
   assert.deepEqual(findFileReferences('查看 file:///Users/me/file.ts:12。').map(match => match.reference.path), ['/Users/me/file.ts']);
   assert.equal(findFileReferences('file://remote-host/Users/me/file.ts').length, 0);
+});
+
+test('preview references keep parent-relative paths for the server to authorize', () => {
+  assert.deepEqual(previewReference('../other/README.md', '/Users/me/project'), { path: '../other/README.md' });
+  assert.deepEqual(previewReference('/Users/me/other/file.ts:12', '/Users/me/project'), { path: '/Users/me/other/file.ts', line: 12 });
+  assert.deepEqual(previewReference('/Users/me/project/src/main.ts#L8', '/Users/me/project'), { path: 'src/main.ts', line: 8 });
+  assert.deepEqual(previewReference('file:///Users/me/project/README.md', '/Users/me/project'), { path: 'README.md' });
+  assert.deepEqual(previewReference(String.raw`..\other\file.ts`, String.raw`C:\Users\me\project`), { path: '../other/file.ts' });
 });
 
 test('Windows drive, UNC and file URL references resolve without becoming URLs', () => {

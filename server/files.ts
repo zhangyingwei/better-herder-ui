@@ -100,27 +100,47 @@ function isAbsoluteInput(path: string): boolean {
   return isHomePath(path) || isAbsolutePath(path);
 }
 
+async function allowedByRoots(target: string, access?: FileAccess): Promise<boolean> {
+  for (const input of access?.allowedRoots ?? []) {
+    let allowed: string;
+    try { allowed = restoreWindowsRoot(await realpath(input)); } catch { continue; }
+    if (isWithin(allowed, target)) return true;
+  }
+  return false;
+}
+
 /**
- * Resolve a preview path. Relative paths stay inside the project. Absolute paths are only
- * accepted when the preview scope widens the boundary.
+ * Resolve a preview path. Relative paths normally stay inside the project. When the
+ * canonical target leaves it — through `..` or a symlink — the preview scope decides:
+ * "project" rejects, "roots" checks the preview roots, and "any" permits it.
  */
 async function resolveTarget(root: string, path: string, access?: FileAccess): Promise<{ target: string; display: string }> {
   if (typeof path !== 'string') throw new FileServiceError('文件相对路径无效', 400);
   if (!isAbsoluteInput(path)) {
-    const target = await targetWithin(root, path);
+    if (!path || path.includes('\0')) throw new FileServiceError('文件相对路径无效', 400);
+    // On POSIX a backslash is an ordinary filename character, but the API only
+    // accepts `/`-separated project-relative paths there.
+    if (process.platform !== 'win32' && path.includes('\\')) {
+      throw new FileServiceError('文件相对路径无效', 400);
+    }
+    const relativePath = normalizeRelativePath(path);
+    if (isAbsolutePath(relativePath) || win32.isAbsolute(relativePath)) {
+      throw new FileServiceError('文件路径必须位于项目目录内', 403);
+    }
+    const target = restoreWindowsRoot(await realpath(resolve(root, relativePath)));
     // Keep the caller's project-relative spelling (including symlink aliases) for display.
-    return { target, display: projectRelative(root, resolve(root, path)) };
+    if (isWithin(root, target)) return { target, display: projectRelative(root, resolve(root, relativePath)) };
+    const scope = access?.scope ?? 'project';
+    if (scope === 'project') throw new FileServiceError('文件路径必须位于项目目录内', 403);
+    if (scope === 'roots' && !(await allowedByRoots(target, access))) {
+      throw new FileServiceError('文件路径不在允许访问的目录内', 403);
+    }
+    return { target, display: target };
   }
   const scope = access?.scope ?? 'project';
   if (scope === 'project') throw new FileServiceError('文件路径必须位于项目目录内', 403);
   const target = restoreWindowsRoot(await realpath(absolutePath(path)));
-  if (scope === 'roots') {
-    for (const input of access?.allowedRoots ?? []) {
-      let allowed: string;
-      try { allowed = await realpath(input); } catch { continue; }
-      if (!isWithin(allowed, target)) continue;
-      return { target, display: target };
-    }
+  if (scope === 'roots' && !(await allowedByRoots(target, access))) {
     throw new FileServiceError('文件路径不在允许访问的目录内', 403);
   }
   return { target, display: target };

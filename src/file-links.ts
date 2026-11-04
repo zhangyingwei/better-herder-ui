@@ -1,3 +1,5 @@
+import { isAbsolutePath, isWindowsPath, isWithin, normalizePath, samePath } from './path-utils';
+
 export interface FileReference {
   /** Decoded reference, including any line suffix, suitable for onOpenFile. */
   reference: string;
@@ -61,6 +63,33 @@ export function parseFileReference(value: string, options: { explicit?: boolean 
 }
 
 export interface FileReferenceMatch { start: number; end: number; reference: FileReference }
+
+/**
+ * Prepare a link for the preview. The server owns access decisions, so this only
+ * normalizes spelling: a path outside the project stays as written instead of
+ * being rejected here.
+ */
+export function previewReference(input: string, projectPath: string): { path: string; line?: number } {
+  let path = input.replace(/^file:\/\//, '');
+  try { path = decodeURIComponent(path); } catch { /* Keep literal file names. */ }
+  // file:///C:/... leaves a URL slash before the drive letter.
+  if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+  const suffix = path.match(/(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+)?|#line=(\d+))$/i);
+  const line = suffix ? Number(suffix[1] || suffix[2] || suffix[3]) : undefined;
+  if (suffix) path = path.slice(0, suffix.index);
+  // Windows links use backslashes and drive letters; compare on a normalized
+  // form so an absolute link inside the project becomes project-relative.
+  if (isAbsolutePath(path)) {
+    const root = normalizePath(projectPath);
+    const target = normalizePath(path);
+    if (samePath(path, projectPath)) path = '';
+    else if (isWithin(projectPath, path)) path = target.slice(root.length).replace(/^\/+/, '');
+    else path = target;
+  } else if (isWindowsPath(projectPath)) {
+    path = path.replace(/\\/g, '/');
+  }
+  return { path: path.replace(/^\.\//, ''), ...(line === undefined ? {} : { line }) };
+}
 
 export function findFileReferences(text: string): FileReferenceMatch[] {
   const matches: FileReferenceMatch[] = [];

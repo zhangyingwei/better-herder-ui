@@ -208,6 +208,29 @@ test('paged text chunks rejoin into the file without splitting UTF-8 characters'
   await rejectsSafely(() => api().getFilePreview(root, 'pixel.png', undefined, 0), 400, root);
 });
 
+test('parent-relative previews are decided by the preview scope, not the project boundary', async t => {
+  const { root, outside } = await fixture(t);
+  await mkdir(join(root, 'sub'));
+  await writeFile(join(root, 'sub', 'inside.txt'), 'inside');
+  await writeFile(join(outside, 'outside.txt'), 'outside');
+  // A `..` that stays inside the project is ordinary path normalization.
+  assert.equal((await api().getFilePreview(root, 'sub/../sub/inside.txt')).content, 'inside');
+  // Leaving the project is denied by "project" and by roots that do not cover the target.
+  await rejectsSafely(() => api().getFilePreview(root, '../outside/outside.txt'), 403);
+  await rejectsSafely(() => api().getFilePreview(root, '../outside/outside.txt', { scope: 'roots', allowedRoots: [] }), 403);
+  // The same path follows the widened scope.
+  assert.equal((await api().getFilePreview(root, '../outside/outside.txt', { scope: 'roots', allowedRoots: [outside] })).content, 'outside');
+  assert.equal((await api().getFilePreview(root, '../outside/outside.txt', { scope: 'any', allowedRoots: [] })).content, 'outside');
+});
+
+test('parent-relative previews still reject symlinks escaping an allowed root', async t => {
+  const { base, root, outside } = await fixture(t);
+  await symlink(outside, join(root, 'linked-outside'), 'dir');
+  await writeFile(join(outside, 'secret.txt'), 'private');
+  await rejectsSafely(() => api().getFilePreview(root, '../outside/secret.txt', { scope: 'roots', allowedRoots: [root] }), 403, base);
+  await rejectsSafely(() => api().getFilePreview(root, 'linked-outside/secret.txt'), 403, base);
+});
+
 test('site reads keep bytes intact and pick a browser MIME from the extension', async t => {
   const { root } = await fixture(t);
   const html = '<!doctype html><script>window.ok = true</script>';
