@@ -243,7 +243,6 @@ button:active:not(:disabled){transform:scale(.98)}
   .panel-text{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:1px;min-width:0;flex:1}
   .panel-title-line{grid-column:1;grid-row:1;display:flex;align-items:center;gap:6px;min-width:0}
   .panel-title-line .panel-name{flex:1;min-width:0;line-height:1.4}
-  .panel-item.selected .panel-name{font-weight:500}
   .panel-meta{display:contents}
   .panel-meta .panel-branch{grid-column:1;grid-row:2;display:flex;align-items:center;gap:4px;flex:initial;min-width:0;max-width:none;padding:0;background:none;color:#8c8c82;font-family:var(--font-mono);font-size:calc(10.5px * var(--ui-text-scale));letter-spacing:-.2px;line-height:1.45}
   .panel-meta .panel-branch svg{flex:none;color:#a5a59a}
@@ -255,9 +254,14 @@ button:active:not(:disabled){transform:scale(.98)}
   .panel-list{gap:0}
   .panel-item + .panel-item::before{content:'';position:absolute;z-index:2;left:32px;right:9px;top:0;height:.5px;background:rgba(70,70,60,.09);pointer-events:none}
   .panel-item:hover::before,.panel-item.selected::before{background:transparent}
-  /* Selection is a quiet tint of the product green, not a neutral slab. */
-  .panel-item.selected{background:#e7eee8}
-  .panel-item.selected .panel-time{color:#8b9a8d}
+  /* Selection: a deeper green tint, so the current session reads at a glance
+     against the warm sidebar without a neutral slab or a one-sided accent bar. */
+  .panel-item.selected{background:#dce8df}
+  .panel-item.selected .panel-name{font-weight:560;color:var(--color-ink)}
+  .panel-item.selected .panel-time{color:var(--color-accent-ink)}
+  .panel-item.selected .panel-branch{color:#6b7f70}
+  .panel-item.selected .panel-branch svg{color:#8aa392}
+  .panel-item.selected .panel-state:not(.spinning){border-color:#a9c2ae;color:var(--color-accent-ink)}
 }
 @media(max-width:959px){
   /* Flatten the two-line wrappers so the phone row stays exactly the single-line flex it was. */
