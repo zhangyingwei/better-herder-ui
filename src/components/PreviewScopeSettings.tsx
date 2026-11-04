@@ -9,7 +9,7 @@ type Settings = { previewScope: PreviewScope };
 
 const OPTIONS: { value: PreviewScope; label: string; hint: string }[] = [
   { value: 'project', label: '仅当前项目', hint: '只能打开当前项目内的文件，最安全。' },
-  { value: 'roots', label: '允许目录', hint: '可打开设置页「访问 → 文件预览目录」中的路径。' },
+  { value: 'roots', label: '允许目录', hint: '可在下方「访问目录」中管理允许预览的路径。' },
   { value: 'any', label: '任意文件', hint: '可以打开服务器账号能读取的任意文件，包括 .env、.ssh 等隐藏文件。' },
 ];
 
