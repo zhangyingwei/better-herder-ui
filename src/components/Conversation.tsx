@@ -1,5 +1,5 @@
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent, DragEvent as ReactDragEvent, KeyboardEvent, ReactNode, Ref, RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ReactVirtualizer, VirtualItem } from '@tanstack/react-virtual';
 import ReactMarkdown from 'react-markdown';
@@ -514,9 +514,13 @@ export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'dr
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** The transcript hands a file drop to the attachment pipeline it owns. */
+  apiRef?: Ref<ComposerHandle>;
   /** The textarea grew or shrank a line; the transcript settles to the new bottom in the same frame. */
   onComposerGrow?: (state: { wasAtBottom: boolean; topBefore: number }) => void;
 };
+
+export type ComposerHandle = { addFiles: (files: File[], ignoredFolders?: number) => void };
 
 type Attachment = { id: number; name: string; image: boolean; previewUrl?: string; path?: string; status: 'uploading' | 'ready' | 'error'; error?: string };
 type Picker = { path: string; entries: FileEntry[] | null; selected: string[]; status: 'loading' | 'done' | 'error'; error: string };
@@ -532,7 +536,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -650,7 +654,8 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     onDraft(next);
   }
 
-  function addFiles(files: File[]) {
+  function addFiles(files: File[], ignoredFolders = 0) {
+    if (ignoredFolders) setSendError('暂不支持拖入文件夹，已忽略。');
     if (!files.length) return;
     const room = Math.max(0, maxAttachments - attachmentsRef.current.length);
     if (files.length > room) setSendError(room === 0 ? `每条消息最多附带 ${maxAttachments} 个文件。` : `最多一次附带 ${maxAttachments} 个文件。`);
@@ -692,6 +697,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     setAttachments([]);
   }
+
+  // A file dropped on the transcript reaches the same pipeline as the + menu and paste.
+  useImperativeHandle(apiRef, () => ({ addFiles }));
 
   function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(event.clipboardData.items)
@@ -1202,6 +1210,10 @@ function ConversationContent(props: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Files dropped anywhere in the pane land in the composer's attachment pipeline.
+  const composerApi = useRef<ComposerHandle>(null);
+  const [fileDrag, setFileDrag] = useState(false);
+  const fileDragDepth = useRef(0);
   const [initialScroll] = useState(() => readScroll(agent.id));
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
@@ -1607,6 +1619,16 @@ function ConversationContent(props: ConversationProps) {
 
   useEffect(() => () => { pinCancel.current?.(); }, []);
 
+  // A file dropped just outside the pane must not replace the workbench with the file itself.
+  useEffect(() => {
+    const guard = (event: DragEvent) => {
+      if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
+    return () => { window.removeEventListener('dragover', guard); window.removeEventListener('drop', guard); };
+  }, []);
+
   // The run status floats over the message area, so the scroller keeps a matching bottom inset:
   // keep the newest message above the pill rather than letting it cover the tail of the reply.
   useLayoutEffect(() => {
@@ -1728,7 +1750,51 @@ function ConversationContent(props: ConversationProps) {
     ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
     : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onDiscardDelivery={discardDelivery} />;
 
-  return <section className="conversation" aria-label={`与 ${agent.name} 的对话`}>
+  // Dropping a file is an attachment gesture, not a navigation gesture: dragging text
+  // over the pane must stay untouched, so only drags carrying `Files` arm the overlay.
+  const carriesFiles = (event: ReactDragEvent<HTMLElement>) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  function resetFileDrag() {
+    fileDragDepth.current = 0;
+    setFileDrag(false);
+  }
+
+  function onPaneDragEnter(event: ReactDragEvent<HTMLElement>) {
+    if (mobile || !carriesFiles(event)) return;
+    event.preventDefault();
+    fileDragDepth.current += 1;
+    setFileDrag(true);
+  }
+
+  function onPaneDragOver(event: ReactDragEvent<HTMLElement>) {
+    if (mobile || !carriesFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onPaneDragLeave(event: ReactDragEvent<HTMLElement>) {
+    if (mobile || (!fileDrag && !carriesFiles(event))) return;
+    fileDragDepth.current = Math.max(0, fileDragDepth.current - 1);
+    if (!fileDragDepth.current) setFileDrag(false);
+  }
+
+  function onPaneDrop(event: ReactDragEvent<HTMLElement>) {
+    if (mobile || !carriesFiles(event)) return;
+    event.preventDefault();
+    resetFileDrag();
+    const items = Array.from(event.dataTransfer.items).filter(item => item.kind === 'file');
+    const files: File[] = [];
+    let folders = 0;
+    for (const item of items) {
+      // A directory has no bytes to upload; the server only stores files.
+      if (item.webkitGetAsEntry?.()?.isDirectory) { folders += 1; continue; }
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+    if (!items.length) files.push(...Array.from(event.dataTransfer.files));
+    if (files.length || folders) composerApi.current?.addFiles(files, folders);
+  }
+
+  return <section className="conversation" aria-label={`与 ${agent.name} 的对话`} onDragEnter={onPaneDragEnter} onDragOver={onPaneDragOver} onDragLeave={onPaneDragLeave} onDrop={onPaneDrop}>
     {agent.history?.hasMore && earlier !== 'idle' && <div className="cv-earlier-wrap">{earlier === 'loading' ? <div className="cv-earlier cv-earlier-status" role="status"><span className="cv-spinner" />正在加载更早的消息…</div> : <button type="button" className="cv-earlier" onClick={() => void loadEarlier()}>加载失败，点击重试</button>}</div>}
     <div className="cv-scroll-shell">
     <div className={`cv-scroll${showDock ? ' is-docked' : ''}`} ref={scrollRef} data-virtualized={virtualized ? 'true' : undefined} role="log" aria-label="对话消息" aria-live="off" tabIndex={0} onScrollCapture={event => {
@@ -1805,7 +1871,13 @@ function ConversationContent(props: ConversationProps) {
         <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
       </div>
     </Sheet>}
-    <Composer {...props} inputRef={inputRef} activeRun={activeRun} onComposerGrow={onComposerGrow} />
+    {fileDrag && !mobile && <div className="cv-drop-overlay" role="status" aria-live="polite">
+      <div className="cv-drop-card">
+        <span className="cv-drop-icon" aria-hidden="true"><Icon name="upload" /></span>
+        <span className="cv-drop-copy"><strong>松开以添加附件</strong><span>图片和文件会先上传，再随消息发送</span></span>
+      </div>
+    </div>}
+    <Composer {...props} inputRef={inputRef} apiRef={composerApi} activeRun={activeRun} onComposerGrow={onComposerGrow} />
   </section>;
 }
 

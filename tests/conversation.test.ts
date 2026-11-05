@@ -474,6 +474,45 @@ test('the add menu uploads any file without putting its path into the message', 
   } finally { await app.close(); }
 });
 
+test('dropping a file on the transcript turns it into an attachment', { timeout: 30000 }, async () => {
+  const app = await openComposer();
+  try {
+    await app.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['# notes'], 'dropped.md', { type: 'text/markdown' }));
+      const pane = document.querySelector('.conversation')!;
+      for (const type of ['dragenter', 'dragover']) pane.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await app.page.locator('.cv-drop-overlay').waitFor();
+    assert.match(await app.page.locator('.cv-drop-overlay').innerText(), /松开以添加附件/);
+
+    await app.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['# notes'], 'dropped.md', { type: 'text/markdown' }));
+      document.querySelector('.conversation')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await app.page.waitForFunction(`window.qa.uploaded === 'dropped.md'`);
+    await app.page.locator('.cv-attachment.is-file').waitFor();
+    assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['.herdr-attachments/dropped.md']);
+    assert.equal(await app.page.locator('.cv-drop-overlay').count(), 0, 'the overlay leaves once the drop lands');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('dragging text never arms the attachment overlay', { timeout: 30000 }, async () => {
+  const app = await openComposer();
+  try {
+    await app.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'just text');
+      document.querySelector('.conversation')!.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: data }));
+      document.querySelector('.conversation')!.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    assert.equal(await app.page.locator('.cv-drop-overlay').count(), 0);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
 test('removing an attachment drops its context and never edits the typed text', { timeout: 30000 }, async () => {
   const app = await openComposer();
   try {
