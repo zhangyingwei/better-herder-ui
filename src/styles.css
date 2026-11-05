@@ -247,13 +247,16 @@ button:active:not(:disabled){transform:scale(.98)}
   .panel-meta .panel-branch{grid-column:1;grid-row:2;display:flex;align-items:center;gap:4px;flex:initial;min-width:0;max-width:none;padding:0;background:none;color:#8c8c82;font-family:var(--font-mono);font-size:calc(10.5px * var(--ui-text-scale));letter-spacing:-.2px;line-height:1.45}
   .panel-meta .panel-branch svg{flex:none;color:#a5a59a}
   .panel-meta .panel-time{grid-column:2;grid-row:1;justify-self:end;font-size:calc(10.5px * var(--ui-text-scale));font-variant-numeric:tabular-nums;line-height:1.4}
-  /* Rows: a 0.5px hairline starts at the title's left edge, the way macOS lists
-     separate dense rows without a full-width rule. The line clears the state
-     icon; hover and selection light the row instead of adding more lines. */
+  /* Sessions hang from a tree rail in the panel-list's left gutter: a 1px
+     vertical line with a short branch into each row. Rows stay flat (no
+     per-row hairlines) so the rail is the only structural line inside a
+     group; groups themselves are separated by a full-width hairline. */
   .panel-item{position:relative}
   .panel-list{gap:0}
-  .panel-item + .panel-item::before{content:'';position:absolute;z-index:2;left:32px;right:9px;top:0;height:.5px;background:rgba(70,70,60,.09);pointer-events:none}
-  .panel-item:hover::before,.panel-item.selected::before{background:transparent}
+  .panel-sessions{position:relative;display:flex;flex-direction:column;gap:0;min-width:0}
+  .panel-sessions::before{content:'';position:absolute;left:-6px;top:-2px;bottom:10px;width:1px;background:#d3d3c7;pointer-events:none}
+  .panel-sessions .panel-item::before{content:'';position:absolute;left:-6px;top:13px;width:6px;height:1px;background:#d3d3c7;pointer-events:none}
+  .project-group + .project-group{margin-top:3px;padding-top:6px;border-top:1px solid rgba(70,70,60,.08)}
   /* Selection: a deeper green tint, so the current session reads at a glance
      against the warm sidebar without a neutral slab or a one-sided accent bar. */
   .panel-item.selected{background:#dce8df}
@@ -265,7 +268,7 @@ button:active:not(:disabled){transform:scale(.98)}
 }
 @media(max-width:959px){
   /* Flatten the two-line wrappers so the phone row stays exactly the single-line flex it was. */
-  .sidebar .panel-text,.sidebar .panel-title-line,.sidebar .panel-meta{display:contents}
+  .sidebar .panel-text,.sidebar .panel-title-line,.sidebar .panel-meta,.sidebar .panel-sessions{display:contents}
   .sidebar .panel-row .panel-name{order:1}
   /* Branch is quiet secondary metadata on a phone too: no chip, no filled color. */
   .sidebar .panel-row .panel-branch{order:2;display:flex;align-items:center;gap:3px;max-width:92px;min-width:0;padding:0;background:none;color:var(--color-muted);font-family:var(--font-mono);font-size:calc(10.5px * var(--ui-text-scale));letter-spacing:-.2px;line-height:1.4}
@@ -370,24 +373,39 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
   .workbench:not(.is-conversation) .mobile-conversation-page{pointer-events:none}
 }
 
-/* Launch permission mode: the Claude Code choice owns the row, so the mode can
- * never be read as applying to Codex or Pi. Its portalled menu becomes an action
- * sheet on phones. It sits above a Modal (z-index 100), so both layers need
- * their own stacking above it. */
-.agent-choice-claude{display:flex;flex-direction:column;border:1px solid #e2e5db;border-radius:var(--radius-lg);background:var(--color-white);overflow:hidden}
-.agent-choices .agent-choice-claude>button{border:0;border-radius:0;background:transparent}
-.agent-choices .agent-choice-claude>button:hover:not(:disabled){background:#f7faf4;border:0;box-shadow:none;transform:none}
-.agent-choice-claude .agent-permission{border-top:1px solid #eef0e7;padding:0 12px}
-.agent-choices .agent-choice-claude .agent-permission-trigger{min-height:0;padding:8px 0;border:0;border-radius:0;background:transparent;font-size:var(--text-sm)}
-.agent-choices .agent-choice-claude .agent-permission-trigger:hover:not(:disabled){background:transparent;border:0;box-shadow:none;transform:none;color:#555b4f}
-.agent-choice-claude .agent-permission-trigger .agent-permission-label{color:#9b9e91}
-.agent-choice-claude .agent-permission-trigger .agent-permission-value{font-weight:500}
-.agent-choices .agent-permission-trigger{display:flex;align-items:center;gap:8px;width:100%;padding:10px 12px;border:1px solid #e2e5db;border-radius:var(--radius-lg);background:var(--color-white);text-align:left;font-size:var(--text-md);color:#6f7467}
-.agent-choices .agent-permission-trigger:hover:not(:disabled){background:#f7faf4;border-color:#b4c2ab;box-shadow:0 4px 14px #3f593b08;transform:translateY(-1px)}
-.agent-choices .agent-permission-trigger .agent-permission-label{flex:none;color:#8b9184}
-.agent-choices .agent-permission-trigger .agent-permission-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33352e;font-weight:530}
-.agent-choices .agent-permission-trigger.is-danger .agent-permission-value{color:var(--color-danger)}
-.agent-choices .agent-permission-trigger>svg{color:#9daa90}
+/* Launch permission mode is a two-step flow for Claude Code alone: the Agent
+ * list stays one-tap for Codex and Pi, while Claude opens a full permission
+ * list before the explicit launch. */
+.agent-choices > .form-description{margin:0 0 14px}
+.agent-permission-step{display:flex;flex-direction:column;min-width:0}
+.agent-step-back{align-self:flex-start;padding:0;margin:0 0 10px;border:0;background:none;color:#8b9184;font-size:var(--text-md);line-height:1.4}
+.agent-step-back:hover{color:var(--color-ink-soft)}
+.agent-step-title{margin:0 0 3px;font-size:var(--text-2xl);font-weight:600;letter-spacing:-.1px}
+.agent-step-note{margin:0 0 12px;font-size:var(--text-md);line-height:1.55;color:#8c8c83}
+.agent-permission-list{display:flex;flex-direction:column;overflow:hidden;border:1px solid #e6e5dc;border-radius:var(--radius-lg);background:var(--color-white)}
+.agent-permission-list .agent-permission-option{min-height:50px;padding:6px 12px;border-radius:0;background:var(--color-white)}
+.agent-permission-list .agent-permission-option + .agent-permission-option{border-top:1px solid #f0efe8}
+.agent-permission-list .agent-permission-option:hover:not(:disabled){background:#f7faf4}
+.agent-permission-list .agent-permission-option.is-selected{background:#f2f7f2}
+.agent-permission-option .ui-row-detail{white-space:normal;overflow:visible;line-height:1.4}
+.agent-permission-radio{display:grid;place-items:center;flex:none;width:16px;height:16px;border:1.5px solid #c9c9bd;border-radius:var(--radius-circle);color:var(--color-white)}
+.agent-permission-option.is-selected .agent-permission-radio{border-color:var(--color-accent);background:var(--color-accent)}
+.agent-permission-name{font-size:var(--text-base);font-weight:600;line-height:1.35}
+.agent-permission-option.is-danger .agent-permission-name{color:var(--color-danger)}
+.agent-permission-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.agent-permission-actions .ui-button{flex:0 0 auto;min-width:96px}
+@media(max-width:959px){
+  /* The phone sheet has a larger rhythm: 56px rows, 15px labels, and a
+     full-width launch button (its own nav already carries Cancel). */
+  .agent-step-back{margin-bottom:12px;font-size:var(--text-lg)}
+  .agent-step-title{font-size:var(--text-3xl)}
+  .agent-step-note{font-size:var(--text-base)}
+  .agent-permission-list .agent-permission-option{min-height:56px;padding:8px 14px}
+  .agent-permission-name{font-size:var(--text-2xl)}
+  .agent-permission-option .ui-row-detail{font-size:var(--text-base);line-height:1.45}
+  .agent-permission-actions{flex-direction:column}
+  .agent-permission-actions .ui-button{width:100%}
+}
 /* Permission picker: an iOS grouped list. Desktop gets a material popover
  * anchored to the trigger; phones get a sheet with a navigation bar, a grabber
  * and a grouped inset list. The destructive confirmation is an iOS alert on

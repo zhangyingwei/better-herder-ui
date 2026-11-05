@@ -3,8 +3,8 @@ import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, u
 import type { Agent, AgentCapability, FileChange, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
+import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
 import { groupProjects, projectBranch, suggestWorktreeBranch } from './worktree';
-import { PermissionPicker } from './components/PermissionPicker';
 import { api, getAccessToken, isTrustRequired, listAgentCommands, setAccessToken, setCsrf } from './api';
 import { userErrorText } from './error-copy';
 import { KIND_LABELS } from './agent-kind';
@@ -18,7 +18,7 @@ import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttent
 import { sessionActivity, type SessionActivity } from './session-activity';
 import { childrenOf } from './subagents';
 import { modalClassNames, useIsMobile } from './modal';
-import { AlertDialog, Icon, ListRow, Overlay, Popover, Sheet, useOverlayOpen, type IconName } from './ui';
+import { AlertDialog, Button, Icon, ListRow, Overlay, Popover, Sheet, useOverlayOpen, type IconName } from './ui';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
@@ -1409,7 +1409,7 @@ export default function App() {
             </div>
             {menuProject === p.id && renderProjectMenu(p)}
             <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
-              {panels.map(renderSessionRow)}
+              <div className="panel-sessions">{panels.map(renderSessionRow)}</div>
               {mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(p.id)}><Glyph name="plus" size={15} />新建会话</button></div>}
               {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && (mobile || group.worktrees.length > 0) && <div className="worktree-section">
                 <div className="worktree-section-head">
@@ -1483,7 +1483,7 @@ export default function App() {
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
-    {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><p className="form-description">在当前会话中添加一个 Agent，已有 Agent 不受影响。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
+    {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><AgentChoices description="在当前会话中添加一个 Agent，已有 Agent 不受影响。" capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onDismiss={() => setAgentPickerOpen(false)} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
     {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
     <AlertDialog
@@ -1573,28 +1573,94 @@ function SessionRow({ panel, selected, activity, unread, attention, canClose, mo
   </div>;
 }
 
-function AgentChoices({ capabilities, busy, launching, error, onChoose, permissionMode, onPermissionMode }: {
+function AgentChoices({ capabilities, busy, launching, error, onChoose, permissionMode, onPermissionMode, onDismiss, description }: {
   capabilities: AgentCapability[]; busy: boolean; launching?: Agent['kind'] | null; error?: string;
   permissionMode: ClaudePermissionMode; onPermissionMode: (mode: ClaudePermissionMode) => void;
   onChoose: (kind: Agent['kind'], permissionMode?: ClaudePermissionMode) => void;
+  onDismiss?: () => void;
+  description?: string;
 }) {
-  // Model and effort are chosen after launch, from the composer's picker; the permission mode is launch-only.
-  function choice(cap: AgentCapability, className?: string) {
+  // Claude Code's permission is launch-only and does not exist for Codex or Pi,
+  // so only Claude takes the second step. Everything else launches in one tap.
+  const [step, setStep] = useState<'agents' | 'permission'>('agents');
+  const [confirmDanger, setConfirmDanger] = useState(false);
+  const permissionListRef = useRef<HTMLDivElement>(null);
+  const mobile = useIsMobile();
+  const claude = capabilities.find(cap => cap.kind === 'claude');
+
+  useEffect(() => {
+    if (step !== 'permission') return;
+    permissionListRef.current?.querySelector<HTMLElement>('.agent-permission-option.is-selected')?.focus();
+  }, [step]);
+
+  function chooseMode(mode: ClaudePermissionMode) {
+    if (mode === permissionMode) return;
+    const option = CLAUDE_PERMISSION_MODES.find(item => item.id === mode);
+    // Bypassing every check needs one deliberate confirmation, not a stray tap.
+    if (option?.danger) { setConfirmDanger(true); return; }
+    onPermissionMode(mode);
+  }
+
+  const bypassConfirm = <AlertDialog open={confirmDanger} title="启用 bypassPermissions？" message="这会跳过所有权限检查，Claude Code 将不再询问。仅在你信任当前任务时使用。" actions={[
+    { label: '取消', tone: 'cancel' as const, onSelect: () => setConfirmDanger(false) },
+    { label: '启用', tone: 'destructive' as const, onSelect: () => { onPermissionMode('bypassPermissions'); setConfirmDanger(false); } },
+  ]} onClose={() => setConfirmDanger(false)} />;
+
+  function choice(cap: AgentCapability, nextStep = false) {
+    const starting = launching === cap.kind;
     return <ListRow
-      className={className}
       disabled={!cap.available || busy}
-      data-launching={launching === cap.kind || undefined}
+      data-agent-choice={cap.kind}
+      data-launching={starting || undefined}
       leading={<span className={`agent-choice-mark ${cap.kind}`}><AgentMark kind={cap.kind} size={20} /></span>}
       title={<strong>{cap.name}</strong>}
-      detail={<small>{launching === cap.kind ? '正在启动…' : cap.available ? '启动新对话' : cap.reason || '当前不可用'}</small>}
-      trailing={<span>{launching === cap.kind ? <span className="notice-spinner" role="status" aria-label={`正在启动 ${cap.name}`} /> : '→'}</span>}
-      onClick={() => onChoose(cap.kind, cap.kind === 'claude' ? permissionMode : undefined)}
+      detail={<small>{starting ? '正在启动…' : !cap.available ? cap.reason || '当前不可用' : nextStep ? '下一步选择权限' : '启动新对话'}</small>}
+      trailing={<span>{starting ? <span className="notice-spinner" role="status" aria-label={`正在启动 ${cap.name}`} /> : '→'}</span>}
+      onClick={() => nextStep ? setStep('permission') : onChoose(cap.kind)}
     />;
   }
-  return <div className="agent-choices">{capabilities.map(cap => <div className="agent-choice-row" key={cap.kind}>
-    {/* The permission mode belongs to Claude Code alone; other Agent kinds never show or receive it. */}
-    {cap.kind === 'claude' && cap.available
-      ? <div className="agent-choice-claude">{choice(cap, 'agent-choice-main')}<PermissionPicker value={permissionMode} onChange={onPermissionMode} label="权限" /></div>
-      : choice(cap)}
-  </div>)}{error && <p className="inline-error" role="alert">{error}</p>}{!capabilities.length && <p className="field-hint">没有可用的 Agent。可在「设置 → 连接状态」重新检测。</p>}</div>;
+
+  if (step === 'permission') {
+    return <div className="agent-permission-step">
+      <button type="button" className="agent-step-back" onClick={() => { setConfirmDanger(false); setStep('agents'); }}>← 返回 Agent</button>
+      <h3 className="agent-step-title">选择 Claude Code 权限</h3>
+      <p className="agent-step-note">权限只在启动时生效；选好后点底部启动。</p>
+      <div ref={permissionListRef} className="agent-permission-list" role="radiogroup" aria-label="Claude Code 权限模式">
+        {CLAUDE_PERMISSION_MODES.map(mode => <ListRow
+          key={mode.id}
+          role="radio"
+          aria-checked={permissionMode === mode.id}
+          selected={permissionMode === mode.id}
+          danger={mode.danger}
+          minHeight={50}
+          className="agent-permission-option"
+          leading={<span className="agent-permission-radio" aria-hidden="true">{permissionMode === mode.id && <Icon name="check" size={12} strokeWidth={2.4} />}</span>}
+          title={<span className="agent-permission-name">{mode.label}</span>}
+          detail={<span className="agent-permission-desc">{mode.description}</span>}
+          onClick={() => chooseMode(mode.id)}
+        />)}
+      </div>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="agent-permission-actions">
+        {onDismiss && !mobile && <Button variant="secondary" onClick={onDismiss}>取消</Button>}
+        <Button
+          variant="primary"
+          loading={launching === 'claude'}
+          disabled={busy || !claude?.available}
+          onClick={() => onChoose('claude', permissionMode)}
+        >{launching === 'claude' ? '正在启动…' : '启动 Claude Code'}</Button>
+      </div>
+      {bypassConfirm}
+    </div>;
+  }
+
+  return <div className="agent-choices">
+    {description && <p className="form-description">{description}</p>}
+    {capabilities.map(cap => <div className="agent-choice-row" key={cap.kind}>
+      {choice(cap, cap.kind === 'claude' && cap.available)}
+    </div>)}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {!capabilities.length && <p className="field-hint">没有可用的 Agent。可在「设置 → 连接状态」重新检测。</p>}
+    {bypassConfirm}
+  </div>;
 }

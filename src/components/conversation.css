@@ -307,25 +307,6 @@
 .cv-config-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-mid); font-size: var(--text-sm); }
 .cv-config-apply { min-height: 30px; padding: 0 13px; border-radius: var(--radius-md); background: #373734; color: var(--color-white); font-size: var(--text-md); }
 .cv-config-apply:hover { background: #50504a; }
-/* PermissionPicker 危险确认框：还原基线 300px iOS 文字按钮卡片，双端左右并排（取消 | 启用）+ 竖向分隔线。 */
-.ui-overlay--alert.permission-confirm { width: min(300px, calc(100vw - 48px)); }
-.ui-overlay--alert.permission-confirm .ui-overlay-title { font-size: var(--text-3xl); }
-.ui-overlay--alert.permission-confirm .ui-overlay-actions { justify-content: stretch; gap: 0; padding: 0; }
-.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button { flex: 1; width: auto; min-height: 45px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; font-size: var(--text-3xl); font-weight: 400; }
-.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button--secondary { color: var(--color-accent); }
-.ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button--danger { border-left: .5px solid var(--color-ios-separator-strong); color: var(--color-ios-red); font-weight: 600; }
-/* 手机覆盖原语 alert 的 column-reverse 堆叠：保持左右并排，去掉首行 border-top。 */
-@media (max-width: 959px) {
-  .ui-overlay--alert.permission-confirm .ui-overlay-actions { flex-direction: row; }
-  .ui-overlay--alert.permission-confirm .ui-overlay-actions .ui-button:first-child { border-top: 0; }
-}
-/* PermissionPicker 手机 sheet 行高/分隔线/字号还原（旧 .permission-sheet 作用域收口到原语 sheet）。 */
-@media (max-width: 959px) {
-  .ui-overlay--sheet .permission-row { min-height: 50px; padding: 0 16px; gap: 12px; }
-  .ui-overlay--sheet .permission-row::after { left: 16px; }
-  .ui-overlay--sheet .permission-row-label { font-size: var(--text-2xl); }
-  .ui-overlay--sheet .permission-row-check { width: 18px; height: 18px; }
-}
 .cv-send { margin-left: auto; width: 33px; height: 33px; display: grid; place-items: center; flex: none; border-radius: var(--radius-circle); background: #373734; color: var(--color-white); }
 .cv-send:hover:not(:disabled) { background: #50504a; }
 .cv-send:disabled { background: #dcdcd5; color: var(--color-white); opacity: 1; }
