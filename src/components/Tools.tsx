@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Agent, BackgroundTaskInfo, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
+import { FILE_SEARCH_RESULT_LIMIT } from '../../shared/file-search';
 import { api } from '../api';
 import { orderBackgroundTasks } from '../background-tasks';
 import { downloadProjectPath } from '../download';
@@ -304,12 +305,12 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
           {!searching && <TreeDownloadButton projectId={project.id} path="" label="打包下载项目" onError={setDownloadError} />}
         </div>
         <div className="tools-tree-scroll">
-          {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : search.entries.map(entry => entry.type === 'directory'
+          {searching ? search.loading ? <EmptyState loading icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="正在搜索文件…" /> : search.error ? <EmptyState tone="error" icon="alert" role="alert" variant={mobile ? 'panel' : 'inline'} title="搜索失败" detail={search.error} action={<button type="button" className="empty-state-action" onClick={() => setRevision(value => value + 1)}>重试</button>} /> : !search.entries.length ? <EmptyState icon="search" role="status" variant={mobile ? 'panel' : 'inline'} title="没有匹配的文件" detail={mobile ? '换个关键词试试。' : undefined} /> : <>{search.entries.length >= FILE_SEARCH_RESULT_LIMIT && <p className="tools-search-hint" role="status">结果较多，仅显示前 {FILE_SEARCH_RESULT_LIMIT} 项，继续输入更精确的关键词。</p>}{search.entries.map(entry => entry.type === 'directory'
             ? <Directory key={entry.path} projectId={project.id} path={entry.path} label={entry.name} depth={0} selectedFile={selectedFile} onOpenFile={chooseFile} onDownloadError={setDownloadError} mobile={mobile} />
             : <div key={entry.path} className={`tools-tree-item${selectedFile === entry.path ? ' is-selected' : ''}`}>
               <ListRow size="sm" className="tools-tree-row tools-search-result" selected={selectedFile === entry.path} onClick={() => chooseFile(entry.path)} title={<><span title={entry.path}>{entry.name}</span><small>{entry.path}</small></>} leading={<Icon name="file" size={14} />} />
               <TreeDownloadButton projectId={project.id} path={entry.path} label={`下载 ${entry.name}`} onError={setDownloadError} />
-            </div>)
+            </div>)}</>
             : <Directory key={revision} projectId={project.id} path="" depth={0} selectedFile={selectedFile} revealAt={revealAt} onOpenFile={chooseFile} onDownloadError={setDownloadError} mobile={mobile} initialOpen />}
         </div>
       </nav>

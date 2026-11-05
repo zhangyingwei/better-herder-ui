@@ -3,6 +3,7 @@ import { access, lstat, open, opendir, readdir, realpath, stat, type FileHandle 
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FileContent, FileEntry, FilePreview, PreviewScope } from '../shared/types.js';
+import { FILE_SEARCH_RESULT_LIMIT } from '../shared/file-search.js';
 import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, restoreWindowsRoot, samePath } from './native-path.js';
 import { createZipStream, type ZipEntry } from './zip.js';
 
@@ -10,10 +11,21 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 // Large text files stream back one chunk at a time; the viewer appends them as it scrolls.
 const MAX_PREVIEW_CHUNK_BYTES = 256 * 1024;
-const MAX_SEARCH_RESULTS = 100;
+// A name search must reach the project's own files before dependency and build
+// output fills the result cap, so those directories are skipped while traversing.
+// This follows the editor convention that a quick-open never lists dependencies.
+const SEARCH_IGNORED_DIRECTORIES = new Set([
+  '.git', '.hg', '.svn', '.better-herdr',
+  'node_modules', 'vendor', 'Pods',
+  'dist', 'build', 'out', 'coverage', 'target',
+  '.next', '.nuxt', '.cache', '.turbo', '.gradle',
+  '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache',
+]);
+const MAX_SEARCH_RESULTS = FILE_SEARCH_RESULT_LIMIT;
+// Directories are skipped before they count, so the budget covers real project entries.
 const MAX_SCANNED_ENTRIES = 10_000;
-const MAX_SEARCH_DIRECTORIES = 512;
-const MAX_SEARCH_DEPTH = 8;
+const MAX_SEARCH_DIRECTORIES = 2048;
+const MAX_SEARCH_DEPTH = 16;
 // Windows does not implement O_NOFOLLOW/O_NONBLOCK; keep the read flags portable.
 const READ_ONLY_FLAGS = constants.O_RDONLY | (process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
 
@@ -638,6 +650,7 @@ export async function searchFiles(root: string, query: string): Promise<FileEntr
         throw safe;
       }
       for await (const item of directory) {
+        if (item.isDirectory() && SEARCH_IGNORED_DIRECTORIES.has(item.name.toLowerCase())) continue;
         if (++scanned > MAX_SCANNED_ENTRIES) return sortEntries(entries);
         const path = current.path ? `${current.path}/${item.name}` : item.name;
         if (!item.isDirectory() && !item.isSymbolicLink() && !path.toLowerCase().includes(needle)) continue;

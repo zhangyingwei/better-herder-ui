@@ -137,7 +137,7 @@ test('lists only immediate children with relative paths and directories first', 
   assert.equal((await listFiles(root, 'src'))[0].path, 'src/nested.ts');
 });
 
-test('lists and searches hidden, dependency and generated paths', async t => {
+test('lists hidden, dependency and generated paths while search skips dependency output', async t => {
   const { root } = await fixture(t);
   for (const name of ['.git', '.ssh', 'node_modules', 'dist', 'coverage']) {
     await mkdir(join(root, name));
@@ -150,9 +150,8 @@ test('lists and searches hidden, dependency and generated paths', async t => {
     assert.ok(paths.includes(name), `lists ${name}`);
   }
   assert.equal(paths.length, 7);
-  assert.deepEqual((await searchFiles(root, 'secret')).map(e => e.path).sort(), [
-    '.git/secret.txt', '.ssh/secret.txt', 'coverage/secret.txt', 'dist/secret.txt', 'node_modules/secret.txt',
-  ]);
+  // The tree still lists these directories, but a name search stays on project sources.
+  assert.deepEqual((await searchFiles(root, 'secret')).map(e => e.path).sort(), ['.ssh/secret.txt']);
 });
 
 test('all file APIs reject parent traversal and absolute paths', async t => {
@@ -271,10 +270,23 @@ test('search does not follow symlink directory loops', async t => {
   assert.equal((await searchFiles(root, 'needle')).length, 1);
 });
 
-test('search results are capped at 100 files', async t => {
+test('search results are capped at 300 files', async t => {
   const { root } = await fixture(t);
-  await Promise.all(Array.from({ length: 150 }, (_, i) => writeFile(join(root, `match-${i}.txt`), 'text')));
-  assert.equal((await searchFiles(root, 'match')).length, 100);
+  await Promise.all(Array.from({ length: 350 }, (_, i) => writeFile(join(root, `match-${i}.txt`), 'text')));
+  assert.equal((await searchFiles(root, 'match')).length, 300);
+});
+
+test('search skips dependency and build directories so project files survive the cap', async t => {
+  const { root } = await fixture(t);
+  await mkdir(join(root, 'src'));
+  await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true });
+  await mkdir(join(root, 'dist'), { recursive: true });
+  await writeFile(join(root, 'src', 'index.ts'), 'text');
+  await Promise.all([
+    ...Array.from({ length: 150 }, (_, i) => writeFile(join(root, 'node_modules', 'pkg', `index-${i}.js`), 'text')),
+    ...Array.from({ length: 150 }, (_, i) => writeFile(join(root, 'dist', `index-${i}.js`), 'text')),
+  ]);
+  assert.deepEqual((await searchFiles(root, 'index')).map(e => e.path), ['src/index.ts']);
 });
 
 test('search limits traversal depth', async t => {

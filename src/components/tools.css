@@ -74,6 +74,7 @@
 .tools-tree-empty { padding: 5px 8px; color: #a2a29a; font-size: var(--text-sm); }
 .tools-file-tree .tools-notice { flex-wrap: wrap; padding: 13px 7px; gap: 5px; font-size: var(--text-sm); }
 .tools-search-result small { display: block; overflow: hidden; color: #99998f; font: var(--text-xs)/1.6 var(--font-mono); text-overflow: ellipsis; }
+.tools-search-hint { margin: 8px 10px 2px; color: #99998f; font-size: var(--text-xs); line-height: 1.7; }
 .tools-file-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .tools-browser-address { display: flex; flex: none; align-items: center; gap: 7px; min-height: 39px; padding: 4px 9px 4px 12px; border-bottom: 1px solid var(--color-line); color: #93938b; }
 .tools-browser-address-field { flex: 1; min-width: 0; }
@@ -314,6 +315,7 @@
   .tools-file-tree .tools-notice { padding: 18px 14px; justify-content: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-lg); text-align: center; }
   .tools .tools-search-result { padding-left: 14px; }
   .tools .tools-search-result small { width: 100%; overflow: hidden; color: var(--color-muted); font-size: var(--text-base); text-overflow: ellipsis; white-space: nowrap; }
+  .tools-search-hint { margin: 12px 14px 2px; color: var(--color-muted); font-size: var(--text-base); }
   /* Subagents: the switcher docks at the bottom for thumb reach. */
   .tools-subagents .subagent-detail { order: 0; }
   .tools-subagents .tools-agent-list { order: 1; align-items: center; min-height: 0; gap: 6px; padding: 8px 12px calc(8px + var(--safe-bottom)); border-top: .5px solid var(--color-hairline-soft); border-bottom: 0; background: rgba(246,246,243,.94); box-shadow: 0 -8px 24px rgba(30,30,20,.05); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); scrollbar-width: none; }
