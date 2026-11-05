@@ -24,7 +24,7 @@ import { listLocations } from './locations.js';
 import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
-import type { AgentCapability, AgentKind, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import type { AgentCapability, AgentKind, ArchivedProject, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, Project, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
 function fail(message: string, statusCode = 400, code?: string): never { throw Object.assign(new Error(message), { statusCode, expose: true, ...(code ? { code } : {}) }); }
@@ -245,6 +245,8 @@ export async function createApp(options: AppOptions) {
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number }>();
   const startingAgents = new Set<string>();
   const stoppingRuns = new Map<string, { result: Promise<unknown>; expires: number }>();
+  /** One restore per archive record at a time; two tabs must not create the same workspace twice. */
+  const restoringArchives = new Set<string>();
   // Messages typed while an Agent is busy wait here; the next idle turn sends the head.
   const pending = new Map<string, PendingMessage[]>();
   /**
@@ -789,6 +791,39 @@ export async function createApp(options: AppOptions) {
   function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('项目不存在或已关闭', 404); return value; }
   function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('会话不存在或已关闭', 404); return value; }
   function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
+  /**
+   * Herdr removes a closed workspace and its panes without per-pane close events, so the
+   * workbench has to drop everything it kept for those panels itself. Closing a project,
+   * an archived group and a removed Worktree all land here so the three cannot drift.
+   */
+  async function closePanels(tabIds: Set<string>) {
+    let dropped = false;
+    for (const id of tabIds) {
+      await browsers.closeSession(id);
+      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
+    }
+    for (const item of snapshot().agents.filter(entry => tabIds.has(entry.panelId))) {
+      source.clearAgentConfig(item.id);
+      for (const message of pending.get(item.id) ?? []) sentAt.delete(message.id);
+      if (pending.delete(item.id)) dropped = true;
+    }
+    if (dropped) publishPending();
+  }
+  /** Herdr refuses to close a main workspace while its linked Worktrees are open. */
+  async function closeWorkspaceGroup(workspaceId: string, closeGroup: boolean) {
+    try {
+      await transport.call('workspace.close', { workspace_id: workspaceId, close_group: closeGroup });
+    } catch (error) {
+      if (error instanceof HerdrClientError && error.code === 'workspace_group_close_required') fail(worktreeErrors.workspace_group_close_required!, 409);
+      throw error;
+    }
+  }
+  /** Archive mirrors the sidebar's grouping: the main project plus every open linked Worktree of its repo. */
+  function projectGroup(owner: Project): Project[] {
+    const repoKey = owner.worktree?.repoKey;
+    if (!repoKey) return [owner];
+    return [owner, ...snapshot().projects.filter(item => item.id !== owner.id && item.worktree?.repoKey === repoKey && item.worktree.isLinked)];
+  }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   app.post('/api/projects', async request => {
     // Resolve the path first: an existing Herdr project is readable regardless
@@ -862,18 +897,7 @@ export async function createApp(options: AppOptions) {
     const removed = await transport.call<any>('worktree.remove', { workspace_id: owner.id, force: body.force === true }).catch(worktreeFailure);
     // The same cleanup a closed tab/project performs, because Herdr removes the
     // workspace and its panes without individual close events.
-    const tabIds = new Set(snapshot().panels.filter(item => item.projectId === owner.id).map(item => item.id));
-    let dropped = false;
-    for (const id of tabIds) {
-      await browsers.closeSession(id);
-      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
-    }
-    for (const agent of snapshot().agents.filter(item => tabIds.has(item.panelId))) {
-      source.clearAgentConfig(agent.id);
-      for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
-      if (pending.delete(agent.id)) dropped = true;
-    }
-    if (dropped) publishPending();
+    await closePanels(new Set(snapshot().panels.filter(item => item.projectId === owner.id).map(item => item.id)));
     await source.refreshFresh();
     return { ok: true, path: cleanText(removed?.path) || owner.path };
   });
@@ -932,15 +956,105 @@ export async function createApp(options: AppOptions) {
       : new Set([owner.id]);
     const tabIds = new Set(snapshot().panels.filter(p => targets.has(p.projectId)).map(p => p.id));
     if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
-    await transport.call('workspace.close', { workspace_id: owner.id, close_group: group }).catch(error => {
-      if (error instanceof HerdrClientError && error.code === 'workspace_group_close_required') fail(worktreeErrors.workspace_group_close_required!, 409);
-      throw error;
-    });
-    for (const id of tabIds) {
-      await browsers.closeSession(id);
-      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
-    }
+    await closeWorkspaceGroup(owner.id, group);
+    await closePanels(tabIds);
     await source.refreshFresh(); return { ok: true };
+  });
+  /**
+   * Archiving closes the same workspaces a group delete would, but keeps a record of
+   * what was open so the sidebar can offer a restore. Nothing on disk is touched.
+   */
+  app.post<{ Params: { id: string } }>('/api/projects/:id/archive', async request => {
+    await ready();
+    const owner = project(request.params.id);
+    if (owner.worktree?.isLinked) fail('请归档主项目', 409);
+    if (!owner.path) fail('项目没有可用目录，无法归档', 409);
+    const body = plainObject(request.body);
+    const members = projectGroup(owner);
+    const linked = members.filter(item => item.id !== owner.id);
+    const targets = new Set(members.map(item => item.id));
+    const tabIds = new Set(snapshot().panels.filter(item => targets.has(item.projectId)).map(item => item.id));
+    if (snapshot().agents.some(item => tabIds.has(item.panelId) && ['running', 'queued'].includes(item.status)) && body.force !== true) {
+      fail('项目中有 Agent 正在运行，归档会终止其中的进程，请先确认', 409);
+    }
+    const record: ArchivedProject = {
+      id: randomUUID(), name: owner.name, path: owner.path, archivedAt: new Date().toISOString(),
+      sessions: tabIds.size,
+      worktrees: linked.map(item => ({ path: item.path, name: item.name })),
+    };
+    // A failed close leaves no record: the group is still visible and retryable.
+    await closeWorkspaceGroup(owner.id, linked.length > 0);
+    await closePanels(tabIds);
+    await source.refreshFresh();
+    // The newest record goes first; one path can only be archived once.
+    const archivedProjects = [record, ...preferences.ui.archivedProjects.filter(item => !samePath(item.path, record.path))];
+    await source.updateUi({ archivedProjects });
+    return { archived: record };
+  });
+  /** Reopen a main project (and its Worktrees) that was closed by archiving. */
+  app.post<{ Params: { id: string } }>('/api/archive/:id/restore', async request => {
+    // Look the record up before any refresh: a read that sees the path already open retires it.
+    const record = source.snapshot().ui.archivedProjects.find(item => item.id === request.params.id);
+    if (!record) fail('归档记录不存在', 404);
+    if (restoringArchives.has(record.id)) fail('这个归档项目正在恢复，请稍候', 409);
+    restoringArchives.add(record.id);
+    try {
+      await ready();
+      const path = await resolveProjectPath(record.path).catch(() => fail('项目目录不存在或无法访问，请检查路径后重试', 409));
+      const existing = snapshot().projects.find(item => samePath(item.path, path));
+      if (existing) {
+        const tab = snapshot().panels.find(item => item.id === preferences.ui.lastPanels[existing.id]) ?? snapshot().panels.find(item => item.projectId === existing.id);
+        await source.updateUi({
+          // Read the list at the write point: another client may have archived or
+          // removed records while this restore was awaiting.
+          archivedProjects: preferences.ui.archivedProjects.filter(item => item.id !== record.id),
+          ...(tab ? { activePanelId: tab.id, lastPanels: { [existing.id]: tab.id } } : {}),
+          collapsed: preferences.ui.collapsed.filter(id => id !== existing.id),
+        });
+        return { project: existing, panel: tab, failedWorktrees: [] };
+      }
+      if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
+      let created: any;
+      try {
+        created = await transport.call<any>('workspace.create', { cwd: path, label: record.name || basename(path), focus: false });
+      } catch {
+        fail('无法恢复这个项目，请检查 Herdr 连接后重试', 503);
+      }
+      // A Worktree that cannot reopen is reported, not fatal: the main project is the restore.
+      const failedWorktrees: { name: string; path: string; error: string }[] = [];
+      for (const worktree of record.worktrees) {
+        try {
+          const worktreePath = await resolveProjectPath(worktree.path).catch(() => { throw new Error('目录不存在或无法访问'); });
+          if (!(await isTrusted(worktreePath, trustedRoots))) throw new Error(TRUST_REQUIRED);
+          await transport.call('worktree.open', { workspace_id: created.workspace.workspace_id, path: worktreePath, focus: false });
+        } catch (error) {
+          failedWorktrees.push({
+            name: worktree.name, path: worktree.path,
+            error: error instanceof HerdrClientError
+              ? worktreeErrors[error.code] ?? 'Herdr 无法打开这个 Worktree，请检查目录后重试。'
+              : error instanceof Error ? error.message : '无法打开这个 Worktree',
+          });
+        }
+      }
+      await source.refreshFresh();
+      const restored = project(created.workspace.workspace_id), tab = panel(created.tab.tab_id);
+      // Same write-point read: a record archived or removed during the awaits above must survive.
+      await source.updateUi({
+        archivedProjects: preferences.ui.archivedProjects.filter(item => item.id !== record.id),
+        activePanelId: tab.id, lastPanels: { [restored.id]: tab.id },
+        collapsed: preferences.ui.collapsed.filter(id => id !== restored.id),
+      });
+      return { project: restored, panel: tab, failedWorktrees };
+    } finally {
+      restoringArchives.delete(record.id);
+    }
+  });
+  /** Forgetting an archive entry is preference-only: no Herdr call and no disk access. */
+  app.delete<{ Params: { id: string } }>('/api/archive/:id', async request => {
+    const archivedProjects = preferences.ui.archivedProjects;
+    if (!archivedProjects.some(item => item.id === request.params.id)) fail('归档记录不存在', 404);
+    await source.updateUi({ archivedProjects: archivedProjects.filter(item => item.id !== request.params.id) });
+    return { ok: true };
   });
   app.post<{ Params: { id: string } }>('/api/panels/:id/agents', async request => {
     await ready(); const tab = panel(request.params.id), owner = project(tab.projectId), body = object(request.body), kind = text(body.kind, 50);

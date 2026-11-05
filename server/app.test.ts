@@ -49,11 +49,15 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   calls: Rpc[] = [];
   output = new Map<string, string>();
   onStart?: (params: Record<string, unknown>) => void | Promise<void>;
+  /** Test-only gate at the start of workspace.create; tests can hold a restore mid-flight. */
+  onCreate?: (params: Record<string, unknown>) => void | Promise<void>;
   onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
   onSendText?: (params: Record<string, unknown>) => void | Promise<void>;
   /** Test-only branch labels for worktree workspaces; Herdr reports branches in worktree.list, not the snapshot. */
   worktreeBranches = new Map<string, string>();
   dirtyWorktrees = new Set<string>();
+  /** Herdr keeps git worktree metadata across a workspace close; reopening the checkout gets it back. */
+  closedWorktrees = new Map<string, NonNullable<NativeSnapshot['workspaces'][number]['worktree']>>();
   private serial = 0;
   constructor(readonly native: NativeSnapshot) { super(); }
   callsFor(method: string) { return this.calls.filter(call => call.method === method); }
@@ -69,8 +73,12 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       case 'agent.read': result = { read: { text: this.output.get(String(params.target)) || '' } }; break;
       case 'pane.list': result = { panes: this.native.panes.map(pane => ({ pane_id: pane.pane_id })) }; break;
       case 'workspace.create': {
-        const suffix = ++this.serial, workspace = { workspace_id: `herdr-workspace-created-${suffix}`, label: String(params.label), active_tab_id: `herdr-tab-created-${suffix}` };
-        const tab = { tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: 'Native tab', number: 1 };
+        await this.onCreate?.(params);
+        const suffix = ++this.serial, workspace: NativeSnapshot['workspaces'][number] = { workspace_id: `herdr-workspace-created-${suffix}`, label: String(params.label), active_tab_id: `herdr-tab-created-${suffix}` };
+        // Herdr attaches repo metadata lazily; a checkout it already knew gets it back on reopen.
+        const known = this.closedWorktrees.get(String(params.cwd));
+        if (known) workspace.worktree = structuredClone(known);
+        const tab = { tab_id: workspace.active_tab_id!, workspace_id: workspace.workspace_id, label: 'Native tab', number: 1 };
         const pane: HerdrPane = { pane_id: `herdr-pane-created-${suffix}`, workspace_id: workspace.workspace_id, tab_id: tab.tab_id, cwd: String(params.cwd), agent_status: 'idle' };
         this.native.workspaces.push(workspace); this.native.tabs.push(tab); this.native.panes.push(pane);
         result = { workspace, tab, pane }; break;
@@ -113,6 +121,10 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         if (!params.close_group && linked.length) throw new HerdrClientError('workspace_group_close_required', 'workspace has linked worktree workspaces');
         const workspaceIds = new Set([String(params.workspace_id), ...(params.close_group ? linked.map(workspace => workspace.workspace_id) : [])]);
         const tabs = new Set(this.native.tabs.filter(tab => workspaceIds.has(tab.workspace_id)).map(tab => tab.tab_id));
+        // Native Herdr reattaches worktree metadata to a checkout reopened by path.
+        for (const workspace of this.native.workspaces) {
+          if (workspaceIds.has(workspace.workspace_id) && workspace.worktree?.checkout_path) this.closedWorktrees.set(workspace.worktree.checkout_path, structuredClone(workspace.worktree));
+        }
         this.native.workspaces = this.native.workspaces.filter(workspace => !workspaceIds.has(workspace.workspace_id));
         this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
         this.native.panes = this.native.panes.filter(pane => !tabs.has(pane.tab_id));
@@ -1915,7 +1927,7 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(f.server.snapshot().ui.drafts[A1].text, 'DRAFT-ONLY-IN-MEMORY');
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'), saved = JSON.parse(disk);
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
-  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'archivedProjects', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
   await f.restart();
@@ -2126,4 +2138,253 @@ test('push routes explain a disabled service in Chinese', async t => {
   const unsubscribed = await f.call('POST', '/api/push/unsubscribe', { endpoint: record.endpoint });
   assert.equal(unsubscribed.statusCode, 503, unsubscribed.body);
   assert.match(unsubscribed.json().error, /推送暂不可用/);
+});
+
+/** Add an open workspace to the fixture the way Herdr's own snapshot would show it. */
+function addWorkspace(f: Awaited<ReturnType<typeof setup>>, id: string, label: string, path: string, worktree?: NativeSnapshot['workspaces'][number]['worktree']) {
+  const tabId = `${id}-tab`;
+  f.herdr.native.workspaces.push({ workspace_id: id, label, active_tab_id: tabId, ...(worktree ? { worktree } : {}) });
+  f.herdr.native.tabs.push({ tab_id: tabId, workspace_id: id, label: '1', number: f.herdr.native.tabs.length + 1 });
+  f.herdr.native.panes.push({ pane_id: `${id}-pane`, workspace_id: id, tab_id: tabId, cwd: path, agent_status: 'idle' });
+  return tabId;
+}
+
+test('archiving a main project closes its workspace, records what was open and survives a restart', async t => {
+  const f = await setup(t);
+  const path = join(f.root, 'one');
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  const record = archived.json().archived;
+  assert.equal(record.name, 'one');
+  assert.equal(record.path, path);
+  assert.match(record.archivedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(record.sessions, 1, '记录组内所有 Panel 数量');
+  assert.deepEqual(record.worktrees, []);
+  assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: false });
+  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), false, '归档后项目离开活跃列表');
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [path]);
+
+  const saved = JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'));
+  assert.deepEqual(saved.archivedProjects.map((item: { path: string }) => item.path), [path], '归档记录写入 ui-preferences.json');
+
+  await f.restart();
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [path], '重启后归档记录仍在');
+});
+
+test('archiving a project with a running Agent needs force, and the last project can be archived', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refresh();
+  const refused = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.match(refused.json().error, /归档会终止/);
+  assert.equal(f.herdr.callsFor('workspace.close').length, 0, '拒绝时不能关闭工作区');
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+
+  const forced = await f.call('POST', `/api/projects/${W1}/archive`, { force: true });
+  assert.equal(forced.statusCode, 200, forced.body);
+  assert.equal(f.herdr.callsFor('workspace.close').at(-1)?.params.workspace_id, W1);
+
+  // Unlike delete, archiving the final project is allowed: nothing on disk is removed.
+  const last = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  assert.equal(last.statusCode, 200, last.body);
+  assert.equal(f.server.snapshot().projects.length, 0);
+  assert.equal(f.server.snapshot().ui.archivedProjects.length, 2);
+  assert.equal(await readFile(join(f.root, 'one', 'hello.txt'), 'utf8'), 'hello one', '归档不触碰磁盘');
+});
+
+test('archiving a main project and its linked Worktrees closes the group and records the Worktrees', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'one'), checkout = join(f.root, 'wt-feature');
+  f.herdr.native.workspaces[0].worktree = { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  addWorkspace(f, 'linked-wt', 'feature', checkout, { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: checkout, is_linked_worktree: true });
+  await f.server.source.refresh();
+  assert.equal(f.server.snapshot().projects.length, 3);
+
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: true });
+  assert.deepEqual(archived.json().archived.worktrees, [{ path: checkout, name: 'feature' }]);
+  assert.equal(archived.json().archived.sessions, 2);
+  assert.equal(f.server.snapshot().projects.some(project => project.id === 'linked-wt'), false, '组内 Worktree 一起关闭');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), false);
+});
+
+test('restoring an archive recreates the workspace, reopens Worktrees and selects the main panel', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'one'), checkout = join(f.root, 'wt-feature');
+  await mkdir(checkout);
+  f.herdr.native.workspaces[0].worktree = { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  addWorkspace(f, 'linked-wt', 'feature', checkout, { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: checkout, is_linked_worktree: true });
+  await f.server.source.refresh();
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+
+  const restored = await f.call('POST', `/api/archive/${archived.json().archived.id}/restore`, {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  const body = restored.json();
+  assert.equal(body.project.path, repo);
+  assert.notEqual(body.project.worktree?.isLinked, true, '恢复的是主项目');
+  assert.deepEqual(body.failedWorktrees, []);
+  assert.ok(body.panel);
+  assert.deepEqual(f.herdr.callsFor('workspace.create').at(-1)?.params, { cwd: repo, label: 'one', focus: false });
+  assert.deepEqual(f.herdr.callsFor('worktree.open').at(-1)?.params, { workspace_id: body.project.id, path: checkout, focus: false });
+  assert.equal(body.panel.projectId, body.project.id);
+  assert.equal(f.server.snapshot().projects.some(project => project.worktree?.isLinked), true, 'Worktree 已重新打开');
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+  assert.equal(f.server.snapshot().ui.activePanelId, body.panel.id);
+  assert.equal(f.server.snapshot().ui.lastPanels[body.project.id], body.panel.id);
+});
+
+test('restoring a missing directory keeps the record; an untrusted directory returns trust_required', async t => {
+  const f = await setup(t);
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  await rm(join(f.root, 'one'), { recursive: true, force: true });
+  const missing = await f.call('POST', `/api/archive/${archived.json().archived.id}/restore`, {});
+  assert.equal(missing.statusCode, 409, missing.body);
+  assert.match(missing.json().error, /项目目录不存在或无法访问/);
+  assert.equal(f.server.snapshot().ui.archivedProjects.length, 1, '目录缺失时记录保留');
+  assert.equal(f.herdr.callsFor('workspace.create').length, 0, '目录不可用时不能创建 workspace');
+
+  const outside = await realpath(await mkdtemp(join(tmpdir(), 'bh-archive-outside-')));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  addWorkspace(f, 'outside-ws', 'outside', outside);
+  await f.server.source.refresh();
+  const outsideArchived = await f.call('POST', '/api/projects/outside-ws/archive', {});
+  assert.equal(outsideArchived.statusCode, 200, outsideArchived.body);
+  const refused = await f.call('POST', `/api/archive/${outsideArchived.json().archived.id}/restore`, {});
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.equal(refused.json().code, 'trust_required');
+  assert.ok(f.server.snapshot().ui.archivedProjects.some(item => item.id === outsideArchived.json().archived.id), '未信任时记录保留');
+  assert.equal(f.herdr.callsFor('workspace.create').length, 0);
+});
+
+test('restoring a path that is already open reuses that project without creating a workspace', async t => {
+  const f = await setup(t);
+  await f.server.source.updateUi({
+    archivedProjects: [{ id: 'already-open', name: 'one', path: join(f.root, 'one'), archivedAt: new Date().toISOString(), sessions: 1, worktrees: [] }],
+  });
+  const restored = await f.call('POST', '/api/archive/already-open/restore', {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(restored.json().project.id, W1);
+  assert.equal(restored.json().panel.id, T1);
+  assert.deepEqual(f.herdr.callsFor('workspace.create'), [], '已有活跃项目时不再创建 workspace');
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+  assert.equal(f.server.snapshot().ui.activePanelId, T1);
+});
+
+test('removing an archive record only touches preferences and never Herdr', async t => {
+  const f = await setup(t);
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  const before = f.herdr.calls.length;
+  const removed = await f.call('DELETE', `/api/archive/${archived.json().archived.id}`, {});
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(removed.json(), { ok: true });
+  assert.deepEqual(f.herdr.calls.slice(before), [], '移除记录不调用任何 Herdr 方法');
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8')).archivedProjects, []);
+  assert.equal((await f.call('DELETE', `/api/archive/${archived.json().archived.id}`, {})).statusCode, 404);
+});
+
+test('a project reopened outside the workbench retires its archive record on refresh', async t => {
+  const f = await setup(t);
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  addWorkspace(f, 'reopened-one', 'one', join(f.root, 'one'));
+  await f.server.source.refresh();
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, [], '外部重新打开后自动移除记录');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8')).archivedProjects, []);
+});
+
+test('archiving the same path twice keeps one record and puts the newest first', async t => {
+  const f = await setup(t);
+  const first = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(first.statusCode, 200, first.body);
+  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  assert.equal(second.statusCode, 200, second.body);
+  addWorkspace(f, 'reopened-one', 'one', join(f.root, 'one'));
+  await f.server.source.refresh();
+  const again = await f.call('POST', '/api/projects/reopened-one/archive', {});
+  assert.equal(again.statusCode, 200, again.body);
+  const records = f.server.snapshot().ui.archivedProjects;
+  assert.deepEqual(records.map(item => item.path), [join(f.root, 'one'), join(f.root, 'two')], '新记录排最前，同一路径只保留一条');
+  assert.equal(records[0].id, again.json().archived.id);
+  assert.notEqual(records[0].id, first.json().archived.id);
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+/** A broken gate must fail the test, never leave the test process waiting forever. */
+async function withTimeout<T>(promise: Promise<T>, message: string, ms = 5000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+test('a restore mid-flight keeps archives written by another client', async t => {
+  const f = await setup(t);
+  const first = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(first.statusCode, 200, first.body);
+  const entered = deferred(), release = deferred();
+  f.herdr.onCreate = async () => { entered.resolve(); await release.promise; };
+  t.after(() => release.resolve());
+  const restoring = f.call('POST', `/api/archive/${first.json().archived.id}/restore`, {});
+  await withTimeout(entered.promise, 'workspace.create was not called');
+  // Another client archives its own project while the restore waits inside workspace.create.
+  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  assert.equal(second.statusCode, 200, second.body);
+  release.resolve();
+  const restored = await restoring;
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [join(f.root, 'two')], '恢复不能覆盖并发写入的归档记录');
+  assert.equal(f.server.snapshot().ui.archivedProjects[0].id, second.json().archived.id);
+});
+
+test('a restore mid-flight never revives an archive record removed meanwhile', async t => {
+  const f = await setup(t);
+  const first = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(second.statusCode, 200, second.body);
+  const entered = deferred(), release = deferred();
+  f.herdr.onCreate = async () => { entered.resolve(); await release.promise; };
+  t.after(() => release.resolve());
+  const restoring = f.call('POST', `/api/archive/${first.json().archived.id}/restore`, {});
+  await withTimeout(entered.promise, 'workspace.create was not called');
+  const removed = await f.call('DELETE', `/api/archive/${second.json().archived.id}`, {});
+  assert.equal(removed.statusCode, 200, removed.body);
+  release.resolve();
+  const restored = await restoring;
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, [], '恢复完成后被移除的记录不能复活');
+});
+
+test('two concurrent restores of one archive create exactly one workspace', async t => {
+  const f = await setup(t);
+  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  const entered = deferred(), release = deferred();
+  f.herdr.onCreate = async () => { entered.resolve(); await release.promise; };
+  t.after(() => release.resolve());
+  const first = f.call('POST', `/api/archive/${archived.json().archived.id}/restore`, {});
+  await withTimeout(entered.promise, 'workspace.create was not called');
+  const second = await f.call('POST', `/api/archive/${archived.json().archived.id}/restore`, {});
+  assert.equal(second.statusCode, 409, second.body);
+  assert.match(second.json().error, /正在恢复/);
+  release.resolve();
+  const restored = await first;
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(f.herdr.callsFor('workspace.create').length, 1, '并发恢复只创建一次 workspace');
+  assert.equal(f.server.snapshot().projects.filter(project => project.path === join(f.root, 'one')).length, 1);
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
 });

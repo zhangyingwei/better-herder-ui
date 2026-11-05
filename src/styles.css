@@ -731,3 +731,54 @@ button.panel-row.ui-row:hover:not(:disabled) { background: transparent; }
 .ui-overlay--alert .alert-confirm-copy > * + * { margin-top: 10px; }
 /* The worktree checkbox keeps the standard row alignment inside the centered alert. */
 .ui-overlay--alert .alert-confirm-copy .ios-option-row { text-align: left; }
+
+/* ── Project / archive views ────────────────────────────────────────────────
+   One segmented switch per shell: full width under the desktop "new project"
+   button, inside the phone's list heading. The archive list is a quiet record
+   of closed groups — same rows on both ends, with the phone getting touch
+   density and hairline separators. */
+.sidebar-view-switch { margin: 14px 0 4px; }
+.sidebar-view-switch + .threads-heading { margin-top: 18px; }
+.archive-heading-note { margin-left: auto; color: #aaa99f; font-size: var(--text-sm); letter-spacing: 0; }
+
+.archive-list { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px; }
+/* The actions hold the first line, so the metadata and path can use the whole
+   row width; a 260px rail has room for a whole meta line only that way. */
+.archive-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'tile name restore more' 'tile meta meta meta' 'tile path path path'; align-items: center; column-gap: 6px; row-gap: 0; min-height: 48px; padding: 2px 3px 2px 6px; border-radius: 9px; }
+.archive-row:hover { background: #fdfdfb; box-shadow: 0 1px 2px rgba(38, 38, 34, .045), 0 8px 20px rgba(38, 38, 34, .035); }
+.archive-row.is-error { background: #faf3ef; }
+.archive-tile { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(145deg, #f2f1ec, #e8e6df); color: #8d8a7e; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7); grid-area: tile; align-self: center; }
+.archive-tile svg { width: 15px; height: 15px; color: inherit; }
+.archive-text { display: contents; }
+.archive-name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink); font-size: var(--text-2xl); font-weight: 600; letter-spacing: -.2px; line-height: 1.3; }
+.archive-meta { grid-area: meta; min-width: 0; overflow: hidden; color: #94948a; font-size: calc(11.5px * var(--ui-text-scale)); line-height: 1.35; font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.archive-path { grid-area: path; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-faint); font-family: var(--font-mono); font-size: calc(10.5px * var(--ui-text-scale)); letter-spacing: -.2px; line-height: 1.35; }
+.archive-restore { grid-area: restore; position: relative; flex: none; height: 24px; padding: 0 7px; border-radius: var(--radius-pill); background: #e2ebe3; color: #2f6b4f; font-size: var(--text-sm); font-weight: 600; line-height: 1; }
+.archive-restore:hover:not(:disabled) { background: #d7e5d9; }
+.archive-restore:active:not(:disabled) { background: #cbddce; transform: none; }
+.archive-restore:disabled { opacity: .6; }
+.archive-more { grid-area: more; position: relative; width: 22px; height: 24px; color: #9b9b90; }
+.archive-error { grid-column: 1 / -1; margin: 0; padding: 2px 2px 4px 38px; color: var(--color-error-text); font-size: var(--text-md); line-height: 1.45; }
+
+@media (max-width: 959px) {
+  .list-view-switch { margin-top: 12px; }
+  .sidebar .archive-list { gap: 0; padding: 0 12px 12px; }
+  .sidebar .archive-row { min-height: 64px; padding: 8px 6px; column-gap: 10px; border-radius: 13px; }
+  .sidebar .archive-row + .archive-row { border-top: 0; }
+  /* A border-top would curve around the row's radius and read as a card; an inset hairline stays a separator. */
+  .sidebar .archive-row + .archive-row::before { content: ''; position: absolute; top: 0; right: 8px; left: 8px; height: .5px; background: var(--color-hairline); }
+  .sidebar .archive-row:hover { background: transparent; box-shadow: none; }
+  .sidebar .archive-row.is-error { background: #faf3ef; border-radius: 13px; }
+  .sidebar .archive-tile { width: 36px; height: 36px; border-radius: 10px; }
+  .sidebar .archive-tile svg { width: 18px; height: 18px; }
+  .sidebar .archive-name { font-size: var(--text-2xl); }
+  .sidebar .archive-meta { font-size: var(--text-base); }
+  .sidebar .archive-path { font-size: calc(10.5px * var(--ui-text-scale)); }
+  .sidebar .archive-restore { height: 32px; padding: 0 12px; font-size: var(--text-base); }
+  /* Keep the 32px pill visually, but give it a 44px touch target. */
+  .sidebar .archive-restore::after { content: ''; position: absolute; inset: -6px -4px; }
+  .sidebar .archive-more { width: 32px; height: 32px; align-self: center; }
+  /* The 32px glyph keeps the row rhythm; its hit area still reaches 44px. */
+  .sidebar .archive-more::after { content: ''; position: absolute; inset: -6px; border-radius: var(--radius-circle); }
+  .sidebar .archive-error { padding: 2px 2px 6px 46px; font-size: var(--text-base); }
+}

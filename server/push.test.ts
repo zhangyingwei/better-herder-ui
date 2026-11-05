@@ -53,7 +53,7 @@ function agent(overrides: Partial<Agent> & { id: string }): Agent {
 function snapshot(agents: Agent[], messages: Message[] = []): Snapshot {
   return {
     projects: [], panels: [], agents, messages, runs: [], pending: [], backgroundTasks: [], capabilities: [],
-    ui: { collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {} },
+    ui: { collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {}, archivedProjects: [] },
     runtime: { name: 'Herdr', version: 'fixture', status: 'ready', detail: '' }, seq: 0,
   };
 }

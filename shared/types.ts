@@ -2,6 +2,12 @@ export type AgentKind = 'claude' | 'codex' | 'pi';
 export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancelled';
 export type ToolTab = 'browser' | 'files' | 'subagents' | 'background';
 export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: string; checkoutPath: string; isLinked: boolean }
+/** One Worktree that was open when its project group was archived; restore reopens it by path. */
+export interface ArchivedWorktree { path: string; name: string }
+/** A closed project group kept for later restore; disk contents are never touched. */
+export interface ArchivedProject { id: string; name: string; path: string; archivedAt: string; sessions: number; worktrees: ArchivedWorktree[] }
+/** Restore always returns the main workspace; Worktrees that could not reopen are reported, not fatal. */
+export interface RestoredArchive { project: Project; panel?: Panel; failedWorktrees: { name: string; path: string; error: string }[] }
 export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree; /** Git's own worktree command works on this checkout, whether or not Herdr has attached metadata yet. */ supportsWorktree?: boolean }
 export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
 export interface WorktreeListing { worktrees: WorktreeSummary[]; branches: string[]; currentBranch: string; repoName: string; repoRoot: string }
@@ -34,7 +40,7 @@ export interface Message { id: string; panelId: string; agentId: string; role: '
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
 export interface PanelUi { activeAgentId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
-export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number> }
+export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'error'; error?: string; createdAt: string }
 export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }

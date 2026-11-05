@@ -10,7 +10,7 @@ import './icon.css';
  * icons and deliberately stay out.
  */
 export const ICON_NAMES = [
-  'alert', 'alert-circle', 'arrow', 'back', 'bell', 'brain', 'branch', 'browser',
+  'alert', 'alert-circle', 'archive', 'arrow', 'back', 'bell', 'brain', 'branch', 'browser',
   'camera', 'check', 'chevron', 'chevron-down', 'clock', 'close', 'diff', 'disk', 'down',
   'file', 'fit', 'folder', 'folder-open', 'folder-plus', 'forward', 'gear', 'globe',
   'go', 'image', 'install', 'link', 'lock', 'menu', 'more', 'panel', 'plus',
@@ -23,6 +23,8 @@ export type IconName = (typeof ICON_NAMES)[number];
 const PATHS: Record<IconName, ReactNode> = {
   // App.tsx Glyph
   alert: <><path d="M12 7.5v5.4" /><path d="M12 16.6h.01" /></>,
+  // Lid, body and the middle label line: the same line weight as every other icon.
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" /><path d="M10 12.5h4" /></>,
   arrow: <path d="M7 17 17 7M7 7h10v10" />,
   back: <path d="m15 6-6 6 6 6" />,
   branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7a8 8 0 0 1-8 8H6" /></>,

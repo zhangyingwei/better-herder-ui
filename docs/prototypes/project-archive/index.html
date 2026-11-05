@@ -1,0 +1,302 @@
+<h2>C 方案细化：项目 / 归档 视图切换</h2>
+<p class="subtitle">手机端是列表页内的分段视图；桌面端是侧栏内的工作区切换。下面是两端的完整状态流。</p>
+
+<style>
+  .sec-title { font-size: 15px; letter-spacing: .08em; color: #7c766b; margin: 28px 0 12px; }
+  .phone-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 26px 30px; }
+  @media (max-width: 900px) { .phone-grid { grid-template-columns: 1fr; } }
+  .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .caption { font-size: 12px; color: #7c766b; line-height: 1.6; text-align: center; max-width: 340px; }
+  .caption b { color: #4d483f; }
+
+  .phone { position: relative; width: 100%; max-width: 340px; background: #f6f6f3; border: 9px solid #1c1c1e; border-radius: 40px; overflow: hidden; box-shadow: 0 12px 30px rgba(0,0,0,.18); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #1c1c1e; }
+  .ph-status { display: flex; justify-content: space-between; padding: 10px 20px 2px; font-size: 11px; font-weight: 600; }
+  .ph-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 9px 18px 0; }
+  .ph-head h4 { margin: 0; font-size: 30px; letter-spacing: -.5px; line-height: 1.2; }
+  .ph-head .plus { width: 32px; height: 32px; border-radius: 50%; background: #ebe5da; display: grid; place-items: center; font-size: 20px; color: #5d574c; margin-top: 2px; }
+  .ph-sub { padding: 4px 18px 10px; font-size: 12px; color: #8b8478; line-height: 1.5; }
+  .ph-sub .sep { color: #b9b2a5; }
+  .ph-segwrap { padding: 0 18px 12px; }
+  .seg { display: flex; gap: 3px; background: rgba(118,118,128,.12); border-radius: 11px; padding: 3px; font-size: 13px; }
+  .seg b { flex: 1; text-align: center; background: #fff; padding: 6px 0; border-radius: 8px; box-shadow: 0 1px 3px rgba(32,32,24,.14); font-weight: 500; }
+  .seg span { flex: 1; text-align: center; padding: 6px 0; color: #7c766b; }
+  .ph-list { padding: 0 12px 14px; }
+  .ph-row { display: flex; align-items: center; gap: 11px; padding: 11px 9px; border-radius: 13px; min-height: 56px; }
+  .ph-row + .ph-row { border-top: 1px solid #e8e8e1; }
+  .ph-tile { width: 35px; height: 35px; border-radius: 10px; display: grid; place-items: center; font-size: 17px; flex: none; }
+  .t1 { background: #dbe7dc; } .t2 { background: #eadfd2; } .t3 { background: #dfe3ee; } .t4 { background: #e8e0ea; }
+  .ph-text { min-width: 0; flex: 1; }
+  .ph-name { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; letter-spacing: -.1px; }
+  .ph-meta { margin-top: 3px; font-size: 11.5px; color: #8b8478; display: flex; gap: 5px; align-items: center; line-height: 1.45; }
+  .ph-path { margin-top: 1px; font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: #a09a8e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 215px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .dot.run { background: #3d8f5f; } .dot.wait { background: #d08a2e; }
+  .ph-more { color: #a8a196; font-size: 19px; padding: 0 3px; }
+  .restore { border: 0; background: #e2ebe3; color: #2f6b4f; font-size: 12.5px; font-weight: 600; padding: 0 12px; height: 32px; border-radius: 999px; flex: none; }
+  .restore.dim { opacity: .5; }
+  .ph-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 54px 34px 70px; }
+  .ph-empty .glyph { width: 58px; height: 58px; border-radius: 17px; background: #ebe5da; color: #8b8478; display: grid; place-items: center; font-size: 26px; margin-bottom: 16px; }
+  .ph-empty strong { font-size: 16px; font-weight: 600; }
+  .ph-empty p { font-size: 12.5px; line-height: 1.65; color: #8b8478; margin: 8px 0 0; }
+
+  /* phone overlays */
+  .scrim-phone { position: absolute; inset: 0; background: rgba(30,28,22,.32); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: #faf7f1; border-radius: 16px 16px 0 0; overflow: hidden; box-shadow: 0 -10px 40px rgba(0,0,0,.18); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: .5px solid #e5dfd2; font-size: 12.5px; color: #7c766b; }
+  .sheet-head b { color: #2f6b4f; font-weight: 500; }
+  .sheet-title { text-align: center; font-size: 13px; font-weight: 600; color: #1c1c1e; padding: 13px 16px; border-bottom: .5px solid #e5dfd2; }
+  .sheet button.item { display: block; width: 100%; padding: 14px 16px; text-align: center; font-size: 15px; color: #1c1c1e; border-bottom: .5px solid #e8e2d6; background: #faf7f1; }
+  .sheet button.item.hl { color: #2f6b4f; font-weight: 600; background: #f1f4ee; }
+  .sheet button.item.danger { color: #a75f51; }
+  .sheet-gap { height: 7px; background: #e9e3d8; }
+  .dialog { margin: 0 12px 14px; background: #fbf8f2; border-radius: 15px; padding: 18px 16px 14px; box-shadow: 0 18px 40px rgba(30,26,18,.24); }
+  .dialog h5 { margin: 0 0 7px; font-size: 16px; text-align: center; }
+  .dialog p { margin: 0; font-size: 12.5px; line-height: 1.65; color: #6f6a60; text-align: center; }
+  .dialog .warn { margin-top: 10px; background: #f6eedc; color: #947431; border: 1px solid #e9dcb9; border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.55; text-align: left; }
+  .dialog .acts { display: grid; gap: 8px; margin-top: 15px; }
+  .dialog .acts button { min-height: 44px; border-radius: 10px; font-size: 15px; font-weight: 500; }
+  .dialog .cancel { background: #efe9de; color: #4d483f; }
+  .dialog .go { background: #33352e; color: #fff; }
+  .dialog .go.danger { background: #a75f51; }
+
+  /* desktop */
+  .desk-wrap { margin-top: 6px; }
+  .desk { position: relative; width: 100%; max-width: 640px; background: #f6f6f3; border: 1px solid #d9d2c4; border-radius: 14px; overflow: hidden; box-shadow: 0 14px 34px rgba(50,42,28,.16); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #1c1c1e; }
+  .desk-bar { height: 27px; background: #ebebe5; display: flex; align-items: center; gap: 5px; padding: 0 10px; border-bottom: 1px solid #deded6; }
+  .desk-bar i { width: 8px; height: 8px; border-radius: 50%; background: #cfc7b8; }
+  .desk-bar span { margin-left: auto; font-size: 9px; color: #8b8478; }
+  .desk-body { display: flex; height: 420px; }
+  .dsb { position: relative; width: 260px; flex: none; background: linear-gradient(180deg,#f6f6f3,#efefeb); border-right: 1px solid #e5e5de; padding: 14px 12px 12px; display: flex; flex-direction: column; }
+  .brand { font-size: 14px; font-weight: 650; letter-spacing: -.5px; padding: 0 11px 18px; display: flex; align-items: center; gap: 6px; }
+  .brand i { width: 15px; height: 15px; border-radius: 4px; background: #2f6b4f; display: inline-block; }
+  .newbtn { display: flex; align-items: center; gap: 7px; background: #fafaf8; border: 1px solid #deded6; border-radius: 8px; padding: 8px 10px; font-size: 11px; color: #4d483f; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .newbtn em { margin-left: auto; font-style: normal; font-size: 8.5px; color: #9a9387; }
+  .dseg { margin: 14px 0 4px; }
+  .sec { font-size: 9px; letter-spacing: .1em; color: #8a8a80; padding: 0 10px; margin: 14px 0 7px; display: flex; justify-content: space-between; }
+  .drow { display: flex; align-items: center; gap: 8px; padding: 7px 7px; border-radius: 7px; min-height: 36px; }
+  .drow:hover { background: #e9e9e3; }
+  .dtile { width: 23px; height: 23px; border-radius: 7px; display: grid; place-items: center; font-size: 11px; flex: none; }
+  .dtext { min-width: 0; flex: 1; }
+  .dname { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dmeta { font-size: 8.5px; color: #8b8478; margin-top: 2px; display: flex; gap: 4px; align-items: center; }
+  .dmore { color: #a8a196; font-size: 14px; padding: 0 2px; }
+  .dsb-foot { margin-top: auto; padding: 9px 8px 0; border-top: 1px solid #e5e5de; font-size: 9px; color: #8b8478; display: flex; justify-content: space-between; }
+  .dmain { flex: 1; background: #f6f6f3; padding: 15px 18px; position: relative; }
+  .dtitle { font-size: 13px; font-weight: 600; }
+  .dsub { font-size: 9px; color: #8b8478; margin-top: 3px; }
+  .dbubble { margin-top: 20px; background: #fff; border: 1px solid #e8e8e1; border-radius: 10px; padding: 11px 13px; font-size: 10px; color: #6f6a60; line-height: 1.65; }
+  .dcomposer { position: absolute; left: 18px; right: 18px; bottom: 16px; height: 32px; background: #fff; border: 1px solid #e3dccf; border-radius: 9px; font-size: 9.5px; color: #b0a99d; display: flex; align-items: center; padding: 0 10px; }
+  .dpop { position: absolute; left: 175px; top: 196px; width: 200px; background: #fdfdf8; border: 1px solid #dfdfd4; border-radius: 7px; box-shadow: 0 10px 30px rgba(30,26,18,.18); padding: 4px; z-index: 2; }
+  .dpop button { display: block; width: 100%; min-height: 30px; text-align: left; padding: 0 9px; border-radius: 4px; font-size: 10.5px; color: #1c1c1e; }
+  .dpop button.hl { background: #eff3ec; color: #2f6b4f; font-weight: 600; }
+  .dpop button.danger { color: #a75f51; }
+  .dpop .sep { height: 1px; background: #e9e4da; margin: 4px 6px; }
+  .desk-overlay { position: absolute; inset: 27px 0 0 0; background: rgba(30,28,22,.26); display: grid; place-items: center; z-index: 3; }
+  .dmodal { width: 400px; background: #fbf8f2; border: 1px solid #ddd5c6; border-radius: 13px; box-shadow: 0 24px 60px rgba(30,26,18,.3); padding: 19px 20px 16px; }
+  .dmodal h5 { margin: 0 0 8px; font-size: 14px; }
+  .dmodal p { margin: 0; font-size: 11px; line-height: 1.7; color: #6f6a60; }
+  .dmodal .warn { margin-top: 10px; background: #f6eedc; color: #947431; border: 1px solid #e9dcb9; border-radius: 7px; padding: 8px 10px; font-size: 10.5px; }
+  .dmodal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .dmodal .acts button { min-height: 30px; padding: 0 13px; border-radius: 6px; font-size: 11px; font-weight: 500; }
+  .dmodal .cancel { background: #efe9de; color: #4d483f; }
+  .dmodal .go { background: #33352e; color: #fff; }
+  .dmodal .go.danger { background: #a75f51; }
+
+  .rules { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
+  @media (max-width: 760px) { .rules { grid-template-columns: 1fr; } }
+  .rule { background: #fff; border: 1px solid #e5e0d6; border-radius: 12px; padding: 14px 16px; }
+  .rule h4 { margin: 0 0 5px; font-size: 13px; }
+  .rule p { margin: 0; font-size: 12px; line-height: 1.65; color: #6f6a60; }
+  .rule code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; background: #f2ede4; padding: 1px 4px; border-radius: 4px; }
+</style>
+
+<div class="sec-title">手机端</div>
+<div class="phone-grid">
+
+  <!-- P1 -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="ph-status"><span>9:41</span><span>●●● ᯤ ▮</span></div>
+      <div class="ph-head"><h4>项目</h4><span class="plus">＋</span></div>
+      <div class="ph-sub">3 个项目 <span class="sep">·</span> 7 个会话 <span class="sep">·</span> 1 个进行中</div>
+      <div class="ph-segwrap"><div class="seg"><b>项目 3</b><span>归档 3</span></div></div>
+      <div class="ph-list">
+        <div class="ph-row"><span class="ph-tile t1">▣</span><span class="ph-text"><span class="ph-name">私房菜点单</span><span class="ph-meta"><i class="dot run"></i>1 进行中 · 3 个会话</span><span class="ph-path">~/Projects/menu-order</span></span><span class="ph-more">⋯</span></div>
+        <div class="ph-row"><span class="ph-tile t2">▣</span><span class="ph-text"><span class="ph-name">Better Herdr</span><span class="ph-meta"><i class="dot wait"></i>1 等待回答 · 2 个会话</span><span class="ph-path">~/Developer/better-herdr-ui</span></span><span class="ph-more">⋯</span></div>
+        <div class="ph-row"><span class="ph-tile t3">▣</span><span class="ph-text"><span class="ph-name">旧官网重构</span><span class="ph-meta">1 个会话 · 2 天前</span><span class="ph-path">~/Projects/old-site</span></span><span class="ph-more">⋯</span></div>
+      </div>
+      <div class="scrim-phone">
+        <div class="sheet">
+          <div class="sheet-head"><span>私房菜点单</span><b>取消</b></div>
+          <button class="item">新建会话</button>
+          <button class="item">新建 Worktree</button>
+          <button class="item">复制路径</button>
+          <button class="item">重命名项目</button>
+          <button class="item hl">归档项目</button>
+          <button class="item danger">关闭项目</button>
+          <div class="sheet-gap"></div>
+          <button class="item" style="border-bottom:0;color:#2f6b4f">取消</button>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>入口：</b>项目行的 ⋯ 菜单新增「归档项目」，位于重命名与关闭之间；点它进入下一步确认。</div>
+  </div>
+
+  <!-- P2 -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="ph-status"><span>9:41</span><span>●●● ᯤ ▮</span></div>
+      <div class="ph-head"><h4>归档</h4></div>
+      <div class="ph-sub">3 个已归档项目 <span class="sep">·</span> 最近归档在前</div>
+      <div class="ph-segwrap"><div class="seg"><span>项目 3</span><b>归档 3</b></div></div>
+      <div class="ph-list">
+        <div class="ph-row"><span class="ph-tile t4" style="filter:saturate(.55)">▣</span><span class="ph-text"><span class="ph-name">发票小工具</span><span class="ph-meta">3 周前归档 · 2 个会话</span><span class="ph-path">~/Projects/invoice</span></span><button class="restore">恢复</button><span class="ph-more">⋯</span></div>
+        <div class="ph-row"><span class="ph-tile t3" style="filter:saturate(.55)">▣</span><span class="ph-text"><span class="ph-name">旧官网重构</span><span class="ph-meta">6 月 12 日归档 · 1 个会话 · 1 个 Worktree</span><span class="ph-path">~/Projects/old-site</span></span><button class="restore">恢复</button><span class="ph-more">⋯</span></div>
+        <div class="ph-row" style="background:#faf3ef"><span class="ph-tile t1" style="filter:saturate(.55)">▣</span><span class="ph-text"><span class="ph-name">实验 / 语音笔记</span><span class="ph-meta" style="color:#a75f51">目录不存在或无法访问</span><span class="ph-path">~/Labs/voice</span></span><button class="restore dim">重试</button><span class="ph-more">⋯</span></div>
+        <div class="ph-row"><span class="ph-tile t2" style="filter:saturate(.55)">▣</span><span class="ph-text"><span class="ph-name">课程表插件</span><span class="ph-meta">5 月 30 日归档 · 4 个会话</span><span class="ph-path">~/Labs/timetable</span></span><button class="restore">恢复</button><span class="ph-more">⋯</span></div>
+      </div>
+    </div>
+    <div class="caption"><b>归档视图：</b>每行保留名称、路径、归档时间、会话与 Worktree 数量；右侧「恢复」直接操作，⋯ 里只有「从归档中移除」。恢复失败在原行提示，不弹错误横幅。</div>
+  </div>
+
+  <!-- P3 -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="ph-status"><span>9:41</span><span>●●● ᯤ ▮</span></div>
+      <div class="ph-head"><h4>项目</h4><span class="plus">＋</span></div>
+      <div class="ph-sub">3 个项目 <span class="sep">·</span> 7 个会话 <span class="sep">·</span> 1 个进行中</div>
+      <div class="ph-segwrap"><div class="seg"><b>项目 3</b><span>归档 3</span></div></div>
+      <div class="ph-list">
+        <div class="ph-row"><span class="ph-tile t1">▣</span><span class="ph-text"><span class="ph-name">私房菜点单</span><span class="ph-meta"><i class="dot run"></i>1 进行中 · 3 个会话</span></span><span class="ph-more">⋯</span></div>
+        <div class="ph-row"><span class="ph-tile t2">▣</span><span class="ph-text"><span class="ph-name">Better Herdr</span><span class="ph-meta">2 个会话</span></span><span class="ph-more">⋯</span></div>
+      </div>
+      <div class="scrim-phone">
+        <div class="dialog">
+          <h5>归档项目</h5>
+          <p>将「私房菜点单」及其 1 个 Worktree 工作区移到归档，并结束所有会话。磁盘上的文件、分支和 Git 记录都会保留。</p>
+          <div class="warn">有 1 个 Agent 正在运行，归档会立即终止它。</div>
+          <div class="acts"><button class="cancel">取消</button><button class="go danger">归档项目</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>确认：</b>手机端沿用底部弹窗；标题、说明、运行中警告，按钮上下排列。桌面端同一文案改为居中紧凑弹窗、按钮右对齐。</div>
+  </div>
+
+  <!-- P4 -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="ph-status"><span>9:41</span><span>●●● ᯤ ▮</span></div>
+      <div class="ph-head"><h4>归档</h4></div>
+      <div class="ph-sub">0 个已归档项目</div>
+      <div class="ph-segwrap"><div class="seg"><span>项目 3</span><b>归档 0</b></div></div>
+      <div class="ph-list">
+        <div class="ph-empty">
+          <span class="glyph">▤</span>
+          <strong>还没有归档项目</strong>
+          <p>在项目行的 ⋯ 菜单里选择「归档项目」。归档会关闭工作区，但保留磁盘上的文件。</p>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>空状态：</b>归档数为 0 时，切换器仍然保留（不隐藏），让入口位置稳定并提供发现性；空状态说明如何产生第一条归档。</div>
+  </div>
+
+</div>
+
+<div class="sec-title">桌面端</div>
+<div class="desk-wrap">
+  <div class="desk">
+    <div class="desk-bar"><i></i><i></i><i></i><span>Better Herdr</span></div>
+    <div class="desk-body">
+      <div class="dsb">
+        <div class="brand"><i></i>Better Herdr</div>
+        <div class="newbtn">＋ 新建项目<em>本地项目</em></div>
+        <div class="dseg"><div class="seg" style="font-size:10px"><b>项目 3</b><span>归档 3</span></div></div>
+        <div class="sec"><span>会话</span><span>1 进行中</span></div>
+        <div class="drow"><span class="dtile t1">▣</span><span class="dtext"><span class="dname">私房菜点单</span><span class="dmeta"><i class="dot run"></i> 1 进行中 · 3 个会话</span></span><span class="dmore">⋯</span></div>
+        <div class="drow"><span class="dtile t2">▣</span><span class="dtext"><span class="dname">Better Herdr</span><span class="dmeta"><i class="dot wait"></i> 1 等待回答 · 2 个会话</span></span><span class="dmore">⋯</span></div>
+        <div class="drow"><span class="dtile t3">▣</span><span class="dtext"><span class="dname">旧官网重构</span><span class="dmeta">1 个会话 · 2 天前</span></span><span class="dmore">⋯</span></div>
+        <div class="dsb-foot"><span>● Herdr 已连接</span><span>⚙</span></div>
+        <div class="dpop">
+          <button>新建会话</button>
+          <button>新建 Worktree</button>
+          <button>复制路径</button>
+          <button>重命名项目</button>
+          <button class="hl">归档项目</button>
+          <div class="sep"></div>
+          <button class="danger">关闭项目</button>
+        </div>
+      </div>
+      <div class="dmain">
+        <div class="dtitle">私房菜点单 · 会话</div>
+        <div class="dsub">main · Claude Code</div>
+        <div class="dbubble">把菜单页的骨架搭出来，先跑通点单流程。</div>
+        <div class="dcomposer">给 Agent 发消息…</div>
+      </div>
+    </div>
+  </div>
+  <div class="caption" style="text-align:left;max-width:640px;margin-top:10px"><b>桌面入口：</b>分段控件固定在「新建项目」下方、会话标题上方；项目行 ⋯ 菜单新增「归档项目」。菜单保持桌面紧凑高度（约 30px）。</div>
+</div>
+
+<div class="desk-wrap" style="margin-top:18px">
+  <div class="desk">
+    <div class="desk-bar"><i></i><i></i><i></i><span>Better Herdr</span></div>
+    <div class="desk-body">
+      <div class="dsb">
+        <div class="brand"><i></i>Better Herdr</div>
+        <div class="newbtn">＋ 新建项目<em>本地项目</em></div>
+        <div class="dseg"><div class="seg" style="font-size:10px"><span>项目 3</span><b>归档 3</b></div></div>
+        <div class="sec"><span>已归档项目</span><span>最近归档在前</span></div>
+        <div class="drow" style="min-height:48px;align-items:flex-start"><span class="dtile t4" style="filter:saturate(.55);margin-top:3px">▣</span><span class="dtext"><span class="dname">发票小工具</span><span class="dmeta">3 周前归档 · 2 个会话</span><span class="dmeta" style="font-family:ui-monospace,Menlo,monospace;color:#aaa396">~/Projects/invoice</span></span><button class="restore" style="height:24px;font-size:9px;padding:0 8px;margin-top:5px">恢复</button><span class="dmore">⋯</span></div>
+        <div class="drow" style="min-height:48px;align-items:flex-start"><span class="dtile t3" style="filter:saturate(.55);margin-top:3px">▣</span><span class="dtext"><span class="dname">旧官网重构</span><span class="dmeta">6 月 12 日归档 · 1 个会话 · 1 个 Worktree</span><span class="dmeta" style="font-family:ui-monospace,Menlo,monospace;color:#aaa396">~/Projects/old-site</span></span><button class="restore" style="height:24px;font-size:9px;padding:0 8px;margin-top:5px">恢复</button><span class="dmore">⋯</span></div>
+        <div class="drow" style="min-height:48px;align-items:flex-start;background:#faf3ef"><span class="dtile t1" style="filter:saturate(.55);margin-top:3px">▣</span><span class="dtext"><span class="dname">实验 / 语音笔记</span><span class="dmeta" style="color:#a75f51">目录不存在或无法访问</span><span class="dmeta" style="font-family:ui-monospace,Menlo,monospace;color:#aaa396">~/Labs/voice</span></span><button class="restore dim" style="height:24px;font-size:9px;padding:0 8px;margin-top:5px">重试</button><span class="dmore">⋯</span></div>
+        <div class="drow" style="min-height:48px;align-items:flex-start"><span class="dtile t2" style="filter:saturate(.55);margin-top:3px">▣</span><span class="dtext"><span class="dname">课程表插件</span><span class="dmeta">5 月 30 日归档 · 4 个会话</span><span class="dmeta" style="font-family:ui-monospace,Menlo,monospace;color:#aaa396">~/Labs/timetable</span></span><button class="restore" style="height:24px;font-size:9px;padding:0 8px;margin-top:5px">恢复</button><span class="dmore">⋯</span></div>
+        <div class="dsb-foot"><span>● Herdr 已连接</span><span>⚙</span></div>
+      </div>
+      <div class="dmain">
+        <div class="dtitle">已归档项目</div>
+        <div class="dsub">恢复会按原路径重新打开工作区，并把视图切回「项目」。</div>
+        <div class="dbubble" style="color:#8b8478">归档记录保存在服务端，手机和电脑看到同一份列表。</div>
+      </div>
+    </div>
+  </div>
+  <div class="caption" style="text-align:left;max-width:640px;margin-top:10px"><b>桌面归档视图：</b>行高略高于项目行（约 48px），名称、时间与会话数、路径分层；「恢复」在行内，⋯ 中提供「从归档中移除」。</div>
+</div>
+
+<div class="desk-wrap" style="margin-top:18px">
+  <div class="desk">
+    <div class="desk-bar"><i></i><i></i><i></i><span>Better Herdr</span></div>
+    <div class="desk-body">
+      <div class="dsb">
+        <div class="brand"><i></i>Better Herdr</div>
+        <div class="newbtn">＋ 新建项目<em>本地项目</em></div>
+        <div class="dseg"><div class="seg" style="font-size:10px"><b>项目 3</b><span>归档 3</span></div></div>
+        <div class="sec"><span>会话</span><span>1 进行中</span></div>
+        <div class="drow"><span class="dtile t1">▣</span><span class="dtext"><span class="dname">私房菜点单</span><span class="dmeta"><i class="dot run"></i> 1 进行中 · 3 个会话</span></span><span class="dmore">⋯</span></div>
+        <div class="dsb-foot"><span>● Herdr 已连接</span><span>⚙</span></div>
+      </div>
+      <div class="dmain">
+        <div class="dtitle">私房菜点单 · 会话</div>
+        <div class="dbubble">把菜单页的骨架搭出来，先跑通点单流程。</div>
+      </div>
+    </div>
+    <div class="desk-overlay">
+      <div class="dmodal">
+        <h5>归档项目</h5>
+        <p>将「私房菜点单」及其 1 个 Worktree 工作区移到归档，并结束所有会话。磁盘上的文件、分支和 Git 记录都会保留。</p>
+        <div class="warn">有 1 个 Agent 正在运行，归档会立即终止它。</div>
+        <div class="acts"><button class="cancel">取消</button><button class="go danger">归档项目</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="caption" style="text-align:left;max-width:640px;margin-top:10px"><b>桌面确认：</b>居中弹窗、紧凑正文、按钮右对齐；与手机共用同一套文案和危险色。</div>
+</div>
+
+<div class="sec-title">关键规则</div>
+<div class="rules">
+  <div class="rule"><h4>归档即关闭、但可逆</h4><p>归档记录写在服务端，关闭 Herdr 工作区并保留磁盘文件、分支和 Git 记录。恢复时按原路径重新打开，会话通过原生记录继续可见，但正在运行的 Agent 会中断。</p></div>
+  <div class="rule"><h4>整组归档与恢复</h4><p>主项目归档时，连同它下面已打开的 Worktree 一起归档；恢复时先打开主项目，再用 <code>worktree.open</code> 逐个挂回，保持原来的项目分组。</p></div>
+  <div class="rule"><h4>恢复的三种结果</h4><p>路径存在则打开并切回「项目」视图；路径已被打开则直接采用，不重复创建；目录不存在则在原行显示「目录不存在或无法访问」，记录继续保留。</p></div>
+  <div class="rule"><h4>移除只删记录</h4><p>归档行的 ⋯ 只有「从归档中移除」，二次确认文案明确说明不删除磁盘文件；之后仍可从目录重新接入项目。</p></div>
+  <div class="rule"><h4>不设「至少保留一个」</h4><p>关闭项目仍要求至少保留一个；归档允许把最后一个项目也归档。此时项目视图显示空状态，归档视图仍可恢复。</p></div>
+  <div class="rule"><h4>去重与外部重开</h4><p>同一路径只保留一条归档记录。若项目在归档期间被其他客户端或 Herdr 重新打开，归档记录自动移除，避免同一条目同时出现在两个视图。</p></div>
+</div>

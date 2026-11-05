@@ -1,9 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { UiState } from '../shared/types.js';
-const initial = (): UiState => ({ collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {} });
+const initial = (): UiState => ({ collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {}, archivedProjects: [] });
 
-/** Only presentation preferences reach disk. Drafts never leave process memory. */
+/** Only presentation preferences and the archive index reach disk. Drafts never leave process memory. */
 export class Preferences {
   private value = initial();
   private saving = Promise.resolve();
@@ -21,6 +21,7 @@ export class Preferences {
         drafts: {},
         completionSeen: { ...(saved.completionSeen ?? {}) },
         attentionSeen: { ...(saved.attentionSeen ?? {}) },
+        archivedProjects: Array.isArray(saved.archivedProjects) ? saved.archivedProjects : [],
       };
     } catch { /* First run or recoverable preference corruption. */ }
   }

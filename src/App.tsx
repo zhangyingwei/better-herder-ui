@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
-import type { Agent, AgentCapability, FileChange, FileEntry, Message, Panel, PanelUi, Project, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
+import type { Agent, AgentCapability, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
@@ -18,7 +18,7 @@ import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttent
 import { sessionActivity, type SessionActivity } from './session-activity';
 import { childrenOf } from './subagents';
 import { modalClassNames, useIsMobile } from './modal';
-import { AlertDialog, Button, Icon, ListRow, Overlay, Popover, Sheet, useOverlayOpen, type IconName } from './ui';
+import { AlertDialog, Button, Icon, ListRow, Overlay, Popover, SegmentedControl, Sheet, StateView, useOverlayOpen, type IconName } from './ui';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
@@ -53,16 +53,17 @@ import { Conversation } from './components/Conversation';
 const Tools = lazy(() => import('./components/Tools').then(module => ({ default: module.Tools })));
 
 type Draft = { text: string; contexts: string[] };
+type SidebarView = 'projects' | 'archive';
 const emptyDraft: Draft = { text: '', contexts: [] };
 /**
  * App's 15 line icons now render from the shared registry. The local names and
  * the 18px default stay so no call site changes; `folderOpen` is the one name
  * the shared set spells with a dash. Geometry is identical (see icon.tsx).
  */
-const GLYPH_ICONS: Record<'plus' | 'close' | 'menu' | 'back' | 'folder' | 'folderOpen' | 'chevron' | 'panel' | 'branch' | 'more' | 'check' | 'alert' | 'arrow' | 'gear' | 'refresh', IconName> = {
+const GLYPH_ICONS: Record<'plus' | 'close' | 'menu' | 'back' | 'folder' | 'folderOpen' | 'chevron' | 'panel' | 'branch' | 'more' | 'check' | 'alert' | 'arrow' | 'gear' | 'refresh' | 'archive', IconName> = {
   plus: 'plus', close: 'close', menu: 'menu', back: 'back', folder: 'folder', folderOpen: 'folder-open',
   chevron: 'chevron', panel: 'panel', branch: 'branch', more: 'more', check: 'check', alert: 'alert',
-  arrow: 'arrow', gear: 'gear', refresh: 'refresh',
+  arrow: 'arrow', gear: 'gear', refresh: 'refresh', archive: 'archive',
 };
 type GlyphName = keyof typeof GLYPH_ICONS;
 function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
@@ -89,6 +90,29 @@ function timeAgo(timestamp: number) {
   if (hours < 24) return `${hours} 小时前`;
   const days = Math.floor(hours / 24);
   return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
+/** Archive rows need a rough age only; the record keeps the exact timestamp. */
+function archiveAgeLabel(archivedAt: string, now = Date.now()) {
+  const at = Date.parse(archivedAt);
+  if (!Number.isFinite(at)) return '';
+  const days = Math.max(0, Math.floor((now - at) / 86_400_000));
+  if (days < 1) return '今天归档';
+  if (days < 7) return `${days} 天前归档`;
+  // Weeks stop being readable once the count leaves the first month.
+  if (days < 35) return `${Math.floor(days / 7)} 周前归档`;
+  const date = new Date(at);
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return `${sameYear ? '' : `${date.getFullYear()} 年 `}${date.getMonth() + 1} 月 ${date.getDate()} 日归档`;
+}
+
+/** One quiet metadata line: age, sessions, and the worktrees that will reopen with it. */
+function archiveMeta(item: ArchivedProject) {
+  return [
+    archiveAgeLabel(item.archivedAt),
+    `${item.sessions} 个会话`,
+    // Keep "1 个 Worktree" together: a wrapped line should never split a count from its noun.
+    item.worktrees.length > 0 ? `${item.worktrees.length} 个 Worktree` : '',
+  ].filter(Boolean).join(' · ');
 }
 const IOS_PAGE_PUSH = { duration: MOTION_DURATION.pane, ease: MOTION_EASE.pane };
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
@@ -335,6 +359,13 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
+  // The sidebar has two views; archives live on the server, so the choice is this view's own.
+  const [sidebarView, setSidebarView] = useState<SidebarView>('projects');
+  const [archivingProject, setArchivingProject] = useState<Project>();
+  const [removingArchive, setRemovingArchive] = useState<ArchivedProject>();
+  /** Ids are server-generated UUIDs; the row under the pointer owns the spinner. */
+  const [restoringArchiveId, setRestoringArchiveId] = useState('');
+  const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
   // This view's own selection. It is sent to the server as the default for the next
   // window, but a remote change never moves it (see selection.ts).
   const [localPanelId, setLocalPanelId] = useState('');
@@ -506,6 +537,14 @@ export default function App() {
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === closingTarget.worktree!.repoKey)
     : [];
   const closingProjectIds = new Set([shownClosingProject ?? '', ...closingWorktrees.map(item => item.id)]);
+  const archivedProjects = state?.ui.archivedProjects ?? [];
+  // The confirmation keeps its subject while its exit animation runs.
+  const shownArchiving = useRetained(archivingProject);
+  // A main checkout archives together with the worktrees Herdr grouped with it.
+  const archivingWorktrees = shownArchiving?.worktree && !shownArchiving.worktree.isLinked
+    ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === shownArchiving.worktree!.repoKey)
+    : [];
+  const archivingProjectIds = new Set([shownArchiving?.id ?? '', ...archivingWorktrees.map(item => item.id)]);
   // The panel/agent confirmations keep their subject while animating out.
   const shownClosingPanel = useRetained(closingPanel);
   const shownClosingAgent = useRetained(closingAgent);
@@ -636,6 +675,8 @@ export default function App() {
   const liveRuns = state?.runs.filter(r => ['running', 'queued'].includes(r.status) && state.agents.some(a => a.id === r.agentId && !a.parentAgentId)) ?? [];
   const running = liveRuns.filter(r => r.status === 'running');
   const waitingRuns = liveRuns.filter(r => r.status === 'queued');
+  // Archiving ends every Agent in the group, so the warning counts the same runs.
+  const archivingLiveRuns = liveRuns.filter(run => state?.panels.some(item => item.id === run.panelId && archivingProjectIds.has(item.projectId))).length;
   // On phones the tools panel is a right-hand drawer driven by toolsX; desktop keeps its rail entrance.
   const toolsMotion = { initial: { opacity: 0, x: 24 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 32 }, transition: { duration: .2 } };
   useEffect(() => {
@@ -927,6 +968,53 @@ export default function App() {
       setDeleteWorktreeOnClose(false);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
+  /** The group closes and leaves the list; the archive record arrives through the state event. */
+  async function archiveProject() {
+    if (!archivingProject || busy) return;
+    setBusy(true);
+    try {
+      await api(`/api/projects/${archivingProject.id}/archive`, { method: 'POST', body: JSON.stringify({ force: true }) });
+      setArchivingProject(undefined);
+    } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
+  }
+  async function removeArchive() {
+    if (!removingArchive || busy) return;
+    const id = removingArchive.id;
+    setBusy(true);
+    try {
+      await api(`/api/archive/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setRemovingArchive(undefined);
+      setArchiveErrors(previous => { const next = { ...previous }; delete next[id]; return next; });
+    } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
+  }
+  /**
+   * A failed restore stays on its own row: the record is still there, and the
+   * same button is the retry. A partial restore enters the project first, then
+   * reports the worktrees that could not reopen.
+   */
+  async function restoreArchive(record: ArchivedProject) {
+    if (restoringArchiveId) return;
+    setRestoringArchiveId(record.id);
+    setArchiveErrors(previous => { const next = { ...previous }; delete next[record.id]; return next; });
+    try {
+      const restored = await api<RestoredArchive>(`/api/archive/${encodeURIComponent(record.id)}/restore`, { method: 'POST', body: '{}' });
+      rememberRecentProject(restored.project.name, restored.project.path);
+      setSidebarView('projects');
+      if (restored.panel) await selectPanel(restored.panel);
+      if (restored.failedWorktrees?.length) {
+        reportError(`Worktree 未能全部恢复：${restored.failedWorktrees.map(item => item.name).join('、')}`);
+      }
+    } catch (e) {
+      setArchiveErrors(previous => ({ ...previous, [record.id]: userErrorText(e) }));
+    } finally { setRestoringArchiveId(''); }
+  }
+  /** Leaving a view never leaves a menu floating over the other one. */
+  function changeSidebarView(next: SidebarView) {
+    if (next === sidebarView) return;
+    setSidebarView(next);
+    setMenuProject('');
+    if (mobile) setSwipedPanel('');
+  }
   async function closePanel(force: boolean) {
     if (!closingPanel) return;
     const closed = closingPanel;
@@ -1068,7 +1156,7 @@ export default function App() {
   // tools rail must hand focus and Tab back to the stack while one is open.
   // The overlay stack also sees portals outside this component's tree (for
   // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
-  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || archivingProject || removingArchive || settingsOpen || agentPickerOpen || preview || menuProject);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
@@ -1309,6 +1397,7 @@ export default function App() {
       {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
       <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
       <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>
+      {!linked && <button role="menuitem" onClick={() => { setMenuProject(''); setArchivingProject(target); }}>归档项目</button>}
       <div className="action-sheet-divider" role="separator" />
       <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
     </div>;
@@ -1319,6 +1408,40 @@ export default function App() {
       ? <Sheet open onClose={close} title={menuTitle} role="menu" mobile navAction="cancel"><div className="project-menu is-overlay">{items}</div></Sheet>
       : <Popover open onClose={close} title={`${menuTitle} 项目操作`} role="menu" header={false} anchor={menuAnchor ?? null} align="end" width={216} gap={4} minSpace={180} className="project-menu is-overlay">{items}</Popover>;
   }
+  function openArchiveMenu(id: string, trigger: HTMLElement) {
+    if (menuProject === id) { setMenuProject(''); return; }
+    const rect = trigger.getBoundingClientRect();
+    setMenuAnchor({ top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height });
+    setMenuProject(id);
+  }
+  /** An archive row only offers removal; restore is its own visible action. */
+  function renderArchiveMenu(item: ArchivedProject) {
+    const close = () => setMenuProject('');
+    const items = <div className="action-sheet-group">
+      <span className="action-sheet-title">{item.name}</span>
+      <button role="menuitem" className="danger-text" onClick={() => { close(); setRemovingArchive(item); }}>从归档中移除</button>
+    </div>;
+    // The archive id is a UUID, so the project menu's open id can never collide with it.
+    return mobile
+      ? <Sheet open onClose={close} title={item.name} role="menu" mobile navAction="cancel"><div className="project-menu is-overlay">{items}</div></Sheet>
+      : <Popover open onClose={close} title={`${item.name} 归档操作`} role="menu" header={false} anchor={menuAnchor ?? null} align="end" width={216} gap={4} minSpace={180} className="project-menu is-overlay">{items}</Popover>;
+  }
+  function renderArchiveRow(item: ArchivedProject) {
+    const restoring = restoringArchiveId === item.id;
+    const error = archiveErrors[item.id];
+    return <div className={`archive-row${error ? ' is-error' : ''}`} key={item.id}>
+      <span className="archive-tile" aria-hidden="true"><Glyph name="archive" size={mobile ? 18 : 15} /></span>
+      <span className="archive-text">
+        <span className="archive-name" title={item.name}>{item.name}</span>
+        <span className="archive-meta">{archiveMeta(item)}</span>
+        <span className="archive-path" title={item.path}>{displayProjectPath(item.path)}</span>
+      </span>
+      <button type="button" className="archive-restore" aria-label={`恢复 ${item.name}`} aria-busy={restoring || undefined} disabled={restoring} onClick={() => void restoreArchive(item)}>{restoring ? '恢复中…' : error ? '重试' : '恢复'}</button>
+      <button type="button" className="project-action archive-more" title="归档操作" aria-label={`${item.name} 归档操作`} aria-expanded={menuProject === item.id} onClick={event => openArchiveMenu(item.id, event.currentTarget)}><Glyph name="more" size={16} /></button>
+      {menuProject === item.id && renderArchiveMenu(item)}
+      {error && <p className="archive-error" role="alert">{error}</p>}
+    </div>;
+  }
   function renderSessionRow(item: Panel) {
     if (!state) return null;
     return <SessionRow key={item.id} panel={item} selected={sessionRowIsCurrent(mobile, panel?.id === item.id)} activity={sessionActivity(state.runs, state.agents, item.id)} unread={countUnread(state.agents, item.id, completionSeen)} attention={state.agents.some(agentItem => agentItem.panelId === item.id && !agentItem.parentAgentId && needsAttention(agentItem, attentionSeen))} canClose={state.panels.filter(panelItem => panelItem.projectId === item.projectId).length > 1} mobile={mobile} open={swipedPanel === item.id} onOpenChange={open => setSwipedPanel(open ? item.id : '')} onSelect={() => void selectPanel(item)} onClose={() => setClosingPanel(item)} />;
@@ -1326,6 +1449,16 @@ export default function App() {
   const connectionStatus = (
     <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
   );
+  const viewSwitch = <SegmentedControl
+    size="md"
+    label="项目与归档视图"
+    value={sidebarView}
+    onChange={changeSidebarView}
+    options={[
+      { value: 'projects' as const, label: `项目 ${projectGroups.length}` },
+      { value: 'archive' as const, label: `归档 ${archivedProjects.length}` },
+    ]}
+  />;
   if (loading) return <Startup />;
   if (!authenticated && bootError) return <div className="startup"><div className="login-card boot-reconnect"><Wordmark /><h1>正在重新连接</h1><p>{bootError}</p><button className="primary-button" disabled={busy} onClick={() => { setBusy(true); setBootError(''); void load().catch(handleBootFailure).finally(() => setBusy(false)); }}>{busy ? '重试中…' : '立即重试'}</button><button className="secondary-button" onClick={() => { setAccessToken(''); setBootError(''); setError(''); }}>使用其他令牌</button></div></div>;
   if (!authenticated) return <div className="startup"><div className="login-card"><Wordmark /><h1>连接你的工作台</h1><p>输入本地服务提供的访问令牌。</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }); setAccessToken(token); await load(); } catch (e) { setError(userErrorText(e)); } finally { setBusy(false); } }}><label htmlFor="access-token">访问令牌</label><input id="access-token" type="password" value={token} autoComplete="off" onChange={e => setToken(e.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<button className="primary-button" disabled={busy || !token.trim()}>{busy ? '连接中…' : '连接工作台'}</button></form></div></div>;
@@ -1350,16 +1483,27 @@ export default function App() {
       {mobile
         ? <div className="list-heading">
             <div className="list-title-row">
-              <h1>项目</h1>
-              <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>
+              <h1>{sidebarView === 'archive' ? '归档' : '项目'}</h1>
+              {sidebarView === 'projects' && <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>}
             </div>
-            <p>{projectGroups.length} 个项目 · {state.panels.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</p>
+            <p>{sidebarView === 'archive'
+              ? `${archivedProjects.length} 个已归档项目`
+              : <>{projectGroups.length} 个项目 · {state.panels.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
+            <div className="list-view-switch">{viewSwitch}</div>
           </div>
         : <div className="brand-line"><Wordmark /></div>}
       {!mobile && <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>}
-      {!mobile && <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>}
-      <nav ref={projectListRef} className="project-list" aria-label="项目列表">
-        {projectGroups.map((group, groupIndex) => {
+      {!mobile && <div className="sidebar-view-switch">{viewSwitch}</div>}
+      {!mobile && (sidebarView === 'archive'
+        ? <div className="threads-heading"><span>已归档项目</span><span className="archive-heading-note">最近归档在前</span></div>
+        : <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>)}
+      <nav ref={projectListRef} className="project-list" aria-label={sidebarView === 'archive' ? '归档项目列表' : '项目列表'}>
+        {sidebarView === 'archive' && (archivedProjects.length > 0
+          ? <div className="archive-list">{archivedProjects.map(renderArchiveRow)}</div>
+          : mobile
+            ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="archive" size={26} /></span><strong>还没有归档项目</strong><p>在项目行的 ⋯ 菜单里选择「归档项目」。归档会关闭工作区，但保留磁盘上的文件。</p></div>
+            : <StateView className="sidebar-empty" icon="archive" title="还没有归档项目" detail="在项目行的 ⋯ 菜单里选择「归档项目」。归档会关闭工作区，但保留磁盘上的文件。" />)}
+        {sidebarView === 'projects' && projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
           const panels = state.panels.filter(t => t.projectId === p.id);
@@ -1449,7 +1593,7 @@ export default function App() {
             </motion.div>}</AnimatePresence>
           </section>;
         })}
-        {!state?.projects.length && (mobile
+        {sidebarView === 'projects' && !state?.projects.length && (mobile
           ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="folder" size={26} /></span><strong>还没有项目</strong><p>接入一个本地目录，开始协作。</p><button type="button" className="list-empty-action" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={15} />接入第一个项目</button></div>
           : <EmptyState className="sidebar-empty" icon="folder" title="还没有项目" detail="你的项目会显示在这里。接入一个本地目录，开始协作。" />)}
       </nav>
@@ -1501,6 +1645,33 @@ export default function App() {
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => { setClosingProject(''); setDeleteWorktreeOnClose(false); } },
         { label: busy ? '处理中…' : closingTarget?.worktree?.isLinked ? (deleteWorktreeOnClose ? '删除并关闭' : '关闭工作区') : '关闭项目', tone: 'destructive' as const, busy, onSelect: () => void closeProject(true, closingWorktrees.length > 0) },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(archivingProject)}
+      title="归档项目"
+      onClose={() => setArchivingProject(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>{archivingWorktrees.length > 0
+          ? <>将「{shownArchiving?.name}」及其 {archivingWorktrees.length} 个 Worktree 工作区移到归档，并结束所有会话。磁盘上的文件、分支和 Git 记录都会保留。</>
+          : <>将「{shownArchiving?.name}」移到归档，并结束所有会话。磁盘上的文件会保留。</>}</p>
+        {archivingLiveRuns > 0 && <p className="inline-warning">有 {archivingLiveRuns} 个 Agent 正在运行，归档会立即终止{archivingLiveRuns > 1 ? '这些进程' : '它'}。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setArchivingProject(undefined) },
+        { label: busy ? '处理中…' : '归档项目', tone: 'destructive' as const, busy, onSelect: () => void archiveProject() },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(removingArchive)}
+      title="从归档中移除"
+      onClose={() => setRemovingArchive(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>只删除这条归档记录，磁盘上的文件、分支和 Git 记录都会保留。以后仍可从目录重新接入项目。</p>
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setRemovingArchive(undefined) },
+        { label: busy ? '处理中…' : '移除记录', tone: 'destructive' as const, busy, onSelect: () => void removeArchive() },
       ]}
     />
     <AlertDialog

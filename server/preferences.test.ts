@@ -46,3 +46,24 @@ test('a preferences file from the previous version loads with empty maps', async
   assert.deepEqual(preferences.ui.completionSeen, {});
   assert.deepEqual(preferences.ui.attentionSeen, {});
 });
+
+test('archivedProjects persist to disk while drafts still do not', async t => {
+  const { path, preferences } = await setup(t);
+  await preferences.load();
+  const record = { id: 'archive-1', name: 'one', path: '/work/one', archivedAt: '2026-01-02T03:04:05.000Z', sessions: 2, worktrees: [{ path: '/work/wt', name: 'feature' }] };
+  await preferences.update({ archivedProjects: [record], drafts: { a1: { text: 'secret', contexts: [] } } });
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(saved.archivedProjects, [record]);
+  assert.equal(saved.drafts, undefined);
+
+  const reloaded = new Preferences(path);
+  await reloaded.load();
+  assert.deepEqual(reloaded.ui.archivedProjects, [record]);
+});
+
+test('a preferences file without archivedProjects loads an empty list', async t => {
+  const { path, preferences } = await setup(t);
+  await writeFile(path, JSON.stringify({ collapsed: ['p1'] }));
+  await preferences.load();
+  assert.deepEqual(preferences.ui.archivedProjects, []);
+});
