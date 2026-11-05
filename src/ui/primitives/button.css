@@ -1,9 +1,6 @@
 /* Button: the five variants mirror .primary-button/.secondary-button/
-   .danger-button and the quiet text/tool buttons they will replace.
-   Values are copied from src/styles.css; B-batch visual unification comes later. */
+   .danger-button and the quiet text/tool buttons they will replace. */
 .ui-button {
-  /* #33352e is B-batch "keep", not a global token yet. */
-  --ui-action: #33352e;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -22,11 +19,11 @@
 .ui-button.is-block { display: flex; width: 100%; }
 .ui-button:disabled { cursor: default; opacity: .45; }
 
-.ui-button--primary { background: var(--ui-action); color: var(--color-white); }
-.ui-button--primary:hover:not(:disabled) { background: #4d5145; }
+.ui-button--primary { background: var(--color-action); color: var(--color-white); }
+.ui-button--primary:hover:not(:disabled) { background: var(--color-action-hover); }
 
 .ui-button--secondary { border: 1px solid #dcdcd2; background: var(--color-white); color: var(--color-ink); }
-.ui-button--secondary:hover:not(:disabled) { background: #f3f3ed; }
+.ui-button--secondary:hover:not(:disabled) { background: var(--color-fill); }
 
 .ui-button--danger { background: var(--color-danger); color: var(--color-white); }
 

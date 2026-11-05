@@ -23,7 +23,7 @@
   background: #fbfbf8;
 }
 .modal.modal-settings > header h2 { font-size: var(--text-lg); font-weight: 600; letter-spacing: -.1px; }
-.modal.modal-settings > header .icon-button { width: 28px; height: 28px; border-radius: var(--radius-sm); color: #929287; }
+.modal.modal-settings > header .icon-button { width: 28px; height: 28px; border-radius: var(--radius-sm); color: var(--color-muted-mid); }
 
 .settings-page { display: flex; flex: 1; min-height: 0; background: #fbfbf8; }
 
@@ -43,18 +43,18 @@
   height: 30px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  color: #4a4a42;
+  color: var(--color-ink-soft);
   font-size: var(--text-lg);
   text-align: left;
 }
 .settings-nav-item + .settings-nav-item { margin-top: 1px; }
 .settings-nav-item svg { color: var(--color-muted); }
-.settings-nav-item:hover:not(:disabled) { background: #eaeae3; }
-.settings-nav-item:active:not(:disabled) { background: #e3e3db; }
+.settings-nav-item:hover:not(:disabled) { background: var(--color-fill-strong); }
+.settings-nav-item:active:not(:disabled) { background: var(--color-fill-selected); }
 /* The nav now renders as a ListRow button; outrank `button.ui-row:hover`'s
    #f5f5f1 with the old source-list hover/press values. */
-button.settings-nav-item.ui-row:hover:not(:disabled) { background: #eaeae3; }
-button.settings-nav-item.ui-row:active:not(:disabled) { background: #e3e3db; }
+button.settings-nav-item.ui-row:hover:not(:disabled) { background: var(--color-fill-strong); }
+button.settings-nav-item.ui-row:active:not(:disabled) { background: var(--color-fill-selected); }
 .settings-nav-item.is-active { background: #e2e4dc; color: var(--color-ink); font-weight: 500; }
 .settings-nav-item.is-active svg { color: var(--color-accent); }
 

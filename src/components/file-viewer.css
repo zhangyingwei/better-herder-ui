@@ -25,9 +25,9 @@
 .file-viewer-kind-icon { flex: none; color: var(--color-muted-faint); }
 .file-viewer-path { flex: 1; min-width: 0; overflow: hidden; font: var(--text-md)/1.7 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .file-viewer-readonly { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 22px; color: var(--fv-muted); }
-.file-viewer .file-viewer-button { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 5px 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: #77776d; }
-.file-viewer .file-viewer-button:hover:not(:disabled) { background: #f0f0eb; color: #34342f; }
-.file-viewer .file-viewer-button[aria-pressed=true] { background: #efefe9; color: #33332d; }
+.file-viewer .file-viewer-button { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 5px 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-muted-strong); }
+.file-viewer .file-viewer-button:hover:not(:disabled) { background: var(--color-fill-hover); color: #34342f; }
+.file-viewer .file-viewer-button[aria-pressed=true] { background: var(--color-fill-hover); color: #33332d; }
 .file-viewer-header .file-viewer-button { min-width: 32px; min-height: 32px; padding: 4px 6px; }
 /* SegmentedControl shell; the outer track keeps the old .file-viewer-modes name. */
 .file-viewer-modes.ui-segmented { flex: none; padding: 2px; border-radius: 7px; background: #f1f1eb; --ui-segment-track: #f1f1eb; --ui-segment-thumb: var(--color-white); --ui-segment-shadow: 0 1px 2px #00000014; }
@@ -65,13 +65,13 @@
 .file-viewer-notice strong { color: var(--color-ink-secondary); font-size: var(--text-xl); font-weight: 600; line-height: 1.5; }
 .file-viewer-notice-detail { max-width: 30em; font-size: var(--text-base); line-height: 1.75; }
 .file-viewer-notice strong + .file-viewer-notice-detail { margin-top: 6px; }
-.file-viewer .file-viewer-notice-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; margin-top: 18px; padding: 0 15px; border: 1px solid #e0e0d6; border-radius: var(--radius-md); background: var(--color-white); color: #4a4a42; font-size: var(--text-base); font-weight: 500; box-shadow: var(--shadow-raised); }
-.file-viewer .file-viewer-notice-action:hover:not(:disabled) { border-color: #d7d7cb; background: #f7f7f2; }
+.file-viewer .file-viewer-notice-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; margin-top: 18px; padding: 0 15px; border: 1px solid #e0e0d6; border-radius: var(--radius-md); background: var(--color-white); color: var(--color-ink-soft); font-size: var(--text-base); font-weight: 500; box-shadow: var(--shadow-raised); }
+.file-viewer .file-viewer-notice-action:hover:not(:disabled) { border-color: #d7d7cb; background: var(--color-surface); }
 .file-viewer .file-viewer-notice-action:active:not(:disabled) { background: var(--color-fill-hover); }
 .file-viewer-notice-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
 .file-viewer-notice-actions > .file-viewer-notice-action { margin-top: 0; }
-.file-viewer .file-viewer-notice-action.is-primary { border-color: #33352e; background: #33352e; color: var(--color-white); box-shadow: none; }
-.file-viewer .file-viewer-notice-action.is-primary:hover:not(:disabled) { border-color: #4d5145; background: #4d5145; }
+.file-viewer .file-viewer-notice-action.is-primary { border-color: var(--color-action); background: var(--color-action); color: var(--color-white); box-shadow: none; }
+.file-viewer .file-viewer-notice-action.is-primary:hover:not(:disabled) { border-color: var(--color-action-hover); background: var(--color-action-hover); }
 .file-viewer .file-viewer-notice-action.is-primary:active:not(:disabled) { background: #26281f; }
 .file-viewer-notice .file-viewer-spinner { width: 21px; height: 21px; margin-top: 0; border-width: 2px; }
 .file-viewer-spinner { display: inline-block; flex: none; width: 13px; height: 13px; margin-top: 4px; border: 1.5px solid #dfdfd5; border-top-color: #77776e; border-radius: var(--radius-circle); animation: file-viewer-spin .8s linear infinite; }

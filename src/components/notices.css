@@ -65,10 +65,10 @@
   height: 32px;
   margin: -3px 0;
   border-radius: var(--radius-circle);
-  color: #9a9a90;
+  color: var(--color-muted-mid);
 }
 
-.notice-close:hover { background: var(--color-fill-hover); color: #52524a; }
+.notice-close:hover { background: var(--color-fill-hover); color: var(--color-ink-secondary); }
 .notice-close:active { transform: scale(.94); }
 
 .notice-spinner {
@@ -133,10 +133,10 @@
     width: 44px;
     height: 44px;
     margin: 0;
-    color: #8a8a80;
+    color: var(--color-muted);
   }
 
-  .notice-close:active { transform: none; background: #e8e8e2; }
+  .notice-close:active { transform: none; background: var(--color-fill-strong); }
 }
 
 @media (prefers-reduced-transparency: reduce) {

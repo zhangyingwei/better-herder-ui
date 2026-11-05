@@ -24,8 +24,8 @@
 .tools .tools-tab { min-height: 44px; display: flex; align-items: center; gap: 5px; padding: 0; border-bottom: 2px solid transparent; color: var(--tools-muted); white-space: nowrap; font-size: var(--text-base); }
 .tools .tools-tab.is-active { border-color: #393935; color: #252522; }
 .tools-count { color: #9a9a94; font: var(--text-sm) var(--font-mono); }
-.tools .tools-icon-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 5px; color: #85857f; }
-.tools .tools-icon-button:hover { color: #41413b; background: #f0f0ec; }
+.tools .tools-icon-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 5px; color: var(--color-muted); }
+.tools .tools-icon-button:hover { color: var(--color-ink-soft); background: var(--color-fill-hover); }
 .tools-body, .tools-files, .tools-browser, .tools-subagents { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .tools-background { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .tools-browser { position: relative; }
@@ -95,7 +95,7 @@
 .tools-browser-window-close { flex: none; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: #8a6a5a; font: var(--text-sm) var(--font-ios-compact); cursor: pointer; }
 .tools-browser-window-close:hover { background: #f8eeea; }
 .tools-browser-nav { display: flex; flex: none; align-items: center; gap: 1px; }
-.tools-browser-nav .tools-icon-button { width: 28px; height: 28px; border-radius: 7px; color: #7d7d74; }
+.tools-browser-nav .tools-icon-button { width: 28px; height: 28px; border-radius: 7px; color: var(--color-muted-strong); }
 .tools-browser-status { flex: none; margin-left: auto; padding: 2px 7px; border-radius: var(--radius-pill); background: #f1f1ed; color: var(--color-muted); font-size: var(--text-xs); white-space: nowrap; }
 .tools-browser-status.is-connecting, .tools-browser-status.is-loading { background: #f2f5ef; color: #74825f; }
 .tools-browser-status.is-error { background: #f8eeea; color: #a15950; }
@@ -218,7 +218,7 @@
 .tools-agent-footer { flex: none; padding: 8px 12px; border-top: 1px solid var(--color-line); color: #a3a293; font-size: var(--text-xs); }
 .tools .tools-file-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0; color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; text-align: left; }
 .tools .tools-tool-path { display: block; min-height: 44px; max-width: 100%; padding: 3px 5px; margin-left: -5px; border-radius: 5px; color: var(--color-link); text-align: left; overflow-wrap: anywhere; }
-.tools .tools-tool-path:hover { background: #f0f0e9; }
+.tools .tools-tool-path:hover { background: var(--color-fill-hover); }
 .tools-file-workspace { animation: tools-enter var(--dur-base) ease-out; }
 @keyframes tools-enter { from { opacity: .5; } to { opacity: 1; } }
 @keyframes tools-spin { to { transform: rotate(360deg); } }

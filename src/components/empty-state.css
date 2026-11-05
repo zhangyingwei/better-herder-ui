@@ -19,12 +19,12 @@
   border: 1px solid #e0e0d6;
   border-radius: var(--radius-md);
   background: var(--color-white);
-  color: #4a4a42;
+  color: var(--color-ink-soft);
   font-size: var(--text-base);
   font-weight: 500;
   box-shadow: var(--shadow-raised);
 }
-.empty-state .empty-state-action:hover:not(:disabled) { border-color: #d7d7cb; background: #f7f7f2; }
+.empty-state .empty-state-action:hover:not(:disabled) { border-color: #d7d7cb; background: var(--color-surface); }
 .empty-state .empty-state-action:active:not(:disabled) { background: var(--color-fill-hover); }
 .empty-state.is-inline .empty-state-action { flex: none; align-self: center; min-height: 32px; margin: 0 0 0 auto; padding: 0 10px; font-size: var(--text-md); }
 

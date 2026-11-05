@@ -1,7 +1,6 @@
 /* IconButton: mirrors .icon-button (32px), the 40px sheet header button and
-   the settings row action. #929287 is the B-batch icon tone. */
+   the settings row action. */
 .ui-icon-button {
-  --ui-icon: #929287;
   position: relative;
   display: grid;
   flex: none;
@@ -10,12 +9,12 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--ui-icon);
+  color: var(--color-muted-mid);
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .ui-icon-button:hover:not(:disabled),
-.ui-icon-button.is-active { background: #efefea; color: #44443c; }
+.ui-icon-button.is-active { background: var(--color-fill-hover); color: var(--color-ink-soft); }
 .ui-icon-button:disabled { cursor: default; opacity: .45; }
 
 .ui-icon-button--sm { width: 28px; height: 28px; }

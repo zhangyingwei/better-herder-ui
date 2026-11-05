@@ -6,7 +6,7 @@
 .bg-task-list-head { flex: none; margin: 0; padding: 11px 14px 8px; color: #8e8e86; font-size: .9em; }
 .bg-task-list { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; margin: 0; padding: 0 12px 14px; overflow: auto; }
 .bg-task-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 52px; padding: 9px 10px; border: 1px solid #eaeae4; border-radius: var(--radius-lg); background: var(--color-white); text-align: left; cursor: pointer; }
-.bg-task-row:hover { border-color: #d6dfd2; background: #fbfcf9; }
+.bg-task-row:hover { border-color: #d6dfd2; background: var(--color-surface-raised); }
 .bg-task-row:focus-visible { outline: 2px solid var(--color-focus-soft); outline-offset: -2px; }
 .bg-task-row-main { flex: 1; min-width: 0; }
 .bg-task-row-main code { display: block; overflow: hidden; color: #53534e; font: .92em/1.6 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
@@ -17,8 +17,8 @@
 
 /* Detail: one task, its full command and a console-height log. */
 .bg-task-detail-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; padding: 4px 10px; border-bottom: 1px solid var(--color-line); }
-.bg-task-back { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; padding: 0 7px 0 3px; border-radius: 7px; color: #5c5c55; font-size: .9em; }
-.bg-task-back:hover { background: #f2f2ed; color: var(--color-ink); }
+.bg-task-back { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; padding: 0 7px 0 3px; border-radius: 7px; color: var(--color-ink-secondary); font-size: .9em; }
+.bg-task-back:hover { background: var(--color-fill); color: var(--color-ink); }
 .bg-task-back-icon { color: #8e8e86; transform: rotate(180deg); }
 .bg-task-state { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid #eaeae4; border-radius: var(--radius-pill); background: var(--color-surface); color: #93938c; font-size: .82em; white-space: nowrap; }
 .bg-task-state.is-running { border-color: #e1e9df; background: #f1f6f1; color: #617b66; }
@@ -31,8 +31,8 @@
 .bg-task-output-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .bg-task-log-head { display: flex; flex: none; align-items: center; gap: 7px; min-height: 36px; padding: 4px 12px; border-top: 1px solid var(--color-line); color: #8e8e86; font-size: .8em; }
 .bg-task-log-note { color: #a3a39a; }
-.bg-task-log-action { display: grid; flex: none; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: var(--radius-sm); color: #8e8e86; cursor: pointer; }
-.bg-task-log-action:hover { background: #efefeb; color: #44443c; }
+.bg-task-log-action { display: grid; flex: none; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: var(--radius-sm); color: var(--color-muted); cursor: pointer; }
+.bg-task-log-action:hover { background: var(--color-fill-hover); color: var(--color-ink-soft); }
 .bg-task-log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .bg-task-output { flex: 1; min-height: 0; margin: 0; padding: 6px 12px 14px; overflow: auto; color: #4b4b45; font: .88em/1.55 var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
 

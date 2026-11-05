@@ -40,6 +40,7 @@
   --color-ink: #262622;
   --color-ink-soft: #44443d;
   --color-ink-secondary: #55554c;
+  --color-muted-strong: #6b6b63;
   --color-muted: #8c8c83;
   --color-muted-mid: #96968d;
   --color-muted-faint: #a3a398;
@@ -60,6 +61,11 @@
   --color-accent-soft: #edf2ee;
   --color-accent-line: #d5e3d6;
   --color-accent-ink: #3c6849;
+
+  /* The filled primary action (send, apply, picker submit, dialog confirm).
+     Quieter than --color-ink so the button reads as a surface, not text. */
+  --color-action: #33352e;
+  --color-action-hover: #4d5145;
 
   --color-danger: #a64f44;
   --color-danger-soft: #fbefeb;

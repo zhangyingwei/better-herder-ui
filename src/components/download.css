@@ -9,9 +9,9 @@
 .tools-tree-item .tools-tree-row { flex: 1; min-width: 0; width: auto; }
 .tools .tools-tree-item .tools-tree-row:hover, .tools .tools-tree-item .tools-tree-row.is-selected { background: transparent; }
 .tools .tools-tree-item.is-selected .tools-tree-row { color: #292925; }
-.tools .tools-tree-action { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: 2px; border-radius: var(--radius-xs, 4px); color: #9b9b92; opacity: 0; transition: opacity var(--dur-quick, 150ms) ease, background-color var(--dur-quick, 150ms) ease; }
+.tools .tools-tree-action { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: 2px; border-radius: var(--radius-xs, 4px); color: var(--color-muted-mid); opacity: 0; transition: opacity var(--dur-quick, 150ms) ease, background-color var(--dur-quick, 150ms) ease; }
 .tools-tree-item:hover .tools-tree-action, .tools-tree-action:focus-visible, .tools-tree-action.is-visible, .tools-tree-heading .tools-tree-action { opacity: 1; }
-.tools .tools-tree-action:hover:not(:disabled) { background: #e1e1d9; color: #43433c; }
+.tools .tools-tree-action:hover:not(:disabled) { background: var(--color-fill-selected); color: var(--color-ink-soft); }
 .tools .tools-tree-action:disabled { opacity: .55; }
 .tools-tree-spinner { width: 11px; height: 11px; margin-top: 0; }
 @media (hover: none) { .tools .tools-tree-action { opacity: 1; } }
@@ -33,7 +33,7 @@
   .tools .tools-tree-item.is-selected:active { background: #dfe9e1; }
   .tools .tools-tree-item .tools-tree-row.is-selected { background: transparent; color: #1f3b2b; font-weight: 500; }
   /* The whole row is a touch target, so the download action stays visible and 44px wide. */
-  .tools .tools-tree-action { width: 44px; height: 44px; margin-right: 0; border-radius: 0; color: #8e8e83; opacity: 1; }
+  .tools .tools-tree-action { width: 44px; height: 44px; margin-right: 0; border-radius: 0; color: var(--color-muted); opacity: 1; }
   .tools .tools-tree-action svg { width: 18px; height: 18px; }
   .tools-download-error { padding: 9px 14px; font-size: var(--text-base, calc(12px * var(--ui-text-scale))); }
   .file-viewer-download-error { padding: 9px 16px; font-size: var(--text-base, calc(12px * var(--ui-text-scale))); }
