@@ -1553,6 +1553,30 @@ test('a prompt Herdr reports as stalled is not shown as sent', async t => {
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a stalled prompt is never resent automatically');
 });
 
+test('a failed send lets the next click try again with the same request ID', async t => {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' }); };
+  const payload = { content: 'RETRY PROMPT', requestId: 'retry-prompt' };
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+  assert.equal(first.statusCode, 502, first.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+
+  // The user clicks send again without editing the draft, so the request ID is unchanged.
+  f.herdr.onPrompt = undefined;
+  const second = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+  assert.equal(second.statusCode, 200, second.body);
+  assert.equal(second.json().queued, false);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'the retry must really reach Herdr instead of replaying the failure');
+});
+
+test('a delivered prompt stays idempotent for the same request ID', async t => {
+  const f = await setup(t);
+  const payload = { content: 'ONCE ONLY', requestId: 'once-only' };
+  assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, payload)).statusCode, 200);
+  assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, payload)).statusCode, 200);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a delivered prompt is never sent twice');
+});
+
 test('a stalled prompt that is actually running still counts as sent', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => {
@@ -1632,7 +1656,7 @@ test('a failed queued send marks its bubble and discarding the card removes it',
   assert.deepEqual(f.server.snapshot().messages, []);
 });
 
-test('uncertain prompt submission is never automatically resent, including duplicate requests and retry endpoints', async t => {
+test('an uncertain prompt is never resent automatically, but clicking send again does try', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
   const payload = { content: 'UNCERTAIN PROMPT', requestId: 'uncertain-request' };
@@ -1641,10 +1665,10 @@ test('uncertain prompt submission is never automatically resent, including dupli
     assert.equal(response.statusCode, 502, response.body);
     assert.match(response.json().error, /未确认|原生会话/);
   }
-  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'a repeated click retries instead of replaying the cached failure');
   await f.server.source.refresh();
   assert.equal((await f.call('POST', '/api/runs/unknown/retry', { requestId: 'retry-request' })).statusCode, 409);
-  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'the run retry endpoint never re-submits a prompt');
   assert.deepEqual(f.server.snapshot().messages, []);
 });
 

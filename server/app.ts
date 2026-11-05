@@ -1228,7 +1228,12 @@ export async function createApp(options: AppOptions) {
       if (item.state === 'error') { dropProvisional(item); removePending(target.id, item.id); fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502); }
       return { ok: true, pendingId: item.id, queued: item.state === 'queued' };
     })();
-    submissions.set(requestId, { hash: digest, result, expires: Date.now() + 300000 }); return result;
+    const submission = { hash: digest, result, expires: Date.now() + 300000 };
+    submissions.set(requestId, submission);
+    // A rejected attempt committed nothing, so the next click must really reach Herdr again.
+    // Successful results and in-flight requests stay deduplicated.
+    result.catch(() => { if (submissions.get(requestId) === submission) submissions.delete(requestId); });
+    return result;
   });
   // Send now: hand a queued message to an Agent that is still busy, instead of waiting for idle.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/send', async request => {
