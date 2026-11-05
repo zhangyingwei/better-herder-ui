@@ -10,6 +10,7 @@ import { userErrorText } from './error-copy';
 import { KIND_LABELS } from './agent-kind';
 import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
+import { samePath } from './path-utils';
 import { applyEvent } from './state';
 import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
 import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView } from './tool-preference';
@@ -362,7 +363,6 @@ export default function App() {
   // The sidebar has two views; archives live on the server, so the choice is this view's own.
   const [sidebarView, setSidebarView] = useState<SidebarView>('projects');
   const [archivingProject, setArchivingProject] = useState<Project>();
-  const [removingArchive, setRemovingArchive] = useState<ArchivedProject>();
   /** Ids are server-generated UUIDs; the row under the pointer owns the spinner. */
   const [restoringArchiveId, setRestoringArchiveId] = useState('');
   const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
@@ -523,13 +523,33 @@ export default function App() {
   });
   // The shared ui state is the default a new view opens at, not a cursor that drags
   // this view around when a phone or a notification picks another conversation.
-  const panelId = state ? resolvePanelId(state.panels, localPanelId, state.ui.activePanelId) : '';
-  const panel = state?.panels.find(p => p.id === panelId) ?? state?.panels[0];
+  // Archiving is logical: Herdr does not know about it, so hide archived project
+  // groups here and keep their still-running conversations out of selection.
+  const archivedProjects = state?.ui.archivedProjects ?? [];
+  const hiddenProjectIds = useMemo(() => {
+    const records = state?.ui.archivedProjects ?? [];
+    const projects = state?.projects ?? [];
+    if (!records.length) return new Set<string>();
+    // A Worktree opened after archiving still belongs to the same hidden repo.
+    const repoKeys = new Set(records.flatMap(record => {
+      const main = projects.find(item => samePath(item.path, record.path));
+      return main?.worktree?.repoKey ? [main.worktree.repoKey] : [];
+    }));
+    return new Set(projects.filter(item =>
+      records.some(record => samePath(item.path, record.path) || record.worktrees.some(worktree => samePath(worktree.path, item.path)))
+      || Boolean(item.worktree?.repoKey && repoKeys.has(item.worktree.repoKey))
+    ).map(item => item.id));
+  }, [state?.projects, state?.ui.archivedProjects]);
+  const visibleProjects = useMemo(() => (state?.projects ?? []).filter(item => !hiddenProjectIds.has(item.id)), [state?.projects, hiddenProjectIds]);
+  const visiblePanels = useMemo(() => (state?.panels ?? []).filter(item => !hiddenProjectIds.has(item.projectId)), [state?.panels, hiddenProjectIds]);
+  const visiblePanelIds = useMemo(() => new Set(visiblePanels.map(item => item.id)), [visiblePanels]);
+  const panelId = state ? resolvePanelId(visiblePanels, localPanelId, state.ui.activePanelId) : '';
+  const panel = visiblePanels.find(p => p.id === panelId) ?? visiblePanels[0];
   const project = state?.projects.find(p => p.id === panel?.projectId);
   // The repo display name follows the main project's workbench name, so a rename
   // is reflected on every worktree of that repo.
   const projectRepo = project?.worktree ? state?.projects.find(item => item.worktree?.repoKey === project.worktree!.repoKey && !item.worktree.isLinked) : undefined;
-  const projectGroups = useMemo(() => groupProjects(state?.projects ?? []), [state?.projects]);
+  const projectGroups = useMemo(() => groupProjects(visibleProjects), [visibleProjects]);
   const shownClosingProject = useRetained(closingProject || undefined);
   const closingTarget = state?.projects.find(item => item.id === shownClosingProject);
   // A main checkout closes together with the worktree workspaces Herdr grouped with it.
@@ -537,14 +557,12 @@ export default function App() {
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === closingTarget.worktree!.repoKey)
     : [];
   const closingProjectIds = new Set([shownClosingProject ?? '', ...closingWorktrees.map(item => item.id)]);
-  const archivedProjects = state?.ui.archivedProjects ?? [];
   // The confirmation keeps its subject while its exit animation runs.
   const shownArchiving = useRetained(archivingProject);
   // A main checkout archives together with the worktrees Herdr grouped with it.
   const archivingWorktrees = shownArchiving?.worktree && !shownArchiving.worktree.isLinked
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === shownArchiving.worktree!.repoKey)
     : [];
-  const archivingProjectIds = new Set([shownArchiving?.id ?? '', ...archivingWorktrees.map(item => item.id)]);
   // The panel/agent confirmations keep their subject while animating out.
   const shownClosingPanel = useRetained(closingPanel);
   const shownClosingAgent = useRetained(closingAgent);
@@ -601,11 +619,11 @@ export default function App() {
   useEffect(() => {
     if (!state || seededPanel.current) return;
     // Herdr may still be loading: wait for a snapshot that actually has a panel.
-    const seed = resolvePanelId(state.panels, '', state.ui.activePanelId);
+    const seed = resolvePanelId(visiblePanels, '', state.ui.activePanelId);
     if (!seed) return;
     seededPanel.current = true;
     setLocalPanelId(seed);
-  }, [state]);
+  }, [state, visiblePanels]);
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen) return;
     const width = window.innerWidth;
@@ -624,8 +642,8 @@ export default function App() {
   const subagents = childrenOf(state?.agents ?? [], agent?.id);
   const completionSeen = state?.ui.completionSeen ?? {};
   const attentionSeen = state?.ui.attentionSeen ?? {};
-  const waiting = attentionAgents(state?.agents ?? [], attentionSeen);
-  const unreadCount = (state?.agents ?? []).filter(item => !item.parentAgentId && isUnread(item, completionSeen)).length;
+  const waiting = attentionAgents(state?.agents ?? [], attentionSeen).filter(item => visiblePanelIds.has(item.panelId));
+  const unreadCount = (state?.agents ?? []).filter(item => !item.parentAgentId && visiblePanelIds.has(item.panelId) && isUnread(item, completionSeen)).length;
   // The badge is a per-device convenience; unsupported browsers reject silently.
   useEffect(() => {
     void setAppBadge(authenticated ? badgeCount(waiting.length, unreadCount) : 0);
@@ -673,10 +691,10 @@ export default function App() {
   // `queued` means Herdr has the Agent blocked on the reader, not working; the
   // session row marks it as waiting so a spinner never stands for a stale wait.
   const liveRuns = state?.runs.filter(r => ['running', 'queued'].includes(r.status) && state.agents.some(a => a.id === r.agentId && !a.parentAgentId)) ?? [];
-  const running = liveRuns.filter(r => r.status === 'running');
-  const waitingRuns = liveRuns.filter(r => r.status === 'queued');
-  // Archiving ends every Agent in the group, so the warning counts the same runs.
-  const archivingLiveRuns = liveRuns.filter(run => state?.panels.some(item => item.id === run.panelId && archivingProjectIds.has(item.projectId))).length;
+  // Archived conversations still run in Herdr, but they are not part of this view's counts.
+  const visibleLiveRuns = liveRuns.filter(run => visiblePanelIds.has(run.panelId));
+  const running = visibleLiveRuns.filter(r => r.status === 'running');
+  const waitingRuns = visibleLiveRuns.filter(r => r.status === 'queued');
   // On phones the tools panel is a right-hand drawer driven by toolsX; desktop keeps its rail entrance.
   const toolsMotion = { initial: { opacity: 0, x: 24 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 32 }, transition: { duration: .2 } };
   useEffect(() => {
@@ -968,23 +986,13 @@ export default function App() {
       setDeleteWorktreeOnClose(false);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
-  /** The group closes and leaves the list; the archive record arrives through the state event. */
+  /** Archiving only hides the group in this workbench; Herdr and its Agents keep running. */
   async function archiveProject() {
     if (!archivingProject || busy) return;
     setBusy(true);
     try {
-      await api(`/api/projects/${archivingProject.id}/archive`, { method: 'POST', body: JSON.stringify({ force: true }) });
+      await api(`/api/projects/${archivingProject.id}/archive`, { method: 'POST', body: '{}' });
       setArchivingProject(undefined);
-    } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
-  }
-  async function removeArchive() {
-    if (!removingArchive || busy) return;
-    const id = removingArchive.id;
-    setBusy(true);
-    try {
-      await api(`/api/archive/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      setRemovingArchive(undefined);
-      setArchiveErrors(previous => { const next = { ...previous }; delete next[id]; return next; });
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
   /**
@@ -1022,7 +1030,7 @@ export default function App() {
     // sibling before the request means the snapshot that removes the panel
     // already sees a selection inside the same project, so the card never
     // collapses while the server reassigns its shared active panel.
-    const sibling = mobile && state && panel?.id === closed.id ? siblingPanelId(state.panels, closed.id) : '';
+    const sibling = mobile && state && panel?.id === closed.id ? siblingPanelId(visiblePanels, closed.id) : '';
     if (sibling) setLocalPanelId(sibling);
     setBusy(true);
     try {
@@ -1156,7 +1164,7 @@ export default function App() {
   // tools rail must hand focus and Tab back to the stack while one is open.
   // The overlay stack also sees portals outside this component's tree (for
   // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
-  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || archivingProject || removingArchive || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || archivingProject || settingsOpen || agentPickerOpen || preview || menuProject);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
@@ -1414,14 +1422,13 @@ export default function App() {
     setMenuAnchor({ top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height });
     setMenuProject(id);
   }
-  /** The archive row stays quiet: both lifecycle actions live behind its menu. */
+  /** The archive row keeps its one reversible action behind a menu. */
   function renderArchiveMenu(item: ArchivedProject) {
     const close = () => setMenuProject('');
     const restoring = restoringArchiveId === item.id;
     const items = <div className="action-sheet-group">
       <span className="action-sheet-title">{item.name}</span>
       <button role="menuitem" disabled={restoring} onClick={() => { close(); void restoreArchive(item); }}>{restoring ? '恢复中…' : '恢复'}</button>
-      <button role="menuitem" className="danger-text" onClick={() => { close(); setRemovingArchive(item); }}>彻底删除</button>
     </div>;
     // The archive id is a UUID, so the project menu's open id can never collide with it.
     return mobile
@@ -1489,7 +1496,7 @@ export default function App() {
             </div>
             <p>{sidebarView === 'archive'
               ? `${archivedProjects.length} 个已归档项目`
-              : <>{projectGroups.length} 个项目 · {state.panels.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
+              : <>{projectGroups.length} 个项目 · {visiblePanels.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
             <div className="list-view-switch">{viewSwitch}</div>
           </div>
         : <div className="brand-line"><Wordmark /></div>}
@@ -1507,8 +1514,8 @@ export default function App() {
         {sidebarView === 'projects' && projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
-          const panels = state.panels.filter(t => t.projectId === p.id);
-          const groupPanels = state.panels.filter(t => projectsInGroup.some(item => item.id === t.projectId));
+          const panels = visiblePanels.filter(t => t.projectId === p.id);
+          const groupPanels = visiblePanels.filter(t => projectsInGroup.some(item => item.id === t.projectId));
           const collapsed = state.ui.collapsed.includes(p.id);
           // Phones show one project at a time: the active one opens by default,
           // and tapping another project closes the previous card. A worktree of
@@ -1518,7 +1525,7 @@ export default function App() {
             : !collapsed;
           const projectRunningCount = running.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
           const projectWaitingCount = waitingRuns.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
-          const projectUnread = projectsInGroup.reduce((total, item) => total + countProjectUnread(state.agents, state.panels, item.id, completionSeen), 0);
+          const projectUnread = projectsInGroup.reduce((total, item) => total + countProjectUnread(state.agents, visiblePanels, item.id, completionSeen), 0);
           const projectUpdatedAt = groupPanels.reduce((latest, item) => Math.max(latest, Date.parse(item.updatedAt) || 0), 0);
           return <section className="project-group" key={group.key}>
             <div className={`project-heading${projectWaitingCount === 0 && projectRunningCount === 0 ? ' is-idle' : ''}`}>
@@ -1563,8 +1570,8 @@ export default function App() {
                 </div>
                 <div className="worktree-list">
                   {group.worktrees.map(wt => {
-                    const worktreePanels = state.panels.filter(t => t.projectId === wt.id);
-                    const worktreeBranch = projectBranch(wt, state.panels) || wt.name;
+                    const worktreePanels = visiblePanels.filter(t => t.projectId === wt.id);
+                    const worktreeBranch = projectBranch(wt, visiblePanels) || wt.name;
                     const worktreeRunningCount = running.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
                     const worktreeWaitingCount = waitingRuns.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
                     const active = panel?.projectId === wt.id;
@@ -1608,7 +1615,7 @@ export default function App() {
     </aside>
     <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
       <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="title-meta"><span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>{project?.worktree?.isLinked && <><span className="worktree-badge">worktree</span>{(projectRepo?.name || project.worktree.repoName) && <span className="worktree-repo">{projectRepo?.name || project.worktree.repoName}</span>}</>}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
-      <AttentionBanner agents={waiting} projects={state?.projects ?? []} panels={state?.panels ?? []} onJump={jumpToAgent} />
+      <AttentionBanner agents={waiting} projects={visibleProjects} panels={visiblePanels} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
         <section className="conversation-column" aria-label="Agent 对话" inert={(mobile || narrowTools) && panelUi.toolOpen}>
@@ -1654,25 +1661,12 @@ export default function App() {
       onClose={() => setArchivingProject(undefined)}
       message={<div className="alert-confirm-copy">
         <p>{archivingWorktrees.length > 0
-          ? <>将「{shownArchiving?.name}」及其 {archivingWorktrees.length} 个 Worktree 工作区移到归档，并结束所有会话。磁盘上的文件、分支和 Git 记录都会保留。</>
-          : <>将「{shownArchiving?.name}」移到归档，并结束所有会话。磁盘上的文件会保留。</>}</p>
-        {archivingLiveRuns > 0 && <p className="inline-warning">有 {archivingLiveRuns} 个 Agent 正在运行，归档会立即终止{archivingLiveRuns > 1 ? '这些进程' : '它'}。</p>}
+          ? <>将「{shownArchiving?.name}」及其 {archivingWorktrees.length} 个 Worktree 移到归档，不再显示在项目列表。会话和 Agent 会继续运行，随时可以恢复。</>
+          : <>将「{shownArchiving?.name}」移到归档，不再显示在项目列表。会话和 Agent 会继续运行，随时可以恢复。</>}</p>
       </div>}
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => setArchivingProject(undefined) },
-        { label: busy ? '处理中…' : '归档项目', tone: 'destructive' as const, busy, onSelect: () => void archiveProject() },
-      ]}
-    />
-    <AlertDialog
-      open={Boolean(removingArchive)}
-      title="彻底删除归档记录"
-      onClose={() => setRemovingArchive(undefined)}
-      message={<div className="alert-confirm-copy">
-        <p>只删除这条归档记录，磁盘上的文件、分支和 Git 记录都会保留。以后仍可从目录重新接入项目。</p>
-      </div>}
-      actions={[
-        { label: '取消', tone: 'cancel' as const, onSelect: () => setRemovingArchive(undefined) },
-        { label: busy ? '处理中…' : '彻底删除', tone: 'destructive' as const, busy, onSelect: () => void removeArchive() },
+        { label: busy ? '处理中…' : '归档项目', busy, onSelect: () => void archiveProject() },
       ]}
     />
     <AlertDialog

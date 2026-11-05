@@ -518,6 +518,12 @@
     font-weight: 600;
   }
 
+  /* A primary alert action is a plain iOS row too; keep its label visible. */
+  .ui-overlay--alert .ui-overlay-actions .ui-button--primary {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
   .ui-overlay--alert .ui-overlay-actions .ui-button--danger {
     color: var(--color-ios-red);
   }

@@ -961,47 +961,40 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh(); return { ok: true };
   });
   /**
-   * Archiving closes the same workspaces a group delete would, but keeps a record of
-   * what was open so the sidebar can offer a restore. Nothing on disk is touched.
+   * Archiving is a sidebar-level hide: the Herdr workspace and its running Agents stay
+   * alive, and only an archive record is written. Restoring simply drops that record.
    */
   app.post<{ Params: { id: string } }>('/api/projects/:id/archive', async request => {
     await ready();
     const owner = project(request.params.id);
     if (owner.worktree?.isLinked) fail('请归档主项目', 409);
     if (!owner.path) fail('项目没有可用目录，无法归档', 409);
-    const body = plainObject(request.body);
     const members = projectGroup(owner);
     const linked = members.filter(item => item.id !== owner.id);
     const targets = new Set(members.map(item => item.id));
     const tabIds = new Set(snapshot().panels.filter(item => targets.has(item.projectId)).map(item => item.id));
-    if (snapshot().agents.some(item => tabIds.has(item.panelId) && ['running', 'queued'].includes(item.status)) && body.force !== true) {
-      fail('项目中有 Agent 正在运行，归档会终止其中的进程，请先确认', 409);
-    }
     const record: ArchivedProject = {
       id: randomUUID(), name: owner.name, path: owner.path, archivedAt: new Date().toISOString(),
       sessions: tabIds.size,
       worktrees: linked.map(item => ({ path: item.path, name: item.name })),
     };
-    // A failed close leaves no record: the group is still visible and retryable.
-    await closeWorkspaceGroup(owner.id, linked.length > 0);
-    await closePanels(tabIds);
-    await source.refreshFresh();
-    // The newest record goes first; one path can only be archived once.
+    // The newest record goes first; one path can only be archived once. Nothing in
+    // Herdr changes, so a failed preference write leaves the project fully usable.
     const archivedProjects = [record, ...preferences.ui.archivedProjects.filter(item => !samePath(item.path, record.path))];
     await source.updateUi({ archivedProjects });
     return { archived: record };
   });
-  /** Reopen a main project (and its Worktrees) that was closed by archiving. */
+  /** Restore a logical archive; recreate the workspace only if it disappeared externally. */
   app.post<{ Params: { id: string } }>('/api/archive/:id/restore', async request => {
-    // Look the record up before any refresh: a read that sees the path already open retires it.
+    // Look the record up before any refresh so a restore always starts from a real record.
     const record = source.snapshot().ui.archivedProjects.find(item => item.id === request.params.id);
     if (!record) fail('归档记录不存在', 404);
     if (restoringArchives.has(record.id)) fail('这个归档项目正在恢复，请稍候', 409);
     restoringArchives.add(record.id);
     try {
       await ready();
-      const path = await resolveProjectPath(record.path).catch(() => fail('项目目录不存在或无法访问，请检查路径后重试', 409));
-      const existing = snapshot().projects.find(item => samePath(item.path, path));
+      // The normal case: the workspace was never closed. Unhide it without touching Herdr.
+      const existing = snapshot().projects.find(item => samePath(item.path, record.path));
       if (existing) {
         const tab = snapshot().panels.find(item => item.id === preferences.ui.lastPanels[existing.id]) ?? snapshot().panels.find(item => item.projectId === existing.id);
         await source.updateUi({
@@ -1013,6 +1006,7 @@ export async function createApp(options: AppOptions) {
         });
         return { project: existing, panel: tab, failedWorktrees: [] };
       }
+      const path = await resolveProjectPath(record.path).catch(() => fail('项目目录不存在或无法访问，请检查路径后重试', 409));
       if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
       let created: any;
       try {

@@ -6,7 +6,6 @@ import { promisify } from 'node:util';
 import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
-import { samePath } from './native-path.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
@@ -382,17 +381,6 @@ export class HerdrService extends EventEmitter {
         return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', supportsWorktree, ...(worktree ? { worktree } : {}) };
       }));
       const labels = await this.paneLabels();
-      // A project reopened outside the workbench retires its archive entry. Compare the
-      // main path only; a Worktree checkout never matches the recorded main project.
-      const archived = this.preferences.ui.archivedProjects;
-      if (archived.length) {
-        const kept = archived.filter(item => !projects.some(project => samePath(project.path, item.path)));
-        if (kept.length !== archived.length) {
-          // The snapshot is still valid if this write fails; retry on a later read.
-          try { await this.preferences.update({ archivedProjects: kept }); }
-          catch (error) { console.error('archive-dedupe-failed', error instanceof Error ? error.message : error); }
-        }
-      }
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
         const panes = native.panes.filter(pane => pane.tab_id === tab.tab_id);
         const project = projects.find(p => p.id === tab.workspace_id);
