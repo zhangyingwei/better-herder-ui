@@ -256,7 +256,7 @@ button:active:not(:disabled){transform:scale(.98)}
   .panel-sessions{position:relative;display:flex;flex-direction:column;gap:0;min-width:0}
   .panel-sessions::before{content:'';position:absolute;left:-6px;top:-2px;bottom:10px;width:1px;background:#d3d3c7;pointer-events:none}
   .panel-sessions .panel-item::before{content:'';position:absolute;left:-6px;top:13px;width:6px;height:1px;background:#d3d3c7;pointer-events:none}
-  .project-group + .project-group{margin-top:3px;padding-top:6px;border-top:1px solid rgba(70,70,60,.08)}
+  .project-group + .project-group{margin-top:0;padding-top:1px;border-top:1px solid rgba(70,70,60,.08)}
   /* Selection: a deeper green tint, so the current session reads at a glance
      against the warm sidebar without a neutral slab or a one-sided accent bar. */
   .panel-item.selected{background:#dce8df}
@@ -584,12 +584,14 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .project-row-actions .project-action:active{transform:scale(.94)}
 
 @media (min-width:960px){
-  .project-heading{position:relative;height:auto;min-height:58px;padding-right:2px;border-radius:11px}
-  .project-heading:hover{background:#fdfdfb;box-shadow:0 1px 2px rgba(38,38,34,.045),0 8px 20px rgba(38,38,34,.035)}
-  .project-toggle{height:auto;min-height:58px;padding:9px 10px;gap:11px;font-size:inherit}
-  .project-tile{width:34px;height:34px;border-radius:var(--radius-lg)}
-  .project-name{font-size:var(--text-2xl);font-weight:600;letter-spacing:-.25px;line-height:1.3}
-  .project-status{font-size:calc(11.5px * var(--ui-text-scale));gap:5px}
+  .project-group{margin:0 0 2px}
+  .project-heading{position:relative;height:auto;min-height:42px;padding-right:2px;border-radius:8px}
+  .project-heading:hover{background:#f0f0ea;box-shadow:none}
+  .project-toggle{height:auto;min-height:42px;padding:5px 10px;gap:8px;font-size:inherit}
+  .project-tile{width:24px;height:24px;border-radius:7px}
+  .project-tile svg{width:12px;height:12px}
+  .project-name{font-size:calc(13.5px * var(--ui-text-scale));font-weight:560;letter-spacing:-.2px;line-height:1.3}
+  .project-status{font-size:calc(10px * var(--ui-text-scale));gap:5px}
   .project-title-line .unread-count{min-width:17px;height:17px;font-size:var(--text-xs);line-height:17px}
   .worktree-toggle{gap:7px}
   .worktree-icon{width:26px;height:26px;border-radius:var(--radius-md)}
@@ -758,6 +760,20 @@ button.panel-row.ui-row:hover:not(:disabled) { background: transparent; }
 .archive-path { grid-area: path; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-faint); font-family: var(--font-mono); font-size: calc(10.5px * var(--ui-text-scale)); letter-spacing: -.2px; line-height: 1.35; }
 .archive-more { grid-area: more; align-self: center; position: relative; width: 28px; height: 28px; color: #9b9b90; }
 .archive-error { grid-column: 1 / -1; margin: 0; padding: 2px 2px 4px 38px; color: var(--color-error-text); font-size: var(--text-md); line-height: 1.45; }
+
+/* Desktop archive rows use the same density as desktop project rows:
+   24px tile, a 13.5px name, and 10px secondary lines. The phone block below
+   keeps its touch-sized records. */
+@media (min-width: 960px) {
+  .archive-row { padding: 5px 3px 5px 6px; column-gap: 8px; border-radius: 8px; }
+  .archive-row:hover { background: #f0f0ea; }
+  .archive-tile { width: 24px; height: 24px; border-radius: 7px; }
+  .archive-tile svg { width: 12px; height: 12px; }
+  .archive-name { font-size: calc(13.5px * var(--ui-text-scale)); font-weight: 560; letter-spacing: -.2px; }
+  .archive-meta,
+  .archive-path { font-size: calc(10px * var(--ui-text-scale)); }
+  .archive-row + .archive-row::before { left: 38px; }
+}
 
 @media (max-width: 959px) {
   .list-view-switch { margin-top: 12px; }
