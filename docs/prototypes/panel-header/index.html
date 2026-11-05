@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>顶栏元数据 · 面板头部优化原型</title>
+<link rel="stylesheet" href="../../../public/fonts/misans-4.009/misans.css">
+<link rel="stylesheet" href="../../../src/ui/tokens.css">
+<style>
+  :root { --ui-text-scale: 1; --cv-text-scale: 1; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: #f1f1ec;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  .proto-page { max-width: 1180px; margin: 0 auto; padding: 0 40px 90px; }
+
+  /* ── Page head ─────────────────────────────────────────────── */
+  .proto-head { padding: 44px 0 20px; }
+  .proto-eyebrow { margin: 0 0 12px; color: #a0a093; font: 10px/1.4 var(--font-mono); letter-spacing: .13em; text-transform: uppercase; }
+  .proto-head h1 { margin: 0 0 10px; font-size: 28px; line-height: 1.3; font-weight: 600; letter-spacing: -.5px; }
+  .proto-lede { max-width: 720px; margin: 0; color: #8b8b81; font-size: 13px; line-height: 1.75; }
+  .proto-lede b { color: #5c5c54; font-weight: 550; }
+
+  /* ── Controls ─────────────────────────────────────────────── */
+  .proto-controls {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; flex-direction: column; gap: 10px;
+    margin: 0 -40px; padding: 14px 40px 13px;
+    background: rgba(241, 241, 236, .9);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(60, 60, 50, .08);
+  }
+  .control-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .control-label { flex: none; width: 34px; color: #9a9a90; font-size: 11px; letter-spacing: .04em; }
+  .seg { display: inline-flex; gap: 2px; max-width: 100%; padding: 2px; border-radius: 9px; background: rgba(118, 118, 128, .12); overflow-x: auto; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
+  .seg button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: #66665d; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
+  .seg button:hover { color: #33332d; }
+  .seg button[aria-pressed="true"] { background: #fff; color: #262622; font-weight: 500; box-shadow: 0 1px 3px rgba(32, 32, 24, .14); }
+  .seg button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  .control-note { margin: 0; color: #8b8b81; font-size: 11.5px; line-height: 1.6; }
+  .control-note b { color: #5c5c54; font-weight: 550; }
+
+  /* ── Stage ─────────────────────────────────────────────────── */
+  .stage { margin-top: 22px; }
+  .stage-grid { display: grid; grid-template-columns: minmax(0, 1fr) 366px; gap: 22px; align-items: start; }
+  @media (max-width: 1080px) { .stage-grid { grid-template-columns: minmax(0, 1fr); } }
+
+  .frame {
+    min-width: 0;
+    overflow: hidden; border: 1px solid #e3e3da; border-radius: 18px; background: #fff;
+    box-shadow: 0 12px 34px rgba(50, 42, 28, .07);
+  }
+  .frame-chrome { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; background: #efefe9; border-bottom: 1px solid #e3e3da; }
+  .frame-chrome i { width: 8px; height: 8px; border-radius: 50%; background: #d4d4c9; }
+  .frame-chrome span { margin-left: auto; color: #a1a197; font: 9px/1 var(--font-mono); letter-spacing: .04em; }
+  .frame-body { background: #fff; }
+
+  /* Topbar (mirrors src/styles.css values, scoped for the prototype) */
+  .ptb { display: flex; align-items: center; gap: 10px; height: 63px; padding: 0 23px; border-bottom: 1px solid #efefe9; background: #fff; }
+  .ptb-title { min-width: 0; flex: 1; }
+  .ptb h1 { margin: 0; overflow: hidden; color: var(--color-ink); font-size: 14px; line-height: 1.4; font-weight: 560; letter-spacing: -.2px; white-space: nowrap; text-overflow: ellipsis; }
+  .ptb-meta { display: flex; align-items: center; gap: 7px; min-width: 0; margin-top: 5px; }
+  .branch {
+    display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto;
+    max-width: 100%; min-width: 0; min-height: 18px; padding: 2px 7px 2px 6px;
+    border: 1px solid #e5e6df; border-radius: 5px; background: #f3f4ef;
+    color: #6d6f64; font-size: 11px; line-height: 1.45; white-space: nowrap;
+    text-align: left; cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .branch svg { flex: none; color: #8b8f80; }
+  .branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .branch.work { border-color: #d5e3d6; background: #e9f1e9; color: #3c6849; }
+  .branch.work svg { color: #4f7f5b; }
+  .branch.empty { border-color: transparent; background: none; padding-left: 0; color: #a1a197; cursor: default; }
+  .branch.empty svg { color: #b4b4a9; }
+  .branch:not(.empty):hover { border-color: #cbd8cd; background: #e2ede4; }
+  .branch:not(.empty):active { background: #dbe9de; }
+  .branch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+  .wt-badge { display: inline-flex; align-items: center; flex: none; padding: 1px 5px; border: 1px solid #d7e3d9; border-radius: var(--radius-xs); background: #eaf1eb; color: #4f745b; font-size: 9px; line-height: 1.5; letter-spacing: .03em; }
+  .wt-text { display: none; flex: none; color: #8c8c83; font-size: 10px; line-height: 1.5; }
+  .repo { min-width: 0; overflow: hidden; color: #a1a197; font: 10px/1.5 var(--font-mono); letter-spacing: -.1px; white-space: nowrap; text-overflow: ellipsis; }
+  .meta-sep { display: none; flex: none; color: #c4c4ba; font-size: 10px; line-height: 1; }
+  .meta-chevron { display: none; flex: none; color: #c4c4ba; font-size: 12px; line-height: 1; }
+  .ptb-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: #96968d; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+  .ptb-icon:hover { background: #f0f0ea; color: #44443d; }
+  .ptb-icon:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+  .ptb-icon.back { display: none; }
+
+  /* Variant A · 收敛：repo 名承担 worktree 信息，绿色只给分支 */
+  body[data-variant="a"] .ptb-meta { gap: 8px; }
+  body[data-variant="a"] .branch { min-height: 20px; padding: 1px 8px; border-radius: 6px; font-size: 10.5px; }
+  body[data-variant="a"] .branch.work { border-color: var(--color-accent-line); background: var(--color-accent-soft); color: var(--color-accent-ink); }
+  body[data-variant="a"] .branch.work svg { color: #4f7f5b; }
+  body[data-variant="a"] .branch:not(.work):not(.empty) { border-color: #e5e6df; background: #f3f4ef; color: #6d6f64; }
+  body[data-variant="a"] .wt-badge { border-color: #e5e5df; background: #f7f7f2; color: #8c8c83; letter-spacing: .02em; }
+  body[data-variant="a"] .repo { color: #8c8c83; font-size: 10.5px; }
+  body[data-variant="a"] .meta-sep { display: inline; }
+
+  /* Variant B · 纯文字：没有 chip，只剩一行 metadata */
+  body[data-variant="b"] .ptb-meta { gap: 6px; }
+  body[data-variant="b"] .branch { min-height: 0; padding: 0; border: 0; background: none; color: #3c6849; font-size: 10.5px; font-weight: 500; }
+  body[data-variant="b"] .branch svg { color: #4f7f5b; }
+  body[data-variant="b"] .branch:not(.work):not(.empty) { color: #6d6f64; }
+  body[data-variant="b"] .branch.empty { color: #a1a197; }
+  body[data-variant="b"] .branch:not(.empty):hover { background: none; color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+  body[data-variant="b"] .wt-badge { display: none; }
+  body[data-variant="b"] .wt-text { display: inline; }
+  body[data-variant="b"] .repo { color: #8c8c83; font-size: 10.5px; }
+  body[data-variant="b"] .meta-sep { display: inline; }
+
+  /* Variant C · 面包屑：repo › branch */
+  body[data-variant="c"] .ptb-meta { gap: 6px; }
+  body[data-variant="c"] .branch { min-height: 20px; padding: 1px 8px; border-radius: 6px; font-size: 10.5px; }
+  body[data-variant="c"] .branch.work { border-color: var(--color-accent-line); background: var(--color-accent-soft); color: var(--color-accent-ink); }
+  body[data-variant="c"] .branch.work svg { color: #4f7f5b; }
+  body[data-variant="c"] .branch:not(.work):not(.empty) { border-color: #e5e6df; background: #f3f4ef; color: #6d6f64; }
+  body[data-variant="c"] .wt-badge { border-color: #e5e5df; background: #f7f7f2; color: #8c8c83; letter-spacing: .02em; }
+  body[data-variant="c"] .repo { order: 1; color: #8c8c83; font-size: 10.5px; }
+  body[data-variant="c"] .meta-chevron { display: inline; order: 2; }
+  body[data-variant="c"] .branch { order: 3; }
+  body[data-variant="c"] .wt-badge { order: 4; }
+  body[data-variant="c"] .meta-sep { display: none; }
+
+  /* Desktop context below the topbar */
+  .agent-tabs { display: flex; align-items: stretch; gap: 10px; height: 37px; padding: 0 22px; border-bottom: 1px solid #efefe9; overflow: hidden; }
+  .agent-tab { display: flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent; padding: 0 4px 0 9px; color: #99998f; font-size: 11px; white-space: nowrap; }
+  .agent-tab.is-active { border-bottom-color: #44443c; color: #33332d; }
+  .agent-tab .dot { width: 5px; height: 5px; border-radius: 50%; background: #75907a; }
+  .desk-copy { padding: 22px 26px 26px; display: flex; flex-direction: column; gap: 16px; }
+  .desk-user { align-self: flex-end; max-width: 74%; padding: 10px 14px; border-radius: 16px; background: #f3f3f0; color: #44443d; font-size: 12.5px; line-height: 1.6; }
+  .desk-assistant { max-width: 88%; color: #55554c; font-size: 12.5px; line-height: 1.75; }
+  .desk-assistant b { color: #262622; font-weight: 550; }
+  .desk-tool { display: flex; align-items: center; gap: 7px; color: #8e8e83; font: 11px/1.5 var(--font-mono); }
+  .desk-tool span { margin-left: auto; color: #a3a398; font-family: var(--font-sans); font-size: 10px; }
+
+  /* ── Phone ─────────────────────────────────────────────────── */
+  .phone-frame { width: 366px; min-width: 0; justify-self: end; }
+  @media (max-width: 1080px) { .phone-frame { justify-self: center; } }
+  @media (max-width: 720px) { .stage-grid > .frame { display: none; } }
+  .phone { position: relative; box-sizing: border-box; overflow: hidden; width: 100%; height: 720px; border: 10px solid #1c1c1e; border-radius: 44px; background: #fff; box-shadow: 0 18px 40px rgba(30, 25, 18, .18); }
+  .phone::before { content: ""; position: absolute; top: 12px; left: 50%; z-index: 5; width: 94px; height: 25px; margin-left: -47px; border-radius: 999px; background: #1c1c1e; }
+  .phone-status { display: flex; align-items: center; justify-content: space-between; height: 45px; padding: 12px 22px 0; color: #1c1c1e; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+  .phone .ptb { height: 60px; padding: 0 13px; gap: 8px; }
+  .phone .ptb h1 { font-size: 13px; letter-spacing: -.1px; }
+  .phone .ptb-meta { gap: 5px; margin-top: 3px; }
+  .phone .ptb-icon { width: 40px; height: 44px; }
+  .phone .ptb-icon.back { display: grid; }
+  .phone .repo, .phone .meta-sep, .phone .meta-chevron { display: none !important; }
+  .phone .branch { min-height: 0; max-width: 100%; padding: 1px 6px; border-radius: 5px; font-size: 9.5px; }
+  body[data-variant="a"] .phone .branch,
+  body[data-variant="c"] .phone .branch { padding: 0; border: 0; border-radius: 0; background: none; color: #3c6849; font-size: 9.5px; }
+  body[data-variant="a"] .phone .branch svg,
+  body[data-variant="c"] .phone .branch svg { color: #4f7f5b; }
+  body[data-variant="b"] .phone .branch { font-size: 9.5px; }
+  .phone .wt-badge { font-size: 8.5px; padding: 0 4px; }
+  .phone .wt-text { display: inline; font-size: 9px; color: #8c8c83; }
+  body[data-variant="b"] .phone .wt-text { display: inline; }
+  .phone .agent-tabs { height: 34px; padding: 0 13px; gap: 8px; }
+  .phone .agent-tab { font-size: 10px; padding-left: 6px; }
+  .phone-copy { display: flex; flex-direction: column; gap: 14px; padding: 18px 16px; }
+  .phone-user { align-self: flex-end; max-width: 80%; padding: 9px 12px; border-radius: 15px; background: #f3f3f0; color: #44443d; font-size: 12px; line-height: 1.55; }
+  .phone-assistant { color: #55554c; font-size: 12px; line-height: 1.7; }
+  .phone-assistant b { color: #262622; font-weight: 550; }
+  .phone-composer { position: absolute; right: 10px; bottom: 12px; left: 10px; display: flex; align-items: center; min-height: 48px; padding: 0 12px; border: 1px solid #e5e5de; border-radius: 16px; background: #f7f7f4; color: #b3b3a8; font-size: 11.5px; }
+  .phone-composer i { margin-left: auto; width: 30px; height: 30px; border-radius: 50%; background: #33352e; color: #fff; display: grid; place-items: center; font-style: normal; font-size: 13px; }
+
+  /* ── State grid ────────────────────────────────────────────── */
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 36px 0 12px; }
+  .section-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.2px; }
+  .section-head p { margin: 0; color: #9a9a90; font-size: 11.5px; }
+  .state-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 900px) { .state-grid { grid-template-columns: 1fr; } }
+  .state-card { overflow: hidden; border: 1px solid #e7e7de; border-radius: 12px; background: #fdfdfb; }
+  .state-card .ptb { height: 70px; padding: 0 16px; gap: 8px; }
+  .state-card .ptb h1 { font-size: 13px; }
+  .state-card .ptb-icon { width: 28px; height: 28px; }
+  .state-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 12px 9px; border-top: 1px solid #efefe8; color: #9a9a90; font-size: 10.5px; line-height: 1.5; }
+  .state-caption b { color: #5c5c54; font-weight: 550; }
+
+  /* ── Notes ─────────────────────────────────────────────────── */
+  .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  @media (max-width: 900px) { .notes { grid-template-columns: 1fr; } }
+  .note { padding: 16px 16px 17px; border: 1px solid #e7e7de; border-radius: 12px; background: #fafaf7; }
+  .note-eyebrow { color: #a0a093; font: 9.5px/1.4 var(--font-mono); letter-spacing: .1em; }
+  .note h3 { margin: 7px 0 5px; font-size: 13px; font-weight: 600; }
+  .note p { margin: 0; color: #8b8b81; font-size: 11.5px; line-height: 1.7; }
+  .note p b { color: #5c5c54; font-weight: 550; }
+
+  .compare { margin-top: 30px; border: 1px solid #e7e7de; border-radius: 12px; background: #fafaf7; overflow: hidden; }
+  .compare table { width: 100%; border-collapse: collapse; font-size: 11.5px; line-height: 1.6; }
+  .compare th, .compare td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid #eeeae0; }
+  .compare th { color: #9a9a90; font-weight: 500; font-size: 10.5px; letter-spacing: .03em; background: #f5f5f0; }
+  .compare td:first-child { color: #33332d; font-weight: 550; white-space: nowrap; }
+  .compare tr:last-child td { border-bottom: 0; }
+
+  .open-questions { margin-top: 12px; padding: 16px 18px; border: 1px solid #e7e7de; border-radius: 12px; background: #fafaf7; }
+  .open-questions h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+  .open-questions ul { margin: 0; padding-left: 18px; color: #8b8b81; font-size: 11.5px; line-height: 1.8; }
+  .open-questions b { color: #5c5c54; font-weight: 550; }
+
+  /* ── Toast ─────────────────────────────────────────────────── */
+  .toast { position: fixed; bottom: 28px; left: 50%; z-index: 50; padding: 8px 14px; border-radius: 999px; background: rgba(38, 38, 34, .9); color: #fff; font-size: 11.5px; line-height: 1.4; opacity: 0; transform: translate(-50%, 6px); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 640px) {
+    .proto-page { padding: 0 18px 60px; }
+    .proto-controls { margin: 0 -18px; padding: 12px 18px; }
+    .control-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+    .control-label { width: auto; }
+    #state-seg { flex-wrap: wrap; overflow: visible; }
+    #state-seg button { flex: 1 1 auto; }
+    .proto-head h1 { font-size: 23px; }
+    .phone-frame { width: min(366px, 100%); }
+  }
+</style>
+</head>
+<body data-variant="a">
+<div class="proto-page">
+  <header class="proto-head">
+    <p class="proto-eyebrow">Panel header · metadata</p>
+    <h1>顶栏元数据：从三个标签到一个层级</h1>
+    <p class="proto-lede">
+      截图里「面板 1」下面同时出现 <b>绿色分支 chip</b>、<b>绿色 worktree 徽标</b> 和 <b>灰色 repo 名</b>。
+      三个元素几乎同级，两套绿色只差几个色阶，三套字号/圆角/内边距也不一致。下面是四种收敛方向、六种状态和手机形态。
+    </p>
+  </header>
+
+  <div class="proto-controls">
+    <div class="control-row">
+      <span class="control-label">方案</span>
+      <div class="seg" id="variant-seg" role="group" aria-label="方案">
+        <button type="button" data-variant="current" aria-pressed="false">当前</button>
+        <button type="button" data-variant="a" aria-pressed="true">A 收敛</button>
+        <button type="button" data-variant="b" aria-pressed="false">B 纯文字</button>
+        <button type="button" data-variant="c" aria-pressed="false">C 面包屑</button>
+      </div>
+    </div>
+    <div class="control-row">
+      <span class="control-label">状态</span>
+      <div class="seg" id="state-seg" role="group" aria-label="状态">
+        <button type="button" data-state="work" aria-pressed="true">工作分支</button>
+        <button type="button" data-state="main" aria-pressed="false">主干分支</button>
+        <button type="button" data-state="project" aria-pressed="false">普通项目</button>
+        <button type="button" data-state="nogit" aria-pressed="false">未关联 Git</button>
+        <button type="button" data-state="long" aria-pressed="false">超长分支</button>
+        <button type="button" data-state="norepo" aria-pressed="false">无仓库名</button>
+      </div>
+    </div>
+    <p class="control-note" id="variant-note"></p>
+  </div>
+
+  <main class="stage">
+    <div class="stage-grid">
+      <section class="frame" aria-label="桌面预览">
+        <div class="frame-chrome"><i></i><i></i><i></i><span>better-herder-ui · 1180px</span></div>
+        <div class="frame-body">
+          <div id="desktop-mount"></div>
+          <div class="agent-tabs" aria-hidden="true">
+            <span class="agent-tab is-active"><span class="dot"></span>Claude Code</span>
+            <span class="agent-tab">Codex</span>
+            <span class="agent-tab">Pi</span>
+          </div>
+          <div class="desk-copy">
+            <div class="desk-user">帮我看下这个顶栏，分支、worktree 和 repo 名挤在一起，怎么收敛？</div>
+            <div class="desk-assistant"><b>建议先把重复的 worktree 徽标去掉。</b>repo 名本来就在同一个条件下显示，旁边出现仓库名已经说明这是链接工作区；绿色只留给分支，其他元数据降成一行安静的灰字。</div>
+            <div class="desk-tool">Bash <span>已完成</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="phone-frame" aria-label="手机预览">
+        <div class="phone">
+          <div class="phone-status"><span>9:41</span><span>▮▮▮</span></div>
+          <div id="phone-mount"></div>
+          <div class="agent-tabs" aria-hidden="true">
+            <span class="agent-tab is-active"><span class="dot"></span>Claude Code</span>
+          </div>
+          <div class="phone-copy">
+            <div class="phone-user">帮我看下这个顶栏怎么收敛？</div>
+            <div class="phone-assistant"><b>去掉重复的 worktree 徽标。</b>手机上 repo 名隐藏，保留一个中性的 worktree 标记；分支收成一行纯文字。</div>
+          </div>
+          <div class="phone-composer">向 Claude Code 发送消息，@ 添加文件<i>↑</i></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <section>
+    <div class="section-head">
+      <h2>六种状态</h2>
+      <p>同一方案下，分支、worktree、repo 缺失时分别长什么样</p>
+    </div>
+    <div class="state-grid" id="state-grid"></div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>为什么这样收敛</h2>
+      <p>对应截图里的四个具体问题</p>
+    </div>
+    <div class="notes">
+      <article class="note">
+        <div class="note-eyebrow">01 · 去重</div>
+        <h3>worktree 徽标是冗余的</h3>
+        <p>代码里徽标和 repo 名共享同一个 <b>isLinked</b> 条件。repo 名通常存在，所以旁边出现仓库名已经说明这是 worktree；只有在拿不到仓库名时才需要补一个中性标记。</p>
+      </article>
+      <article class="note">
+        <div class="note-eyebrow">02 · 单一绿色</div>
+        <h3>绿色只给工作分支</h3>
+        <p>分支 chip 的绿表示「非主干分支」，worktree 徽标的绿表示「链接工作区」。两个不同语义用了几乎相同的绿；方案 A 把徽标改成中性色，保留分支的唯一状态感。</p>
+      </article>
+      <article class="note">
+        <div class="note-eyebrow">03 · 规格</div>
+        <h3>元数据统一成一行</h3>
+        <p>分支、徽标、repo 的 padding 是 2px/1px/0，圆角 5/4/—，字号 11/9/10。方案 A 统一到 20px 高、10.5px、6px 圆角，让三者读起来像同一条 metadata，而不是三个控件。</p>
+      </article>
+      <article class="note">
+        <div class="note-eyebrow">04 · 层级</div>
+        <h3>标题仍然第一</h3>
+        <p>标题 14px/560，元数据降到 10.5px 和 muted 色。绿色 chip 保留，但去掉 worktree 的第二块绿色后，视线会先落在「面板 1」，再看分支。</p>
+      </article>
+      <article class="note">
+        <div class="note-eyebrow">05 · 手机</div>
+        <h3>手机上再收一层</h3>
+        <p>手机隐藏 repo 名；A/B/C 把分支收成无底无边的纯文字，并保留一个中性的 worktree 标记，避免信息丢失。当前的绿色双 chip 在 60px 顶栏里偏重。</p>
+      </article>
+      <article class="note">
+        <div class="note-eyebrow">06 · 交互</div>
+        <h3>分支 chip 可以复制</h3>
+        <p>原型里点击分支名会复制完整分支名并出现 toast。如果产品不打算支持复制/切换，方案 B 的纯文字形态更不会误导成按钮；方案 A 则需要 hover/active/focus 反馈。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="compare" aria-label="方案对比">
+    <table>
+      <thead><tr><th>方案</th><th>优点</th><th>代价 / 适用</th></tr></thead>
+      <tbody>
+        <tr><td>当前</td><td>信息最全，worktree 一眼可见</td><td>三个标签同级；两套绿、三套规格；标题被抢</td></tr>
+        <tr><td>A 收敛</td><td>保留分支 chip 和绿色状态；层级清楚；改动最小</td><td>主干分支时 worktree 信息变弱，靠 repo 名或侧栏补足</td></tr>
+        <tr><td>B 纯文字</td><td>最安静，最像标题的副行；没有“可点击”的误导</td><td>分支的绿色状态感变弱；worktree 只能靠文字</td></tr>
+        <tr><td>C 面包屑</td><td>repo → 分支的关系最清楚，适合 Worktree 多的项目</td><td>分支退到第二段，工作分支的权重被降低</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="open-questions">
+    <h3>需要你拍板</h3>
+    <ul>
+      <li>主干分支（main / master）在 Worktree 里时，还要不要保留一个 <b>worktree</b> 标识？如果要，用中性文字还是灰色小徽标？</li>
+      <li>分支 chip 要不要支持点击复制 / 切换分支？支持就按 A 补交互；不支持建议选 B。</li>
+      <li>手机是否接受「纯文字分支 + 中性 worktree 标记」这一层收敛？</li>
+      <li>「worktree」保留英文小写，还是统一成 <b>Worktree</b> / 中文「工作区」？</li>
+    </ul>
+  </section>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  const BRANCH_SVG = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7a8 8 0 0 1-8 8H6"/></svg>';
+  const PLUS_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  const PANEL_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg>';
+  const BACK_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>';
+
+  const STATES = [
+    { key: 'work', label: '工作分支 + Worktree', note: '截图场景：非主干分支，链接工作区，repo 名可见', title: '面板 1', branch: 'weeco/button-color-tokens', repo: 'better-herder-ui', worktree: true, work: true },
+    { key: 'main', label: '主干分支 + Worktree', note: '主干分支保持安静，worktree 信息由 repo 名承担', title: '面板 1', branch: 'main', repo: 'better-herder-ui', worktree: true, work: false },
+    { key: 'project', label: '普通项目', note: '非 worktree，没有 repo 行，分支仍是唯一状态', title: '面板 1', branch: 'feat/panel-header', repo: '', worktree: false, work: true },
+    { key: 'nogit', label: '未关联 Git', note: '没有分支也没有仓库，只显示一句中性说明', title: '面板 1', branch: '', repo: '', worktree: false, work: false },
+    { key: 'long', label: '超长分支', note: '分支名优先截断，repo 与右侧动作不被挤掉', title: '面板 1', branch: 'feature/panel-header-metadata-very-long-branch-name', repo: 'better-herder-ui', worktree: true, work: true },
+    { key: 'norepo', label: 'Worktree 但无仓库名', note: '拿不到 repo 名时，才用中性 worktree 标记补位', title: '面板 1', branch: 'weeco/button-color-tokens', repo: '', worktree: true, work: true },
+  ];
+
+  const VARIANTS = {
+    current: { label: '当前', note: '<b>当前：</b>分支 chip、worktree 徽标、repo 名三个同级标签；两套绿、三套尺寸。' },
+    a: { label: 'A 收敛', note: '<b>A · 收敛：</b>去掉冗余 worktree pill；repo 名承担 worktree 信息；绿色只给分支；元数据统一到 20px / 10.5px / 6px。' },
+    b: { label: 'B 纯文字', note: '<b>B · 纯文字：</b>去掉所有 pill，只留图标、分支名和 repo 名；最安静，但分支的绿色状态感变弱。' },
+    c: { label: 'C 面包屑', note: '<b>C · 面包屑：</b>repo → 分支，关系最清楚；分支退到第二段，工作分支的权重被降低。' },
+  };
+
+  let selectedVariant = 'a';
+  let selectedState = 'work';
+  let toastTimer;
+
+  const escapeHTML = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const stateByKey = key => STATES.find(item => item.key === key) || STATES[0];
+
+  function branchHTML(def) {
+    if (!def.branch) {
+      return '<span class="branch empty">' + BRANCH_SVG + '<span class="branch-name">未关联 Git 分支</span></span>';
+    }
+    const cls = 'branch' + (def.work ? ' work' : '');
+    return '<button type="button" class="' + cls + '" data-copy="' + escapeHTML(def.branch) + '" title="点击复制分支名：' + escapeHTML(def.branch) + '">' +
+      BRANCH_SVG + '<span class="branch-name">' + escapeHTML(def.branch) + '</span></button>';
+  }
+
+  function metaHTML(def, variant, phone) {
+    const branch = branchHTML(def);
+    const repo = def.repo ? '<span class="repo" title="' + escapeHTML(def.repo) + '">' + escapeHTML(def.repo) + '</span>' : '';
+    const sep = '<span class="meta-sep" aria-hidden="true">·</span>';
+    const chevron = '<span class="meta-chevron" aria-hidden="true">›</span>';
+    const showWorktree = def.worktree && (phone || !def.repo);
+    const badge = showWorktree && variant !== 'b' ? '<span class="wt-badge">worktree</span>' : '';
+    const text = showWorktree && variant === 'b' ? '<span class="wt-text">worktree</span>' : '';
+
+    if (variant === 'current') {
+      return branch + (def.worktree ? '<span class="wt-badge">worktree</span>' : '') + repo;
+    }
+    if (variant === 'c') {
+      return (def.repo ? repo + chevron : '') + branch + badge;
+    }
+    return branch + text + badge + (def.repo ? sep + repo : '');
+  }
+
+  function topbarHTML(def, variant, phone = false) {
+    return '<header class="ptb">' +
+      (phone ? '<button type="button" class="ptb-icon back" aria-label="返回项目列表">' + BACK_SVG + '</button>' : '') +
+      '<div class="ptb-title"><h1>' + escapeHTML(def.title) + '</h1><span class="ptb-meta">' + metaHTML(def, variant, phone) + '</span></div>' +
+      '<button type="button" class="ptb-icon" aria-label="添加 Agent">' + PLUS_SVG + '</button>' +
+      '<button type="button" class="ptb-icon" aria-label="打开工具面板">' + PANEL_SVG + '</button>' +
+    '</header>';
+  }
+
+  function render() {
+    document.body.dataset.variant = selectedVariant;
+    const def = stateByKey(selectedState);
+
+    document.getElementById('desktop-mount').innerHTML = topbarHTML(def, selectedVariant, false);
+    document.getElementById('phone-mount').innerHTML = topbarHTML(def, selectedVariant, true);
+
+    document.querySelectorAll('#variant-seg button').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.variant === selectedVariant));
+    });
+    document.querySelectorAll('#state-seg button').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.state === selectedState));
+    });
+
+    document.getElementById('variant-note').innerHTML = VARIANTS[selectedVariant].note;
+
+    document.getElementById('state-grid').innerHTML = STATES.map(item =>
+      '<article class="state-card" data-state-card="' + item.key + '">' +
+        topbarHTML(item, selectedVariant, false) +
+        '<div class="state-caption"><span><b>' + item.label + '</b> · ' + item.note + '</span></div>' +
+      '</article>'
+    ).join('');
+  }
+
+  document.getElementById('variant-seg').addEventListener('click', event => {
+    const button = event.target.closest('button[data-variant]');
+    if (!button) return;
+    selectedVariant = button.dataset.variant;
+    render();
+  });
+
+  document.getElementById('state-seg').addEventListener('click', event => {
+    const button = event.target.closest('button[data-state]');
+    if (!button) return;
+    selectedState = button.dataset.state;
+    render();
+  });
+
+  document.addEventListener('click', event => {
+    const chip = event.target.closest('[data-copy]');
+    if (!chip) return;
+    const name = chip.dataset.copy;
+    try { navigator.clipboard && navigator.clipboard.writeText(name).catch(() => { /* file:// may block the clipboard */ }); } catch { /* file:// may block the clipboard */ }
+    showToast('已复制分支名 ' + name);
+  });
+
+  function showToast(text) {
+    const toast = document.getElementById('toast');
+    toast.textContent = text;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+  }
+
+  render();
+</script>
+</body>
+</html>
