@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { EmbeddedStatic } from './embedded-static.js';
@@ -14,10 +14,11 @@ function relativeFile(key: string): string {
 }
 
 /**
- * Writes the embedded frontend to `dataDir/static/<buildId>` and removes older
- * builds. The directory name is derived from the embedded content, so a running
- * process can keep serving the version it started with while a new binary writes
- * its own build next to it.
+ * Writes the embedded frontend to `dataDir/static/<buildId>`. The directory name
+ * is derived from the embedded content, so a running process can keep serving the
+ * version it started with while a new binary writes its own build next to it.
+ * Older builds are deliberately kept: production instances share this directory,
+ * and deleting a peer's build turns its every request into a 503.
  */
 export async function materializeStatic(bundle: EmbeddedStatic, dataDir: string): Promise<string> {
   if (!BUILD_ID.test(bundle.buildId)) throw new Error(`非法构建标识：${bundle.buildId}`);
@@ -48,10 +49,5 @@ export async function materializeStatic(bundle: EmbeddedStatic, dataDir: string)
     throw error;
   }
 
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== bundle.buildId && BUILD_ID.test(entry.name)) {
-      await rm(join(root, entry.name), { recursive: true, force: true });
-    }
-  }
   return target;
 }

@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -28,14 +28,16 @@ test('materializeStatic writes the embedded files under the data directory', asy
   assert.equal(await readFile(join(dir, 'assets', 'app.js'), 'utf8'), 'console.log(1)');
 });
 
-test('materializeStatic reuses an existing build and removes older builds', async t => {
+test('materializeStatic reuses an existing build and keeps other builds for running instances', async t => {
   const dataDir = await temp(t);
   const old = join(dataDir, 'static', 'build-old');
   await mkdir(old, { recursive: true });
+  await writeFile(join(old, 'index.html'), '<html>old</html>');
   const first = await materializeStatic(bundle, dataDir);
   const second = await materializeStatic(bundle, dataDir);
   assert.equal(second, first);
-  await assert.rejects(access(old), /ENOENT/);
+  assert.equal(await readFile(join(old, 'index.html'), 'utf8'), '<html>old</html>', '另一个运行中的实例仍能读取自己的构建');
+  assert.equal(await readFile(join(first, 'index.html'), 'utf8'), '<html>ok</html>');
 });
 
 test('materializeStatic rejects paths that escape the target directory', async t => {
