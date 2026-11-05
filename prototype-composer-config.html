@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>输入区紧凑化 · 重新设计</title>
+<!-- 原型直接引用项目真实样式，尺寸与线上渲染一致。直接双击打开即可。 -->
+<link rel="stylesheet" href="public/fonts/misans-4.009/misans.css">
+<link rel="stylesheet" href="src/ui/tokens.css">
+<link rel="stylesheet" href="src/components/conversation.css">
+<style>
+  html, body { min-height: 100%; }
+  /* The app sets these two scales in styles.css, which the prototype does not load. */
+  :root { --cv-text-scale: 1; --ui-text-scale: 1; }
+  body { margin: 0; background: #f1f1ec; color: #262624; font-family: var(--font-sans); }
+  .proto-page { min-height: 100vh; padding-bottom: 56px; }
+
+  .proto-head { max-width: 1180px; margin: 0 auto; padding: 36px 40px 18px; }
+  .proto-eyebrow { margin: 0 0 10px; color: #a0a093; font: 11px/1.4 var(--font-mono); letter-spacing: .13em; }
+  .proto-head h1 { margin: 0 0 8px; font-size: 26px; font-weight: 600; letter-spacing: -.4px; line-height: 1.3; }
+  .proto-lede { margin: 0; color: #8b8b81; font-size: 13px; line-height: 1.7; }
+  .proto-lede b { color: #66665d; font-weight: 550; }
+
+  .proto-controls { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 6px; max-width: 1180px; margin: 0 auto; padding: 12px 40px; background: #f1f1ece6; backdrop-filter: blur(10px); }
+  .chip { height: 30px; padding: 0 12px; border: 1px solid #dfdfd5; border-radius: 8px; background: #fbfbf8; color: #66665d; font: 12.5px/1 var(--font-sans); cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+  .chip:hover { background: #f5f5ef; color: #3d3d37; }
+  .chip[aria-pressed="true"] { border-color: #33352e; background: #33352e; color: #fff; }
+  .chip:focus-visible { outline: 2px solid #9aa9bb; outline-offset: 2px; }
+
+  .cases { display: flex; flex-direction: column; gap: 18px; max-width: 1180px; margin: 0 auto; padding: 10px 40px 0; }
+  .case { padding: 17px 20px 20px; border: 1px solid #e3e3da; border-radius: 16px; background: #fafaf7; }
+  .case-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; margin: 0 0 12px; }
+  .case-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .case-badge { padding: 1px 7px; border-radius: 999px; background: #e8efe5; color: #52694f; font-size: 11px; line-height: 1.7; }
+  .case-note { color: #9a9a90; font-size: 12px; }
+  .case-measure { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+  .case-measure span { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 8px; border: 1px solid #e7e7de; border-radius: 7px; background: #fdfdfb; color: #9a9a90; font-size: 11px; }
+  .case-measure b { color: #4b4b44; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .stage { overflow: hidden; border: 1px solid #ededE5; border-radius: 12px; background: #fff; }
+  /* The real composer owns its own padding; the stage only supplies the preview frame. */
+  .stage .cv-composer-area { padding: 10px 24px 9px; }
+  .stage .cv-textarea { color: var(--cv-ink); }
+  .stage .cv-composer-hint { margin-top: 6px; }
+
+  /* 方案 C · 只缩小模型标签：输入文字保持 14px，控件整行收紧。 */
+  .variant-c .cv-composer { padding: 12px 14px 7px; }
+  .variant-c .cv-composer-tools { margin-top: 3px; }
+  .variant-c .cv-icon-button { width: 27px; height: 27px; }
+  .variant-c .cv-icon-button svg { width: 16px; height: 16px; }
+  .variant-c .cv-config-trigger { height: 20px; min-height: 0; padding: 0 6px; gap: 4px; font-size: calc(10.5px * var(--cv-text-scale)); }
+  .variant-c .cv-config-trigger-icon { width: 10px; height: 10px; }
+  .variant-c .cv-config-trigger > svg { width: 9px; height: 9px; }
+  .variant-c .cv-send { width: 30px; height: 30px; }
+  .variant-c .cv-composer-hint { margin-top: 4px; }
+
+  /* 方案 D · 整体缩小：输入文字 14 → 13px，行高与最小高度一起收紧。 */
+  .variant-d .cv-composer { padding: 11px 13px 6px; }
+  .variant-d .cv-composer-tools { margin-top: 2px; }
+  .variant-d .cv-textarea,
+  .variant-d .cv-textarea-highlight-inner { font-size: var(--text-lg); line-height: 1.6; }
+  .variant-d .cv-textarea { min-height: 42px; }
+  .variant-d .cv-icon-button { width: 25px; height: 25px; }
+  .variant-d .cv-icon-button svg { width: 15px; height: 15px; }
+  .variant-d .cv-config-trigger { height: 20px; min-height: 0; padding: 0 5px; gap: 3px; font-size: calc(10.5px * var(--cv-text-scale)); }
+  .variant-d .cv-config-trigger-icon { width: 10px; height: 10px; }
+  .variant-d .cv-config-trigger > svg { width: 9px; height: 9px; }
+  .variant-d .cv-send { width: 28px; height: 28px; }
+  .variant-d .cv-composer-hint { margin-top: 4px; }
+
+  body[data-mode="current"] .case:not([data-variant="current"]),
+  body[data-mode="c"] .case:not([data-variant="c"]),
+  body[data-mode="d"] .case:not([data-variant="d"]) { display: none; }
+
+  .proto-foot { max-width: 1180px; margin: 22px auto 0; padding: 0 40px; color: #a3a399; font-size: 12px; line-height: 1.8; }
+  .proto-foot code { font: 11.5px var(--font-mono); color: #89897f; }
+
+  @media (max-width: 700px) {
+    .proto-head, .proto-controls, .cases, .proto-foot { padding-left: 18px; padding-right: 18px; }
+    .case { padding: 14px 12px 16px; }
+    .stage .cv-composer-area { padding: 10px 10px 9px; }
+  }
+</style>
+</head>
+<body data-mode="all">
+<div class="proto-page">
+  <header class="proto-head">
+    <p class="proto-eyebrow">DESIGN PROTOTYPE · COMPOSER</p>
+    <h1>输入区紧凑化 · 重新设计</h1>
+    <p class="proto-lede">这次把文字一起纳入：<b>方案 C</b> 只缩小模型标签，<b>方案 D</b> 连输入文字也从 14px 收到 13px。页面直接引用项目真实样式，所有数字为浏览器实时测量。</p>
+  </header>
+
+  <nav class="proto-controls" role="group" aria-label="切换方案">
+    <button type="button" class="chip" data-mode="all" aria-pressed="true">全部对比</button>
+    <button type="button" class="chip" data-mode="current" aria-pressed="false">当前</button>
+    <button type="button" class="chip" data-mode="c" aria-pressed="false">方案 C · 只缩标签</button>
+    <button type="button" class="chip" data-mode="d" aria-pressed="false">方案 D · 整体缩小</button>
+  </nav>
+
+  <main class="cases" id="cases"></main>
+
+  <footer class="proto-foot">
+    原型只展示桌面端（≥ 960px）尺寸；手机端沿用现有 <code>max-width: 959px</code> 规则，不做改动。<br>
+    方案 D 的输入字号使用 <code>var(--text-lg)</code>，仍然跟随用户的文字缩放设置，不是写死的像素。
+  </footer>
+</div>
+
+<template id="composer-template">
+  <section class="case">
+    <div class="case-head">
+      <h2></h2>
+      <span class="case-badge" hidden>推荐</span>
+      <span class="case-note"></span>
+    </div>
+    <div class="case-measure">
+      <span>输入区 <b data-m="composer">—</b></span>
+      <span>工具行 <b data-m="tools">—</b></span>
+      <span>模型触发器 <b data-m="trigger">—</b></span>
+      <span>输入文字 <b data-m="input-font">—</b></span>
+      <span>标签文字 <b data-m="trigger-font">—</b></span>
+    </div>
+    <div class="stage">
+      <div class="cv-composer-area">
+        <form class="cv-composer" aria-label="消息输入">
+          <div class="cv-textarea-wrap">
+            <textarea class="cv-textarea" rows="1" aria-label="消息" spellcheck="false">帮我看一下这个登录页，顺便把模型切换再收紧一点。</textarea>
+          </div>
+          <div class="cv-composer-tools">
+            <div class="cv-add">
+              <button type="button" class="cv-icon-button" aria-label="添加附件" title="添加项目文件或上传附件">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <div class="cv-config">
+              <button type="button" class="cv-config-trigger" aria-label="模型与思考强度：GPT-5.2 · high" aria-haspopup="dialog" aria-expanded="false">
+                <svg class="cv-model-icon cv-config-trigger-icon" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" style="color:#262622" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>
+                <span class="cv-config-trigger-model">GPT-5.2</span>
+                <span class="cv-config-trigger-sep">·</span>
+                <span class="cv-config-trigger-reasoning">high</span>
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+            <button type="submit" class="cv-send" aria-label="发送消息" title="发送消息">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            </button>
+          </div>
+        </form>
+        <div class="cv-composer-hint"><span role="status">Enter 发送 · Shift + Enter 换行</span></div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script>
+  const VARIANTS = [
+    { key: 'current', label: '当前', note: '输入文字 14px · 模型标签 11.5px；工具行由 33px 的发送按钮撑开' },
+    { key: 'c', label: '方案 C · 只缩标签', note: '输入文字保持 14px；模型触发器 20px、标签 10.5px', badge: false },
+    { key: 'd', label: '方案 D · 整体缩小', note: '输入文字 13px / 行高 1.6 · 模型标签 10.5px · 发送 28px', badge: true },
+  ];
+
+  const cases = document.getElementById('cases');
+  const template = document.getElementById('composer-template');
+  for (const variant of VARIANTS) {
+    const card = template.content.firstElementChild.cloneNode(true);
+    card.classList.add('variant-' + variant.key);
+    card.dataset.variant = variant.key;
+    card.querySelector('h2').textContent = variant.label;
+    card.querySelector('.case-note').textContent = variant.note;
+    if (variant.badge) card.querySelector('.case-badge').hidden = false;
+    cases.append(card);
+  }
+
+  // Live measurements: numbers come from the real stylesheet, never hard-coded.
+  function measure() {
+    for (const card of document.querySelectorAll('.case')) {
+      // A filtered-out card has no layout to measure; keep the numbers it captured while visible.
+      if (card.offsetParent === null) continue;
+      const value = selector => { const element = card.querySelector(selector); return element ? Math.round(element.getBoundingClientRect().height) : 0; };
+      const font = selector => { const element = card.querySelector(selector); return element ? getComputedStyle(element).fontSize : '—'; };
+      card.querySelector('[data-m="composer"]').textContent = value('.cv-composer') + ' px';
+      card.querySelector('[data-m="tools"]').textContent = value('.cv-composer-tools') + ' px';
+      card.querySelector('[data-m="trigger"]').textContent = value('.cv-config-trigger') + ' px';
+      card.querySelector('[data-m="input-font"]').textContent = font('.cv-textarea');
+      card.querySelector('[data-m="trigger-font"]').textContent = font('.cv-config-trigger');
+    }
+  }
+
+  const chips = [...document.querySelectorAll('.chip')];
+  function setMode(mode) {
+    document.body.dataset.mode = mode;
+    for (const chip of chips) chip.setAttribute('aria-pressed', String(chip.dataset.mode === mode));
+  }
+  for (const chip of chips) chip.addEventListener('click', () => setMode(chip.dataset.mode));
+
+  // The trigger stays a real control: pressing it shows the open state so the affordance is visible.
+  for (const trigger of document.querySelectorAll('.cv-config-trigger')) {
+    trigger.addEventListener('click', () => trigger.setAttribute('aria-expanded', String(trigger.getAttribute('aria-expanded') !== 'true')));
+  }
+
+  measure();
+  window.addEventListener('resize', measure);
+</script>
+</body>
+</html>
