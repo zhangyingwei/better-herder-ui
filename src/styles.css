@@ -223,7 +223,7 @@ button:active:not(:disabled){transform:scale(.98)}
 .modal-sheet-grabber{display:none}
 @media(max-width:959px){.modal-sheet-grabber{display:block;position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#d8d8d0;touch-action:none}}
 /* 分支可见性：主干分支保持安静，工作分支用可读的 chip 呈现。 */
-.title-group .branch-label{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;margin-top:5px;padding:2px 7px 2px 6px;border:1px solid #e5e6df;border-radius:5px;background:#f3f4ef;font-size:var(--text-md);line-height:1.45;color:#6d6f64;white-space:nowrap}
+.title-group .branch-label{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;min-width:0;margin-top:5px;padding:2px 7px 2px 6px;border:1px solid #e5e6df;border-radius:5px;background:#f3f4ef;font-size:var(--text-md);line-height:1.45;color:#6d6f64;white-space:nowrap}
 .title-group .branch-label svg{color:#8b8f80}
 .title-group .branch-label.is-work{border-color:var(--color-accent-line);background:#e9f1e9;color:var(--color-accent-ink)}
 .title-group .branch-label.is-work svg{color:#4f7f5b}
@@ -464,9 +464,10 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 }
 
 /* Worktree: a repository and its linked checkouts share one sidebar group. */
-.title-meta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:5px}
+.title-meta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:5px;overflow:hidden}
 .title-meta .branch-label{margin-top:0}
-.worktree-badge{display:inline-flex;align-items:center;flex:none;padding:1px 5px;border:1px solid #d7e3d9;border-radius:var(--radius-xs);background:#eaf1eb;color:#4f745b;font-size:var(--text-xs);line-height:1.5;letter-spacing:.03em}
+.worktree-badge{display:inline-flex;align-items:center;flex:none;min-height:20px;padding:2px 7px;border:1px solid #e5e5df;border-radius:5px;background:#f7f7f2;color:var(--color-muted);font-size:var(--text-md);line-height:1.45}
+.title-meta-sep{flex:none;color:#c4c4ba;font-size:var(--text-sm);line-height:1}
 .worktree-repo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a1a197;font:var(--text-sm) var(--font-mono);letter-spacing:-.1px}
 .worktree-section{margin:12px 0 2px}
 .worktree-section-head{display:flex;align-items:center;gap:6px;margin:0 9px 5px 11px;color:var(--color-ios-label-3);font-size:calc(10.5px * var(--ui-text-scale));font-weight:600;letter-spacing:.06em}

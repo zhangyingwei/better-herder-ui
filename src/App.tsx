@@ -4,7 +4,7 @@ import type { Agent, AgentCapability, ArchivedProject, FileChange, FileEntry, Me
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
-import { groupProjects, projectBranch, suggestWorktreeBranch } from './worktree';
+import { groupProjects, isWorkBranch, projectBranch, suggestWorktreeBranch } from './worktree';
 import { api, getAccessToken, isTrustRequired, listAgentCommands, setAccessToken, setCsrf } from './api';
 import { userErrorText } from './error-copy';
 import { KIND_LABELS } from './agent-kind';
@@ -29,6 +29,7 @@ import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
+import { TitleMeta } from './components/TitleMeta';
 import { folderName, rememberRecentProject } from './recent-projects';
 import { previewReference } from './file-links';
 import { loadKeepKeyboard, saveKeepKeyboard } from './input-preference';
@@ -70,9 +71,6 @@ type GlyphName = keyof typeof GLYPH_ICONS;
 function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
   return <Icon name={GLYPH_ICONS[name]} size={size} />;
 }
-// 主干分支保持安静，工作分支才需要在顶栏和侧栏里被一眼看到。
-const quietBranches = new Set(['main', 'master', 'trunk', 'develop', 'development']);
-const isWorkBranch = (branch: string) => Boolean(branch) && !quietBranches.has(branch);
 /** Show the project path relative to the home directory, the way a repo list does. */
 const displayProjectPath = (path: string) => path
   .replace(/^\/(?:Users|home)\/[^/]+/i, '~')
@@ -1614,7 +1612,7 @@ export default function App() {
       {mobile && <div ref={listDimRef} className="mobile-list-dim" aria-hidden="true" />}
     </aside>
     <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
-      <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <span className="title-meta"><span className={`branch-label ${panel.branch ? (isWorkBranch(panel.branch) ? 'is-work' : '') : 'is-empty'}`} title={panel.branch ? `Git 分支：${panel.branch}` : '这个目录没有关联 Git 仓库'}><Glyph name="branch" size={11} /><span className="branch-name">{panel.branch || '未关联 Git 分支'}</span></span>{project?.worktree?.isLinked && <><span className="worktree-badge">worktree</span>{(projectRepo?.name || project.worktree.repoName) && <span className="worktree-repo">{projectRepo?.name || project.worktree.repoName}</span>}</>}</span>}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <TitleMeta panel={panel} project={project} projectRepo={projectRepo} mobile={mobile} />}</div>{mobile && panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={visibleProjects} panels={visiblePanels} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">

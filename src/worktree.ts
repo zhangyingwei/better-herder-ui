@@ -35,6 +35,12 @@ export function projectBranch(project: Project, panels: Panel[]): string {
   return panels.find(panel => panel.projectId === project.id && panel.branch)?.branch ?? '';
 }
 
+// Trunk branches stay quiet; only a working branch needs to stand out at a glance.
+const QUIET_BRANCHES = new Set(['main', 'master', 'trunk', 'develop', 'development']);
+export function isWorkBranch(branch: string): boolean {
+  return Boolean(branch) && !QUIET_BRANCHES.has(branch);
+}
+
 /**
  * A readable suggestion beats an empty field: use the session topic when it has
  * ASCII words, otherwise a timestamp Herdr can still accept and the user can edit.
