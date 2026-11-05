@@ -91,18 +91,18 @@ function timeAgo(timestamp: number) {
   const days = Math.floor(hours / 24);
   return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
-/** Archive rows need a rough age only; the record keeps the exact timestamp. */
+/** Archive rows need a rough age only; the section title already says these are archived. */
 function archiveAgeLabel(archivedAt: string, now = Date.now()) {
   const at = Date.parse(archivedAt);
   if (!Number.isFinite(at)) return '';
   const days = Math.max(0, Math.floor((now - at) / 86_400_000));
-  if (days < 1) return '今天归档';
-  if (days < 7) return `${days} 天前归档`;
+  if (days < 1) return '今天';
+  if (days < 7) return `${days} 天前`;
   // Weeks stop being readable once the count leaves the first month.
-  if (days < 35) return `${Math.floor(days / 7)} 周前归档`;
+  if (days < 35) return `${Math.floor(days / 7)} 周前`;
   const date = new Date(at);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return `${sameYear ? '' : `${date.getFullYear()} 年 `}${date.getMonth() + 1} 月 ${date.getDate()} 日归档`;
+  return `${sameYear ? '' : `${date.getFullYear()} 年 `}${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
 /** One quiet metadata line: age, sessions, and the worktrees that will reopen with it. */
@@ -1414,12 +1414,14 @@ export default function App() {
     setMenuAnchor({ top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height });
     setMenuProject(id);
   }
-  /** An archive row only offers removal; restore is its own visible action. */
+  /** The archive row stays quiet: both lifecycle actions live behind its menu. */
   function renderArchiveMenu(item: ArchivedProject) {
     const close = () => setMenuProject('');
+    const restoring = restoringArchiveId === item.id;
     const items = <div className="action-sheet-group">
       <span className="action-sheet-title">{item.name}</span>
-      <button role="menuitem" className="danger-text" onClick={() => { close(); setRemovingArchive(item); }}>从归档中移除</button>
+      <button role="menuitem" disabled={restoring} onClick={() => { close(); void restoreArchive(item); }}>{restoring ? '恢复中…' : '恢复'}</button>
+      <button role="menuitem" className="danger-text" onClick={() => { close(); setRemovingArchive(item); }}>彻底删除</button>
     </div>;
     // The archive id is a UUID, so the project menu's open id can never collide with it.
     return mobile
@@ -1433,11 +1435,10 @@ export default function App() {
       <span className="archive-tile" aria-hidden="true"><Glyph name="archive" size={mobile ? 18 : 15} /></span>
       <span className="archive-text">
         <span className="archive-name" title={item.name}>{item.name}</span>
-        <span className="archive-meta">{archiveMeta(item)}</span>
+        <span className="archive-meta">{restoring ? '正在恢复…' : archiveMeta(item)}</span>
         <span className="archive-path" title={item.path}>{displayProjectPath(item.path)}</span>
       </span>
-      <button type="button" className="archive-restore" aria-label={`恢复 ${item.name}`} aria-busy={restoring || undefined} disabled={restoring} onClick={() => void restoreArchive(item)}>{restoring ? '恢复中…' : error ? '重试' : '恢复'}</button>
-      <button type="button" className="project-action archive-more" title="归档操作" aria-label={`${item.name} 归档操作`} aria-expanded={menuProject === item.id} onClick={event => openArchiveMenu(item.id, event.currentTarget)}><Glyph name="more" size={16} /></button>
+      <button type="button" className="project-action archive-more" title="归档操作" aria-label={`${item.name} 归档操作`} aria-expanded={menuProject === item.id} aria-busy={restoring || undefined} disabled={restoring} onClick={event => openArchiveMenu(item.id, event.currentTarget)}><Glyph name="more" size={16} /></button>
       {menuProject === item.id && renderArchiveMenu(item)}
       {error && <p className="archive-error" role="alert">{error}</p>}
     </div>;
@@ -1664,14 +1665,14 @@ export default function App() {
     />
     <AlertDialog
       open={Boolean(removingArchive)}
-      title="从归档中移除"
+      title="彻底删除归档记录"
       onClose={() => setRemovingArchive(undefined)}
       message={<div className="alert-confirm-copy">
         <p>只删除这条归档记录，磁盘上的文件、分支和 Git 记录都会保留。以后仍可从目录重新接入项目。</p>
       </div>}
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => setRemovingArchive(undefined) },
-        { label: busy ? '处理中…' : '移除记录', tone: 'destructive' as const, busy, onSelect: () => void removeArchive() },
+        { label: busy ? '处理中…' : '彻底删除', tone: 'destructive' as const, busy, onSelect: () => void removeArchive() },
       ]}
     />
     <AlertDialog

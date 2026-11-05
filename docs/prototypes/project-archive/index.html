@@ -1,5 +1,6 @@
 <h2>C 方案细化：项目 / 归档 视图切换</h2>
 <p class="subtitle">手机端是列表页内的分段视图；桌面端是侧栏内的工作区切换。下面是两端的完整状态流。</p>
+<p class="subtitle" style="color:#a75f51">2026-11-05 调整：归档行不再显示行内「恢复」按钮；恢复与彻底删除都放在 ⋯ 菜单中。下方行内按钮为调整前的确认稿。</p>
 
 <style>
   .sec-title { font-size: 15px; letter-spacing: .08em; color: #7c766b; margin: 28px 0 12px; }
@@ -156,7 +157,7 @@
         <div class="ph-row"><span class="ph-tile t2" style="filter:saturate(.55)">▣</span><span class="ph-text"><span class="ph-name">课程表插件</span><span class="ph-meta">5 月 30 日归档 · 4 个会话</span><span class="ph-path">~/Labs/timetable</span></span><button class="restore">恢复</button><span class="ph-more">⋯</span></div>
       </div>
     </div>
-    <div class="caption"><b>归档视图：</b>每行保留名称、路径、归档时间、会话与 Worktree 数量；右侧「恢复」直接操作，⋯ 里只有「从归档中移除」。恢复失败在原行提示，不弹错误横幅。</div>
+    <div class="caption"><b>归档视图：</b>每行保留名称、路径、归档时间、会话与 Worktree 数量；操作统一放在 ⋯（恢复 / 彻底删除）。恢复失败在原行提示，不弹错误横幅。</div>
   </div>
 
   <!-- P3 -->
@@ -259,7 +260,7 @@
       </div>
     </div>
   </div>
-  <div class="caption" style="text-align:left;max-width:640px;margin-top:10px"><b>桌面归档视图：</b>行高略高于项目行（约 48px），名称、时间与会话数、路径分层；「恢复」在行内，⋯ 中提供「从归档中移除」。</div>
+  <div class="caption" style="text-align:left;max-width:640px;margin-top:10px"><b>桌面归档视图：</b>行高略高于项目行（约 48px），名称、时间与会话数、路径分层；操作统一在 ⋯ 菜单（恢复 / 彻底删除）。</div>
 </div>
 
 <div class="desk-wrap" style="margin-top:18px">
@@ -296,7 +297,7 @@
   <div class="rule"><h4>归档即关闭、但可逆</h4><p>归档记录写在服务端，关闭 Herdr 工作区并保留磁盘文件、分支和 Git 记录。恢复时按原路径重新打开，会话通过原生记录继续可见，但正在运行的 Agent 会中断。</p></div>
   <div class="rule"><h4>整组归档与恢复</h4><p>主项目归档时，连同它下面已打开的 Worktree 一起归档；恢复时先打开主项目，再用 <code>worktree.open</code> 逐个挂回，保持原来的项目分组。</p></div>
   <div class="rule"><h4>恢复的三种结果</h4><p>路径存在则打开并切回「项目」视图；路径已被打开则直接采用，不重复创建；目录不存在则在原行显示「目录不存在或无法访问」，记录继续保留。</p></div>
-  <div class="rule"><h4>移除只删记录</h4><p>归档行的 ⋯ 只有「从归档中移除」，二次确认文案明确说明不删除磁盘文件；之后仍可从目录重新接入项目。</p></div>
+  <div class="rule"><h4>彻底删除只删记录</h4><p>归档行的 ⋯ 包含「恢复」与「彻底删除」；彻底删除只删归档记录，二次确认文案明确说明不删除磁盘文件；之后仍可从目录重新接入项目。</p></div>
   <div class="rule"><h4>不设「至少保留一个」</h4><p>关闭项目仍要求至少保留一个；归档允许把最后一个项目也归档。此时项目视图显示空状态，归档视图仍可恢复。</p></div>
   <div class="rule"><h4>去重与外部重开</h4><p>同一路径只保留一条归档记录。若项目在归档期间被其他客户端或 Herdr 重新打开，归档记录自动移除，避免同一条目同时出现在两个视图。</p></div>
 </div>
