@@ -12,6 +12,7 @@ import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
+import { addPromptHistory, loadPromptHistory, savePromptHistory } from '../prompt-history';
 import { useHistoryDismiss } from '../use-history-dismiss';
 import { useIsMobile } from '../modal';
 import { activitySummary, foldProcessRows, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
@@ -550,6 +551,10 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const [isComposing, setIsComposing] = useState(false);
   const [caret, setCaret] = useState(draft.text.length);
   const [dismissedToken, setDismissedToken] = useState('');
+  // Sent prompts live on this device only, newest first, one list per Agent.
+  const [history, setHistory] = useState<string[]>(() => loadPromptHistory(agent.id));
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [searchRevision, setSearchRevision] = useState(0);
   const [fileSearch, setFileSearch] = useState<{ query: string; status: 'loading' | 'done' | 'error'; files: FileEntry[]; error?: string }>({ query: '', status: 'loading', files: [] });
@@ -596,6 +601,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       setCommandStatus('error');
     });
   }, [agent.id, listCommands]);
+  useEffect(() => { setHistory(loadPromptHistory(agent.id)); setHistoryIndex(-1); }, [agent.id]);
   useEffect(() => () => { mounted.current = false; for (const item of attachmentsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); }, []);
   useEffect(() => {
     setConfirmCommand(current => current && draft.text.trim() !== current.text.trim() ? null : current);
@@ -903,6 +909,11 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       await onSend(confirm || undefined);
       submittedRef.current = fingerprint;
       setSubmitted(true);
+      // Only a delivered prompt enters history; a failed send keeps its draft.
+      const nextHistory = addPromptHistory(history, trimmed);
+      setHistory(nextHistory);
+      savePromptHistory(agent.id, nextHistory);
+      setHistoryIndex(-1);
       clearAttachments();
       if (mobileLayout) {
         if (keepKeyboardOpen) {
@@ -948,9 +959,37 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     return '这个操作可能不可撤销。';
   }
 
+  // Arrow keys browse sent prompts only with an empty field, or once browsing
+  // has started; otherwise they keep their normal caret movement.
+  function browseHistory(direction: 1 | -1) {
+    const next = direction === 1 ? Math.min(historyIndex + 1, history.length - 1) : historyIndex - 1;
+    const text = next < 0 ? '' : history[next];
+    setHistoryIndex(next);
+    onDraft({ ...draft, text });
+    requestAnimationFrame(() => {
+      const input = textareaRef.current;
+      if (!input) return;
+      input.setSelectionRange(text.length, text.length);
+      setCaret(text.length);
+    });
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' && menuOpen) { event.preventDefault(); setDismissedToken(tokenKey); return; }
+    if (!menuOpen && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      if (event.key === 'ArrowUp' && (historyIndex >= 0 || !draft.text.trim())) {
+        if (!history.length) return;
+        event.preventDefault();
+        browseHistory(1);
+        return;
+      }
+      if (event.key === 'ArrowDown' && historyIndex >= 0) {
+        event.preventDefault();
+        browseHistory(-1);
+        return;
+      }
+    }
     if (menuOpen && optionCount > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
       setSelectedIndex(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + optionCount) % optionCount);
@@ -1074,6 +1113,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
             {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}><Icon name={option.icon} /><span><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}
           </Popover>}
         </div>
+        {mobileLayout && <button type="button" className="cv-icon-button" aria-label="输入历史" title="输入历史" aria-haspopup="dialog" onClick={() => { setHistory(loadPromptHistory(agent.id)); setHistoryOpen(true); textareaRef.current?.blur(); }}><Icon name="clock" /></button>}
         {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={patch => { setConfigApplyError(''); void onConfigure(patch).catch(error => setConfigApplyError(userErrorText(error))); }} />}
         <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend} onPointerDown={event => {
           // iOS dismisses the keyboard when a button takes focus. Keep it on the
@@ -1085,6 +1125,22 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
         <div className="cv-action-group">
           {addOptions.map(option => <button type="button" role="menuitem" key={option.key} onClick={option.run}>{option.title}</button>)}
         </div>
+      </Sheet>}
+      {historyOpen && mobileLayout && <Sheet open onClose={() => setHistoryOpen(false)} title="输入历史" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+        {history.length ? <div className="cv-history-group">
+          {history.map((text, index) => <button type="button" role="menuitem" key={`${index}-${text.slice(0, 24)}`} className="cv-history-item" onClick={() => {
+            setHistoryOpen(false);
+            setHistoryIndex(-1);
+            onDraft({ ...draft, text });
+            requestAnimationFrame(() => {
+              const input = textareaRef.current;
+              if (!input) return;
+              input.focus({ preventScroll: true });
+              input.setSelectionRange(text.length, text.length);
+              setCaret(text.length);
+            });
+          }}>{text.replace(/\s+/g, ' ').trim()}</button>)}
+        </div> : <p className="cv-history-empty">还没有发送过消息。</p>}
       </Sheet>}
     </form>
     {(sendError || configApplyError || configError) && <p className="cv-composer-error" role="alert">{sendError || configApplyError || configError}</p>}
