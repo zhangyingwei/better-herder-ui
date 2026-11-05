@@ -34,7 +34,7 @@
 .cv-message { min-width: 0; font-size: var(--text-xl); line-height: 1.85; overflow-wrap: anywhere; }
 .cv-message > * + * { margin-top: 12px; }
 .cv-message-user { align-self: flex-end; max-width: 84%; padding: 12px 17px; border-radius: 18px; background: #f3f3f0; }
-.cv-message-user:has(.cv-command-chip) { align-self: flex-start; max-width: 100%; padding: 0; background: transparent; }
+.cv-message-user:has(.cv-command-chip) { align-self: flex-end; max-width: 100%; padding: 0; background: transparent; }
 /* A member's task brief is system-run context, so it takes a full-width card instead of a bubble. */
 .cv-message-user:has(.cv-task-brief) { align-self: stretch; max-width: 100%; padding: 0; background: transparent; }
 .cv-task-brief { min-width: 0; color: var(--cv-muted); font-size: var(--text-base); }
