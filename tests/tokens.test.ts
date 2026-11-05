@@ -62,19 +62,43 @@ const definitions = (css: string) => {
 
 type TokenBlock = {
   selector: string;
+  /** Enclosing at-rule, such as `@media (min-width: 960px)`, when the block is nested. */
+  atRule?: string;
   /** Position in the file; selector text alone is not a unique block identity. */
   index: number;
   names: string[];
 };
 
-const blocksOf = (css: string): TokenBlock[] =>
-  [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match, index) => ({
-    selector: match[1].trim(),
-    index,
-    names: [...match[2].matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map(declaration => declaration[1]),
-  }));
+/** Walk top-level blocks, descending into at-rules so media-scoped overrides stay visible. */
+function blocksOf(css: string): TokenBlock[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const blocks: TokenBlock[] = [];
+  const walk = (text: string, atRule?: string) => {
+    let offset = 0;
+    for (;;) {
+      const open = text.indexOf('{', offset);
+      if (open < 0) return;
+      let depth = 0, close = open;
+      for (; close < text.length; close++) {
+        if (text[close] === '{') depth++;
+        else if (text[close] === '}' && --depth === 0) break;
+      }
+      const prelude = text.slice(offset, open).trim(), body = text.slice(open + 1, close);
+      if (prelude.startsWith('@')) walk(body, atRule ? `${atRule} ${prelude}` : prelude);
+      else blocks.push({
+        selector: prelude,
+        ...(atRule ? { atRule } : {}),
+        index: blocks.length,
+        names: [...body.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map(declaration => declaration[1]),
+      });
+      offset = close + 1;
+    }
+  };
+  walk(source);
+  return blocks;
+}
 
-const blockLabel = (block: TokenBlock) => `${block.selector}#${block.index}`;
+const blockLabel = (block: TokenBlock) => `${block.selector}${block.atRule ? ` in ${block.atRule}` : ''}#${block.index}`;
 
 const tokenValue = (css: string, name: string) => {
   const match = css.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
@@ -150,6 +174,8 @@ test('motion tokens in CSS match the TS authoring source', () => {
 
 const TOKEN_PREFIXES = 'color|radius|space|text|leading|row|shadow|ring|z|ease|dur|safe|font';
 const CONVERSATION_SCOPE = ':where(.conversation, .cv-composer-area)';
+/** The one deliberate exception: desktop-only font faces, scoped by breakpoint. */
+const DESKTOP_MEDIA = '@media (min-width: 960px)';
 
 test('design tokens are only declared in tokens.css', () => {
   const pattern = new RegExp(`--(?:${TOKEN_PREFIXES})-[a-zA-Z0-9-]+\\s*:`, 'g');
@@ -168,9 +194,18 @@ test('design tokens are only declared in tokens.css', () => {
 
   const blocks = blocksOf(read(TOKENS_PATH));
 
-  const rootBlocks = blocks.filter(block => block.selector === ':root');
-  assert.equal(rootBlocks.length, 1, 'tokens.css must declare exactly one :root block');
+  const rootBlocks = blocks.filter(block => block.selector === ':root' && !block.atRule);
+  assert.equal(rootBlocks.length, 1, 'tokens.css must declare exactly one base :root block');
   assert.ok(rootBlocks[0].names.length > 0, 'the :root block must declare tokens');
+
+  // Desktop font faces are the only token override allowed inside a media query.
+  const desktopRoots = blocks.filter(block => block.selector === ':root' && block.atRule);
+  assert.equal(desktopRoots.length, 1, 'only the desktop font switch may scope :root inside an at-rule');
+  assert.equal(desktopRoots[0].atRule, DESKTOP_MEDIA, 'the scoped :root belongs to the desktop breakpoint');
+  assert.ok(
+    desktopRoots[0].names.length > 0 && desktopRoots[0].names.every(name => name.startsWith('--font-')),
+    'a media-scoped :root may only switch font tokens',
+  );
 
   // The conversation scope is a single block. Counting by block identity (not
   // by selector text) keeps a second same-selector block visible.
@@ -207,26 +242,24 @@ test('design tokens are only declared in tokens.css', () => {
   const disallowedReDeclarations: string[] = [];
   for (const [name, owners] of ownersByName) {
     if (owners.length < 2) continue;
-    const onlyAllowedSelectors = owners.every(owner =>
-      owner.selector === ':root' || owner.selector === CONVERSATION_SCOPE,
-    );
-    const oneRootAndOneConversation = owners.length === 2
-      && owners.filter(owner => owner.selector === ':root').length === 1
-      && owners.filter(owner => owner.selector === CONVERSATION_SCOPE).length === 1;
-    if (name.startsWith('--text-') && onlyAllowedSelectors && oneRootAndOneConversation) continue;
+    const known = owners.every(owner => owner === rootBlocks[0] || owner === conversationBlocks[0] || owner === desktopRoots[0]);
+    const conversationOverride = owners.includes(conversationBlocks[0]) && name.startsWith('--text-');
+    const fontOverride = owners.includes(desktopRoots[0]) && name.startsWith('--font-');
+    // A base value plus exactly one deliberate override: the conversation text scale or the desktop fonts.
+    if (known && owners.length === 2 && (conversationOverride || fontOverride)) continue;
     disallowedReDeclarations.push(`${name} (${owners.map(blockLabel).join(' + ')})`);
   }
   assert.deepEqual(
     disallowedReDeclarations,
     [],
-    'only --text-* may be re-declared, and only once in the conversation scope',
+    'only --text-* may be re-declared in the conversation scope, and --font-* in the desktop breakpoint',
   );
 });
 
 test('the conversation scope re-declares the complete text scale', () => {
   const blocks = blocksOf(read(TOKENS_PATH));
-  const rootBlocks = blocks.filter(block => block.selector === ':root');
-  assert.equal(rootBlocks.length, 1, 'tokens.css must declare exactly one :root block');
+  const rootBlocks = blocks.filter(block => block.selector === ':root' && !block.atRule);
+  assert.equal(rootBlocks.length, 1, 'tokens.css must declare exactly one base :root block');
 
   const conversationBlocks = blocks.filter(block => block.selector === CONVERSATION_SCOPE);
   assert.equal(
