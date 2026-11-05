@@ -1502,8 +1502,8 @@ export default function App() {
         {sidebarView === 'archive' && (archivedProjects.length > 0
           ? <div className="archive-list">{archivedProjects.map(renderArchiveRow)}</div>
           : mobile
-            ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="archive" size={26} /></span><strong>还没有归档项目</strong><p>在项目行的 ⋯ 菜单里选择「归档项目」。归档会关闭工作区，但保留磁盘上的文件。</p></div>
-            : <StateView className="sidebar-empty" icon="archive" title="还没有归档项目" detail="在项目行的 ⋯ 菜单里选择「归档项目」。归档会关闭工作区，但保留磁盘上的文件。" />)}
+            ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="archive" size={26} /></span><strong>还没有归档项目</strong><p>暂时不做时，从 ⋯ 菜单归档，随时恢复。</p></div>
+            : <StateView className="sidebar-empty" icon="archive" title="还没有归档项目" detail="暂时不做时，从 ⋯ 菜单归档，随时恢复。" />)}
         {sidebarView === 'projects' && projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
