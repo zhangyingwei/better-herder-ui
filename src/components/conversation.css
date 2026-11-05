@@ -322,6 +322,19 @@
 .cv-composer-hint .is-offline { color: var(--color-warning); font-size: var(--text-md); font-weight: 500; }
 .cv-composer-hint .is-error { color: #a15f5f; font-size: var(--text-md); font-weight: 500; }
 .cv-composer-error { max-width: 780px; margin: 8px auto 0; }
+/* Desktop keeps the model switch as a quiet 20px label, so the whole tool row
+   and the composer's own padding tighten with it. Phones keep their touch sizes. */
+@media (min-width: 960px) {
+  .cv-composer { padding: 12px 14px 7px; }
+  .cv-composer-tools { margin-top: 3px; }
+  .cv-icon-button { width: 27px; height: 27px; }
+  .cv-icon-button svg { width: 16px; height: 16px; }
+  .cv-config-trigger { height: 20px; min-height: 0; padding: 0 6px; gap: 4px; font-size: calc(10.5px * var(--cv-text-scale)); }
+  .cv-config-trigger-icon { width: 10px; height: 10px; }
+  .cv-config-trigger > svg { width: 9px; height: 9px; }
+  .cv-send { width: 30px; height: 30px; }
+  .cv-composer-hint { margin-top: 4px; }
+}
 .cv-context-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; max-height: 100px; overflow: auto; }
 .cv-context-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; background: #f5f5f1; border: 1px solid #e8e8e1; border-radius: var(--radius-sm); padding: 3px 4px 3px 7px; font: var(--text-sm)/1.5 var(--cv-mono); color: #6e6e66; }
 .cv-context-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -412,18 +425,30 @@
 .cv-running-dock.is-leaving { animation: cv-dock-out var(--dur-slow) ease both; }
 @keyframes cv-dock-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes cv-dock-out { to { opacity: 0; transform: translateY(6px); } }
-.cv-running-pill { position: relative; display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: min(100%, 780px); padding: 5px 6px 5px 13px; border: 1px solid #e5e7de; border-radius: var(--radius-pill); background: linear-gradient(110deg, #fff 0%, #fff 38%, #f7f9f3 52%, #fff 66%, #fff 100%); background-size: 240% 100%; box-shadow: inset 0 1px 0 #fff, 0 10px 24px -20px #2c3226, 0 6px 18px -10px #2c32261f; pointer-events: auto; animation: cv-running-sheen 6s ease-in-out .44s infinite; }
-/* The dock's own reveal is the entrance; a second slide here would read as two separate motions. */
-@keyframes cv-running-sheen { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+/* A pale moss breath on paper: the centre glow rises and falls, nothing sweeps across. */
+.cv-running-pill { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: min(100%, 780px); padding: 5px 6px 5px 13px; overflow: hidden; border: 1px solid #e8e9e0; border-radius: var(--radius-pill); background-color: #fffefb; background-image: linear-gradient(118deg, #fffefb 0%, #fbfcf6 48%, #fffdf8 100%); box-shadow: inset 0 1px 0 #fff, 0 8px 20px -20px #3c46322e, 0 3px 12px -10px #3c463214; pointer-events: auto; }
+.cv-running-pill > * { position: relative; z-index: 3; }
+.cv-running-pill::before { content: ''; position: absolute; left: -12%; top: -120%; z-index: 1; width: 124%; height: 340%; border-radius: var(--radius-circle); opacity: .45; background: radial-gradient(ellipse at 50% 50%, #a2c29c85 0%, #a2c29c38 42%, #a2c29c00 72%); animation: cv-running-breath 5.6s ease-in-out infinite; pointer-events: none; }
+.cv-running-pill::after { content: ''; position: absolute; left: -18%; top: -130%; z-index: 1; width: 96%; height: 360%; border-radius: var(--radius-circle); opacity: .4; background: radial-gradient(ellipse at 50% 50%, #f6e5c980 0%, #f6e5c92e 45%, #f6e5c900 72%); animation: cv-running-warm 13s ease-in-out infinite; pointer-events: none; }
+@keyframes cv-running-breath { 0%, 100% { opacity: .28; transform: scale(.92); } 50% { opacity: .72; transform: scale(1.06); } }
+@keyframes cv-running-warm { 0%, 100% { transform: translateX(-3%) rotate(-3deg) scale(1); } 50% { transform: translateX(9%) rotate(3deg) scale(1.03); } }
 .cv-running-orb { position: relative; display: grid; flex: none; place-items: center; width: 15px; height: 15px; }
-.cv-running-orb::before { content: ''; width: 7px; height: 7px; border-radius: var(--radius-circle); background: #7d8f76; box-shadow: 0 0 0 3px #7d8f7614; }
-.cv-running-orb::after { content: ''; position: absolute; inset: -1px; border: 1px solid #7d8f7673; border-radius: var(--radius-circle); animation: cv-running-ping 2s cubic-bezier(.2, .6, .3, 1) infinite; }
-@keyframes cv-running-ping { 0% { transform: scale(.45); opacity: .9; } 70%, 100% { transform: scale(1.05); opacity: 0; } }
-.cv-running-label { font-size: var(--text-base); font-weight: 500; letter-spacing: .01em; color: var(--color-ink-secondary); }
-.cv-running-stop { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-left: 2px; padding: 0 11px 0 9px; border-radius: var(--radius-pill); background: #f6ece8; color: #8d4a40; font-size: var(--text-md); font-weight: 500; }
-.cv-running-stop svg { width: 10px; height: 10px; fill: currentColor; stroke-width: 0; opacity: .8; }
+.cv-running-orb::before { content: ''; width: 7px; height: 7px; border-radius: var(--radius-circle); background: #8fa88c; box-shadow: 0 0 0 3px #8fa88c21; }
+.cv-running-orb::after { content: ''; position: absolute; inset: -1px; border: 1px solid #8fa88c66; border-radius: var(--radius-circle); animation: cv-running-ping 3s cubic-bezier(.2, .6, .3, 1) infinite; }
+@keyframes cv-running-ping { 0% { transform: scale(.45); opacity: .8; } 70%, 100% { transform: scale(1.05); opacity: 0; } }
+.cv-running-label { position: relative; font-size: var(--text-base); font-weight: 500; letter-spacing: .01em; color: #4b4b42; }
+/* A second copy of the glyphs carries one soft ivory pass every 10.5 seconds. */
+.cv-running-label::after { content: attr(data-text); position: absolute; inset: 0; white-space: pre; background-image: linear-gradient(100deg, #ffffff00 0 40%, #fffdf752 46%, #ffffff80 50%, #fffaf047 55%, #ffffff00 61% 100%); background-size: 300% 100%; background-position: 130% 0; background-repeat: no-repeat; -webkit-background-clip: text; background-clip: text; color: transparent; animation: cv-running-label-glint 10.5s ease-in-out infinite; pointer-events: none; }
+@keyframes cv-running-label-glint { 0%, 55% { background-position: 130% 0; } 72%, 100% { background-position: -30% 0; } }
+.cv-running-elapsed { display: inline-flex; align-items: center; gap: 8px; color: #7e7d72; font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.cv-running-elapsed-sep { width: 1px; height: 9px; border-radius: 1px; background: #dbd8cc; }
+.cv-running-elapsed-time { display: inline-block; min-width: 5ch; color: #76756a; font-family: var(--cv-mono); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; letter-spacing: 0; }
+.cv-running-stop { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-left: 2px; padding: 0 10px 0 8px; border: 1px solid #e7d2cb; border-radius: var(--radius-pill); background: #f4e4df; color: #7d4239; font-size: var(--text-md); font-weight: 500; }
+.cv-running-stop svg { width: 10px; height: 10px; fill: currentColor; stroke-width: 0; opacity: .9; }
 .cv-running-stop .cv-spinner { width: 11px; height: 11px; }
-.cv-running-stop:hover:not(:disabled) { background: #f0ddd8; color: #7c3f37; }
+.cv-running-stop:hover:not(:disabled) { border-color: #dfc3ba; background: #efd7d1; color: #6e3a32; }
+/* The pill clips its glow, so the stop button's focus ring has to sit inside it. */
+.cv-running-stop:focus-visible { outline-offset: -2px; }
 .cv-pending { width: 100%; max-width: 780px; margin: 0 auto; padding: 16px; border: 1px solid #f0e7d5; border-radius: var(--radius-2xl); background: #faf7f0; }
 /* The question belongs to the conversation now: it scrolls with the reply instead of covering it. */
 .cv-pending-inline { margin-top: 22px; margin-bottom: 4px; scroll-margin-top: 14px; }
@@ -499,6 +524,10 @@
   /* The sweep is decoration; keep the word readable without motion. */
   .cv-activity-lead.is-live { background: none; color: #6c6c65; }
   .cv-thinking summary::after { transition: none; }
+  /* Freeze the pale breath on a still frame that still reads as active. */
+  .cv-running-pill::before { opacity: .38; transform: none; }
+  .cv-running-pill::after { opacity: .36; transform: none; }
+  .cv-running-label::after { display: none; }
 }
 @media (max-width: 959px) {
   .cv-composer-hint .is-offline, .cv-composer-hint .is-error { font-size: calc(11.5px * var(--cv-text-scale)); }

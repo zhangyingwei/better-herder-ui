@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityStats, activitySummary, foldProcessRows, formatDuration, groupConversationBlocks, isProcessBlock, isProcessOnlyMessage, type ConversationRow } from '../src/activity.js';
+import { activityStats, activitySummary, foldProcessRows, formatClock, formatDuration, groupConversationBlocks, isProcessBlock, isProcessOnlyMessage, type ConversationRow } from '../src/activity.js';
 import type { Message, MessageBlock, Run } from '../shared/types.js';
 
 const thinking = (text = '想一下', seconds?: number): MessageBlock => ({ type: 'thinking', text, seconds });
@@ -82,6 +82,17 @@ test('duration formatting stays readable across scales', () => {
   assert.equal(formatDuration(175), '2 分 55 秒');
   assert.equal(formatDuration(3 * 3600 + 42 * 60), '3 小时 42 分');
   assert.equal(formatDuration(Number.NaN), '');
+});
+
+test('the running clock stays compact and fixed-width', () => {
+  assert.equal(formatClock(undefined), '');
+  assert.equal(formatClock(Number.NaN), '');
+  assert.equal(formatClock(-1), '');
+  assert.equal(formatClock(0), '0:00');
+  assert.equal(formatClock(8.9), '0:08');
+  assert.equal(formatClock(65), '1:05');
+  assert.equal(formatClock(754), '12:34');
+  assert.equal(formatClock(3723), '1:02:03');
 });
 
 test('process-only messages fold across consecutive rows on phones', () => {

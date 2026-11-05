@@ -15,7 +15,7 @@ import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { addPromptHistory, loadPromptHistory, savePromptHistory } from '../prompt-history';
 import { useHistoryDismiss } from '../use-history-dismiss';
 import { useIsMobile } from '../modal';
-import { activitySummary, foldProcessRows, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
+import { activitySummary, foldProcessRows, formatClock, formatDuration, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
 import { FullscreenPage, Icon as SharedIcon, Popover, Sheet } from '../ui';
@@ -111,6 +111,29 @@ function runDurationSeconds(run?: Run): number | undefined {
   return Number.isFinite(started) && Number.isFinite(ended) && ended > started ? (ended - started) / 1000 : undefined;
 }
 const isSyntheticHerdrRun = (run: Run) => run.steps.length === 1 && run.steps[0].id === 'herdr';
+
+/**
+ * The live run clock. It owns the one-second tick so the conversation tree and
+ * its virtual rows never re-render just to advance a timer.
+ */
+const RunElapsed = memo(function RunElapsed({ startedAt }: { startedAt: string }) {
+  const start = Date.parse(startedAt);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!Number.isFinite(start)) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [start]);
+  if (!Number.isFinite(start)) return null;
+  const seconds = Math.max(0, Math.floor((now - start) / 1000));
+  const clock = formatClock(seconds);
+  if (!clock) return null;
+  return <span className="cv-running-elapsed" role="timer" aria-label={seconds < 1 ? '刚开始' : `已运行 ${formatDuration(seconds)}`}>
+    <span className="cv-running-elapsed-sep" aria-hidden="true" />
+    <span className="cv-running-elapsed-time">{clock}</span>
+  </span>;
+});
 const errorText = (error: unknown) => userErrorText(error, '请稍后重试。');
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1846,7 +1869,8 @@ function ConversationContent(props: ConversationProps) {
       {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
         <div className="cv-running-pill">
           <span className="cv-running-orb" aria-hidden="true" />
-          <span className="cv-running-label">正在进行中</span>
+          <span className="cv-running-label" data-text="正在进行中">正在进行中</span>
+          {activeRun && <RunElapsed startedAt={activeRun.startedAt} />}
           {activeRun && <button type="button" className="cv-running-stop" aria-label="停止生成" title="停止生成" disabled={!connected || pendingActions[activeRun.id] === 'stop'} onClick={() => void runAction(activeRun.id, 'stop')}>
             {pendingActions[activeRun.id] === 'stop' ? <span className="cv-spinner" /> : <Icon name="stop" />}停止
           </button>}

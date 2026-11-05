@@ -99,6 +99,16 @@ test('synthetic Herdr runs keep the stop control without a run card', () => {
   assert.doesNotMatch(render(), /cv-running-dock/);
 });
 
+test('an active run shows the elapsed clock from its server start time', () => {
+  const startedAt = new Date(Date.now() - 125_000).toISOString();
+  const run = { id: 'clock-run', panelId: 'p', agentId: 'a', status: 'running' as const, steps: [], startedAt, requestId: '', prompt: '', contexts: [], userMessageId: '' };
+  const html = render({ runs: [run] });
+  assert.match(html, /cv-running-elapsed/);
+  assert.match(html, /role="timer"/);
+  assert.match(html, /2:05/, 'the clock comes from startedAt, not from mount time');
+  assert.doesNotMatch(render({ runs: [{ ...run, startedAt: '' }] }), /cv-running-elapsed/);
+});
+
 test('runs show errors and retry controls, while active runs offer stop', () => {
   const run = { id: 'r', panelId: 'p', agentId: 'a', status: 'error' as const, steps: [{ id: 's', label: '读取文件', status: 'done' as const }], startedAt: '', requestId: 'request', prompt: 'hello', contexts: [], userMessageId: 'm', error: 'connection failed' };
   const html = render({ runs: [run] });
@@ -396,14 +406,14 @@ test('a live process group says 处理中 with the sheen, then reports its durat
 });
 
 /** Serve the real composer so the add menu, picker and uploads run in a browser. */
-async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = []) {
+async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}) {
   const bundle = await build({
     stdin: { contents: `
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { Conversation } from './src/components/Conversation';
       const root = createRoot(document.getElementById('root'));
-      const state = ${JSON.stringify(props())};
+      const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
       const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], discards: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
@@ -1071,4 +1081,61 @@ test('the session ledger wins over a stale block status in an old page', () => {
   });
   assert.match(html, /class="cv-bg-anchor is-done"/);
   assert.match(html, /后台完成/);
+});
+
+test('the config picker keeps its effort footer inset from the content edges', { timeout: 30000 }, async () => {
+  const capability: AgentCapability = {
+    kind: 'codex', name: 'Codex', available: true,
+    models: [{ id: '', name: 'CLI 默认' }, { id: 'model-a', name: 'Model A' }],
+    reasoning: ['', 'low', 'high', 'xhigh', 'max'], commands: [], supportsSubagents: false,
+  };
+  const overlayCss = readFileSync(new URL('../src/ui/primitives/overlay.css', import.meta.url), 'utf8');
+  const segmentedCss = readFileSync(new URL('../src/ui/primitives/segmented-control.css', import.meta.url), 'utf8');
+
+  const desktop = await openComposer(1200, 800, [], { capability });
+  try {
+    await desktop.page.addStyleTag({ content: overlayCss + segmentedCss });
+    await desktop.page.locator('.cv-config-trigger').click();
+    await desktop.page.locator('.cv-config-pop').waitFor();
+    const data = await desktop.page.evaluate(() => {
+      const body = document.querySelector('.cv-config-pop .cv-config-body') as HTMLElement;
+      const effort = document.querySelector('.cv-config-pop .cv-config-effort') as HTMLElement;
+      const seg = document.querySelector('.cv-config-pop .ui-segmented') as HTMLElement;
+      const bodyBox = body.getBoundingClientRect(), effortBox = effort.getBoundingClientRect(), segBox = seg.getBoundingClientRect();
+      return {
+        bodyLeft: bodyBox.left, bodyRight: bodyBox.right, segLeft: segBox.left, segRight: segBox.right,
+        bodyPad: parseFloat(getComputedStyle(body).paddingLeft),
+        effortPad: parseFloat(getComputedStyle(effort).paddingLeft),
+        effortBorder: getComputedStyle(effort).borderTopWidth,
+      };
+    });
+    assert.equal(data.bodyPad, 10, 'the popover body keeps its 10px inset');
+    assert.equal(data.effortPad, 10, 'the pinned effort footer gets the same inset');
+    assert.equal(data.effortBorder, '1px', 'the footer is separated from the scrolling list');
+    assert.ok(Math.abs(data.segLeft - (data.bodyLeft + data.bodyPad)) < 1, 'the segmented control starts at the content edge');
+    assert.ok(Math.abs(data.segRight - (data.bodyRight - data.bodyPad)) < 1, 'the segmented control stops at the content edge');
+    assert.deepEqual(desktop.errors, []);
+  } finally { await desktop.close(); }
+
+  const phone = await openComposer(390, 844, [], { capability });
+  try {
+    await phone.page.addStyleTag({ content: overlayCss + segmentedCss });
+    await phone.page.locator('.cv-config-trigger').click();
+    await phone.page.locator('.cv-config-sheet').waitFor();
+    const data = await phone.page.evaluate(() => {
+      const sheet = document.querySelector('.cv-config-sheet') as HTMLElement;
+      const body = sheet.querySelector('.cv-config-body') as HTMLElement;
+      const effort = sheet.querySelector('.cv-config-effort') as HTMLElement;
+      const seg = sheet.querySelector('.ui-segmented') as HTMLElement;
+      return {
+        bodyLeft: body.getBoundingClientRect().left, segLeft: seg.getBoundingClientRect().left,
+        bodyPad: parseFloat(getComputedStyle(body).paddingLeft),
+        effortPad: parseFloat(getComputedStyle(effort).paddingLeft),
+      };
+    });
+    assert.equal(data.bodyPad, 16, 'the phone body keeps its 16px inset');
+    assert.equal(data.effortPad, 16, 'the phone footer gets the same inset');
+    assert.ok(Math.abs(data.segLeft - (data.bodyLeft + data.bodyPad)) < 1, 'the phone segmented control aligns with the content');
+    assert.deepEqual(phone.errors, []);
+  } finally { await phone.close(); }
 });

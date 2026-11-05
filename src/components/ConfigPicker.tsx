@@ -134,12 +134,12 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     </div>
   </section>;
   const levelIndex = levels.indexOf(draftReasoning);
-  const effort = levels.length > 0 && <section className="cv-config-section">
+  const effort = levels.length > 0 && <div className="cv-config-effort"><section className="cv-config-section">
     <h3 id={levelLabelId}>思考强度</h3>
     {!levels.includes(displayReasoning) && <p className="cv-config-note">当前使用：{displayReasoning || '默认'}</p>}
     <SegmentedControl value={draftReasoning} onChange={chooseLevel} label="思考强度" size="sm" disabled={disabled} options={levels.map(level => ({ value: level, label: level }))} />
     <p className="cv-config-level-hint" aria-live="polite">{levelIndex >= 0 ? levelHint(draftReasoning) : '未选择时由 CLI 决定'}</p>
-  </section>;
+  </section></div>;
   const statusDesktop = status ? <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status}</span>{retryMode && <button type="button" className="cv-config-apply" onClick={retry}>重试</button>}</footer> : null;
   const statusMobile = status ? <div className="cv-config-sheet-status" role="status"><span>{status}</span>{retryMode && <button type="button" className="cv-config-sheet-retry" onClick={retry}>重试</button>}</div> : null;
 

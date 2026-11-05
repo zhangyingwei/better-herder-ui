@@ -186,3 +186,9 @@ test('disconnected and unavailable switches are disabled', () => {
   assert.match(render({ connected: false }), /aria-label="模型与思考强度[^"]*"[^>]*disabled/);
   assert.match(render({ capability: { kind: 'codex', name: 'Codex', available: false, models: [], reasoning: [], commands: [], supportsSubagents: false } }), /aria-label="模型与思考强度[^"]*"[^>]*disabled/);
 });
+
+test('the effort footer keeps the inset wrapper its CSS expects', () => {
+  const html = render({ defaultOpen: true });
+  assert.match(html, /class="cv-config-effort"/, 'the footer keeps the class that owns its padding and divider');
+  assert.match(html, /class="cv-config-effort"><section class="cv-config-section"/, 'the effort section stays inside that wrapper');
+});

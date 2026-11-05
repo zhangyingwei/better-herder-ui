@@ -105,6 +105,17 @@ export function formatDuration(seconds: number | undefined): string {
   return mins ? `${hours} 小时 ${mins} 分` : `${hours} 小时`;
 }
 
+/** Compact, fixed-width clock for the live running pill: 0:08, 12:34, 1:02:03. */
+export function formatClock(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '';
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return hours ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
+}
+
 export function activitySummary(blocks: MessageBlock[], durationSeconds?: number, live = false): { lead: string; detail: string } {
   const stats = activityStats(blocks);
   const duration = formatDuration(durationSeconds);
