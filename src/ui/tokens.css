@@ -216,3 +216,14 @@
   --text-4xl: calc(17px * var(--cv-text-scale));
   --text-display: calc(23px * var(--cv-text-scale));
 }
+
+/* Desktop ships MiSans so macOS and Windows resolve the same font file.
+   Phones keep their native face for the iOS design language. The files live
+   in public/fonts/misans-4.009 and are loaded locally; nothing is fetched remotely. */
+@media (min-width: 960px) {
+  :root {
+    --font-sans: "MiSans VF", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft Yahei", sans-serif;
+    --font-ios: "MiSans VF", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --font-ios-compact: "MiSans VF", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+}

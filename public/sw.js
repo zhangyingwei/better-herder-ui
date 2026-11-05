@@ -8,7 +8,7 @@
  * There is no build step and no caching library here on purpose: this file is
  * plain JavaScript served from /sw.js with `Cache-Control: no-cache`.
  */
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const CACHE_PREFIX = 'better-herdr-';
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `${CACHE_PREFIX}assets-${CACHE_VERSION}`;
@@ -35,7 +35,7 @@ async function cacheEntryAssets(cache) {
     if (!response.ok) return;
     const html = await response.clone().text();
     await cache.put('/', response.clone());
-    const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]);
+    const assets = [...html.matchAll(/(?:src|href)="(\/(?:assets|fonts)\/[^"]+)"/g)].map(match => match[1]);
     await Promise.allSettled(assets.map(url => cache.add(url)));
   } catch {
     // The normal shell URLs still make a useful offline fallback.

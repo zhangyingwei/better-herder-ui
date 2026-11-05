@@ -1646,9 +1646,11 @@ export async function createApp(options: AppOptions) {
         file = join(root, 'index.html');
       }
       reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
-      // Hashed assets may cache forever. The HTML, manifest and service worker must
-      // revalidate: caching either of the last two would pin an old app shell.
+      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+      // Hashed assets may cache forever. The HTML, manifest and service worker
+      // must revalidate: caching either of the last two would pin an old shell.
+      // Fonts live under a versioned directory (/fonts/<name>-<version>/), so
+      // their immutable cache stays correct across releases.
       const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest';
       reply.header('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=31536000, immutable');
       if (pathname === '/sw.js') reply.header('Service-Worker-Allowed', '/');

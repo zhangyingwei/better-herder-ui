@@ -80,6 +80,13 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
           hint: '观看长任务时保持屏幕常亮。只在工作台可见时生效，锁屏或切到后台会自动释放。',
           body: <WakeLockSettings />,
         },
+        {
+          id: 'font', title: '字体',
+          hint: '桌面端界面使用小米 MiSans 字体，让 macOS 与 Windows 显示同一份字形。MiSans 免费商用，许可协议随安装包附带。',
+          body: <div className="settings-card">
+            <ListRow as="div" className="settings-row is-static" title="MiSans VF" detail="Xiaomi · 可变字重 150–700" trailing={<a className="settings-inline-action" href="/licenses/MiSans.txt" target="_blank" rel="noreferrer">查看许可</a>} />
+          </div>,
+        },
         ...(mobile ? [{
           id: 'input', title: '输入',
           hint: '这个偏好只保存在当前设备，不会同步到桌面或其他手机。',
