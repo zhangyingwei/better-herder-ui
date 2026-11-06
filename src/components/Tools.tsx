@@ -10,13 +10,12 @@ import {
   FILE_TREE_VIEWER_MIN_WIDTH, clampFileTreeWidth, fileTreeRange,
 } from '../file-tree-width';
 import { userErrorText } from '../error-copy';
-import { STATUS_TEXT } from '../status-copy';
 import { Button, Field, IconButton, ListRow } from '../ui';
 import { BackgroundTasksPane } from './BackgroundTasks';
 import { EmptyState } from './EmptyState';
 import { FileViewer } from './FileViewer';
 import { LiveBrowser } from './LiveBrowser';
-import { SubagentDetail } from './SubagentView';
+import { SubagentBrowser } from './SubagentBrowser';
 import { ToolIcon as Icon } from './ToolIcon';
 import './tools.css';
 import './download.css';
@@ -29,6 +28,8 @@ export interface ToolsProps {
   messages: Message[];
   runs: Run[];
   backgroundTasks: BackgroundTaskInfo[];
+  /** Bumped by the header stack to return the desktop browser to its list. */
+  subagentListRequest?: number;
   /** Set when an inline shell icon asked this rail to reveal one task. */
   focusTask?: { agentId: string; taskId: string; at: number } | null;
   onFocusHandled?: () => void;
@@ -129,7 +130,7 @@ export function Tools(props: ToolsProps) {
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
       {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
       {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} searchRequest={fileSearch?.projectId === project.id ? fileSearch : undefined} onSearchHandled={onFileSearchHandled} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} fileTreeWidth={fileTreeWidth} onFileTreeWidth={onFileTreeWidth} />}
-      {activeTab === 'subagents' && (agent ? <Subagents key={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
+      {activeTab === 'subagents' && (agent ? <SubagentBrowser panelId={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} subagentListRequest={props.subagentListRequest} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
       {activeTab === 'background' && (agent ? <div className="tools-background">
         <BackgroundTasksPane tasks={background} agentId={agent.id} emptyText="还没有后台任务" focusTask={focusTask?.agentId === agent.id ? focusTask.taskId : null} onFocusHandled={onFocusHandled} />
       </div> : <EmptyState icon="task" role="status" title="还没有 Agent" detail="启动 Agent 后，后台任务会显示在这里。" />)}
@@ -338,17 +339,5 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
         <FileViewer key={fileRevision} project={project} path={selectedFile} compact onOpenFile={onOpenFile} />
       </section>}
     </div>
-  </div>;
-}
-
-function Subagents({ project, parent, agents, messages, runs, onOpenFile }: { project: Project; parent: Agent; agents: Agent[]; messages: Message[]; runs: Run[]; onOpenFile: (path: string) => void }) {
-  const [selection, setSelection] = useState<{ parentId: string; id?: string }>({ parentId: parent.id, id: agents[0]?.id });
-  const selected = (selection.parentId === parent.id && agents.find(agent => agent.id === selection.id)) || agents[0];
-  useEffect(() => { setSelection({ parentId: parent.id, id: undefined }); }, [parent.id]);
-  if (!selected) return <EmptyState icon="agents" title="还没有子代理" detail="Claude 子代理开始工作后，它们的进度会显示在这里。" />;
-  return <div className="tools-subagents">
-    <div className="tools-agent-list" aria-label="选择子代理">{agents.map(agent => <button type="button" key={agent.id} className={`tools-agent-chip${selected.id === agent.id ? ' is-active' : ''}`} aria-pressed={selected.id === agent.id} onClick={() => setSelection({ parentId: parent.id, id: agent.id })}><span className={`tools-status-dot is-${agent.status}`} /><span>{agent.name}</span><small>{STATUS_TEXT[agent.status]}</small></button>)}</div>
-    <SubagentDetail agent={selected} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />
-    <div className="tools-agent-footer">只读查看子代理进度，在主对话中继续交流。</div>
   </div>;
 }

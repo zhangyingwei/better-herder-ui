@@ -10,6 +10,7 @@ import { Icon } from '../ui';
 import { EmptyState } from './EmptyState';
 import { ToolIcon } from './ToolIcon';
 import './tools.css';
+import './subagent-detail.css';
 
 type OpenFile = (path: string, change?: FileChange) => void;
 
@@ -27,7 +28,7 @@ export function SubagentDetail({ agent, project, messages, runs, onOpenFile }: {
   const activity = runs.filter(run => run.agentId === agent.id && run.panelId === agent.panelId);
   const live = agent.status === 'running' || activity.some(run => run.status === 'running');
   return <div className="subagent-detail">
-    <div className="tools-agent-heading"><Icon name="agents" size={14} strokeWidth={1.5} /><strong>{agent.name}</strong><span>{STATUS_TEXT[agent.status]}</span>{live && <span className="tools-live"><span className="tools-status-dot is-running" />实时</span>}<ReadOnly /></div>
+    <div className="tools-agent-heading"><Icon name="agents" size={14} strokeWidth={1.5} /><strong title={agent.name}>{agent.name}</strong><span>{STATUS_TEXT[agent.status]}</span>{live && <span className="tools-live"><span className="tools-status-dot is-running" />实时</span>}<ReadOnly /></div>
     <div className="tools-agent-model">{[KIND_LABELS[agent.kind] ?? agent.kind, agent.model, agent.reasoning].filter(Boolean).join(' · ')}</div>
     <SubagentThread key={agent.id} project={project} messages={thread} runs={activity} live={live} onOpenFile={onOpenFile} />
   </div>;

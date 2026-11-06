@@ -26,12 +26,24 @@ function agent(id: string, name: string, status: Agent['status'] = 'running'): A
   return { id, panelId: 'panel', parentAgentId: 'parent', kind: 'claude', name, status, model: '', reasoning: '' };
 }
 
-function render(subagents: Agent[]) {
+function render(subagents: Agent[], props: { onOpenPanel?: () => void; panelOpen?: boolean } = {}) {
   assert.equal(typeof compiled.exports.SubagentSwitcher, 'function', 'SubagentSwitcher must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.SubagentSwitcher, {
-    subagents, messages: [], runs: [], project, onOpenFile: () => {},
+    subagents, messages: [], runs: [], project, onOpenFile: () => {}, ...props,
   }));
 }
+
+test('desktop entry reflects the tools panel instead of promising a modal sheet', () => {
+  const html = render([agent('a', 'Explore')], { onOpenPanel: () => {}, panelOpen: true });
+  assert.match(html, /aria-expanded="true"/, 'desktop entry follows the external panel');
+  assert.doesNotMatch(html, /aria-haspopup="dialog"/, 'desktop entry opens a non-modal tools panel');
+});
+
+test('phone entry retains its sheet semantics', () => {
+  const html = render([agent('a', 'Explore')]);
+  assert.match(html, /aria-haspopup="dialog"/, 'phone entry opens a sheet');
+  assert.match(html, /aria-expanded="false"/, 'phone sheet starts closed');
+});
 
 test('the header stack renders nothing without subagents', () => {
   assert.equal(render([]), '');

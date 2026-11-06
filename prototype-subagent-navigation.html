@@ -1,0 +1,147 @@
+<title>子代理导航原型</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 主对话保持在场；子代理在独立区域内从列表进入详情。 */
+:root{color-scheme:light;--bg:#f2f2ee;--surface:#fff;--chrome:#f6f6f3;--ink:#262622;--muted:#77776e;--line:#eaeae5;--accent:#3f7254;--accent-soft:#edf2ee;--warning:#9a7228;--danger:#a64f44;--shadow:#26262214;--scrim:#20201848;--focus:#6995ca;--sans:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;--display:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#20211e;--surface:#282925;--chrome:#242521;--ink:#e8e9e1;--muted:#a7aa9f;--line:#3b3d35;--accent:#9ac6a6;--accent-soft:#303f34;--warning:#dab678;--danger:#e5a298;--shadow:#00000030;--scrim:#00000068;--focus:#a1c4ed}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#20211e;--surface:#282925;--chrome:#242521;--ink:#e8e9e1;--muted:#a7aa9f;--line:#3b3d35;--accent:#9ac6a6;--accent-soft:#303f34;--warning:#dab678;--danger:#e5a298;--shadow:#00000030;--scrim:#00000068;--focus:#a1c4ed}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.6 var(--sans);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px}button,input,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}button:disabled{cursor:default;opacity:.45}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:3px}button:active:not(:disabled){background:var(--accent-soft)}[hidden]{display:none!important}h1,h2,h3,p{margin:0}button svg{pointer-events:none}.icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}.page{max-width:1440px;margin:auto}.intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}.intro h1{font:600 23px/1.4 var(--display);letter-spacing:-.6px}.intro p{color:var(--muted);font-size:12px;margin-top:5px}.prototype-label{display:inline-flex;align-items:center;gap:6px;font:11px var(--mono);color:var(--muted);margin-bottom:8px}.prototype-label::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent)}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.segmented{display:flex;background:var(--line);padding:3px;border-radius:8px;gap:2px}.segmented button{border-radius:5px;padding:5px 13px;font-size:12px;color:var(--muted)}.segmented button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}.control{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.control select{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px}.small-button{display:grid;place-items:center;width:31px;height:31px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}.workspace{position:relative;display:grid;grid-template-columns:176px minmax(0,1fr);height:min(780px,calc(100dvh - 180px));min-height:530px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface);box-shadow:0 10px 36px var(--shadow);margin:auto}.sidebar{display:flex;flex-direction:column;background:var(--chrome);border-right:1px solid var(--line);padding:22px 14px;gap:25px}.brand{font-size:15px;font-weight:600;letter-spacing:-.3px}.sidebar small{color:var(--muted);font-size:10px}.project{margin-top:12px;font-size:12px;display:flex;align-items:center;gap:8px}.session{margin-top:8px;padding:9px 10px;border-radius:6px;background:var(--line);font-size:11px}.session.muted{background:none;color:var(--muted)}.sidebar-bottom{margin-top:auto;color:var(--muted);font-size:10px}.app{min-width:0;min-height:0;display:flex;flex-direction:column}.topbar{display:flex;align-items:center;gap:14px;min-height:65px;padding:10px 20px;border-bottom:1px solid var(--line)}.session-name{flex:1;min-width:0}.session-name strong{display:block;font-weight:550;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.session-name small{color:var(--muted);font:10px var(--mono)}.top-actions{display:flex;align-items:center;gap:12px}.avatar-stack{display:flex;align-items:center;min-height:36px;padding:3px 5px;border-radius:20px}.avatar{display:grid;place-items:center;position:relative;width:28px;height:28px;flex:none;border-radius:50%;font-size:10px;font-weight:600;background:var(--accent-soft);color:var(--accent);border:2px solid var(--surface)}.avatar+.avatar{margin-left:-7px}.avatar.overflow{background:var(--chrome);color:var(--muted)}.avatar .dot{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border:2px solid var(--surface)}.icon-button{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:6px;color:var(--muted)}.icon-button:hover{background:var(--bg);color:var(--ink)}.content{display:flex;flex:1;min-height:0;position:relative}.conversation{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}.messages{flex:1;overflow:auto;padding:38px 30px 24px}.message-wrap{max-width:660px;margin:auto}.user-bubble{background:var(--chrome);border:1px solid var(--line);border-radius:15px 15px 4px 15px;padding:12px 16px;max-width:85%;margin-left:auto;margin-bottom:34px;font-size:13px}.assistant-label{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:14px;color:var(--muted)}.assistant-mark{border:1px solid var(--line);display:grid;place-items:center;width:24px;height:24px;border-radius:7px;color:var(--accent)}.reply{font-size:13px;line-height:1.95}.reply p+p{margin-top:16px}.task-notes{display:grid;gap:12px;margin:22px 0;color:var(--muted);font-size:12px}.task-note{display:flex;gap:10px;align-items:center}.task-note code{font:10px var(--mono);background:var(--chrome);padding:2px 5px;border-radius:4px}.inline-status{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted);margin-top:24px}.composer-wrap{padding:12px 22px 15px}.composer{border:1px solid var(--line);border-radius:14px;min-height:90px;padding:12px 14px;box-shadow:0 2px 8px var(--shadow);color:var(--muted);font-size:12px}.composer-bottom{display:flex;align-items:center;justify-content:space-between;margin-top:18px;font:10px var(--mono)}.composer-hint{text-align:center;margin-top:6px;font-size:10px;color:var(--muted)}.send-mark{display:grid;place-items:center;width:25px;height:25px;background:var(--line);border-radius:50%;font-size:16px}.rail{display:flex;flex-direction:column;width:370px;flex:none;min-height:0;min-width:0;border-left:1px solid var(--line);background:var(--surface);z-index:3}.workspace.narrow .rail{width:320px}.rail-tabs{display:flex;align-items:center;gap:21px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}.rail-tabs>span{white-space:nowrap}.rail-tabs .active{align-self:stretch;display:flex;align-items:center;gap:5px;border-bottom:2px solid var(--ink);color:var(--ink)}.rail-tabs .icon-button{margin-left:auto;width:25px}.count{font:10px var(--mono);color:var(--muted)}.rail-main{display:flex;flex-direction:column;flex:1;min-height:0}.list-view{display:flex;flex-direction:column;flex:1;min-height:0}.list-heading{padding:19px 18px 12px;display:flex;align-items:baseline;justify-content:space-between;gap:10px}.list-heading h2{font-size:14px;font-weight:600}.summary{font-size:11px;color:var(--muted);white-space:nowrap}.running-count{color:var(--accent)}.search-box{position:relative;margin:0 14px 10px}.search-box svg{position:absolute;left:10px;top:10px;width:14px;height:14px;color:var(--muted)}.search-box input{width:100%;height:35px;padding:0 12px 0 32px;background:var(--chrome);border:1px solid var(--line);border-radius:7px;font-size:11px}.search-box input::placeholder{color:var(--muted)}.agents-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--muted) var(--chrome);padding:0 5px 10px 10px}.agent-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px 9px;border-radius:7px;min-height:69px;position:relative}.agent-row+.agent-row::before{content:"";position:absolute;top:0;left:49px;right:10px;height:1px;background:var(--line)}.agent-row:hover{background:var(--chrome)}.agent-row.recent{background:var(--accent-soft)}.agent-row .avatar{width:29px;height:29px;font-size:11px;border:0;background:var(--chrome);color:var(--muted)}.agent-row .avatar .dot{border-color:var(--surface)}.row-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}.row-name{font-size:12px;line-height:1.55;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500}.row-meta{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}.row-role{font:9px var(--mono)}.row-chevron{width:12px;height:12px;color:var(--muted);flex:none}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none}.dot.running{background:var(--accent)}.dot.error{background:var(--danger)}.dot.queued{background:var(--warning)}.state-running{color:var(--accent)}.state-error{color:var(--danger)}.state-queued{color:var(--warning)}.list-footer{border-top:1px solid var(--line);padding:10px 16px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}.list-footer .icon{width:12px;height:12px}.empty{padding:30px 12px;text-align:center;font-size:12px;color:var(--muted)}.detail-view{display:flex;flex-direction:column;flex:1;min-height:0}.detail-nav{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);min-height:46px}.back-button{display:flex;align-items:center;gap:4px;padding:6px 5px;border-radius:5px;font-size:11px}.back-button:hover{background:var(--chrome)}.detail-position{margin-left:auto;color:var(--muted);font:10px var(--mono)}.detail-title{padding:18px 18px 14px;border-bottom:1px solid var(--line)}.detail-title h2{font-size:14px;line-height:1.65;font-weight:600;overflow-wrap:anywhere}.detail-meta{display:flex;gap:8px;align-items:center;margin-top:9px;font-size:10px;color:var(--muted)}.detail-meta .readonly{margin-left:auto}.detail-content{flex:1;min-height:0;overflow:auto;padding:20px 18px;font-size:12px;line-height:1.9;overscroll-behavior:contain}.detail-content h3{font-size:11px;font-weight:500;color:var(--muted);margin-bottom:9px}.task-description{background:var(--chrome);border-radius:8px;padding:12px;margin-bottom:25px}.detail-content p{margin-bottom:16px}.tool-line{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}.tool-line code{font:10px var(--mono);overflow-wrap:anywhere;min-width:0}.tool-line span:last-child{margin-left:auto;white-space:nowrap}.detail-note{margin-top:24px;color:var(--muted);font-size:10px;display:flex;align-items:center;gap:7px}.sheet-head{display:none}.scrim{display:none}.footnote{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:14px 2px 0}.footnote strong{font-weight:500;color:var(--ink)}
+/* 手机预览只转换承载方式，列表和详情共用一条浏览路径。 */
+.workspace.phone{width:390px;height:740px;min-height:0;display:flex;border-radius:24px}.workspace.phone .sidebar{display:none}.workspace.phone .app{width:100%}.workspace.phone .topbar{min-height:65px;padding:12px 16px}.workspace.phone .top-actions{gap:5px}.workspace.phone .panel-toggle{display:none}.workspace.phone .messages{padding:27px 19px}.workspace.phone .user-bubble{max-width:92%;font-size:13px}.workspace.phone .reply{font-size:14px}.workspace.phone .composer-wrap{padding:12px 13px 15px}.workspace.phone .rail{position:absolute;left:0;right:0;bottom:0;width:100%;height:80%;max-height:100%;border:0;border-radius:18px 18px 0 0;box-shadow:0 -8px 32px var(--shadow);background:var(--chrome)}.workspace.phone .rail.is-detail{height:96%}.workspace.phone .rail-tabs{display:none}.workspace.phone .sheet-head{display:flex;align-items:center;padding:19px 16px 8px;position:relative;gap:8px;min-height:58px}.workspace.phone .sheet-head::before{content:"";position:absolute;top:7px;left:calc(50% - 17px);width:34px;height:4px;border-radius:3px;background:var(--line)}.workspace.phone .sheet-head strong{font-size:16px;flex:1}.workspace.phone .done-button{color:var(--accent);font-size:16px;font-weight:600;padding:7px 2px;min-height:40px}.workspace.phone .sheet-back{width:32px;height:40px;color:var(--accent)}.workspace.phone .scrim{display:block;position:absolute;inset:0;background:var(--scrim);z-index:2;border:0;border-radius:0}.workspace.phone .list-heading{padding:4px 18px 12px}.workspace.phone .list-heading h2{display:none}.workspace.phone .list-heading .summary{font-size:12px}.workspace.phone .search-box input{height:39px;font-size:13px}.workspace.phone .search-box svg{top:12px}.workspace.phone .agent-row{min-height:73px;padding-block:13px}.workspace.phone .row-name{font-size:14px}.workspace.phone .row-meta{font-size:11px}.workspace.phone .row-role{font-size:10px}.workspace.phone .agent-row .avatar{width:32px;height:32px;background:var(--surface)}.workspace.phone .detail-nav{display:none}.workspace.phone .detail-title{padding-top:8px}.workspace.phone .detail-title h2{font-size:16px}.workspace.phone .detail-content{font-size:14px}.workspace.phone .list-footer{padding-bottom:16px}.workspace.phone .detail-meta{font-size:11px}.workspace.phone .tool-line{font-size:11px}.workspace.phone .agent-row:hover{background:var(--line)}
+@media(max-width:1100px) and (min-width:960px){.sidebar{display:none}.workspace{grid-template-columns:minmax(0,1fr)}.rail{width:340px}}
+@media(max-width:959px){body{padding-block:18px}.intro{align-items:flex-start;gap:14px}.intro h1{font-size:21px}.controls{gap:10px}.device-controls,.width-control{display:none}.workspace.phone{width:min(100%,430px);height:min(780px,calc(100dvh - 210px));min-height:480px}.footnote{max-width:430px;margin-inline:auto;padding-top:12px}.footnote span:last-child{display:none}.intro{max-width:430px;margin-inline:auto}.prototype-label{font-size:10px}.control select{font-size:12px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 14a8 8 0 0 1-10-10A8.5 8.5 0 1 0 20 14Z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l2 3h9v12H3Z"/></symbol>
+</defs></svg>
+<div class="page">
+<header class="intro">
+  <div><div class="prototype-label">交互原型 · 全部为示例数据</div><h1>从主对话，走进子代理</h1><p>头像进入 · 列表选择 · 查看详情 · 返回原位</p></div>
+  <div class="controls">
+    <div class="segmented device-controls" aria-label="预览设备"><button id="desktop-mode" type="button" aria-pressed="true">桌面</button><button id="phone-mode" type="button" aria-pressed="false">手机</button></div>
+    <label class="control" for="agent-count">子代理<select id="agent-count"><option value="3">3 个</option><option value="12" selected>12 个</option><option value="24">24 个</option></select></label>
+    <label class="control width-control" for="rail-width">面板<select id="rail-width"><option value="normal">标准宽度</option><option value="narrow">320px 窄面板</option></select></label>
+    <button id="theme-button" class="small-button" type="button" aria-label="切换深浅主题" title="切换深浅主题"><svg class="icon"><use href="#i-theme"/></svg></button>
+  </div>
+</header>
+<section class="workspace" id="workspace" aria-label="示例工作台">
+  <aside class="sidebar"><div class="brand">工作台</div><div><small>项目</small><div class="project"><svg class="icon"><use href="#i-folder"/></svg>示例项目</div><div class="session">子代理导航设计</div><div class="session muted">组件样式整理</div><div class="session muted">文件预览优化</div></div><div class="sidebar-bottom">本地原型 · 不连接真实会话</div></aside>
+  <div class="app">
+    <header class="topbar"><div class="session-name"><strong>子代理导航设计</strong><small>main · 主 Agent</small></div><div class="top-actions"><button id="avatar-trigger" class="avatar-stack" type="button" title="查看全部子代理" aria-controls="agent-rail" aria-expanded="true"></button><button id="panel-toggle" class="icon-button panel-toggle" aria-label="关闭右侧面板" type="button"><svg class="icon"><use href="#i-panel"/></svg></button></div></header>
+    <div class="content">
+      <main class="conversation"><div class="messages"><div class="message-wrap"><div class="user-bubble">帮我检查工作台的交互，把桌面和手机端的体验一起梳理一下。</div><div class="assistant-label"><span class="assistant-mark">✳</span>主 Agent</div><div class="reply"><p>我会把检查拆成几项并行任务，分别查看布局、交互和边界情况。</p><p>各子代理的进度可以从右上角头像组进入。查看完后，回到这里继续交流。</p></div><div class="task-notes"><div class="task-note"><span class="dot running"></span>检查桌面面板与鼠标操作</div><div class="task-note"><span class="dot running"></span>检查手机列表与返回路径</div><div class="task-note"><span class="dot"></span>核对组件样式 <code>src/components</code></div></div><div class="reply"><p>我会汇总各项检查结果，并保留需要你决定的设计取舍。</p></div><div class="inline-status"><span class="dot running"></span><span id="conversation-status">子代理正在并行检查</span></div></div></div><div class="composer-wrap"><div class="composer">在主对话中继续交流…<div class="composer-bottom"><span>＋ &nbsp; 主 Agent</span><span class="send-mark">↑</span></div></div><div class="composer-hint">示例输入区 · 原型不会发送消息</div></div></main>
+      <button id="scrim" class="scrim" type="button" aria-label="关闭子代理面板" hidden></button>
+      <aside class="rail" id="agent-rail" aria-label="子代理面板">
+        <div class="rail-tabs"><span>浏览器</span><span>文件</span><span class="active">子代理 <span class="count" id="tab-count">12</span></span><button id="close-rail" class="icon-button" type="button" aria-label="关闭子代理面板"><svg class="icon"><use href="#i-close"/></svg></button></div>
+        <header class="sheet-head"><button id="sheet-back" class="icon-button sheet-back" type="button" aria-label="返回子代理列表" hidden><svg class="icon"><use href="#i-back"/></svg></button><strong id="sheet-title">子代理</strong><button id="sheet-done" class="done-button" type="button">完成</button></header>
+        <div class="rail-main">
+          <section class="list-view" id="list-view" aria-label="子代理列表"><div class="list-heading"><h2>子代理</h2><span class="summary" id="list-summary"></span></div><label class="search-box" for="agent-search"><svg class="icon"><use href="#i-search"/></svg><input type="search" id="agent-search" placeholder="搜索子代理" autocomplete="off" aria-label="搜索子代理"></label><div class="agents-scroll" id="agents-scroll"><div id="agent-rows"></div><p class="empty" id="empty-message" hidden>没有匹配的子代理</p></div></section>
+          <section class="detail-view" id="detail-view" aria-label="子代理详情" hidden><nav class="detail-nav"><button type="button" id="back-to-list" class="back-button"><svg class="icon"><use href="#i-back"/></svg>子代理列表</button><span class="detail-position" id="detail-position"></span></nav><div class="detail-title"><h2 id="detail-name" tabindex="-1"></h2><div class="detail-meta" id="detail-meta"></div></div><div class="detail-content" id="detail-content"></div></section>
+          <footer class="list-footer"><svg class="icon"><use href="#i-lock"/></svg>只读查看进度，在主对话中继续交流。</footer>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+<footer class="footnote"><span><strong>试试看：</strong>滚动列表选择靠后的子代理，再返回；也可以关闭面板，点击头像组重新进入。</span><span>桌面右侧面板 / 手机底部 sheet</span></footer>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  const names = ['检查右侧面板在 Windows 鼠标操作下的可达性','梳理手机端列表与详情的返回路径','核对共享组件的桌面样式','检查超长子代理名称与窄面板布局','验证列表滚动位置在返回后保持不变','审查子代理运行状态的更新逻辑','检查键盘焦点与 Esc 返回行为','核对深色模式的文字和状态对比度','检查新子代理加入时的列表顺序','验证手机端底部安全区域','梳理任务失败后的状态展示','检查 24 个并行子代理的浏览体验','审查详情内容的独立滚动区域','检查状态变化时名称是否跳动','验证切换主 Agent 后的列表归属','检查搜索无结果的提示','梳理面板关闭后重新打开的默认页面','检查触控目标大小与行间距','验证浏览器缩放下的窄面板','审查子代理只读内容中的文件入口','检查面板宽度改变后的长文本折行','核对加载状态与空状态的文案','检查重复名称的辨认方式','汇总桌面与手机端验收结果'];
+  const states = ['running','running','done','running','done','running','queued','done','done','done','error','done'];
+  const labels = { running:'进行中',done:'已完成',error:'失败',queued:'等待中' };
+  const tasks = names.map((name,i) => ({id:i+1,name,state:states[i%states.length],role:i%3===0?'Explore':i%3===1?'Review':'General',mark:['探','审','验'][i%3]}));
+  let count = 12, selected = null, lastViewed = null, scrollPosition = 0, open = true, device = 'desktop';
+  const media = matchMedia('(max-width:959px)');
+  const activeTasks = () => tasks.slice(0,count);
+  const isPhone = () => media.matches || device === 'phone';
+  function updateEntry(){
+    const running = activeTasks().filter(a=>a.state==='running').length;
+    $('avatar-trigger').innerHTML = `<span class="avatar" aria-hidden="true">探<i class="dot running"></i></span><span class="avatar" aria-hidden="true">审<i class="dot running"></i></span><span class="avatar overflow" aria-hidden="true">+${count-2}</span>`;
+    $('avatar-trigger').setAttribute('aria-label',`查看子代理，共 ${count} 个，${running} 个进行中`);
+    $('tab-count').textContent = count;
+    $('list-summary').innerHTML = `共 ${count} 个 · <span class="running-count">${running} 个进行中</span>`;
+    $('conversation-status').textContent = `${running} 个子代理正在并行检查`;
+  }
+  function renderRows(){
+    const query = $('agent-search').value.trim().toLowerCase();
+    const filtered = activeTasks().filter(a=>a.name.toLowerCase().includes(query)||a.role.toLowerCase().includes(query));
+    $('agent-rows').innerHTML = filtered.map(a=>`<button type="button" class="agent-row${lastViewed===a.id?' recent':''}" data-id="${a.id}" aria-label="${a.name}，${labels[a.state]}${lastViewed===a.id?'，上次查看':''}"><span class="avatar" aria-hidden="true">${a.mark}<i class="dot ${a.state}"></i></span><span class="row-body"><span class="row-name">${a.name}</span><span class="row-meta"><span class="state-${a.state}">${labels[a.state]}</span><span>·</span><span class="row-role">${a.role} ${String(a.id).padStart(2,'0')}</span>${lastViewed===a.id?'<span>· 上次查看</span>':''}</span></span><svg class="icon row-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button>`).join('');
+    $('empty-message').hidden = filtered.length>0;
+  }
+  function syncSurface(){
+    const phone = isPhone();
+    $('workspace').classList.toggle('phone',phone);
+    $('agent-rail').hidden = !open;
+    $('scrim').hidden = !open || !phone;
+    $('avatar-trigger').setAttribute('aria-expanded',String(open));
+    $('panel-toggle').setAttribute('aria-label',open?'关闭右侧面板':'打开右侧面板');
+    $('agent-rail').classList.toggle('is-detail',selected!==null);
+    $('sheet-title').textContent = selected===null?'子代理':'子代理进度';
+    $('sheet-back').hidden = selected===null;
+    $('conversation-status').closest('.conversation').inert = open && phone;
+    $('workspace').querySelector('.topbar').inert = open && phone;
+    if(phone && open){$('agent-rail').setAttribute('role','dialog');$('agent-rail').setAttribute('aria-modal','true');}
+    else{$('agent-rail').removeAttribute('role');$('agent-rail').removeAttribute('aria-modal');}
+    $('desktop-mode').setAttribute('aria-pressed',String(device==='desktop'));
+    $('phone-mode').setAttribute('aria-pressed',String(device==='phone'));
+  }
+  function showList(focusRow=false){
+    selected=null;
+    $('list-view').hidden=false;$('detail-view').hidden=true;
+    renderRows();syncSurface();
+    $('agents-scroll').scrollTop=scrollPosition;
+    if(focusRow && lastViewed){const row=$('agent-rows').querySelector(`[data-id="${lastViewed}"]`);row?.focus({preventScroll:true});}
+  }
+  function openList(){open=true;showList();if(isPhone())$('sheet-done').focus({preventScroll:true});else $('agent-search').focus({preventScroll:true});}
+  function closeRail(){open=false;syncSurface();$('avatar-trigger').focus({preventScroll:true});}
+  function showDetail(id){
+    const a = tasks.find(t=>t.id===id);
+    scrollPosition=$('agents-scroll').scrollTop;selected=id;lastViewed=id;
+    $('list-view').hidden=true;$('detail-view').hidden=false;
+    $('detail-name').textContent=a.name;
+    $('detail-position').textContent=`${id} / ${count}`;
+    $('detail-meta').innerHTML=`<span class="dot ${a.state}"></span><span class="state-${a.state}">${labels[a.state]}</span><span>·</span><span>${a.role} ${String(id).padStart(2,'0')}</span><span class="readonly">只读</span>`;
+    const output = a.state==='queued'?'任务已分配，等待开始。开始后会在这里展示检查过程。':a.state==='error'?'检查暂时中断：示例测试页面未能加载。已保留当前进度，具体原因会汇总到主对话。':a.state==='done'?'检查已完成。相关交互路径已整理，结果将由主 Agent 汇总。':'已定位相关组件，正在核对交互路径和边界情况。';
+    $('detail-content').innerHTML=`<h3>任务</h3><div class="task-description">${a.name}。记录发现的问题，并给出可验证的检查结果。</div><h3>工作进度</h3><p>${output}</p>${a.state==='queued'?'':`<div class="tool-line"><span>Read</span><code>src/components/</code><span>已完成</span></div><div class="tool-line"><span>检查</span><code>列表 → 详情 → 返回</code><span>${a.state==='done'?'已完成':a.state==='error'?'已中断':'进行中'}</span></div><p style="margin-top:22px">检查重点包括名称辨认、鼠标操作、状态反馈，以及返回后的上下文保留。</p>`}<div class="detail-note"><span class="dot ${a.state}"></span>${a.state==='running'?'正在接收子代理进度…':labels[a.state]} · 示例内容</div>`;
+    $('detail-content').scrollTop=0;syncSurface();
+    (isPhone()?$('sheet-back'):$('back-to-list')).focus({preventScroll:true});
+  }
+  $('agent-rows').addEventListener('click',e=>{const row=e.target.closest('[data-id]');if(row)showDetail(Number(row.dataset.id));});
+  $('avatar-trigger').addEventListener('click',openList);
+  $('panel-toggle').addEventListener('click',()=>open?closeRail():openList());
+  ['close-rail','sheet-done','scrim'].forEach(id=>$(id).addEventListener('click',closeRail));
+  ['back-to-list','sheet-back'].forEach(id=>$(id).addEventListener('click',()=>showList(true)));
+  $('agent-search').addEventListener('input',()=>{scrollPosition=0;renderRows();$('agents-scroll').scrollTop=0;});
+  $('agent-count').addEventListener('change',()=>{count=Number($('agent-count').value);scrollPosition=0;lastViewed=null;$('agent-search').value='';updateEntry();showList();});
+  $('rail-width').addEventListener('change',()=>$('workspace').classList.toggle('narrow',$('rail-width').value==='narrow'));
+  ['desktop','phone'].forEach(mode=>$(mode+'-mode').addEventListener('click',()=>{device=mode;syncSurface();}));
+  $('theme-button').addEventListener('click',()=>{const current=document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');document.documentElement.dataset.theme=current==='dark'?'light':'dark';});
+  media.addEventListener('change',syncSurface);
+  document.addEventListener('keydown',event=>{
+    if(!open)return;
+    if(event.key==='Escape'){event.preventDefault();selected!==null?showList(true):closeRail();}
+    if(event.key==='Tab' && isPhone()){
+      const buttons=[...$('agent-rail').querySelectorAll('button,input')].filter(el=>el.getClientRects().length && !el.disabled);
+      const first=buttons[0],last=buttons.at(-1),active=document.activeElement;
+      if(!buttons.includes(active)){event.preventDefault();(event.shiftKey?last:first)?.focus();}
+      else if(event.shiftKey && active===first){event.preventDefault();last?.focus();}
+      else if(!event.shiftKey && active===last){event.preventDefault();first?.focus();}
+    }
+  });
+  updateEntry();renderRows();syncSurface();
+})();
+</script>

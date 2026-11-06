@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInfo } from 'motion/react';
 import type { Agent, Message, Project, Run } from '../../shared/types';
-import { STATUS_TEXT } from '../status-copy';
+import { SubagentList } from './SubagentList';
 import { subagentMark, subagentStack } from '../subagents';
 import { useScrimDismiss } from '../scrim';
 import { useHistoryDismiss } from '../use-history-dismiss';
@@ -14,19 +14,16 @@ const BackIcon = () => (
   </svg>
 );
 
-const ChevronIcon = () => (
-  <svg className="subagent-sheet-chevron" width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="m9 5 7 7-7 7" />
-  </svg>
-);
-
 /** The header stack and its sheet follow the active Agent; App hides it when there are no children. */
-export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFile }: {
+export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFile, onOpenPanel, panelOpen = false }: {
   subagents: Agent[];
   messages: Message[];
   runs: Run[];
   project: Project;
   onOpenFile: (path: string) => void;
+  /** Desktop uses the existing tools rail; phones own the sheet below. */
+  onOpenPanel?: () => void;
+  panelOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
@@ -37,13 +34,17 @@ export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFil
     setSelectedId(undefined);
     triggerRef.current?.focus();
   }
+  // A removed child must not reopen itself if a later snapshot brings it back.
+  useEffect(() => {
+    if (selectedId && !subagents.some(agent => agent.id === selectedId)) setSelectedId(undefined);
+  }, [subagents, selectedId]);
   // The sheet is a top-level overlay; system back must close it, not the app.
-  useHistoryDismiss(open, closeSheet);
+  useHistoryDismiss(!onOpenPanel && open, closeSheet);
   if (!visible.length) return null;
   const running = subagents.filter(agent => agent.status === 'running').length;
   const selected = subagents.find(agent => agent.id === selectedId);
   return <>
-    <button ref={triggerRef} type="button" className="subagent-stack" aria-label={`查看子代理，共 ${subagents.length} 个${running > 0 ? `，${running} 个进行中` : ''}`} aria-haspopup="dialog" aria-expanded={open} data-edge-swipe="ignore" onClick={() => setOpen(true)}>
+    <button ref={triggerRef} type="button" className="subagent-stack" aria-label={`查看子代理，共 ${subagents.length} 个${running > 0 ? `，${running} 个进行中` : ''}`} aria-haspopup={onOpenPanel ? undefined : 'dialog'} aria-expanded={onOpenPanel ? panelOpen : open} data-edge-swipe="ignore" onClick={() => onOpenPanel ? onOpenPanel() : setOpen(true)}>
       {visible.map(agent => <span key={agent.id} className="subagent-avatar" aria-hidden="true">
         <span>{subagentMark(agent)}</span>
         <i className={`subagent-avatar-state is-${agent.status}`} />
@@ -51,7 +52,7 @@ export function SubagentSwitcher({ subagents, messages, runs, project, onOpenFil
       {overflow > 0 && <span className="subagent-avatar is-overflow" aria-hidden="true">+{overflow}</span>}
     </button>
     <AnimatePresence>
-      {open && <SubagentSheet agents={subagents} selected={selected} onSelect={setSelectedId} onClose={closeSheet} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />}
+      {!onOpenPanel && open && <SubagentSheet agents={subagents} selected={selected} onSelect={setSelectedId} onClose={closeSheet} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} />}
     </AnimatePresence>
   </>;
 }
@@ -68,6 +69,9 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const [lastViewedId, setLastViewedId] = useState<string>();
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const reduced = useReducedMotion();
   const dragControls = useDragControls();
   const dismiss = useScrimDismiss(onClose);
@@ -84,12 +88,13 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
   };
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]') ?? [])];
+    const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),summary,a[href],[tabindex="0"]') ?? [])]
+      .filter(element => element.getClientRects().length > 0 && !element.closest('[hidden]'));
     // Focus the dialog itself, not a row: iOS Safari treats script focus as
     // :focus-visible and would paint a stray focus ring on open.
     ref.current?.focus({ preventScroll: true });
     function key(event: KeyboardEvent) {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); if (selectedRef.current) onSelect(undefined); else onClose(); return; }
       if (event.key !== 'Tab') return;
       const items = focusable(); const first = items[0]; const last = items.at(-1);
       if (!ref.current?.contains(document.activeElement) || document.activeElement === ref.current) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
@@ -99,10 +104,9 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, []);
-  // Opening a thread unmounts the row that had focus; hand it to the back button.
+  // The list restores its own row focus on return; only entering a detail moves it here.
   useEffect(() => {
     if (selected) backRef.current?.focus({ preventScroll: true });
-    else ref.current?.focus({ preventScroll: true });
   }, [selected?.id]);
 
   return <motion.div className="subagent-sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }} {...dismiss}>
@@ -116,16 +120,8 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
         <button type="button" className="subagent-sheet-done" aria-label="完成，关闭子代理面板" onClick={onClose}>完成</button>
       </header>
       <div className="subagent-sheet-body">
-        {selected
-          ? <div className="tools subagent-sheet-tools"><SubagentDetail key={selected.id} agent={selected} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} /></div>
-          : <ul className="subagent-sheet-list" aria-label="选择子代理">{agents.map(agent => <li key={agent.id}>
-            <button type="button" className="subagent-sheet-row" aria-label={`${agent.name}，${STATUS_TEXT[agent.status]}`} onClick={() => onSelect(agent.id)}>
-              <span className="subagent-avatar" aria-hidden="true"><span>{subagentMark(agent)}</span><i className={`subagent-avatar-state is-${agent.status}`} /></span>
-              <span className="subagent-sheet-name" title={agent.name}>{agent.name}</span>
-              <span className={`subagent-sheet-state is-${agent.status}`}>{STATUS_TEXT[agent.status]}</span>
-              <ChevronIcon />
-            </button>
-          </li>)}</ul>}
+        <SubagentList agents={agents} active={!selected} lastViewedId={lastViewedId} onSelect={id => { setLastViewedId(id); onSelect(id); }} />
+        {selected && <div className="tools subagent-sheet-tools"><SubagentDetail key={selected.id} agent={selected} project={project} messages={messages} runs={runs} onOpenFile={onOpenFile} /></div>}
       </div>
     </motion.div>
   </motion.div>;

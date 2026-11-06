@@ -12,7 +12,8 @@ const filename = fileURLToPath(new URL('../src/components/Tools.tsx', import.met
 const compiled: { exports: Record<string, any> } = { exports: {} };
 if (existsSync(filename)) {
   const result = await build({
-    entryPoints: [filename], bundle: true, write: false, platform: 'node', format: 'cjs',
+    stdin: { contents: `export { Tools } from './src/components/Tools'; export { SubagentDetail } from './src/components/SubagentView';`, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'tsx' },
+    bundle: true, write: false, platform: 'node', format: 'cjs',
     jsx: 'automatic', external: ['react', 'react/jsx-runtime', './PdfPreview'], loader: { '.css': 'empty' },
   });
   new Function('require', 'module', 'exports', result.outputFiles[0].text)(
@@ -55,8 +56,23 @@ function render(patch: Partial<ToolsProps> = {}) {
   return renderToStaticMarkup(createElement(compiled.exports.Tools, props(patch)));
 }
 
-test('non-command, non-edit tool calls collapse into one closed group per run', () => {
+function renderDetail(patch: Partial<ToolsProps> = {}) {
+  const base = props(patch);
+  return renderToStaticMarkup(createElement(compiled.exports.SubagentDetail, {
+    agent: base.agents[1], project: base.project, messages: base.messages, runs: base.runs, onOpenFile: base.onOpenFile,
+  }));
+}
+
+test('desktop starts with a searchable subagent list instead of selecting a thread', () => {
   const html = render();
+  assert.match(html, /aria-label="搜索子代理"/);
+  assert.match(html, /Explore the codebase/);
+  assert.doesNotMatch(html, /class="subagent-detail"|tools-agent-chip/);
+  assert.match(html, /只读查看子代理进度/);
+});
+
+test('non-command, non-edit tool calls collapse into one closed group per run', () => {
+  const html = renderDetail();
   assert.match(html, /<details class="tools-tool-group">/);
   assert.doesNotMatch(html, /<details class="tools-tool-group" open/);
   assert.doesNotMatch(html, /<details class="tools-tool-line" open/);
@@ -67,7 +83,7 @@ test('non-command, non-edit tool calls collapse into one closed group per run', 
 });
 
 test('Bash and edit tools stay visible as one truncated line with a full-text disclosure', () => {
-  const html = render();
+  const html = renderDetail();
   assert.equal((html.match(/<details class="tools-tool-line">/g) ?? []).length, 4);
   assert.match(html, /<strong>Bash<\/strong><code title="npm test">npm test<\/code>/);
   assert.match(html, /<strong>Edit<\/strong><code title="src\/components\/Tools\.tsx">/);
@@ -79,7 +95,7 @@ test('Bash and edit tools stay visible as one truncated line with a full-text di
 });
 
 test('expanded tool rows keep their targets and statuses', () => {
-  const html = render();
+  const html = renderDetail();
   const body = html.slice(html.indexOf('tools-tool-group-body'));
   assert.doesNotMatch(body, /npm test/, 'Bash lives outside the group');
   assert.match(body, /src\/App\.tsx/);
@@ -88,7 +104,7 @@ test('expanded tool rows keep their targets and statuses', () => {
 });
 
 test('tools separated by text form independent groups', () => {
-  const html = render({
+  const html = renderDetail({
     messages: [{
       id: 'message', panelId: 'panel', agentId: 'child', role: 'assistant', createdAt: '',
       blocks: [
@@ -104,7 +120,7 @@ test('tools separated by text form independent groups', () => {
 });
 
 test('multi-line Bash commands expand to the complete script', () => {
-  const html = render({
+  const html = renderDetail({
     messages: [{
       id: 'message', panelId: 'panel', agentId: 'child', role: 'assistant', createdAt: '',
       blocks: [{ type: 'tool', id: 'script', name: 'Bash', target: 'set -e\nnpm test\nnpm run build', status: 'done' }],
@@ -116,7 +132,7 @@ test('multi-line Bash commands expand to the complete script', () => {
 });
 
 test('messages without tool calls render without a group', () => {
-  const html = render({
+  const html = renderDetail({
     messages: [{ id: 'message', panelId: 'panel', agentId: 'child', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: '只有文字。' }] }],
   });
   assert.doesNotMatch(html, /tools-tool-group/);
@@ -124,12 +140,12 @@ test('messages without tool calls render without a group', () => {
 });
 
 test('assistant messages do not repeat the subagent role header', () => {
-  const html = render();
+  const html = renderDetail();
   assert.doesNotMatch(html, /tools-message-heading/);
 });
 
 test('task and system messages keep their role header', () => {
-  const html = render({
+  const html = renderDetail({
     messages: [
       { id: 'user', panelId: 'panel', agentId: 'child', role: 'user', createdAt: '2026-10-28T10:00:00.000Z', blocks: [{ type: 'text', text: '任务内容。' }] },
       { id: 'system', panelId: 'panel', agentId: 'child', role: 'system', createdAt: '2026-10-28T10:01:00.000Z', blocks: [{ type: 'text', text: '系统内容。' }] },

@@ -1,0 +1,15 @@
+/* A long task name must not squeeze the adjacent status into vertical text. */
+.subagent-detail .tools-agent-heading { align-items: center; }
+.subagent-detail .tools-agent-heading > strong {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.6;
+}
+.subagent-detail .tools-agent-heading > span,
+.subagent-detail .tools-agent-heading > svg { flex: none; white-space: nowrap; }
