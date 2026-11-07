@@ -30,11 +30,27 @@ export class ApiError extends Error {
 export function isTrustRequired(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 409 && error.code === 'trust_required';
 }
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, { credentials: 'omit', ...options, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...options.headers } });
-  const body = await response.json().catch(() => ({ error: '服务返回了异常内容，请稍后重试' }));
-  if (!response.ok) throw new ApiError(body.error || '请求失败，请稍后重试', response.status, typeof body.code === 'string' ? body.code : undefined);
-  return body as T;
+export type ApiOptions = RequestInit & {
+  /** Abort the request after this many milliseconds. Used by sends that must not hang a frozen page. */
+  timeoutMs?: number;
+};
+export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  const { timeoutMs, ...init } = options;
+  const controller = timeoutMs === undefined ? undefined : new AbortController();
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  try {
+    const response = await fetch(path, { credentials: 'omit', ...init, ...(controller && !init.signal ? { signal: controller.signal } : {}), headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...init.headers } });
+    const body = await response.json().catch(() => ({ error: '服务返回了异常内容，请稍后重试' }));
+    if (!response.ok) throw new ApiError(body.error || '请求失败，请稍后重试', response.status, typeof body.code === 'string' ? body.code : undefined);
+    return body as T;
+  } catch (error) {
+    // A timeout says nothing about whether the server accepted the request; callers treat it
+    // like a network drop and keep the same requestId for an idempotent retry.
+    if (controller?.signal.aborted) throw new ApiError('请求超时，结果尚未确认，请稍后重试', 0, 'timeout');
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 export async function apiBlob(path: string, options: RequestInit = {}): Promise<Blob> {
   const response = await fetch(path, { credentials: 'omit', ...options, headers: { ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...options.headers } });

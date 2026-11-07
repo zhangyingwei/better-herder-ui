@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
+import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
@@ -97,7 +98,13 @@ export class HerdrService extends EventEmitter {
   /** Requested values stay visible until the native log records the same model/effort. */
   private modelState = new Map<string, { model?: string; reasoning?: string; baselineModel: string; baselineReasoning: string; at: number }>();
   /** Questions the workbench already answered, keyed by agent and call ID, until the transcript catches up. */
-  private answeredInputs = new Map<string, { at: number; answered: Set<number>; all: boolean }>();
+  private answeredInputs = new Map<string, { at: number; firstAt: number; answered: Set<number>; all: boolean; contentKey?: string }>();
+  /** Which asking of its visible prompt each Agent shows; gives the same content a new id after a send. */
+  private askings = new Map<string, { key: string; epoch: number }>();
+  /** Visible-screen reads for pending questions that are not backed by a blocked read. */
+  private promptReads = new Map<string, { identity: string; at: number; text: string }>();
+  /** A process run cannot accept a prompt id minted before its restart. */
+  private readonly runSalt = randomBytes(6).toString('hex');
   // Claude transcript pages loaded on demand; only the newest window comes from the initial read.
   private pages = new Map<string, { identity: string; input: TranscriptInput; older: Message[]; cursor: number; hasMore: boolean }>();
   /**
@@ -126,13 +133,93 @@ export class HerdrService extends EventEmitter {
    * hides the whole prompt (cancel, or a single-step confirmation).
    */
   markInputAnswered(agentId: string, callId: string, answer: number | 'all') {
+    // Legacy path: keep the exact pre-existing behaviour (hide immediately, never reconcile).
+    this.recordAnswered(agentId, callId, answer, undefined);
+  }
+  /** Same marker, with the exact asking it belongs to (so a failed answer cannot stay hidden). */
+  markInputAnsweredFor(agentId: string, callId: string, answer: number | 'all', contentKey: string) {
+    this.recordAnswered(agentId, callId, answer, contentKey);
+  }
+  private recordAnswered(agentId: string, callId: string, answer: number | 'all', contentKey: string | undefined) {
     if (!callId) return;
     const key = `${agentId}\u0000${callId}`;
-    const entry = this.answeredInputs.get(key) ?? { at: Date.now(), answered: new Set<number>(), all: false };
+    const entry = this.answeredInputs.get(key) ?? { at: Date.now(), firstAt: Date.now(), answered: new Set<number>(), all: false };
     entry.at = Date.now();
+    if (contentKey) entry.contentKey = contentKey;
     if (answer === 'all') entry.all = true;
     else if (Number.isInteger(answer) && answer >= 0) entry.answered.add(answer);
     this.answeredInputs.set(key, entry);
+  }
+  /**
+   * A completion answer was sent: the next screen read is a new asking. Navigation keys and
+   * multi-select toggles do not call this. Prompt ids minted before the send are then stale,
+   * which makes a retry read the fresh snapshot first instead of sending blind.
+   */
+  endAsking(agentId: string) {
+    const asking = this.askings.get(agentId);
+    if (asking) this.askings.set(agentId, { key: '', epoch: asking.epoch });
+  }
+  /** Identity of a screen the caller already read, without touching the terminal. */
+  digestFor(agentId: string, screen: string, pending: PendingInput) {
+    return this.identityFor(agentId, screen, pending);
+  }
+  /**
+   * The current identity for a pending question, read from the terminal. The optional screen
+   * lets tests and callers that just read the same frame avoid a second `agent.read`.
+   */
+  async promptIdentity(agentId: string, screen?: string) {
+    const agent = this.snapshot().agents.find(item => item.id === agentId);
+    if (!agent?.pendingInput) return null;
+    const pane = this.native?.panes.find(item => item.pane_id === agentId);
+    const value = screen ?? (pane ? await this.visiblePromptText(pane, true) : '');
+    if (!value) return null;
+    const identity = this.identityFor(agentId, value, agent.pendingInput);
+    if (!identity.promptId) return null;
+    return {
+      promptId: identity.promptId,
+      contentKey: identity.contentKey,
+      verified: true,
+      ...(identity.questionIndex === undefined ? {} : { questionIndex: identity.questionIndex }),
+    };
+  }
+  private identityFor(agentId: string, screen: string, pending: PendingInput) {
+    const shape = promptShape(screen, pending);
+    if (!shape) return { promptId: '', contentKey: '', shape: null as PromptShape | null, questionIndex: undefined as number | undefined };
+    const key = shapeKey(shape);
+    let asking = this.askings.get(agentId);
+    if (!asking || asking.key !== key) {
+      asking = { key, epoch: (asking?.epoch ?? 0) + 1 };
+      this.askings.set(agentId, asking);
+    }
+    const questionIndex = matchQuestionIndex(shape, pending.questions);
+    // `contentKey` identifies "the same question on screen" and is stable across a send, so it
+    // is what verification and answer-marker reconciliation compare.
+    const contentKey = createHash('sha256')
+      .update(JSON.stringify(['content', pending.callId ?? '', questionIndex ?? -1, key]))
+      .digest('hex').slice(0, 16);
+    const promptId = createHash('sha256')
+      .update(JSON.stringify(['prompt', this.runSalt, agentId, pending.callId ?? '', key, asking.epoch]))
+      .digest('hex').slice(0, 16);
+    return { promptId, contentKey, shape, questionIndex };
+  }
+  /** Visible screen for a pending question; reuses the blocked read when it is fresh. */
+  private async visiblePromptText(pane: HerdrPane, fresh = false): Promise<string> {
+    const identity = JSON.stringify([pane.agent ?? null, pane.agent_session?.value ?? null]);
+    if (!fresh) {
+      const blocked = this.blockedReads.get(pane.pane_id);
+      if (blocked && blocked.identity === identity && Date.now() - blocked.at < 2500) return blocked.text;
+      const cached = this.promptReads.get(pane.pane_id);
+      if (cached && cached.identity === identity && Date.now() - cached.at < 2500) return cached.text;
+    }
+    try {
+      const read = await this.api.call<any>('agent.read', { target: pane.pane_id, source: 'visible', format: 'text', strip_ansi: true });
+      const text = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      this.promptReads.set(pane.pane_id, { identity, at: Date.now(), text });
+      return text;
+    } catch {
+      this.promptReads.delete(pane.pane_id);
+      return '';
+    }
   }
   /**
    * Keep the start record after it leaves the transcript tail, then let later completion
@@ -362,6 +449,8 @@ export class HerdrService extends EventEmitter {
       for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
       // An answered marker only guards its own call ID; lose it with its pane or after a while.
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
+      for (const key of this.askings.keys()) if (!native.panes.some(p => p.pane_id === key)) this.askings.delete(key);
+      for (const key of this.promptReads.keys()) if (!native.panes.some(p => p.pane_id === key)) this.promptReads.delete(key);
       const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
@@ -397,7 +486,15 @@ export class HerdrService extends EventEmitter {
         if (agent.status === 'done' && this.worked.has(agent.id)) this.finished.add(agent.id);
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
-          if (text) agent.pendingInput = { text };
+          if (text) {
+            const identity = this.identityFor(agent.id, text, { text });
+            agent.pendingInput = {
+              text,
+              ...(identity.promptId ? { promptId: identity.promptId, verified: true } : {}),
+              ...(identity.contentKey ? { contentKey: identity.contentKey } : {}),
+              ...(identity.questionIndex === undefined ? {} : { questionIndex: identity.questionIndex }),
+            };
+          }
         }
         const transcriptInput: TranscriptInput | undefined = actual.agent_session && (actual.cwd || actual.foreground_cwd)
           ? { kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
@@ -420,7 +517,13 @@ export class HerdrService extends EventEmitter {
           // Only the default "Trust" row is offered: other rows need cursor movement that the
           // workbench cannot verify, so those stay a Herdr-terminal decision.
           if (/^\s*[→❯›>]\s*Trust\s*$/m.test(piScreen)) {
-            agent.pendingInput = { callId: 'pi-trust', questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }] };
+            const identity = this.identityFor(agent.id, piScreen, { callId: 'pi-trust' });
+            agent.pendingInput = {
+              callId: 'pi-trust',
+              questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }],
+              ...(identity.promptId ? { promptId: identity.promptId, verified: true, questionIndex: 0 } : {}),
+              ...(identity.contentKey ? { contentKey: identity.contentKey } : {}),
+            };
           }
         }
         if (history?.source === 'native') {
@@ -520,10 +623,40 @@ export class HerdrService extends EventEmitter {
         const pending = latest?.blocks.findLast((b): b is Extract<import('../shared/types.js').MessageBlock, { type: 'interaction' }> => b.type === 'interaction' && !b.answered);
         for (const block of latest?.blocks ?? []) if (block.type === 'interaction' && block.answered) this.answeredInputs.delete(`${agent.id}\u0000${block.id}`);
         if (pending) {
-          const marker = this.answeredInputs.get(`${agent.id}\u0000${pending.id}`);
+          const key = `${agent.id}\u0000${pending.id}`;
+          // The visible screen is the authority for "is this still the same asking?". A
+          // confirmed marker must be reconciled against a *fresh* frame, not the cache that
+          // still holds the pre-answer menu; otherwise a successful answer flickers back.
+          const markerBefore = this.answeredInputs.get(key);
+          const screen = await this.visiblePromptText(actual, Boolean(markerBefore?.contentKey));
+          const identity = screen ? this.identityFor(agent.id, screen, { questions: pending.questions, callId: pending.id }) : null;
+          let uncertain = false;
+          // A confirmed answer whose exact asking is still on screen did not take (or was
+          // re-asked under the same call). Drop the marker so the user can retry. The short
+          // grace absorbs one stale redraw frame right after the confirming read.
+          const confirmed = this.answeredInputs.get(key);
+          if (confirmed?.contentKey && identity?.contentKey && confirmed.contentKey === identity.contentKey && Date.now() - confirmed.firstAt > 1000) {
+            this.answeredInputs.delete(key);
+            uncertain = true;
+          }
+          const marker = this.answeredInputs.get(key);
+          // Keep the question hidden while the terminal clearly moved on but the transcript lags.
+          if (marker) marker.at = Date.now();
           const answered = marker ? [...marker.answered].filter(index => index < pending.questions.length).sort((a, b) => a - b) : [];
           // Keep the question visible while other questions in the same prompt are unanswered.
-          if (!marker?.all && answered.length < pending.questions.length) agent.pendingInput = { questions: pending.questions, callId: pending.id, ...(answered.length ? { answered } : {}) };
+          if (!marker?.all && answered.length < pending.questions.length) {
+            agent.pendingInput = {
+              questions: pending.questions,
+              callId: pending.id,
+              // Absence of a prompt id already means "unverified"; do not add a field that
+              // older snapshots and existing tests compare deeply.
+              ...(identity?.promptId ? { promptId: identity.promptId, verified: true } : {}),
+              ...(identity?.contentKey ? { contentKey: identity.contentKey } : {}),
+              ...(identity?.questionIndex === undefined ? {} : { questionIndex: identity.questionIndex }),
+              ...(answered.length ? { answered } : {}),
+              ...(uncertain ? { uncertain: true } : {}),
+            };
+          }
         }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed
         // composer request are the only sources.

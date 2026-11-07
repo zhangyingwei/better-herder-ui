@@ -85,6 +85,10 @@
 .cv-send-failed { display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-circle); background: #c2543c; color: var(--color-white); font-size: 12px; font-weight: 700; line-height: 1; }
 .cv-send-failed .cv-spinner { width: 11px; height: 11px; border-color: var(--color-white); border-right-color: transparent; }
 .cv-send-failed:hover { background: #ad4630; }
+/* Delivery is uncertain, not failed: the prompt may already be in the terminal. */
+.cv-send-unconfirmed { display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-circle); background: #b58a3c; color: var(--color-white); font-size: 12px; font-weight: 700; line-height: 1; }
+.cv-send-unconfirmed .cv-spinner { width: 11px; height: 11px; border-color: var(--color-white); border-right-color: transparent; }
+.cv-send-unconfirmed:hover { background: #9c752f; }
 .cv-send-menu { position: absolute; right: calc(100% + 6px); bottom: 0; display: flex; flex-direction: column; min-width: 104px; padding: 4px; border: 1px solid #e4e4de; border-radius: var(--radius-xl); background: var(--color-white); box-shadow: 0 12px 32px rgba(35, 35, 30, .14); }
 /* The shared Popover now owns placement and the outside click; the class keeps
    the menu's chrome and is the E2E hook. Inline engine coordinates win. */
@@ -490,6 +494,9 @@
 .cv-pending-wait { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--cv-muted); font-size: var(--text-base); }
 .cv-pending-submit { display: inline-flex; align-items: center; justify-content: center; height: 36px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: var(--radius-lg); background: var(--color-action); color: var(--color-white); font-size: var(--text-base); font-weight: 500; }
 .cv-pending-submit:hover:not(:disabled) { background: var(--color-action-hover); }
+.cv-pending-notice { margin: 9px 0 0; color: #8a6a2f; font-size: var(--text-base); line-height: 1.6; }
+.cv-pending-retry { display: inline-flex; align-items: center; justify-content: center; height: 34px; margin-top: 8px; padding: 0 13px; border: 1px solid #e8dfcb; border-radius: var(--radius-lg); background: #fffdf9; color: #6f6450; font-size: var(--text-base); font-weight: 500; }
+.cv-pending-retry:hover:not(:disabled) { background: #f3ecdc; }
 /* Bottom chrome: a pending question that scrolled away gets a named pill beside "回到最新". */
 .cv-pending-jump { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; margin-right: 8px; padding: 0 13px; border: 1px solid #f0e7d5; border-radius: var(--radius-pill); background: #faf7f0; color: #6f6450; box-shadow: var(--shadow-float); font-size: var(--text-base); font-weight: 500; white-space: nowrap; }
 .cv-pending-jump svg { width: 13px; height: 13px; color: #a97c3b; }
@@ -549,6 +556,7 @@
   .cv-markdown h3 { font-size: var(--text-4xl); }
   .cv-markdown :is(h4, h5, h6) { font-size: var(--text-3xl); }
   .cv-pending-arrow { height: 40px; padding: 0 10px; }
+  .cv-pending-retry { min-height: 40px; }
   .cv-pending-jump { min-height: 44px; }
   .cv-pending { padding: 15px 14px; }
   .cv-pending-cancel { min-height: 40px; }

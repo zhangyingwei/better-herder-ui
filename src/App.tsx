@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
-import type { Agent, AgentCapability, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
+import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
@@ -27,6 +27,7 @@ import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopP
 import { usePaneBackDrag } from './use-pane-back-drag';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
+import { readOfflineSends, saveOfflineSends } from './offline-queue';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
 import { TitleMeta } from './components/TitleMeta';
@@ -404,9 +405,9 @@ export default function App() {
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
   const draftTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const sendIds = useRef(new Map<string, string>());
-  /** Messages that failed because the network dropped; retried when it returns. */
-  const offlineSends = useRef(new Map<string, { draft: Draft; requestId: string }>());
-  const [offlineQueued, setOfflineQueued] = useState<string[]>([]);
+  /** Failed sends survive a reload; the same requestId makes the retry idempotent server-side. */
+  const [offlineSends] = useState(() => readOfflineSends());
+  const [offlineQueued, setOfflineQueued] = useState<string[]>(() => [...offlineSends.keys()]);
   const retryingOffline = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const listPageRef = useRef<HTMLElement>(null);
@@ -447,6 +448,17 @@ export default function App() {
   const load = useCallback(async () => {
     const session = await api<{ csrf: string }>('/api/session', { credentials: 'same-origin' }); setCsrf(session.csrf);
     const snapshot = await api<Snapshot>('/api/state'); setState(snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
+  }, []);
+  /**
+   * The event socket is the live path, but a frozen PWA can miss frames while HTTP still works.
+   * Re-fetching the snapshot on resume (and after an admitted send shows nothing) keeps the
+   * conversation truthful without reloading the page or re-sending the message.
+   */
+  const syncState = useCallback(async () => {
+    try {
+      const snapshot = await api<Snapshot>('/api/state');
+      setState(current => current && snapshot.seq < current.seq ? current : snapshot);
+    } catch { /* The socket reconnect loop owns recovery; keep the last known state. */ }
   }, []);
   const handleBootFailure = useCallback((error: unknown) => {
     const message = userErrorText(error);
@@ -494,29 +506,90 @@ export default function App() {
   }, [authenticated, bootError, load, handleBootFailure]);
   useEffect(() => {
     if (!authenticated) return;
-    let disposed = false; let everConnected = false; let socket: WebSocket | undefined; let timer: ReturnType<typeof setTimeout>;
+    let disposed = false; let everConnected = false; let connecting = false;
+    let socket: WebSocket | undefined; let timer: ReturnType<typeof setTimeout>;
+    let hiddenAt = 0;
+    let lastMessageAt = Date.now();
     async function connect() {
+      if (disposed || connecting) return;
+      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
       if (!navigator.onLine) { setConnected(false); timer = setTimeout(connect, 1500); return; }
+      connecting = true;
       let ticket: string;
       try { ticket = (await api<{ ticket: string }>('/api/events-ticket', { method: 'POST', body: '{}' })).ticket; }
       catch { if (!disposed) { setConnected(false); timer = setTimeout(connect, 1500); } return; }
+      finally { connecting = false; }
       if (disposed) return;
-      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/events?since=${stateRef.current?.seq ?? 0}&ticket=${encodeURIComponent(ticket)}`);
-      socket.onopen = () => {
-        if (disposed) return;
+      const peer = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/events?since=${stateRef.current?.seq ?? 0}&ticket=${encodeURIComponent(ticket)}`);
+      socket = peer;
+      // Every handler belongs to this peer. A replaced socket's late close must never clear
+      // the reference to its successor or schedule a second connection.
+      peer.onopen = () => {
+        if (disposed || socket !== peer) return;
+        lastMessageAt = Date.now();
         setConnected(true);
         if (everConnected) void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: draftsRef.current }) }).then(() => setDraftSyncError('')).catch(() => setDraftSyncError('草稿同步失败，请稍后重试'));
         everConnected = true;
       };
-      socket.onmessage = event => { try { const change = JSON.parse(event.data) as StateEvent; setState(s => s ? applyEvent(s, change) : s); } catch { reportError('实时事件读取失败，请刷新页面'); } };
-      socket.onclose = () => { if (!disposed) { setConnected(false); timer = setTimeout(connect, 1500); } };
-      socket.onerror = () => socket?.close();
+      peer.onmessage = event => {
+        if (disposed || socket !== peer) return;
+        lastMessageAt = Date.now();
+        try { const change = JSON.parse(event.data) as StateEvent; setState(s => s ? applyEvent(s, change) : s); } catch { reportError('实时事件读取失败，请刷新页面'); }
+      };
+      peer.onclose = () => {
+        if (socket !== peer) return;
+        socket = undefined;
+        if (!disposed) { setConnected(false); timer = setTimeout(connect, 1500); }
+      };
+      peer.onerror = () => peer.close();
     }
     const offline = () => { setConnected(false); socket?.close(); };
     const online = () => { clearTimeout(timer); void connect(); };
+    /**
+     * iOS freezes pages without closing their sockets: the first send after returning used to
+     * vanish because the page believed it was still connected. On resume, re-fetch the snapshot
+     * and replace a socket that was frozen underneath the app.
+     */
+    const resume = (pageResume = false) => {
+      if (disposed || document.visibilityState === 'hidden') return;
+      const wasHidden = hiddenAt > 0;
+      const wasFrozen = hiddenAt > 0 && Date.now() - hiddenAt > 30_000;
+      // A half-open socket can still report OPEN. A long quiet period plus a page resume is the
+      // client-side signal to replace it; the server's pong check would otherwise take 40s.
+      const quiet = pageResume && Date.now() - lastMessageAt > 45_000;
+      hiddenAt = 0;
+      let replaced = false;
+      if (!socket || socket.readyState !== WebSocket.OPEN || wasFrozen || quiet) {
+        clearTimeout(timer);
+        const previous = socket;
+        socket = undefined;
+        try { previous?.close(); } catch { /* already closed */ }
+        void connect();
+        replaced = true;
+      }
+      // A plain desktop focus on a healthy socket has nothing to catch up on. A page resume or
+      // a replaced socket means events may have been missed while the page was frozen.
+      if (everConnected && (replaced || wasHidden || pageResume)) void syncState();
+    };
+    const pageResume = () => resume(true);
+    const focusResume = () => resume();
+    const visibility = () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+      resume(true);
+    };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pageshow', pageResume);
+    window.addEventListener('focus', focusResume);
     window.addEventListener('offline', offline); window.addEventListener('online', online);
-    void connect(); return () => { disposed = true; clearTimeout(timer); socket?.close(); window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
-  }, [authenticated]);
+    void connect();
+    return () => {
+      disposed = true; clearTimeout(timer); socket?.close();
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pageshow', pageResume);
+      window.removeEventListener('focus', focusResume);
+      window.removeEventListener('offline', offline); window.removeEventListener('online', online);
+    };
+  }, [authenticated, syncState]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSwipedPanel(''); if (mobile || narrowTools) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
@@ -806,10 +879,11 @@ export default function App() {
   function changeDraft(next: Draft) {
     if (!agent) return;
     const key = agent.id;
-    const queued = offlineSends.current.get(key);
+    const queued = offlineSends.get(key);
     // Editing means the user no longer wants the old text sent automatically.
     if (queued && !sameDraft(next, queued.draft)) {
-      offlineSends.current.delete(key);
+      offlineSends.delete(key);
+      saveOfflineSends(offlineSends);
       setOfflineQueueState(key, false);
     }
     sendIds.current.delete(key);
@@ -828,7 +902,20 @@ export default function App() {
     };
     if (sameDraft(draftsRef.current[target] ?? emptyDraft, draft)) clearDraft();
     try {
-      await api(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}) }) });
+      // Admission is fast; the timeout only matters when the page was frozen and fetch never
+      // settles. It is treated as a network error, so the same requestId is retried later.
+      const accepted = await api<{ pendingId?: string }>(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}) }), timeoutMs: 30000 });
+      if (accepted?.pendingId) {
+        const pendingId = accepted.pendingId;
+        window.setTimeout(() => {
+          const latest = stateRef.current;
+          const visible = latest?.pending.some(item => item.id === pendingId)
+            || latest?.messages.some(message => message.pendingId === pendingId);
+          // The server accepted the message but the event frame never arrived (a frozen or
+          // half-open socket). One snapshot fetch shows the bubble without sending again.
+          if (!visible) void syncState();
+        }, 1200);
+      }
     } catch (error) {
       // Restore only when nothing new was typed meanwhile, so a second draft is never clobbered.
       const current = draftsRef.current[target];
@@ -839,11 +926,12 @@ export default function App() {
       throw error;
     }
   }
-  async function sendTo(target: string, confirm = false): Promise<void> {
-    const draft = draftsRef.current[target] ?? emptyDraft;
-    const requestId = sendIds.current.get(target) ?? createRequestId();
+  async function sendTo(target: string, confirm = false, stored?: { draft: Draft; requestId: string }): Promise<void> {
+    const draft = stored?.draft ?? draftsRef.current[target] ?? emptyDraft;
+    const requestId = stored?.requestId ?? sendIds.current.get(target) ?? createRequestId();
     sendIds.current.set(target, requestId);
-    offlineSends.current.delete(target);
+    offlineSends.delete(target);
+    saveOfflineSends(offlineSends);
     setOfflineQueueState(target, false);
     try {
       await submitDraft(target, draft, requestId, confirm);
@@ -852,7 +940,8 @@ export default function App() {
       if (isNetworkError(error) && (draft.text.trim() || draft.contexts.length)) {
         // Keep the same requestId so a reconnect can retry idempotently. The composer's
         // status line and the offline bar already say the message is waiting.
-        offlineSends.current.set(target, { draft, requestId });
+        offlineSends.set(target, { draft, requestId });
+        saveOfflineSends(offlineSends);
         setOfflineQueueState(target, true);
       }
       throw error;
@@ -868,19 +957,23 @@ export default function App() {
     if (!authenticated) return;
     const retry = () => {
       if (retryingOffline.current || typeof navigator === 'undefined' || !navigator.onLine) return;
-      const entries = [...offlineSends.current.entries()];
+      const entries = [...offlineSends.entries()];
       if (!entries.length) return;
       retryingOffline.current = true;
       void (async () => {
         for (const [target, entry] of entries) {
           const current = draftsRef.current[target] ?? emptyDraft;
-          if (!sameDraft(current, entry.draft)) {
-            offlineSends.current.delete(target);
+          const untouched = !current.text.trim() && !current.contexts.length;
+          // A restored queue can arrive before its draft; send the persisted draft directly.
+          // If the user typed something new instead, their text wins and the old entry is dropped.
+          if (!untouched && !sameDraft(current, entry.draft)) {
+            offlineSends.delete(target);
+            saveOfflineSends(offlineSends);
             setOfflineQueueState(target, false);
             continue;
           }
           try {
-            await sendToRef.current(target);
+            await sendToRef.current(target, false, entry);
           } catch {
             // Still offline: keep the entry and wait for the next online/reconnect event.
             if (navigator.onLine) break;
@@ -1626,7 +1719,7 @@ export default function App() {
             const label = [STATUS_TEXT[a.status], unread ? '未读' : '', attention ? '等待你的回答' : ''].filter(Boolean).join('，');
             return <div key={a.id} className={`agent-tab${agent?.id === a.id ? ' active' : ''}`} role="presentation"><button id={`agent-${a.id}`} role="tab" aria-selected={agent?.id === a.id} aria-label={`${KIND_LABELS[a.kind] ?? a.kind}：${a.name}，${label}`} title={`${KIND_LABELS[a.kind] ?? a.kind} · ${a.name} · ${label}`} className="agent-tab-switch" onClick={() => chooseAgent(a.id)}><span className="agent-kind" aria-hidden="true"><AgentMark kind={a.kind} size={14} /></span><span className="agent-tab-name">{a.name}</span>{attention && <i className="attention-dot" aria-hidden="true" />}{unread && <i className="unread-dot" aria-hidden="true" />}<span className={`agent-dot ${a.status}`} aria-hidden="true" /><span className="agent-status-text">{STATUS_TEXT[a.status]}</span></button><button type="button" className="agent-tab-close" aria-label={`关闭 ${a.name} 标签页`} title="关闭标签页" onClick={() => setClosingAgent(a)}><Glyph name="close" size={11} /></button></div>;
           })}</div>)}
-          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={async input => { await api(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input) }); }} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}' }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}' }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>

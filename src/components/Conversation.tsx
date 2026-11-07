@@ -6,11 +6,13 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingInput, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingInput, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
+import { ApiError } from '../api';
+import { createRequestId } from '../id';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { addPromptHistory, loadPromptHistory, savePromptHistory } from '../prompt-history';
 import { useHistoryDismiss } from '../use-history-dismiss';
@@ -39,9 +41,10 @@ export interface ConversationProps {
   onUploadFile: (file: File) => Promise<string>;
   onStop: (runId: string) => Promise<void>;
   onRetry: (runId: string) => Promise<void>;
-  onAnswer: (input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }) => Promise<void>;
+  onAnswer: (input: AnswerRequest) => Promise<AnswerResponse>;
   pending: PendingMessage[];
   onPendingSend: (id: string) => Promise<void>;
+  onPendingReconcile: (id: string) => Promise<void>;
   onPendingDiscard: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
   onOpenFile: (path: string, change?: FileChange) => void;
@@ -310,9 +313,9 @@ function Block({ block, user, changes, onOpenFile, onOpenBackgroundTask, backgro
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
-const MessageView = memo(function MessageView({ message, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onDiscardDelivery }: {
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onReconcileDelivery, onDiscardDelivery }: {
   message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[]; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
-  onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
+  onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onReconcileDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
 }) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
   // Phones fold the trace so the answer stays above the fold; desktop keeps the full log.
@@ -329,14 +332,14 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
   // Delivery status sits beside the bubble, never inside it, so the bubble never changes height.
   const delivery = message.role === 'user' ? message.delivery : undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'discard' | null>(null);
+  const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'reconcile' | 'discard' | null>(null);
   const statusRef = useRef<HTMLDivElement>(null);
-  // A retry that succeeds turns into a spinner and an upserted error removes the menu anyway.
-  useEffect(() => { if (delivery !== 'error') setMenuOpen(false); }, [delivery]);
-  async function runDeliveryAction(action: 'retry' | 'discard') {
+  // A retry that succeeds turns into a spinner and an upserted status removes the menu anyway.
+  useEffect(() => { if (delivery !== 'error' && delivery !== 'unconfirmed') setMenuOpen(false); }, [delivery]);
+  async function runDeliveryAction(action: 'retry' | 'reconcile' | 'discard') {
     if (!message.pendingId || deliveryBusy) return;
     setDeliveryBusy(action);
-    try { await (action === 'retry' ? onRetryDelivery(message) : onDiscardDelivery(message)); }
+    try { await (action === 'retry' ? onRetryDelivery(message) : action === 'reconcile' ? onReconcileDelivery(message) : onDiscardDelivery(message)); }
     catch { /* The server records the failure on this message. */ }
     finally { setDeliveryBusy(null); setMenuOpen(false); }
   }
@@ -358,11 +361,13 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
       {delivery === 'sending'
         ? <span className="cv-send-spinner" role="status" aria-label="发送中"><span className="cv-spinner" /></span>
         : <>
-          <button type="button" className="cv-send-failed" aria-label="发送失败，点击重新发送" title={message.deliveryError || '发送失败'} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
-            {deliveryBusy === 'retry' ? <span className="cv-spinner" /> : '!'}
+          <button type="button" className={delivery === 'unconfirmed' ? 'cv-send-unconfirmed' : 'cv-send-failed'} aria-label={delivery === 'unconfirmed' ? '送达未确认，点击检查' : '发送失败，点击重新发送'} title={message.deliveryError || (delivery === 'unconfirmed' ? '送达未确认；请先在 Herdr 中查看，避免重复发送。' : '发送失败')} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
+            {deliveryBusy === 'retry' || deliveryBusy === 'reconcile' ? <span className="cv-spinner" /> : delivery === 'unconfirmed' ? '…' : '!'}
           </button>
-          {menuOpen && !mobile && <Popover open onClose={() => setMenuOpen(false)} title="发送失败" role="menu" header={false} anchor={statusRef.current} align="end" width={120} className="cv-send-menu is-overlay">
-            <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>
+          {menuOpen && !mobile && <Popover open onClose={() => setMenuOpen(false)} title={delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" header={false} anchor={statusRef.current} align="end" width={120} className="cv-send-menu is-overlay">
+            {delivery === 'unconfirmed'
+              ? <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('reconcile')}>检查状态</button>
+              : <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>}
             <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
           </Popover>}
         </>}
@@ -419,6 +424,8 @@ function RunCard({ run, connected, busy, pending, error, onAction }: {
   </section>;
 }
 
+type AnswerHandlers = { delivered?: () => void; applied?: () => void };
+
 /**
  * The blocked Agent's question lives in the transcript, right after the reply it belongs to.
  * It used to sit above the composer, where a long question covered the conversation the
@@ -434,6 +441,11 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const [answerInput, setAnswerInput] = useState('');
   const [answering, setAnswering] = useState('');
   const [answerError, setAnswerError] = useState('');
+  // A transient explanation (question changed / unknown outcome) plus the retry entry for an
+  // attempt whose delivery could not be confirmed. The card stays mounted until the server
+  // removes the question, so a failed answer never looks like a successful one.
+  const [answerNotice, setAnswerNotice] = useState('');
+  const [retry, setRetry] = useState<{ input: AnswerRequest; marker: string; promptId?: string; contentKey?: string; handlers?: AnswerHandlers } | null>(null);
   const [answeredQuestions, setAnsweredQuestions] = useState<number[]>([]);
   // The terminal shows one question at a time, so the card does too; a new call starts over.
   const [questionView, setQuestionView] = useState<number | null>(null);
@@ -443,8 +455,12 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const pendingQuestions = pendingInput.questions ?? [];
   const pendingCallId = pendingInput.callId ?? '';
   // A multi-question AskUserQuestion renders one question per terminal screen; showing them all
-  // made every click after the first land on the wrong menu.
-  const activeQuestionIndex = pendingQuestions.findIndex((_, index) => !answeredQuestions.includes(index));
+  // made every click after the first land on the wrong menu. Prefer the server-identified
+  // question: another device may already have answered an earlier one.
+  const firstUnanswered = pendingQuestions.findIndex((_, index) => !answeredQuestions.includes(index));
+  const activeQuestionIndex = pendingInput.questionIndex !== undefined && pendingInput.questionIndex < pendingQuestions.length && !answeredQuestions.includes(pendingInput.questionIndex)
+    ? pendingInput.questionIndex
+    : firstUnanswered;
   const activeQuestion = activeQuestionIndex >= 0 ? pendingQuestions[activeQuestionIndex] : undefined;
   const questionCount = pendingQuestions.length;
   // The arrows browse neighbouring questions, but only the terminal's current one can be answered.
@@ -460,7 +476,10 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setQuestionView(next);
   };
-  useEffect(() => { setAnsweredQuestions(pendingInput.answered ?? []); setQuestionView(null); setToggledOptions([]); }, [pendingCallId]);
+  useEffect(() => { setAnsweredQuestions(pendingInput.answered ?? []); setQuestionView(null); }, [pendingInput.promptId ?? pendingCallId]);
+  // A failed submit ends the asking (a new prompt id) but the terminal keeps its checked rows;
+  // keep the local checkmarks by only resetting them when the actual prompt call changes.
+  useEffect(() => { setToggledOptions([]); }, [pendingCallId]);
   // The panel's own answers are also recorded by the server, so a remount restores progress
   // instead of re-showing the first question while the terminal has already moved on.
   const serverAnswered = (pendingInput.answered ?? []).join(',');
@@ -473,19 +492,62 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     });
   }, [pendingCallId, serverAnswered]);
 
-  async function answer(input: { keys?: string[]; text?: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number }, marker: string): Promise<boolean> {
-    if (answering) return false;
-    setAnswering(marker); setAnswerError('');
+  async function answer(input: AnswerRequest, marker: string, handlers?: AnswerHandlers): Promise<AnswerOutcome | 'failed'> {
+    if (answering) return 'failed';
+    setAnswering(marker); setAnswerError(''); setAnswerNotice(''); setRetry(null);
+    // Every attempt gets a fresh id; a retry after an unknown outcome must re-read the question
+    // (the server refuses a stale promptId) instead of repeating a blind key press.
+    const payload: AnswerRequest = { ...input, requestId: createRequestId(), ...(pendingInput.promptId ? { promptId: pendingInput.promptId } : {}) };
     const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
     let timer = 0;
     try {
       // Without a deadline a stalled terminal read leaves every answer button disabled forever.
-      await Promise.race([onAnswer(input), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(timeoutError), 20000); })]);
-      setAnswerInput('');
-      return true;
+      const response = await Promise.race([onAnswer(payload), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(timeoutError), 20000); })]);
+      if (response.outcome === 'delivered') {
+        handlers?.delivered?.();
+        if (input.text) setAnswerInput('');
+        return 'delivered';
+      }
+      if (response.outcome === 'applied') { handlers?.applied?.(); return 'applied'; }
+      if (response.outcome === 'stale') { setAnswerNotice('问题已经更新，请按最新选项回答。'); return 'stale'; }
+      if (response.outcome === 'not-waiting') { setAnswerNotice('这个问题已经由终端处理。'); return 'not-waiting'; }
+      setAnswerNotice('无法确认回答是否生效。请检查对话内容后重试。');
+      setRetry({ input, marker, handlers, promptId: pendingInput.promptId, contentKey: pendingInput.contentKey });
+      return response.outcome;
+    } catch (error) {
+      if (error === timeoutError) {
+        setAnswerNotice('无法确认回答是否生效。请检查对话内容后重试。');
+        setRetry({ input, marker, handlers, promptId: pendingInput.promptId, contentKey: pendingInput.contentKey });
+        return 'unknown';
+      }
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === 'prompt_changed') { setAnswerNotice('问题已经更新，请按最新选项回答。'); return 'stale'; }
+      if (code === 'not_waiting') { setAnswerNotice('这个问题已经由终端处理。'); return 'not-waiting'; }
+      if (code === 'answer_unknown') {
+        setAnswerNotice('无法确认回答是否生效。请检查对话内容后重试。');
+        setRetry({ input, marker, handlers, promptId: pendingInput.promptId, contentKey: pendingInput.contentKey });
+        return 'unknown';
+      }
+      setAnswerError(userErrorText(error));
+      setRetry({ input, marker, handlers, promptId: pendingInput.promptId, contentKey: pendingInput.contentKey });
+      return 'failed';
     }
-    catch (error) { setAnswerError(error === timeoutError ? timeoutError.message : userErrorText(error)); return false; }
     finally { window.clearTimeout(timer); setAnswering(''); }
+  }
+  function retryLast() {
+    if (!retry) return;
+    // contentKey identifies the question itself; promptId also changes when an uncertain attempt
+    // rotates the epoch, so comparing promptId would block every legitimate retry. If the
+    // question content changed under us, do not send the old option to the new question.
+    const changed = retry.contentKey !== undefined && retry.contentKey !== pendingInput.contentKey;
+    if (changed) {
+      setRetry(null);
+      setAnswerNotice('问题已经更新，请按最新选项回答。');
+      return;
+    }
+    const attempt = retry;
+    setRetry(null);
+    void answer(attempt.input, attempt.marker, attempt.handlers);
   }
 
   return <section className="cv-pending cv-pending-inline" aria-label="Agent 等待回答" ref={anchorRef}>
@@ -495,6 +557,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {questionCount > 1 && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
       <button type="button" className="cv-pending-cancel" title={trustInput ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : '取消提问'}</button>
     </div>
+    {pendingInput.uncertain && !answerNotice && <p className="cv-pending-notice">这道题可能已经失效；重新回答会先核对终端。</p>}
     {viewedQuestion && <div className="cv-pending-question">
       <p className="cv-pending-q">{viewedQuestion.header && <span className="cv-pending-q-head">{viewedQuestion.header}</span>}{viewedQuestion.question}</p>
       {questionCount > 1 && <div className="cv-pending-nav">
@@ -507,7 +570,9 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
           const picked = answering === marker;
           const optionKey = `${viewIndex}-${optionIndex}`;
           const checked = picked || toggledOptions.includes(optionKey);
-          return <button type="button" key={option.label} className={checked ? 'is-picked' : undefined} aria-pressed={checked || undefined} disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ option: optionIndex, ...(viewedQuestion.multiSelect ? { toggle: true } : { answered: viewIndex }) }, marker).then(ok => { if (!ok) return; if (!viewedQuestion.multiSelect) { markAnswered(viewIndex); return; } setToggledOptions(list => list.includes(optionKey) ? list.filter(key => key !== optionKey) : [...list, optionKey]); })}>
+          return <button type="button" key={option.label} className={checked ? 'is-picked' : undefined} aria-pressed={checked || undefined} disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ option: optionIndex, ...(viewedQuestion.multiSelect ? { toggle: true } : { answered: viewIndex }) }, marker, viewedQuestion.multiSelect
+            ? { applied: () => setToggledOptions(list => list.includes(optionKey) ? list.filter(key => key !== optionKey) : [...list, optionKey]) }
+            : { delivered: () => markAnswered(viewIndex) })}>
             <span className="cv-pending-option-text">
               <strong>{optionIndex + 1}. {option.label}{picked && <span className="cv-spinner" />}</strong>
               {option.description && <span>{option.description}</span>}
@@ -516,7 +581,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
           </button>;
         })}
       </div>
-      {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`).then(ok => { if (ok) markAnswered(viewIndex); })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
+      {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`, { delivered: () => markAnswered(viewIndex) })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
       {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
     </div>}
     {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
@@ -525,15 +590,17 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
     </div>}
     {!trustInput && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
-    {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text').then(ok => { if (ok && activeQuestion) markAnswered(activeQuestionIndex); }); }}>
+    {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text', { delivered: () => { if (activeQuestion) markAnswered(activeQuestionIndex); } }); }}>
       <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
       <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
     </form>}
+    {answerNotice && <p className="cv-pending-notice" role="status">{answerNotice}</p>}
+    {retry && <button type="button" className="cv-pending-retry" disabled={!connected || !!answering} onClick={retryLast}>{answering ? <span className="cv-spinner" /> : '重试'}</button>}
     {answerError && <p className="cv-composer-error" role="alert">{answerError}</p>}
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingDiscard'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -559,7 +626,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingDiscard, inputRef, apiRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -960,7 +1027,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       }
     } catch (error) {
       // A failed send keeps the draft (App puts it back), so say so where the text came back.
-      setSendError(`发送失败：${errorText(error)} 草稿已保留。`);
+      // A timeout is ambiguous: App queues the same requestId, so it is retried idempotently.
+      const timeout = (error as { code?: unknown })?.code === 'timeout';
+      setSendError(timeout ? '发送超时，结果尚未确认；正在自动重试，草稿已保留。' : `发送失败：${errorText(error)} 草稿已保留。`);
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -1040,8 +1109,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
 
   // A busy Agent queues the change; the picker applies model and effort together.
   const configError = agent.pendingConfig?.state === 'error' ? agent.pendingConfig.error || '模型设置失败。' : '';
-  // Only messages the Agent has not taken yet belong in the queue. A send that goes straight
-  // through becomes your message immediately; a failed one is retried beside its own bubble.
+  const configPending = !!agent.pendingConfig && agent.pendingConfig.state !== 'error';
+  // Only messages the Agent has not taken yet belong in the queue. Delivery outcomes live
+  // beside the message bubble, as the rest of the conversation's send status does.
   const waiting = pending.filter(item => item.state === 'queued' || (item.state === 'sending' && queueAction?.id === item.id));
   // The queue card lingers for a beat after it empties, so it can fade out instead of vanishing.
   const queueLive = waiting.length > 0;
@@ -1055,8 +1125,8 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const liveRows = <>
     {waiting.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
       <span className="cv-queue-text" title={item.text}>{item.text}</span>
-      <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? '等待下一轮' : item.state === 'sending' ? '发送中…' : item.error || '发送失败'}</span>
-      {(item.state === 'queued' || item.state === 'error') && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
+      <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? configPending ? '等待模型设置生效' : '等待下一轮' : '发送中…'}</span>
+      {item.state === 'queued' && !configPending && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
       {item.state !== 'sending' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
     </li>)}
   </>;
@@ -1275,8 +1345,8 @@ function ConversationContent(props: ConversationProps) {
   // shared Sheet, desktop through an anchored Popover.
   const [sendMenu, setSendMenu] = useState<Message | null>(null);
   // Functions in a ref keep MessageView memoized; the props themselves are rebuilt each render.
-  const deliveryActions = useRef({ send: props.onPendingSend, discard: props.onPendingDiscard });
-  deliveryActions.current = { send: props.onPendingSend, discard: props.onPendingDiscard };
+  const deliveryActions = useRef({ send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard });
+  deliveryActions.current = { send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard };
   const openSendMenu = useCallback((message: Message) => setSendMenu(message), []);
   // The composer's own layout effect runs first (children commit before parents); settling here
   // moves the transcript with the input in a single frame, instead of squashing it then lifting it.
@@ -1299,6 +1369,9 @@ function ConversationContent(props: ConversationProps) {
   const onComposerGrow = useCallback((state: { wasAtBottom: boolean; topBefore: number }) => settleComposerGrow.current(state), []);
   const retryDelivery = useCallback(async (message: Message) => {
     if (message.pendingId) await deliveryActions.current.send(message.pendingId);
+  }, []);
+  const reconcileDelivery = useCallback(async (message: Message) => {
+    if (message.pendingId) await deliveryActions.current.reconcile(message.pendingId);
   }, []);
   const discardDelivery = useCallback(async (message: Message) => {
     if (message.pendingId) await deliveryActions.current.discard(message.pendingId);
@@ -1771,7 +1844,7 @@ function ConversationContent(props: ConversationProps) {
   ];
   const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
     ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
-    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onDiscardDelivery={discardDelivery} />;
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onReconcileDelivery={reconcileDelivery} onDiscardDelivery={discardDelivery} />;
 
   // Dropping a file is an attachment gesture, not a navigation gesture: dragging text
   // over the pane must stay untouched, so only drags carrying `Files` arm the overlay.
@@ -1889,9 +1962,11 @@ function ConversationContent(props: ConversationProps) {
       </nav>}
     </div>
     </div>
-    {mobile && sendMenu && <Sheet open onClose={() => setSendMenu(null)} title="发送失败" role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+    {mobile && sendMenu && <Sheet open onClose={() => setSendMenu(null)} title={sendMenu.delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
       <div className="cv-action-group">
-        <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>
+        {sendMenu.delivery === 'unconfirmed'
+          ? <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void reconcileDelivery(target).catch(() => {}); }}>检查状态</button>
+          : <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>}
         <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
       </div>
     </Sheet>}

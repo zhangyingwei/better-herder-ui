@@ -127,7 +127,7 @@ npm run release
 | 状态 | Herdr 实时快照 |
 | 布局、右栏、阅读偏好 | 工作台界面偏好 |
 
-快照和消息仅在进程内存中用于显示。界面偏好保存到 `.better-herdr/ui-preferences.json`，不包含消息、会话或草稿内容。应用设置（浏览器预览允许地址、文件预览范围、信任目录 `trustedRoots` 和预览允许目录 `previewRoots` 等）保存到 `.better-herdr/settings.json`（0600）。早期版本的本地 SQLite 数据已封存到 `backups`，新服务不读取或写入它。
+快照和消息仅在进程内存中用于显示。已受理但尚未完成投递的消息和 `requestId` 回执保存到 `.better-herdr/outbox.json`（0600），用于服务重启后续投和幂等重试；送达或失败的消息会从队列移除。正常关闭会先落盘；若进程被强杀或断电打断最后一次写入，重启后重投有极小概率重复，这是终端投递无法完全消除的边界。界面偏好保存到 `.better-herdr/ui-preferences.json`，不包含消息、会话或草稿内容。应用设置（浏览器预览允许地址、文件预览范围、信任目录 `trustedRoots` 和预览允许目录 `previewRoots` 等）保存到 `.better-herdr/settings.json`（0600）。早期版本的本地 SQLite 数据已封存到 `backups`，新服务不读取或写入它。
 
 Herdr 当前 API 主要提供终端与生命周期信息。Claude、Codex、Pi 的原生记录按明确关联读取；新建 Claude/Codex 尚未生成原生记录且不在等待终端交互时保持空对话，不展示启动画面；其余记录缺失、格式未知、超限或无法验证关联时，使用带来源标记的实时终端内容。不会据此伪造 user/assistant 消息或子代理；Claude 子代理只展示真实原生记录，读不到时不显示内容。
 

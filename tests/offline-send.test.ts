@@ -17,6 +17,8 @@ test('only transport failures enter the offline retry queue', () => {
   assert.equal(isNetworkError(new TypeError('Failed to fetch')), true);
   assert.equal(isNetworkError(new TypeError('Load failed')), true);
   assert.equal(isNetworkError(new Error('NetworkError when attempting to fetch resource.')), true);
+  // An aborted request is ambiguous, not a server rejection: retry with the same requestId.
+  assert.equal(isNetworkError(Object.assign(new Error('请求超时，结果尚未确认，请稍后重试'), { code: 'timeout' })), true);
   assert.equal(isNetworkError(new Error('Request failed with status 500')), false);
   assert.equal(isNetworkError(new Error('访问令牌不正确')), false);
   assert.equal(isNetworkError('not an error object'), false);

@@ -24,7 +24,9 @@ import { listLocations } from './locations.js';
 import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
-import type { AgentCapability, AgentKind, ArchivedProject, Message, PanelUi, PendingAgentConfig, PendingMessage, PreviewScope, Project, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import { parseQuestionMenu, promptShape, reviewing, type Menu, type PromptShape } from './question-menu.js';
+import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
+import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
 function fail(message: string, statusCode = 400, code?: string): never { throw Object.assign(new Error(message), { statusCode, expose: true, ...(code ? { code } : {}) }); }
@@ -141,7 +143,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production' }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -160,6 +162,8 @@ const DEV_STATIC_ALIASES: Record<string, string> = {
 };
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
+  const outboxPath = join(options.dataDir, 'outbox.json');
+  const restoredOutbox = await readOutbox(outboxPath);
   const token = options.token || randomBytes(32).toString('hex');
   const csrf = createHash('sha256').update(`${token}:csrf`).digest('hex');
   const app = Fastify({ bodyLimit: 256 * 1024, logger: false, ...(options.tls ? { https: options.tls } : {}) });
@@ -242,7 +246,20 @@ export async function createApp(options: AppOptions) {
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const browserTickets = new Map<string, { expires: number; panelId: string }>();
-  const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number }>();
+  const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number; pendingId?: string; state?: PendingMessage['state'] }>();
+  /**
+   * One answer attempt under its request id. The receipt is written before any key is sent;
+   * a settled attempt is replayed instead of being sent twice, and `pending` is shared so a
+   * second request with the same id joins the one already in flight.
+   */
+  type SettledAnswer =
+    | { ok: true; response: AnswerResponse }
+    | { ok: false; status: number; code: string; message: string };
+  interface AnswerSubmission { digest: string; expires: number; result: Promise<AnswerResponse | { ok: true }>; settled?: SettledAnswer }
+  const answers = new Map<string, AnswerSubmission>();
+  const answerKey = (agentId: string, requestId: string) => `${agentId}\u0000${requestId}`;
+  const answerReceiptTtl = 10 * 60_000;
+  const answerVerifyMs = options.answerVerifyMs ?? 4000;
   const startingAgents = new Set<string>();
   const stoppingRuns = new Map<string, { result: Promise<unknown>; expires: number }>();
   /** One restore per archive record at a time; two tabs must not create the same workspace twice. */
@@ -268,7 +285,83 @@ export async function createApp(options: AppOptions) {
   }
   const sentAt = new Map<string, number>();
   const allPending = () => [...pending.values()].flat();
-  function publishPending() { broadcast({ type: 'pending', pending: allPending() }); }
+  /** A receipt outlives a phone's offline gap, so a restored client retry cannot duplicate text. */
+  const requestReceiptTtlMs = 24 * 60 * 60_000;
+  let outboxTimer: ReturnType<typeof setTimeout> | undefined;
+  let outboxDirty = false;
+  let outboxClosed = false;
+  let outboxWriting: Promise<void> = Promise.resolve();
+  function outboxPending() {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60_000;
+    return allPending()
+      .filter(item => (item.state === 'queued' || item.state === 'sending' || item.state === 'unconfirmed') && Date.parse(item.createdAt) >= cutoff)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      // A hard cap keeps a pathological queue from turning every snapshot into a large object.
+      .slice(-500);
+  }
+  function outboxReceipts(): OutboxReceipt[] {
+    return [...submissions.entries()].flatMap(([requestId, entry]) => {
+      if (!entry.pendingId || entry.expires <= Date.now()) return [];
+      const current = allPending().find(item => item.id === entry.pendingId);
+      return [{ requestId, hash: entry.hash, pendingId: entry.pendingId, expires: entry.expires, state: current?.state ?? entry.state ?? 'sent' }];
+    });
+  }
+  function queueOutboxWrite() {
+    if (outboxClosed) return;
+    // Serialize writes: an overlapping rename of the same temp file could leave a corrupt
+    // outbox, and an unreadable outbox degrades to an empty queue on the next boot.
+    outboxWriting = outboxWriting
+      .catch(() => undefined)
+      .then(() => writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts() }))
+      .catch(error => console.error('outbox-save-failed', error instanceof Error ? error.message : error));
+  }
+  function scheduleOutboxSave() {
+    if (outboxClosed) return;
+    outboxDirty = true;
+    if (outboxTimer) return;
+    outboxTimer = setTimeout(() => {
+      outboxTimer = undefined;
+      if (outboxClosed || !outboxDirty) return;
+      outboxDirty = false;
+      queueOutboxWrite();
+    }, 200);
+    outboxTimer.unref();
+  }
+  async function flushOutbox() {
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = undefined; }
+    // A debounced write may already be running; let it land before deciding whether the last
+    // state needs one more write. Loop a few times so an in-flight delivery that finishes
+    // during the write still lands before the data directory is removed on shutdown.
+    for (let pass = 0; pass < 5; pass++) {
+      await outboxWriting.catch(() => undefined);
+      if (!outboxDirty) break;
+      outboxDirty = false;
+      try { await writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts() }); }
+      catch (error) { console.error('outbox-save-failed', error instanceof Error ? error.message : error); }
+    }
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = undefined; }
+    outboxClosed = true;
+  }
+  // Accepted messages are the only durable work here: a queued one resumes delivery, an
+  // unconfirmed one keeps its bubble and is reconciled, and a sending one is never replayed.
+  // The same week/cap as the writer bounds a restored queue from a long-abandoned data dir.
+  const restoredCutoff = Date.now() - 7 * 24 * 60 * 60_000;
+  for (const stored of restoredOutbox.pending.filter(item => Date.parse(item.createdAt) >= restoredCutoff).slice(-500)) {
+    if (stored.state === 'sent' || stored.state === 'error') continue;
+    const item = stored.state === 'sending'
+      ? { ...stored, state: 'unconfirmed' as const, error: '服务重启前这条消息正在发送；送达未确认，请先在 Herdr 中查看，避免重复发送。' }
+      : stored;
+    const list = pending.get(item.agentId) ?? []; list.push(item); pending.set(item.agentId, list);
+    if (item.state === 'unconfirmed') hydrateProvisional(item);
+  }
+  for (const stored of restoredOutbox.receipts) {
+    if (stored.expires <= Date.now()) continue;
+    const current = allPending().find(item => item.id === stored.pendingId);
+    const state = current?.state ?? stored.state;
+    // Replay is a receipt, not a resend: the same requestId must never admit the text twice.
+    submissions.set(stored.requestId, { hash: stored.hash, expires: stored.expires, pendingId: stored.pendingId, state, result: Promise.resolve({ ok: true, accepted: true, pendingId: stored.pendingId, state }) });
+  }
+  function publishPending() { broadcast({ type: 'pending', pending: allPending() }); scheduleOutboxSave(); }
   function removePending(agentId: string, id: string) {
     const list = pending.get(agentId); if (!list) return;
     list.splice(0, list.length, ...list.filter(entry => entry.id !== id));
@@ -319,6 +412,21 @@ export async function createApp(options: AppOptions) {
    */
   const promptStalled = (error: unknown) => (error as { code?: string })?.code === 'agent_prompt_stalled'
     || /agent_prompt_stalled|produced no observed working or blocked state/i.test(error instanceof Error ? error.message : '');
+  /**
+   * Herdr can lose its reply after the text has already reached the terminal, and a timeout or a
+   * dropped socket says nothing about whether Enter landed. These outcomes are "unknown", never
+   * "failed": retrying automatically could duplicate the prompt.
+   */
+  const uncertainDelivery = (error: unknown) => {
+    if (promptStalled(error)) return true;
+    const code = String((error as { code?: unknown })?.code ?? '');
+    if (['timeout', 'disconnected', 'connection_failed', 'closed', 'protocol_error', 'frame_too_large'].includes(code)) return true;
+    return /timed out|disconnected|connection (?:failed|reset)|socket|network error|failed to fetch/i.test(error instanceof Error ? error.message : '');
+  };
+  const configBlocking = (agentId: string) => {
+    const config = source.pendingConfig(agentId);
+    return config && config.state !== 'error' ? config : undefined;
+  };
   /** The Agent surface normally takes text; Pi can have no registered name until its first turn. */
   async function submitAgentText(target: { id: string; kind?: string }, value: string, options: { confirmTurn?: boolean } = {}) {
     const wait = options.confirmTurn ? { until: ['working', 'blocked'] } : undefined;
@@ -387,6 +495,21 @@ export async function createApp(options: AppOptions) {
     return { ...value, messages, runs };
   }
   function publishView() { publish(source.snapshot()); }
+  /**
+   * A restored unconfirmed message has no provisional bubble in memory after a restart. Rebuild
+   * it so the delivery warning is visible beside the message instead of only in an internal queue.
+   */
+  function hydrateProvisional(item: PendingMessage) {
+    if (provisional.has(provisionalId(item.id))) return;
+    provisional.set(provisionalId(item.id), {
+      item,
+      message: {
+        id: provisionalId(item.id), panelId: item.panelId, agentId: item.agentId, role: 'user',
+        blocks: [{ type: 'text', text: item.text }], contexts: item.contexts, createdAt: item.createdAt,
+        delivery: 'unconfirmed', deliveryError: item.error ?? '送达未确认；请先在 Herdr 中查看，避免重复发送。', pendingId: item.id,
+      },
+    });
+  }
   function showProvisional(item: PendingMessage) {
     const id = provisionalId(item.id), existing = provisional.get(id);
     if (existing) {
@@ -419,40 +542,93 @@ export async function createApp(options: AppOptions) {
     entry.message.deliveryError = deliveryErrorText(error);
     publishView();
   }
+  function markProvisionalUnconfirmed(item: PendingMessage) {
+    const entry = provisional.get(provisionalId(item.id));
+    if (!entry) return;
+    entry.message.delivery = 'unconfirmed';
+    entry.message.deliveryError = item.error || '送达未确认；请先在 Herdr 中查看，避免重复发送。';
+    publishView();
+  }
   function dropProvisional(item: PendingMessage) {
     if (provisional.delete(provisionalId(item.id))) publishView();
   }
   function deliveryErrorText(error: unknown) {
     if (promptStalled(error)) return 'Agent 没有开始处理这条消息，可能没有送达；请先在 Herdr 中确认。';
-    return error instanceof Error ? error.message : '发送失败';
+    const code = String((error as { code?: unknown })?.code ?? '');
+    if (code === 'agent_blocked') return 'Agent 正在等待回答或审批，暂时不能接收消息；请先处理它的问题。';
+    if (code === 'agent_not_idle') return 'Agent 正在处理当前轮次，请稍后重试。';
+    if (code === 'agent_not_found' || code === 'pane_not_found') return 'Agent 已退出或不存在，请刷新后重试。';
+    if (code === 'invalid_params' || code === 'invalid_request') return 'Herdr 拒绝了这条消息，请检查内容后重试。';
+    const message = error instanceof Error ? error.message : '';
+    // The bubble is user-facing; an internal English error is less useful than a clear retry hint.
+    return /[一-鿿]/.test(message) ? message : '发送失败，请稍后重试。';
   }
   /**
-   * A stall is Herdr reporting that it never observed the Agent start working; it is not proof
-   * that the text was lost, because state detection can lag behind a real turn. Trust a live
-   * turn or the transcript row before telling the user the message never went through.
+   * A stall or timeout is Herdr saying it cannot tell whether the prompt landed; it is not proof
+   * that the text was lost, because state detection and replies can lag behind a real turn. Trust
+   * a live turn or the transcript row before telling the user the message never went through.
    */
-  async function landedAfterStall(target: { id: string }, item: PendingMessage, error: unknown) {
-    if (!promptStalled(error)) return false;
+  async function landedAfterUncertain(target: { id: string }, item: PendingMessage, error: unknown) {
+    if (!uncertainDelivery(error)) return false;
     await source.refreshFresh();
-    const agent = liveAgent(target.id);
-    if (agent && ['running', 'queued'].includes(agent.status)) return true;
-    const users = source.snapshot().messages.filter(message => message.agentId === target.id && message.role === 'user').slice(-20);
-    return users.some(message => message.blocks.some(block => block.type === 'text' && block.text.includes(item.text)));
+    return landedNow(item);
   }
-  async function deliver(target: { id: string; kind?: string }, item: PendingMessage) {
+  /** Evidence that an uncertain prompt did land, against the snapshot already refreshed by the caller. */
+  function landedNow(item: PendingMessage) {
+    const claimed = new Set([...provisional.values()].filter(entry => entry.item.id !== item.id).map(entry => entry.claimed).filter((id): id is string => !!id));
+    return transcriptLanded(item, source.snapshot().messages.filter(message => !claimed.has(message.id)));
+  }
+  /**
+   * A transcript row proves delivery only when it is new enough to be this send, not claimed by
+   * another pending message, and carries this text or this command chip. A live working state is
+   * not proof: another client can start a turn, and an old identical prompt can already exist.
+   */
+  function transcriptLanded(item: PendingMessage, messages: Message[]) {
+    const since = Date.parse(item.createdAt) - 2000;
+    const command = typedCommand(item.text);
+    return messages.some(message => {
+      if (message.agentId !== item.agentId || message.role !== 'user') return false;
+      const at = Date.parse(message.createdAt);
+      if (Number.isFinite(at) && Number.isFinite(since) && at < since) return false;
+      if (command) return message.blocks.some(block => block.type === 'command' && block.name === command.name && (block.args ?? '').trim() === command.args);
+      const body = messageText(message);
+      return body.startsWith(item.text) || (body.includes(item.text) && body.length <= item.text.length + 2048);
+    });
+  }
+  type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue';
+  async function deliver(target: { id: string; kind?: string }, item: PendingMessage): Promise<DeliveryOutcome> {
+    const blockedByConfig = configBlocking(target.id);
+    if (blockedByConfig) {
+      // A queued message stays queued behind the model change; it is not a failed send.
+      dropProvisional(item);
+      if (item.state !== 'queued') { item.state = 'queued'; delete item.error; publishPending(); }
+      return 'requeue';
+    }
     item.state = 'sending'; delete item.error; publishPending();
     showProvisional(item);
     try {
       await withAgentLock(target.id, async () => {
         // A change requested in the composer owns the prompt surface until it is applied.
-        const config = source.pendingConfig(target.id);
-        if (config && config.state !== 'error') throw new Error('模型设置正在应用，请稍后发送。');
+        if (configBlocking(target.id)) throw Object.assign(new Error('模型设置正在应用，请稍后发送。'), { requeue: true });
         await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
       });
     } catch (error) {
-      if (!(await landedAfterStall(target, item, error))) {
+      if ((error as { requeue?: boolean }).requeue) {
+        dropProvisional(item);
+        item.state = 'queued'; delete item.error; publishPending();
+        return 'requeue';
+      }
+      if (await landedAfterUncertain(target, item, error)) {
+        // The prompt did land despite the uncertain reply; fall through to the sent state.
+      } else if (uncertainDelivery(error)) {
+        item.state = 'unconfirmed';
+        item.error = '送达未确认；请先在 Herdr 中查看，避免重复发送。';
+        publishPending(); markProvisionalUnconfirmed(item);
+        return 'unconfirmed';
+      } else {
         item.state = 'error'; item.error = deliveryErrorText(error); publishPending();
-        throw error;
+        markProvisionalError(item, error);
+        return 'error';
       }
     }
     // A delivered prompt means the terminal now holds a conversation, so the
@@ -460,6 +636,24 @@ export async function createApp(options: AppOptions) {
     source.markPrompted(target.id);
     item.state = 'sent'; sentAt.set(item.id, Date.now()); publishPending();
     markProvisionalSent(item);
+    return 'sent';
+  }
+  /**
+   * An uncertain prompt keeps its receipt open. Reconcile it against the transcript and the live
+   * Agent state; never resend it automatically. This runs on every source change and on demand.
+   */
+  function reconcileUnconfirmed() {
+    // Establish transcript claims for every provisional bubble first. Otherwise two pending
+    // messages with the same text can both match the same unclaimed row during this pass.
+    reconcileProvisional(source.snapshot());
+    let changed = false;
+    for (const item of allPending()) {
+      if (item.state !== 'unconfirmed' || !landedNow(item)) continue;
+      item.state = 'sent'; delete item.error; sentAt.set(item.id, Date.now());
+      markProvisionalSent(item);
+      changed = true;
+    }
+    if (changed) publishPending();
   }
   const liveAgent = (id: string) => snapshot().agents.find(agent => agent.id === id && !agent.parentAgentId);
   /** Poll the native log first, then the terminal, for the exact model/effort we asked for. */
@@ -514,6 +708,9 @@ export async function createApp(options: AppOptions) {
     try {
       await withAgentLock(target.id, async () => {
         // A prompt may have started a turn while this request waited for the shared TUI lock.
+        // The snapshot polls every 750 ms, so re-read before typing: a stale idle status used to
+        // let /model land in a turn that had just begun.
+        await source.refreshFresh();
         const current = liveAgent(target.id);
         if (!current || !['idle', 'done'].includes(current.status) || current.inputReady === false || current.pendingInput) {
           throw Object.assign(new Error('Agent 正在处理当前轮次'), { requeue: true });
@@ -578,20 +775,30 @@ export async function createApp(options: AppOptions) {
   function prunePending() {
     const current = source.snapshot();
     let changed = false;
+    const stale = Date.now() - 7 * 24 * 60 * 60_000;
     for (const [agentId, list] of pending) {
-      const users = current.messages.filter(message => message.agentId === agentId && message.role === 'user').slice(-20);
       const kept = list.filter(item => {
-        if (item.state !== 'sent') return true;
-        const landed = users.some(message => message.blocks.some(block => block.type === 'text' && block.text.includes(item.text)));
+        if (item.state !== 'sent') {
+          // Unconfirmed/error receipts cannot hold the queue forever; the bubble is the record
+          // until it is reconciled or discarded, and a week is long enough to act on it.
+          if ((item.state === 'unconfirmed' || item.state === 'error') && Date.parse(item.createdAt) < stale) {
+            dropProvisional(item);
+            changed = true; return false;
+          }
+          return true;
+        }
+        // A row claimed by another pending message is not this send's evidence.
+        const claimed = new Set([...provisional.values()].filter(entry => entry.item.id !== item.id).map(entry => entry.claimed).filter((id): id is string => !!id));
+        const landed = transcriptLanded(item, current.messages.filter(message => !claimed.has(message.id)));
         if (!landed && Date.now() - (sentAt.get(item.id) ?? 0) <= 8000) return true;
-        sentAt.delete(item.id); return false;
+        sentAt.delete(item.id); changed = true; return false;
       });
       if (kept.length !== list.length) changed = true;
       if (kept.length) pending.set(agentId, kept); else pending.delete(agentId);
     }
     if (changed) publishPending();
   }
-  source.on('change', () => { prunePending(); void drainPending(); });
+  source.on('change', () => { reconcileUnconfirmed(); prunePending(); void drainPending(); });
   function originAllowed(origin: string | undefined, host: string) { return !origin || origin === `http://${host}` || origin === `https://${host}` || allowedOrigins.has(origin); }
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY');
@@ -624,7 +831,8 @@ export async function createApp(options: AppOptions) {
           ? '连接已断开，请稍后重试。'
           : '操作未完成，请稍后重试。';
     // Only our own stable codes cross the API; filesystem error codes stay internal.
-    const code = error.code === 'trust_required' ? 'trust_required' : undefined;
+    const answerCodes = new Set(['prompt_changed', 'not_waiting', 'request_id_reused', 'answer_not_supported', 'answer_unknown']);
+    const code = error.code === 'trust_required' || (typeof error.code === 'string' && answerCodes.has(error.code)) ? error.code : undefined;
     reply.code(status).send({ error: message, ...(code ? { code } : {}) });
   });
   // The workbench snapshot reaches several megabytes; phones on the LAN pay for every byte.
@@ -663,7 +871,7 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
-  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；无会话或消息存储' }));
+  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无会话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
     if (!Array.isArray(value)) fail('访问目录必须是字符串数组');
@@ -1224,15 +1432,24 @@ export async function createApp(options: AppOptions) {
       const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
       const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
       publishPending();
-      await drainPending();
-      if (item.state === 'error') { dropProvisional(item); removePending(target.id, item.id); fail('消息提交结果未确认，请先在 Herdr 中查看，避免重复发送。', 502); }
-      return { ok: true, pendingId: item.id, queued: item.state === 'queued' };
+      // The admission receipt is written whenever the accepted message changes state, so a
+      // restart can answer the same requestId without admitting a second copy.
+      const receipt = submissions.get(requestId);
+      if (receipt) { receipt.pendingId = item.id; receipt.state = item.state; scheduleOutboxSave(); }
+      // Admission is the acknowledgement; delivery is an observable state of its own. Holding the
+      // HTTP request open until Herdr sees a working/blocked turn turned every slow or ambiguous
+      // start into a failed send the user could only clear by refreshing.
+      void drainPending();
+      // `state` is a moment-in-time snapshot and may already be 'sending'; `accepted` is the
+      // stable admission receipt. Clients use pendingId and the event stream for the rest.
+      return { ok: true, accepted: true, pendingId: item.id, state: item.state, queued: item.state === 'queued' || item.state === 'unconfirmed' };
     })();
-    const submission = { hash: digest, result, expires: Date.now() + 300000 };
+    const submission = { hash: digest, result, expires: Date.now() + requestReceiptTtlMs };
     submissions.set(requestId, submission);
-    // A rejected attempt committed nothing, so the next click must really reach Herdr again.
-    // Successful results and in-flight requests stay deduplicated.
-    result.catch(() => { if (submissions.get(requestId) === submission) submissions.delete(requestId); });
+    scheduleOutboxSave();
+    // Only an accepted submission is a receipt. A validation refusal committed nothing, so the
+    // same request ID must be allowed to reach admission again once its cause is gone.
+    result.catch(() => { if (submissions.get(requestId) === submission) { submissions.delete(requestId); scheduleOutboxSave(); } });
     return result;
   });
   // Send now: hand a queued message to an Agent that is still busy, instead of waiting for idle.
@@ -1241,10 +1458,42 @@ export async function createApp(options: AppOptions) {
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sending') fail('消息正在发送', 409);
-    if (item.state === 'sent') return { ok: true };
-    try { await deliver(target, item); }
-    catch (error) { markProvisionalError(item, error); fail(`消息未发送：${deliveryErrorText(error)}`, 502); }
-    await source.refreshFresh(); return { ok: true };
+    if (item.state === 'sent') return { ok: true, state: 'sent' as const };
+    if (item.state === 'unconfirmed') fail('这条消息的送达结果还未确认，请先检查状态', 409);
+    if (configBlocking(target.id)) {
+      // The model change owns the prompt surface. Keep the message queued and let drain send it
+      // after the change applies; marking it failed here was an avoidable dead end.
+      item.state = 'queued'; delete item.error; publishPending();
+      await source.refreshFresh();
+      return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
+    }
+    const outcome = await deliver(target, item);
+    if (outcome === 'requeue') {
+      await source.refreshFresh();
+      return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
+    }
+    if (outcome === 'error') fail(`消息未发送：${item.error || '发送失败'}`, 502);
+    await source.refreshFresh();
+    return { ok: true, state: outcome, queued: outcome === 'unconfirmed' };
+  });
+  // Recheck an uncertain delivery without sending it again.
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/reconcile', async request => {
+    await ready(); const target = agent(request.params.id);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sent') return { ok: true, state: 'sent' as const };
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'queued') return { ok: true, state: 'queued' as const };
+    if (item.state === 'error') return { ok: true, state: 'error' as const, message: item.error || '发送失败' };
+    await source.refreshFresh();
+    if (landedNow(item)) {
+      item.state = 'sent'; delete item.error; sentAt.set(item.id, Date.now());
+      publishPending(); markProvisionalSent(item);
+      return { ok: true, state: 'sent' as const };
+    }
+    item.error = '仍未确认送达；请先在 Herdr 中查看，避免重复发送。';
+    publishPending(); markProvisionalUnconfirmed(item);
+    return { ok: true, state: 'unconfirmed' as const, message: item.error };
   });
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/discard', async request => {
     await ready(); const target = agent(request.params.id);
@@ -1259,45 +1508,6 @@ export async function createApp(options: AppOptions) {
   });
   // Blocked Agents only accept terminal input; agent.prompt is rejected with agent_blocked.
   const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-  type MenuRow = { selected: boolean; index: number; label: string };
-  type Menu = { current: number; count: number; custom?: number; submit?: number };
-  /**
-   * The menu is the last contiguous 1-based block. Older numbered lines in the transcript
-   * (previous answers, quoted lists) must not move the cursor anchor.
-   */
-  function parseQuestionMenu(screen: string): Menu | null {
-    const rows: MenuRow[] = [];
-    // Submit usually has no number of its own; it follows "Type something" as a bare row.
-    let submitAt: number | undefined;
-    let submitSelected = false;
-    for (const line of screen.split('\n')) {
-      const action = /^\s*([❯›>])?\s*[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?\s*$/i.exec(line);
-      if (action) {
-        if (action[1]) submitSelected = true;
-        submitAt = rows.length;
-        continue;
-      }
-      const match = /^\s*([❯›>])?\s*(\d+)\.\s+(.+)$/.exec(line);
-      if (!match) continue;
-      rows.push({ selected: !!match[1], index: Number(match[2]) - 1, label: match[3].trim() });
-    }
-    let start = rows.length - 1;
-    while (start > 0 && rows[start - 1].index === rows[start].index - 1) start--;
-    const block = rows.slice(Math.max(0, start));
-    const base = block[0]?.index ?? 0;
-    const special = block.findIndex(row => /^(?:\[[ xX✔✓-]?\]\s*)?(?:Type something\.?|Chat about this)$/i.test(row.label));
-    const labelledSubmit = block.findIndex(row => /^[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?$/i.test(row.label));
-    // Rows after the first action row (custom answer / submit) are not choices.
-    const end = [special, labelledSubmit].filter(index => index >= 0).reduce((left, index) => Math.min(left, index), block.length);
-    const options = block.slice(0, end);
-    const bare = submitAt !== undefined ? submitAt - start : undefined;
-    const submit = bare !== undefined && bare <= block.length ? bare : labelledSubmit >= 0 ? block[labelledSubmit].index - base : undefined;
-    const selected = block.find(row => row.selected);
-    if (!selected && !submitSelected) return null;
-    const current = selected ? selected.index - base : submit!;
-    const custom = special >= 0 && /Type something/i.test(block[special].label) ? block[special].index - base : undefined;
-    return { current, count: options.length, ...(custom === undefined ? {} : { custom }), ...(submit === undefined ? {} : { submit }) };
-  }
   /**
    * The visible screen can be caught mid-redraw, which used to turn a valid click into a 409.
    * Retrying briefly absorbs that without pretending a genuinely gone menu is still there.
@@ -1332,9 +1542,6 @@ export async function createApp(options: AppOptions) {
     }
     return null;
   }
-  const reviewScreen = /review your answers|ready to submit your answers/i;
-  /** The review heading only matters near the bottom; the transcript above may quote it too. */
-  const reviewing = (screen: string) => reviewScreen.test(screen.trimEnd().split('\n').slice(-14).join('\n'));
   /**
    * Multi-select submit is two steps in Claude Code: the Submit row opens a "Review your
    * answers" screen, and only a second Enter actually submits. The panel has to walk that
@@ -1365,6 +1572,231 @@ export async function createApp(options: AppOptions) {
     const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
     return /^\s*[❯›]\s+\S/m.test(screen) || /^\s*[❯›>]\s*\d+\.\s+\S/m.test(screen);
   }
+  /** A fresh visible-screen read; answer checks must never reuse a cached frame. */
+  async function readVisibleScreen(agentId: string): Promise<string> {
+    const read = await transport.call<any>('agent.read', { target: agentId, source: 'visible', format: 'text', strip_ansi: true });
+    return String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+  }
+  type ParsedAnswer = { keys: string[]; text: string; option?: number; cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number };
+  /**
+   * Confirm a new-path answer. `contentKey` is the asking captured before the keys were sent;
+   * a different content key (or no prompt) means the question left the screen. A toggle is
+   * confirmed by its checkbox flipping instead. The transcript is the second, slower witness.
+   */
+  async function waitForAnswer(
+    agentId: string,
+    pending: PendingInput,
+    expectedContentKey: string,
+    mode: 'completion' | 'toggle',
+    optionIndex?: number,
+    checkedBefore?: boolean,
+  ): Promise<'delivered' | 'applied' | 'unknown'> {
+    const deadline = Date.now() + answerVerifyMs;
+    let nextTranscriptCheck = 0;
+    while (Date.now() < deadline) {
+      let screen: string | null = null;
+      try { screen = await readVisibleScreen(agentId); } catch { screen = null; }
+      if (screen !== null) {
+        if (mode === 'toggle') {
+          const row = optionIndex === undefined ? undefined : promptShape(screen, pending)?.rows[optionIndex];
+          if (row && checkedBefore !== undefined && row.checked !== checkedBefore) return 'applied';
+        } else {
+          const current = source.digestFor(agentId, screen, pending);
+          // A review screen is still part of the answer flow; confirmReview runs before this.
+          if (current.shape?.kind !== 'review' && expectedContentKey && (!current.promptId || current.contentKey !== expectedContentKey)) return 'delivered';
+        }
+      }
+      if (mode === 'completion' && Date.now() >= nextTranscriptCheck) {
+        nextTranscriptCheck = Date.now() + 500;
+        await source.refreshFresh();
+        const now = snapshot().agents.find(item => item.id === agentId);
+        if (!now?.pendingInput) return 'delivered';
+        if (now.pendingInput.callId !== pending.callId) return 'delivered';
+      }
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+    return 'unknown';
+  }
+  /**
+   * Answer a pending terminal question. `newPath` (a requestId was supplied) adds identity
+   * checks, a receipt, a per-Agent lock and post-send verification; without it every branch
+   * keeps the legacy behaviour, including the immediate answered marker.
+   */
+  async function answerQuestion(agentId: string, parsed: ParsedAnswer, opts: { newPath: boolean; promptId: string; requestId: string }): Promise<AnswerResponse | { ok: true }> {
+    const { keys, text: answer, option, cancel = false, toggle = false, submit = false, answered: answeredIndex } = parsed;
+    await ready(); await source.refreshFresh(); const target = agent(agentId);
+    if (!target.pendingInput) fail('Agent 当前不在等待回答', 409, opts.newPath ? 'not_waiting' : undefined);
+    const pending = target.pendingInput;
+    // One fresh frame anchors identity, the content key verification compares, and the
+    // question index when the terminal shows one question of a multi-question prompt.
+    let expectedContentKey = '';
+    let currentPromptId = opts.promptId;
+    let questionIndex = pending.questionIndex;
+    let preShape: PromptShape | null = null;
+    if (opts.newPath) {
+      const screen = await readVisibleScreen(target.id);
+      const identity = source.digestFor(target.id, screen, pending);
+      expectedContentKey = identity.contentKey;
+      preShape = identity.shape;
+      if (identity.questionIndex !== undefined) questionIndex = identity.questionIndex;
+      if (opts.promptId && (!identity.promptId || identity.promptId !== opts.promptId)) {
+        await source.refreshFresh();
+        fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
+      }
+      if (questionIndex !== undefined && answeredIndex !== undefined && answeredIndex !== questionIndex) {
+        await source.refreshFresh();
+        fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
+      }
+      currentPromptId = identity.promptId || opts.promptId;
+    }
+    // A delivered answer is hidden from the snapshot until Claude writes its tool result, so a
+    // refresh or Agent switch cannot re-show a question whose terminal menu is already gone.
+    let delivered: number | 'all' | undefined;
+    let completion = false;
+    let toggleOnly = false;
+    let navigationOnly = false;
+    let checkedBefore: boolean | undefined;
+    let markerIndex: number | 'all' | undefined = answeredIndex;
+    try {
+      if (cancel) {
+        // Esc closes a native menu ("No"/"取消"), but only send it while that menu is really on
+        // screen: otherwise the key lands in the Agent's composer and may interrupt real work.
+        if (target.pendingInput.callId === 'pi-trust' || await menuOnScreen(target.id)) {
+          await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] });
+          source.forgetTerminal(target.id);
+          completion = true; markerIndex = 'all';
+          if (!opts.newPath) delivered = 'all';
+        } else {
+          // The Agent already moved on; refresh so the stale question disappears from the interface.
+          await source.refreshFresh();
+          if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
+          fail('这个提问已不在终端菜单中，无法代为取消；请在 Herdr 中处理', 409, opts.newPath ? 'answer_not_supported' : undefined);
+        }
+      } else if (target.pendingInput.callId === 'pi-trust') {
+        // Pi's trust menu has no numbered rows and its default selection is "Trust"; confirm only
+        // that exact row so a moved cursor is never answered by accident.
+        if (option !== 0 || answer.trim() || keys.length) fail('请选择「信任此目录」，或在 Herdr 中处理', 409, opts.newPath ? 'answer_not_supported' : undefined);
+        const screen = await readVisibleScreen(target.id);
+        if (!/^\s*[→❯›>]\s*Trust\s*$/m.test(screen)) fail('Pi 的信任菜单已变化，请在 Herdr 中处理', 409, opts.newPath ? 'answer_not_supported' : undefined);
+        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+        source.forgetTerminal(target.id);
+        completion = true; markerIndex = 'all';
+      } else if (option !== undefined) {
+        const optionIndex = option as number;
+        if (toggle) checkedBefore = preShape?.rows[optionIndex]?.checked;
+        const menu = await questionMenu(target.id);
+        if (!menu) {
+          // The screen moved on after the snapshot was taken: sync once more so the
+          // stale question disappears, then report why the answer was not delivered.
+          await source.refreshFresh();
+          if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
+          fail('没有定位到等待回答的选项，请在终端中处理', 409, opts.newPath ? 'prompt_changed' : undefined);
+        }
+        if (optionIndex >= menu.count) fail('选项超出范围');
+        // Multi-select rows toggle with space; a plain enter would submit the cursor row instead.
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(optionIndex - menu.current), toggle ? 'space' : 'enter'] });
+        // Selecting an option can be the last answer of a multi-question flow.
+        if (toggle) toggleOnly = true;
+        else {
+          await confirmReview(target.id);
+          completion = true;
+          if (answeredIndex !== undefined) delivered = answeredIndex as number;
+        }
+      } else if (submit) {
+        // Multi-select commits through a Submit row when the terminal shows one; otherwise enter
+        // confirms the current cursor. Never guess with a horizontal key, which does nothing there.
+        const screen = await readVisibleScreen(target.id);
+        const menu = parseQuestionMenu(screen) ?? await questionMenu(target.id);
+        if (!menu) {
+          await source.refreshFresh();
+          if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
+          fail('没有定位到等待回答的菜单，请在终端中处理', 409, opts.newPath ? 'prompt_changed' : undefined);
+        }
+        const targetRow = menu.submit ?? menu.current;
+        const wasReview = reviewing(screen);
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(targetRow - menu.current), 'enter'] });
+        // The Submit row only opens Claude's review screen; an unconfirmed review leaves the
+        // Agent blocked even though the panel already marked the question answered.
+        if (!wasReview) await confirmReview(target.id);
+        completion = true;
+        if (answeredIndex !== undefined) delivered = answeredIndex as number;
+      } else if (answer.trim()) {
+        // The custom row is an inline text field: it takes focus as soon as the cursor lands on
+        // it. Enter there does not "open" it — on an empty draft Claude declines the question,
+        // and in a multi-select list it toggles the row back off.
+        const menu = await questionMenu(target.id);
+        const custom = menu?.custom;
+        if (menu && custom === undefined) {
+          // Preview questions have no custom row at all; typing into their menu does nothing and
+          // the trailing Enter would answer whichever option is highlighted.
+          await source.refreshFresh();
+          if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
+          fail('这个提问没有可填写的自定义选项，请在 Herdr 中直接回答', 409, opts.newPath ? 'prompt_changed' : undefined);
+        }
+        if (menu && custom !== undefined) {
+          if (custom !== menu.current) await transport.call('agent.send_keys', { target: target.id, keys: moves(custom - menu.current) });
+          // A retried answer keeps the previous draft in the row.
+          await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
+        }
+        await transport.call('pane.send_text', { pane_id: target.id, text: answer });
+        const question = answeredIndex === undefined ? undefined : pending.questions?.[answeredIndex as number];
+        if (!menu) {
+          // A plain terminal prompt has no numbered menu; the typed text is the answer itself.
+          await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+        } else if (question?.multiSelect) {
+          // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
+          const submitMenu = await typedMenu(target.id);
+          if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409, opts.newPath ? 'prompt_changed' : undefined);
+          await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
+        } else {
+          await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+        }
+        // A typed answer to the last question also lands on the review screen.
+        await confirmReview(target.id);
+        completion = true;
+        if (answeredIndex !== undefined) delivered = answeredIndex as number;
+      } else {
+        await transport.call('agent.send_keys', { target: target.id, keys });
+        // Enter/y/n/digits finish a plain prompt; arrows and tab only move around it.
+        if (keys.some(key => key === 'enter' || key === 'esc' || key === 'y' || key === 'n' || /^[0-9]$/.test(key))) completion = true;
+        else navigationOnly = true;
+      }
+    } catch (error) {
+      if (opts.newPath && uncertainDelivery(error)) {
+        // The keys may have landed. Retire this asking so a retry has to read a fresh prompt;
+        // otherwise the same option/Enter could be sent a second time onto a new screen.
+        source.endAsking(target.id);
+        fail('无法确认回答是否生效，请检查对话内容后重试。', 502, 'answer_unknown');
+      }
+      throw error;
+    }
+    if (!opts.newPath) {
+      if (delivered !== undefined) source.markInputAnswered(target.id, target.pendingInput.callId ?? '', delivered);
+      await source.refreshFresh(); return { ok: true };
+    }
+    if (navigationOnly) {
+      await source.refreshFresh();
+      return { ok: true, outcome: 'applied', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
+    }
+    if (toggleOnly) {
+      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'toggle', option as number, checkedBefore);
+      await source.refreshFresh();
+      if (outcome === 'applied') return { ok: true, outcome: 'applied', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
+      fail('无法确认勾选是否生效，请重试。', 502, 'answer_unknown');
+    }
+    if (completion) {
+      source.endAsking(target.id);
+      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'completion');
+      await source.refreshFresh();
+      if (outcome === 'delivered') {
+        if (markerIndex !== undefined) source.markInputAnsweredFor(target.id, pending.callId ?? '', markerIndex, expectedContentKey);
+        return { ok: true, outcome: 'delivered', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
+      }
+      fail('无法确认回答是否生效，请检查对话内容后重试。', 502, 'answer_unknown');
+    }
+    await source.refreshFresh();
+    return { ok: true, outcome: 'applied', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
+  }
   app.post<{ Params: { id: string } }>('/api/agents/:id/input', async request => {
     const input = object(request.body);
     const raw = input.keys === undefined ? [] : Array.isArray(input.keys) ? input.keys : fail('按键格式不正确');
@@ -1384,107 +1816,47 @@ export async function createApp(options: AppOptions) {
     if (submit && (option !== undefined || keys.length || answer.trim() || cancel)) fail('提交不能附带其他回答');
     if (cancel && (keys.length || answer.trim() || option !== undefined)) fail('取消不能附带其他回答');
     if (!keys.length && !answer.trim() && option === undefined && !cancel && !submit) fail('没有可发送的回答');
-    await ready(); await source.refreshFresh(); const target = agent(request.params.id);
-    if (!target.pendingInput) fail('Agent 当前不在等待回答', 409);
-    // A delivered answer is hidden from the snapshot until Claude writes its tool result, so a
-    // refresh or Agent switch cannot re-show a question whose terminal menu is already gone.
-    let delivered: number | 'all' | undefined;
-    if (cancel) {
-      // Esc closes a native menu ("No"/"取消"), but only send it while that menu is really on
-      // screen: otherwise the key lands in the Agent's composer and may interrupt real work.
-      if (target.pendingInput.callId === 'pi-trust' || await menuOnScreen(target.id)) {
-        await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] });
-        source.markInputAnswered(target.id, target.pendingInput.callId ?? '', 'all');
-        source.forgetTerminal(target.id);
-        await source.refreshFresh(); return { ok: true };
+    // Validation failures never reach the receipt store: the same request may be corrected and retried.
+    const requestId = input.requestId === undefined ? '' : text(input.requestId, 128);
+    if (requestId && !/^[A-Za-z0-9._-]{8,128}$/.test(requestId)) fail('回答请求标识无效');
+    const promptId = input.promptId === undefined ? '' : text(input.promptId, 64);
+    if (promptId && !/^[a-f0-9]{16}$/.test(promptId)) fail('回答标识无效');
+    const parsed: ParsedAnswer = {
+      keys, text: answer,
+      ...(option === undefined ? {} : { option: option as number }),
+      ...(cancel ? { cancel: true } : {}),
+      ...(toggle ? { toggle: true } : {}),
+      ...(submit ? { submit: true } : {}),
+      ...(answeredIndex === undefined ? {} : { answered: answeredIndex as number }),
+    };
+    if (!requestId) return answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '' });
+    // ONE REQUEST ID, ONE PAYLOAD. A different payload under the same id is refused, never sent.
+    const digest = createHash('sha256').update(JSON.stringify([request.params.id, promptId, answeredIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
+    for (const [id, value] of answers) if (value.expires <= Date.now()) answers.delete(id);
+    const key = answerKey(request.params.id, requestId);
+    const previous = answers.get(key);
+    if (previous) {
+      if (previous.digest !== digest) fail('这次回答与之前的请求冲突，请重试', 409, 'request_id_reused');
+      if (previous.settled) {
+        if (previous.settled.ok) return { ...previous.settled.response, replayed: true };
+        fail(previous.settled.message, previous.settled.status, previous.settled.code || undefined);
       }
-      // The Agent already moved on; refresh so the stale question disappears from the interface.
-      await source.refreshFresh();
-      if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
-      fail('这个提问已不在终端菜单中，无法代为取消；请在 Herdr 中处理', 409);
+      // The first attempt is still in flight; join it instead of sending a second answer.
+      return { ...(await previous.result), replayed: true };
     }
-    if (target.pendingInput.callId === 'pi-trust') {
-      // Pi's trust menu has no numbered rows and its default selection is "Trust"; confirm only
-      // that exact row so a moved cursor is never answered by accident.
-      if (option !== 0 || answer.trim() || keys.length) fail('请选择「信任此目录」，或在 Herdr 中处理', 409);
-      const read = await transport.call<any>('agent.read', { target: target.id, source: 'visible', format: 'text', strip_ansi: true });
-      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
-      if (!/^\s*[→❯›>]\s*Trust\s*$/m.test(screen)) fail('Pi 的信任菜单已变化，请在 Herdr 中处理', 409);
-      await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
-      source.forgetTerminal(target.id);
-      await source.refreshFresh(); return { ok: true };
-    }
-    if (option !== undefined) {
-      const menu = await questionMenu(target.id);
-      if (!menu) {
-        // The screen moved on after the snapshot was taken: sync once more so the
-        // stale question disappears, then report why the answer was not delivered.
-        await source.refreshFresh();
-        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
-        fail('没有定位到等待回答的选项，请在终端中处理', 409);
-      }
-      if ((option as number) >= menu.count) fail('选项超出范围');
-      // Multi-select rows toggle with space; a plain enter would submit the cursor row instead.
-      await transport.call('agent.send_keys', { target: target.id, keys: [...moves((option as number) - menu.current), toggle ? 'space' : 'enter'] });
-      // Selecting an option can be the last answer of a multi-question flow.
-      if (!toggle) { await confirmReview(target.id); if (answeredIndex !== undefined) delivered = answeredIndex as number; }
-    } else if (submit) {
-      // Multi-select commits through a Submit row when the terminal shows one; otherwise enter
-      // confirms the current cursor. Never guess with a horizontal key, which does nothing there.
-      const read = await transport.call<any>('agent.read', { target: target.id, source: 'visible', format: 'text', strip_ansi: true });
-      const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
-      console.log(`[better-herdr] submit ${target.id}:\n${screen.trimEnd().split('\n').slice(-40).join('\n')}`);
-      const menu = parseQuestionMenu(screen) ?? await questionMenu(target.id);
-      if (!menu) {
-        await source.refreshFresh();
-        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
-        fail('没有定位到等待回答的菜单，请在终端中处理', 409);
-      }
-      const targetRow = menu.submit ?? menu.current;
-      const wasReview = reviewing(screen);
-      await transport.call('agent.send_keys', { target: target.id, keys: [...moves(targetRow - menu.current), 'enter'] });
-      // The Submit row only opens Claude's review screen; an unconfirmed review leaves the
-      // Agent blocked even though the panel already marked the question answered.
-      if (!wasReview) await confirmReview(target.id);
-      if (answeredIndex !== undefined) delivered = answeredIndex as number;
-    } else if (answer.trim()) {
-      // The custom row is an inline text field: it takes focus as soon as the cursor lands on
-      // it. Enter there does not "open" it — on an empty draft Claude declines the question,
-      // and in a multi-select list it toggles the row back off.
-      const menu = await questionMenu(target.id);
-      const custom = menu?.custom;
-      if (menu && custom === undefined) {
-        // Preview questions have no custom row at all; typing into their menu does nothing and
-        // the trailing Enter would answer whichever option is highlighted.
-        await source.refreshFresh();
-        if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409);
-        fail('这个提问没有可填写的自定义选项，请在 Herdr 中直接回答', 409);
-      }
-      if (menu && custom !== undefined) {
-        if (custom !== menu.current) await transport.call('agent.send_keys', { target: target.id, keys: moves(custom - menu.current) });
-        // A retried answer keeps the previous draft in the row.
-        await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
-      }
-      await transport.call('pane.send_text', { pane_id: target.id, text: answer });
-      const question = answeredIndex === undefined ? undefined : target.pendingInput.questions?.[answeredIndex as number];
-      if (!menu) {
-        // A plain terminal prompt has no numbered menu; the typed text is the answer itself.
-        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
-      } else if (question?.multiSelect) {
-        // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
-        const submitMenu = await typedMenu(target.id);
-        if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409);
-        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
-      } else {
-        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
-      }
-      // A typed answer to the last question also lands on the review screen.
-      await confirmReview(target.id);
-      if (answeredIndex !== undefined) delivered = answeredIndex as number;
-    }
-    else await transport.call('agent.send_keys', { target: target.id, keys });
-    if (delivered !== undefined) source.markInputAnswered(target.id, target.pendingInput.callId ?? '', delivered);
-    await source.refreshFresh(); return { ok: true };
+    // Write the receipt before anything can reach the terminal.
+    const submission: AnswerSubmission = { digest, expires: Date.now() + answerReceiptTtl, result: Promise.resolve({ ok: true } as const) };
+    const result = withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: true, promptId, requestId }));
+    submission.result = result;
+    answers.set(key, submission);
+    result.then(
+      response => { submission.settled = { ok: true, response: response as AnswerResponse }; },
+      error => {
+        const failure = error as { statusCode?: number; code?: unknown; message?: string };
+        submission.settled = { ok: false, status: failure.statusCode ?? 500, code: typeof failure.code === 'string' ? failure.code : '', message: failure.message ?? '回答失败' };
+      },
+    );
+    return result;
   });
   // Pasted or picked files: store them beside the project and hand back the path the
   // prompt should mention. Herdr's prompt channel is text-only, so the Agent reads the file.
@@ -1686,6 +2058,9 @@ export async function createApp(options: AppOptions) {
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   // Mobile browsers often survive a network switch without a close frame; ping like the events channel.
   const browserAlive = new WeakMap<WebSocket, boolean>();
+  // The event channel needs the same half-open detection: a frozen PWA can leave a socket that
+  // accepts writes and never answers, so every ping has to be proven by a pong.
+  const eventAlive = new WeakMap<WebSocket, boolean>();
   app.server.on('upgrade', (request, socket, head) => {
     const reject = () => { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); };
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -1697,7 +2072,9 @@ export async function createApp(options: AppOptions) {
       const since = Number(url.searchParams.get('since') ?? 0);
       wss.handleUpgrade(request, socket, head, peer => {
         peers.add(peer);
-        peer.on('close', () => peers.delete(peer));
+        eventAlive.set(peer, true);
+        peer.on('pong', () => eventAlive.set(peer, true));
+        peer.on('close', () => { peers.delete(peer); eventAlive.delete(peer); });
         // Replay only when every missed frame is still logged; otherwise the snapshot is the only safe base.
         const oldest = eventLog[0]?.seq ?? eventSeq + 1;
         if (Number.isSafeInteger(since) && since > 0 && since <= eventSeq && since >= oldest - 1) {
@@ -1747,7 +2124,16 @@ export async function createApp(options: AppOptions) {
     try { push.observe(value); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
   };
   source.on('change', publish);
-  const keepalive = setInterval(() => { for (const peer of peers) if (peer.readyState === WebSocket.OPEN) peer.ping(); }, 20000); keepalive.unref();
+  const keepalive = setInterval(() => {
+    for (const peer of peers) {
+      if (peer.readyState !== WebSocket.OPEN || eventAlive.get(peer) === false) { peer.terminate(); continue; }
+      eventAlive.set(peer, false);
+      try { peer.ping(); } catch { peer.terminate(); }
+    }
+  }, 20000); keepalive.unref();
+  // An uncertain prompt can settle between two source changes (a transcript row lands after the
+  // status already changed); keep its receipt open and check it without ever resending.
+  const reconcileTimer = setInterval(() => reconcileUnconfirmed(), 5000); reconcileTimer.unref();
   const browserKeepalive = setInterval(() => {
     for (const peer of browserWss.clients) {
       if (browserAlive.get(peer) === false) { peer.terminate(); continue; }
@@ -1761,8 +2147,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(browserKeepalive); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(browserKeepalive); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

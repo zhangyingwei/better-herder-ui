@@ -22,7 +22,36 @@ export interface Agent { id: string; panelId: string; parentAgentId: string | nu
 export interface InteractionOption { label: string; description?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
-export type PendingInput = { text?: string; questions?: InteractionQuestion[]; callId?: string; answered?: number[] };
+export type PendingInput = {
+  text?: string; questions?: InteractionQuestion[]; callId?: string; answered?: number[];
+  /** Identity of the visible terminal prompt; the client must echo it when answering. */
+  promptId?: string;
+  /** Stable across an answer attempt's epoch change; the client uses it to tell "same question, new attempt" from "a different question". */
+  contentKey?: string;
+  /** The terminal question currently on screen in a multi-question prompt, when it can be identified. */
+  questionIndex?: number;
+  /** `promptId` came from a successful visible-screen read; absent/false means degraded checking. */
+  verified?: boolean;
+  /** The server believes the question may have expired but keeps it visible for a retry. */
+  uncertain?: boolean;
+};
+/** One attempt to answer the terminal prompt. `requestId` makes retries idempotent. */
+export interface AnswerRequest {
+  keys?: string[]; text?: string; option?: number;
+  cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number;
+  requestId?: string;
+  promptId?: string;
+}
+export type AnswerOutcome = 'delivered' | 'applied' | 'stale' | 'not-waiting' | 'unknown' | 'failed';
+export interface AnswerResponse {
+  ok: true;
+  outcome: AnswerOutcome;
+  requestId: string;
+  promptId?: string;
+  questionIndex?: number;
+  /** True when a settled requestId was replayed instead of sending again. */
+  replayed?: boolean;
+}
 /** One unified-diff hunk; `lines` keep their `+`, `-` or space prefix. */
 export interface DiffHunk { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 /**
@@ -36,13 +65,13 @@ export interface BackgroundTask { id: string; status: 'running' | 'done' | 'erro
 export interface BackgroundTaskInfo extends BackgroundTask { agentId: string; panelId: string; toolId?: string; name: string; target: string }
 export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?: string; name: string; target: string; status?: string; background?: BackgroundTask } | { type: 'thinking'; text: string; seconds?: number } | { type: 'file'; path: string; added?: number; removed?: number; applied?: boolean; change?: FileChange } | { type: 'interaction'; id: string; questions: InteractionQuestion[]; answered?: boolean } | { type: 'command'; name: string; args?: string };
 /** `delivery` marks a prompt the workbench has shown before its native transcript copy lands. */
-export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'error'; deliveryError?: string; pendingId?: string }
+export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'unconfirmed' | 'error'; deliveryError?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
 export interface PanelUi { activeAgentId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
 export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
-export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'error'; error?: string; createdAt: string }
+export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error'; error?: string; createdAt: string }
 export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
 export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }

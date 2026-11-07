@@ -53,6 +53,8 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   onCreate?: (params: Record<string, unknown>) => void | Promise<void>;
   onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
   onSendText?: (params: Record<string, unknown>) => void | Promise<void>;
+  /** Lets a test advance the visible menu after a key, the way a real TUI redraws. */
+  onSendKeys?: (params: Record<string, unknown>) => void | Promise<void>;
   /** Test-only branch labels for worktree workspaces; Herdr reports branches in worktree.list, not the snapshot. */
   worktreeBranches = new Map<string, string>();
   dirtyWorktrees = new Set<string>();
@@ -105,6 +107,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       case 'agent.prompt': result = this.onPrompt ? await this.onPrompt(params) : { ok: true }; break;
       case 'pane.send_text': await this.onSendText?.(params); result = { ok: true }; break;
       case 'agent.send_keys': {
+        await this.onSendKeys?.(params);
         const pane = this.native.panes.find(pane => pane.pane_id === params.target);
         assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
       }
@@ -1416,6 +1419,224 @@ test('an unanswered question is cancelled with Esc only while its menu is on scr
   assert.equal(mixed.statusCode, 400, mixed.body);
 });
 
+// ── New-path answer tests: requestId + promptId, verification, receipts ──────────────
+type Fixture = Awaited<ReturnType<typeof setup>>;
+const singleQuestion = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+const singleScreen = 'Pick a path\n❯ 1. Fast\n  2. Safe\n';
+
+function pinPending(t: TestContext, f: Fixture, pendingInput: Record<string, unknown>) {
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput } : agent),
+  }));
+}
+async function promptIdFor(f: Fixture, screen: string): Promise<string> {
+  const identity = await f.server.source.promptIdentity(A1, screen);
+  assert.ok(identity?.promptId, 'the visible screen must yield a prompt id');
+  return identity.promptId;
+}
+async function until(condition: () => boolean, label: string, ms = 3000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) { if (condition()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
+  assert.ok(condition(), label);
+}
+
+test('a new-path single-select answer is confirmed before it is marked answered', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = () => { f.herdr.output.set(A1, ''); };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-single-0001', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  const body = response.json<{ outcome: string; requestId: string; promptId: string }>();
+  assert.equal(body.outcome, 'delivered');
+  assert.equal(body.requestId, 'answer-single-0001');
+  assert.equal(body.promptId, promptId);
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]]);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 1);
+});
+
+test('a new-path custom text answer is confirmed after the menu leaves', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  const screen = 'Pick a path\n❯ 1. Fast\n  2. Safe\n  3. Type something.\n';
+  f.herdr.output.set(A1, screen);
+  const promptId = await promptIdFor(f, screen);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, ''); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { text: '自定义方案', answered: 0, requestId: 'answer-text-0001', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.equal(f.herdr.callsFor('pane.send_text').at(-1)?.params.text, '自定义方案');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'down'], ['ctrl+k', 'ctrl+u'], ['enter']]);
+});
+
+test('a toggle is only applied after the checkbox flips, and a submit walk waits for the review', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] }];
+  pinPending(t, f, { questions, callId: 'ask' });
+  const screen = 'Pick some\n❯ 1. [ ] A\n  2. [ ] B\n  3. [ ] C\n     Submit\n';
+  f.herdr.output.set(A1, screen);
+  const promptId = await promptIdFor(f, screen);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  f.herdr.onSendKeys = params => {
+    if ((params.keys as string[]).includes('space')) f.herdr.output.set(A1, 'Pick some\n  1. [ ] A\n  2. [ ] B\n❯ 3. [✔] C\n     Submit\n');
+  };
+  const toggled = await f.call('POST', `/api/agents/${A1}/input`, { option: 2, toggle: true, answered: 0, requestId: 'answer-toggle-0001', promptId });
+  assert.equal(toggled.statusCode, 200, toggled.body);
+  assert.equal(toggled.json().outcome, 'applied');
+  assert.equal(marked.mock.calls.length, 0, 'a toggle is not an answer');
+
+  // The same prompt id is still valid: toggles do not end the asking.
+  const review = 'Review your answers\n✔ Q1: A\n✔ Q2: C\n\n❯ 1. Submit answers\n';
+  let enters = 0;
+  f.herdr.onSendKeys = params => {
+    if (!(params.keys as string[]).includes('enter')) return;
+    enters += 1;
+    f.herdr.output.set(A1, enters === 1 ? review : '');
+  };
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-submit-0001', promptId });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().outcome, 'delivered');
+  assert.equal(enters, 2, 'Submit opens the review screen; a second Enter confirms it');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]]);
+});
+
+test('a stale prompt id is refused before any key is sent', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 300 });
+  const questions = [
+    { question: 'FIRST_QUESTION', options: [{ label: 'Alpha' }, { label: 'Beta' }] },
+    { question: 'SECOND_QUESTION', options: [{ label: 'Gamma' }, { label: 'Delta' }] },
+  ];
+  pinPending(t, f, { questions, callId: 'ask' });
+  const first = 'FIRST_QUESTION\n❯ 1. Alpha\n  2. Beta\n';
+  f.herdr.output.set(A1, first);
+  const promptId = await promptIdFor(f, first);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  // The terminal moved to the next question after the client rendered the first one.
+  f.herdr.output.set(A1, 'SECOND_QUESTION\n❯ 1. Gamma\n  2. Delta\n');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-stale-0001', promptId });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(response.json().code, 'prompt_changed');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a stale answer must not send a key');
+
+  // The second question is a different asking; answering it as index 0 is refused.
+  const secondId = await promptIdFor(f, 'SECOND_QUESTION\n❯ 1. Gamma\n  2. Delta\n');
+  const wrongIndex = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-index-0001', promptId: secondId });
+  assert.equal(wrongIndex.statusCode, 409, wrongIndex.body);
+  assert.equal(wrongIndex.json().code, 'prompt_changed');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends);
+});
+
+test('a menu whose labels changed between render and answer is refused', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 300 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  f.herdr.output.set(A1, 'Pick a path\n❯ 1. Slow\n  2. Safer\n');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-changed-0001', promptId });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(response.json().code, 'prompt_changed');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends);
+});
+
+test('keys that leave the same menu visible are reported unknown, not delivered', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 200 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-unknown-0001', promptId });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(marked.mock.calls.length, 0, 'an unconfirmed answer stays retryable');
+});
+
+test('an uncertain answer retires the prompt id so a retry must re-read the question', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 200 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = params => {
+    if ((params.keys as string[]).includes('enter')) throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' });
+  };
+  const first = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-uncertain-01', promptId });
+  assert.equal(first.statusCode, 502, first.body);
+  assert.equal(first.json().code, 'answer_unknown');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const after = await f.server.source.promptIdentity(A1);
+  assert.ok(after?.promptId);
+  assert.notEqual(after.promptId, promptId, 'an uncertain send must advance the asking epoch');
+  const retried = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-uncertain-02', promptId });
+  assert.equal(retried.statusCode, 409, retried.body);
+  assert.equal(retried.json().code, 'prompt_changed');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a stale retry must not send another key');
+});
+
+test('a duplicate request id joins the in-flight attempt instead of sending twice', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let held = false;
+  f.herdr.onSendKeys = async () => { if (!held) { held = true; await gate; } f.herdr.output.set(A1, ''); };
+  const payload = { option: 1, answered: 0, requestId: 'answer-dup-0001', promptId };
+  const first = f.call('POST', `/api/agents/${A1}/input`, payload);
+  await until(() => held, 'the first attempt must reach the terminal');
+  const second = f.call('POST', `/api/agents/${A1}/input`, payload);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.statusCode, 200, a.body);
+  assert.equal(b.statusCode, 200, b.body);
+  assert.equal(a.json().outcome, 'delivered');
+  assert.equal(b.json().outcome, 'delivered');
+  assert.equal(b.json().replayed, true);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 1);
+});
+
+test('a settled request id replays its outcome and never sends again', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = () => { f.herdr.output.set(A1, ''); };
+  const payload = { option: 1, answered: 0, requestId: 'answer-replay-0001', promptId };
+  const first = await f.call('POST', `/api/agents/${A1}/input`, payload);
+  assert.equal(first.statusCode, 200, first.body);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const second = await f.call('POST', `/api/agents/${A1}/input`, payload);
+  assert.equal(second.statusCode, 200, second.body);
+  assert.equal(second.json().outcome, 'delivered');
+  assert.equal(second.json().replayed, true);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends);
+
+  const reused = await f.call('POST', `/api/agents/${A1}/input`, { ...payload, option: 0 });
+  assert.equal(reused.statusCode, 409, reused.body);
+  assert.equal(reused.json().code, 'request_id_reused');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends);
+});
+
+test('a terminal-only prompt gets a content prompt id and refuses a changed screen', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 400 });
+  const text = 'Do you want to proceed?\n  1. Yes\n  2. No';
+  pinPending(t, f, { text });
+  f.herdr.output.set(A1, text);
+  const promptId = await promptIdFor(f, text);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, '$ done'); };
+  const answered = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-textonly-01', promptId });
+  assert.equal(answered.statusCode, 200, answered.body);
+  assert.equal(answered.json().outcome, 'delivered');
+
+  const changed = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-textonly-02', promptId });
+  assert.equal(changed.statusCode, 409, changed.body);
+  assert.equal(changed.json().code, 'prompt_changed');
+});
+
 test('picked images and files land beside the project while forged images and names cannot escape', async t => {
   const f = await setup(t);
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -1521,7 +1742,7 @@ test('concurrent and repeated stop requests for the same run send native ctrl+c 
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['ctrl+c'] }]);
 });
 
-test('native prompts are idempotent by request ID, validate context files and stay in memory only', async t => {
+test('native prompts are idempotent by request ID, validate context files, and drop delivered text from disk', async t => {
   const f = await setup(t), payload = { content: 'FIXTURE PROMPT', contexts: ['hello.txt'], requestId: 'native-request' };
   const replies = await Promise.all([f.call('POST', `/api/agents/${A1}/messages`, payload), f.call('POST', `/api/agents/${A1}/messages`, payload)]);
   for (const response of replies) { assert.equal(response.statusCode, 200, response.body); const body = response.json(); assert.equal(body.ok, true); assert.equal(body.queued, false); assert.equal(typeof body.pendingId, 'string'); }
@@ -1539,34 +1760,49 @@ test('native prompts are idempotent by request ID, validate context files and st
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8');
   assert.doesNotMatch(disk, /FIXTURE PROMPT|native-request|messages|userMessageId/);
-  assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
+  // A delivered message leaves the durable outbox; only its small request-id receipt remains.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const files = await dataDirFiles(f.dataDir);
+  assert.ok(files.includes('settings.json') && files.includes('ui-preferences.json'));
+  const outbox = files.includes('outbox.json') ? await readFile(join(f.dataDir, 'outbox.json'), 'utf8') : '';
+  assert.doesNotMatch(outbox, /FIXTURE PROMPT|hello\.txt/, 'delivered message text must not stay in outbox.json');
 });
 
-test('a prompt Herdr reports as stalled is not shown as sent', async t => {
+test('a prompt Herdr reports as stalled is admitted but never shown as sent', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => { throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' }); };
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'STALLED PROMPT', requestId: 'stalled-prompt' });
-  assert.equal(sent.statusCode, 502, sent.body);
-  assert.match(sent.json().error, /未确认/);
-  assert.deepEqual(f.server.snapshot().messages, [], 'a stalled prompt never becomes a sent bubble');
-  assert.deepEqual(f.server.snapshot().pending, []);
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the uncertain send to settle as unconfirmed');
+  const shown = f.server.snapshot().messages;
+  assert.deepEqual(shown.map(message => [message.role, message.delivery]), [['user', 'unconfirmed']]);
+  assert.match(shown[0].deliveryError ?? '', /未确认/);
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a stalled prompt is never resent automatically');
 });
 
-test('a failed send lets the next click try again with the same request ID', async t => {
+test('an uncertain request ID stays idempotent and a new request ID retries', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => { throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' }); };
   const payload = { content: 'RETRY PROMPT', requestId: 'retry-prompt' };
   const first = await f.call('POST', `/api/agents/${A1}/messages`, payload);
-  assert.equal(first.statusCode, 502, first.body);
+  assert.equal(first.statusCode, 200, first.body);
+  const pendingId = first.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the first attempt to become unconfirmed');
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
 
-  // The user clicks send again without editing the draft, so the request ID is unchanged.
-  f.herdr.onPrompt = undefined;
+  // The same request ID is the network retry: it must not type the prompt again.
   const second = await f.call('POST', `/api/agents/${A1}/messages`, payload);
   assert.equal(second.statusCode, 200, second.body);
-  assert.equal(second.json().queued, false);
-  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'the retry must really reach Herdr instead of replaying the failure');
+  assert.equal(second.json().pendingId, pendingId);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+
+  // A deliberate new send mints a new request ID and really reaches Herdr again.
+  f.herdr.onPrompt = undefined;
+  const third = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'RETRY PROMPT', requestId: 'retry-prompt-2' });
+  assert.equal(third.statusCode, 200, third.body);
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === third.json().pendingId && item.state === 'sent'), 'the deliberate retry to send');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 2);
 });
 
 test('a delivered prompt stays idempotent for the same request ID', async t => {
@@ -1577,18 +1813,19 @@ test('a delivered prompt stays idempotent for the same request ID', async t => {
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a delivered prompt is never sent twice');
 });
 
-test('a stalled prompt that is actually running still counts as sent', async t => {
+test('a stalled prompt is not called sent just because the Agent state changed', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => {
-    // Herdr can miss the working state while the Agent really did start the turn.
+    // Another turn starting is not proof that this prompt reached the terminal.
     f.herdr.native.panes[0].agent_status = 'working';
     throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' });
   };
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'STALLED BUT RUNNING', requestId: 'stalled-running' });
   assert.equal(sent.statusCode, 200, sent.body);
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === sent.json().pendingId && item.state === 'unconfirmed'), 'the stall to stay unconfirmed without transcript evidence');
   const shown = f.server.snapshot().messages;
-  assert.deepEqual(shown.map(message => [message.role, message.delivery]), [['user', undefined]]);
-  assert.deepEqual(shown[0].blocks, [{ type: 'text', text: 'STALLED BUT RUNNING' }]);
+  assert.deepEqual(shown.map(message => [message.role, message.delivery]), [['user', 'unconfirmed']]);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
 });
 
 test('a prompt appears before the Agent has taken it and the transcript replaces it in place', async t => {
@@ -1609,10 +1846,11 @@ test('a prompt appears before the Agent has taken it and the transcript replaces
   await waitUntil(() => f.server.snapshot().messages.some(message => message.agentId === A1 && message.delivery === 'sending'), 'the prompt to appear while the Agent is still taking it');
   const bubble = f.server.snapshot().messages.find(message => message.agentId === A1)!;
   assert.equal(bubble.role, 'user');
-  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && frame.record?.id === bubble.id), 'the bubble to reach clients before the HTTP response');
-  release();
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && frame.record?.id === bubble.id), 'the bubble to reach clients before delivery settles');
   const response = await sending; assert.equal(response.statusCode, 200, response.body);
-  assert.equal(f.server.snapshot().messages.find(message => message.id === bubble.id)?.delivery, undefined);
+  await waitUntil(() => typeof release === 'function', 'the prompt to reach Herdr after admission');
+  release();
+  await waitUntil(() => f.server.snapshot().messages.find(message => message.id === bubble.id)?.delivery === undefined, 'the sending marker to clear after delivery');
   await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && frame.record?.id === bubble.id && frame.record.delivery === undefined), 'the sending marker to clear for connected clients');
 
   transcript = [{ id: 'native-user-landed', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: '发送中的消息' }], createdAt: new Date().toISOString() }];
@@ -1649,27 +1887,87 @@ test('a failed queued send marks its bubble and discarding the card removes it',
   f.herdr.onPrompt = () => { throw new Error('fixture prompt failure'); };
   const steered = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/send`, {});
   assert.equal(steered.statusCode, 502, steered.body);
-  assert.deepEqual(f.server.snapshot().messages.map(message => [message.delivery, message.deliveryError]), [['error', 'fixture prompt failure']]);
+  assert.deepEqual(f.server.snapshot().messages.map(message => [message.delivery, message.deliveryError]), [['error', '发送失败，请稍后重试。']]);
 
   const discarded = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/discard`, {});
   assert.equal(discarded.statusCode, 200, discarded.body);
   assert.deepEqual(f.server.snapshot().messages, []);
 });
 
-test('an uncertain prompt is never resent automatically, but clicking send again does try', async t => {
+test('an uncertain prompt keeps an open receipt and is never resent automatically', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
   const payload = { content: 'UNCERTAIN PROMPT', requestId: 'uncertain-request' };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await f.call('POST', `/api/agents/${A1}/messages`, payload);
-    assert.equal(response.statusCode, 502, response.body);
-    assert.match(response.json().error, /未确认|原生会话/);
-  }
-  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'a repeated click retries instead of replaying the cached failure');
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+  assert.equal(first.statusCode, 200, first.body);
+  const pendingId = first.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the timeout to settle as unconfirmed');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+
+  // A transport retry with the same id replays the receipt instead of typing again.
+  const repeated = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+  assert.equal(repeated.statusCode, 200, repeated.body);
+  assert.equal(repeated.json().pendingId, pendingId);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'the receipt is never resent automatically');
   await f.server.source.refresh();
   assert.equal((await f.call('POST', '/api/runs/unknown/retry', { requestId: 'retry-request' })).statusCode, 409);
-  assert.equal(f.herdr.callsFor('agent.prompt').length, 2, 'the run retry endpoint never re-submits a prompt');
-  assert.deepEqual(f.server.snapshot().messages, []);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'the run retry endpoint never re-submits a prompt');
+  assert.deepEqual(f.server.snapshot().messages.map(message => message.delivery), ['unconfirmed']);
+});
+
+test('an uncertain prompt is reconciled from a new transcript row without sending again', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'LANDED ANYWAY', requestId: 'landed-anyway' });
+  const pendingId = first.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the timeout to settle as unconfirmed');
+
+  transcript = [{ id: 'native-landed', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: 'LANDED ANYWAY' }], createdAt: new Date().toISOString() }];
+  await f.server.source.refreshFresh();
+  await waitUntil(() => f.server.snapshot().messages.find(message => message.pendingId === pendingId)?.delivery === undefined, 'the transcript row to settle the uncertain bubble');
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false, 'a settled send leaves the queue');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'reconciliation never types the prompt again');
+});
+
+test('an old identical transcript row never proves a new uncertain prompt landed', async t => {
+  let transcript: Message[] = [{ id: 'native-old', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: 'REPEAT ME' }], createdAt: new Date(Date.now() - 60_000).toISOString() }];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'REPEAT ME', requestId: 'repeat-me' });
+  const pendingId = first.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the timeout to settle as unconfirmed');
+  const checked = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/reconcile`, {});
+  assert.equal(checked.json().state, 'unconfirmed', 'a stale identical row is not evidence for this send');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+});
+
+test('a command chip reconciles an uncertain slash command', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: '/compact', requestId: 'compact-uncertain' });
+  const pendingId = first.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'unconfirmed'), 'the timeout to settle as unconfirmed');
+  transcript = [{ id: 'native-command', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'command', name: '/compact', args: '' }], createdAt: new Date().toISOString() }];
+  await f.server.source.refreshFresh();
+  await waitUntil(() => f.server.snapshot().messages.find(message => message.pendingId === pendingId)?.delivery === undefined, 'the command chip to settle the uncertain bubble');
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+});
+
+test('a validation refusal does not poison the request ID for five minutes', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].interactive_ready = false;
+  await f.server.source.refresh();
+  const payload = { content: 'RETRY AFTER REFUSAL', requestId: 'refused-retry' };
+  assert.equal((await f.call('POST', `/api/agents/${A1}/messages`, payload)).statusCode, 409);
+  f.herdr.native.panes[0].interactive_ready = true;
+  await f.server.source.refresh();
+  const accepted = await f.call('POST', `/api/agents/${A1}/messages`, payload);
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === accepted.json().pendingId && item.state === 'sent'), 'the retried admission to send');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
 });
 
 test('a slash command bubble becomes the transcript chip instead of repeating it', async t => {
@@ -2034,6 +2332,101 @@ test('a model choice made while the Agent is working waits for idle, then runs b
   assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.pendingConfig, undefined);
 });
 
+test('a model change re-reads the Agent after taking the lock instead of trusting a stale idle snapshot', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  // The snapshot served a moment ago says idle; a turn begins before the PATCH takes the lock.
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  const response = await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(JSON.parse(response.body), { ok: true, queued: true });
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'the model command must not land in a running turn');
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.pendingConfig?.state, 'queued');
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  await f.call('GET', '/api/state');
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === '/model sonnet'), 'the model change to apply once idle');
+});
+
+test('a blocked send reports a Chinese actionable error instead of the raw Herdr code', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.onPrompt = async () => { throw new HerdrClientError('agent_blocked', 'agent_blocked: agent is waiting for input'); };
+  const accepted = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'hello', requestId: 'blocked-send' });
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const pendingId = accepted.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.find(item => item.id === pendingId)?.state === 'error', 'the send to be rejected');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.match(item.error ?? '', /等待回答或审批/);
+  assert.doesNotMatch(item.error ?? '', /agent_blocked/);
+  const bubble = f.server.snapshot().messages.find(message => message.pendingId === pendingId)!;
+  assert.match(bubble.deliveryError ?? '', /等待回答或审批/);
+});
+
+test('an accepted queued message survives a restart and is delivered exactly once', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const accepted = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'survive restart', requestId: 'restart-queued' });
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const pendingId = accepted.json().pendingId;
+  assert.equal(accepted.json().state, 'queued');
+
+  await f.restart();
+  await f.call('GET', '/api/state');
+  assert.equal(f.server.snapshot().pending.find(item => item.id === pendingId)?.state, 'queued', 'the accepted message is still queued after restart');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  await f.call('GET', '/api/state');
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === 'survive restart'), 'the restored message to deliver');
+  assert.equal(f.herdr.callsFor('agent.prompt').filter(call => call.params.text === 'survive restart').length, 1);
+});
+
+test('a request id accepted before a restart replays without admitting the message twice', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const accepted = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'restart idempotent', requestId: 'restart-idempotent' });
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const pendingId = accepted.json().pendingId;
+
+  await f.restart();
+  await f.call('GET', '/api/state');
+  const replay = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'restart idempotent', requestId: 'restart-idempotent' });
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.equal(replay.json().pendingId, pendingId, 'the persisted receipt replays the original admission');
+  assert.equal(f.server.snapshot().pending.filter(item => item.text === 'restart idempotent').length, 1, 'no second copy is admitted');
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  await f.call('GET', '/api/state');
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === 'restart idempotent'), 'the original message to deliver');
+  assert.equal(f.herdr.callsFor('agent.prompt').filter(call => call.params.text === 'restart idempotent').length, 1);
+});
+
+test('a message caught mid-send by a restart becomes unconfirmed and is never resent', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.onPrompt = () => new Promise(() => { /* held in flight across the restart */ });
+  const accepted = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'mid send restart', requestId: 'restart-sending' });
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const pendingId = accepted.json().pendingId;
+  await waitUntil(() => f.server.snapshot().pending.find(item => item.id === pendingId)?.state === 'sending', 'the prompt to be in flight');
+  await new Promise(resolve => setTimeout(resolve, 300)); // let the debounced outbox write land
+
+  await f.restart();
+  await f.call('GET', '/api/state');
+  const restored = f.server.snapshot().pending.find(item => item.id === pendingId);
+  assert.equal(restored?.state, 'unconfirmed');
+  assert.match(restored?.error ?? '', /服务重启前/);
+  const bubble = f.server.snapshot().messages.find(message => message.pendingId === pendingId);
+  assert.equal(bubble?.delivery, 'unconfirmed', 'the warning stays beside the message after restart');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'an uncertain in-flight send is never replayed');
+});
+
 test('new Agents start with the chosen model and effort as native CLI arguments', async t => {
   const f = await setup(t);
   await f.call('GET', '/api/state');
@@ -2079,6 +2472,36 @@ test('a queued model change is applied before the next queued message, not after
   for (let i = 0; i < 30 && f.herdr.callsFor('agent.prompt').length < 2; i++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'hello after switch']);
   assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.model, 'sonnet');
+});
+
+test('send now while a model change is queued keeps the message queued instead of failing it', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const model = await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  assert.equal(model.statusCode, 200, model.body);
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)!.pendingConfig?.state, 'queued');
+
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'after the switch', requestId: 'config-race' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(queued.json().state, 'queued');
+  const pendingId = queued.json().pendingId;
+
+  const steered = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/send`, {});
+  assert.equal(steered.statusCode, 200, steered.body);
+  assert.equal(steered.json().waitingForConfig, true);
+  const waiting = f.server.snapshot().pending.find(item => item.id === pendingId)!;
+  assert.equal(waiting.state, 'queued', 'the message must not be marked failed by the model switch');
+  assert.equal(waiting.error, undefined);
+  assert.deepEqual(f.server.snapshot().messages, [], 'a requeued send leaves no sending bubble behind');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'neither the model change nor the message may type while the Agent is working');
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  await f.call('GET', '/api/state');
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === 'after the switch'), 'the queued message to send after the model change');
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'after the switch']);
 });
 
 test('push routes hand out only the public key and persist browser subscriptions', async t => {

@@ -16,6 +16,9 @@ export function sameDraft(a: DraftLike | null | undefined, b: DraftLike | null |
  */
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
+  // api() turns an AbortController timeout into a typed error: the request may have reached
+  // the server, so it belongs in the same idempotent retry queue as a dropped connection.
+  if ((error as { code?: unknown })?.code === 'timeout') return true;
   const message = error instanceof Error ? error.message : String(error);
   return /Failed to fetch|NetworkError|Load failed|network error/i.test(message);
 }

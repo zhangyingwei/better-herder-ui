@@ -339,6 +339,80 @@ test('an answer delivered by the panel hides the question before the transcript 
   assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
 });
 
+test('a confirmed answer whose exact question is still on screen is re-shown as uncertain', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  f.history.set(native.pane_id, [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: false }] },
+  ]);
+  const screen = 'Pick a path\n❯ 1. Fast\n  2. Safe\n';
+  f.api.terminal.set(native.pane_id, screen);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  const identity = await f.service.promptIdentity(native.pane_id, screen);
+  assert.ok(identity?.promptId, 'the visible menu must yield a prompt id');
+  assert.equal(identity?.questionIndex, 0);
+  assert.equal(f.service.snapshot().agents[0].pendingInput?.contentKey, identity?.contentKey, 'the snapshot exposes the stable question key for retry decisions');
+
+  // A step of the same asking changes the prompt id but not the content key.
+  f.service.endAsking(native.pane_id);
+  const next = await f.service.promptIdentity(native.pane_id, screen);
+  assert.notEqual(next?.promptId, identity?.promptId, 'a new attempt must not reuse a prompt id');
+  assert.equal(next?.contentKey, identity?.contentKey, 'the same screen keeps the same content key');
+
+  // Confirmed, but the exact question is still on screen: the answer did not take.
+  f.service.markInputAnsweredFor(native.pane_id, 'ask', 0, identity!.contentKey);
+  // The grace absorbs one stale redraw frame; after it the retry hint must appear.
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await f.service.refresh();
+  const pending = f.service.snapshot().agents[0].pendingInput;
+  assert.equal(pending?.uncertain, true, 'the question must come back with a retry hint');
+  assert.equal(pending?.promptId, next?.promptId);
+
+  // Confirmed and the screen moved on: keep hiding until the transcript catches up.
+  f.service.markInputAnsweredFor(native.pane_id, 'ask', 0, identity!.contentKey);
+  f.api.terminal.set(native.pane_id, '');
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
+
+  // The transcript tool result retires the marker for good.
+  f.history.set(native.pane_id, [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: true }] },
+  ]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined);
+});
+
+test('a prompt id minted before a restart cannot answer the new process', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');
+  const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
+  f.history.set(native.pane_id, [
+    { id: 'u', panelId: native.tab_id, agentId: native.pane_id, role: 'user', createdAt, blocks: [{ type: 'text', text: 'Choose' }] },
+    { id: 'a', panelId: native.tab_id, agentId: native.pane_id, role: 'assistant', createdAt, blocks: [{ type: 'interaction', id: 'ask', questions, answered: false }] },
+  ]);
+  const screen = 'Pick a path\n❯ 1. Fast\n  2. Safe\n';
+  f.api.terminal.set(native.pane_id, screen);
+  f.api.native = nativeSnapshot([native]);
+  await f.service.refresh();
+  const before = await f.service.promptIdentity(native.pane_id, screen);
+  assert.ok(before?.promptId);
+
+  // A fresh process has a new salt, so the id the client saw is no longer valid.
+  const restarted = new HerdrService(f.api, f.preferences, capabilities, async input => ({
+    source: 'native' as const, messages: structuredClone(f.history.get(input.agentId) ?? []), children: [],
+  }));
+  t.after(() => restarted.close());
+  await restarted.refresh();
+  const after = await restarted.promptIdentity(native.pane_id, screen);
+  assert.ok(after?.promptId);
+  assert.notEqual(after.promptId, before.promptId, 'a pre-restart prompt id must be refused');
+  assert.equal(after.contentKey, before.contentKey, 'the screen is still the same question');
+});
+
 test('a partly answered prompt keeps only its remaining questions', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'claude');

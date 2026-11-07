@@ -9,7 +9,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
-import type { AgentCapability, SlashCommand } from '../shared/types.js';
+import type { AgentCapability, AnswerRequest, SlashCommand } from '../shared/types.js';
 
 const filename = fileURLToPath(new URL('../src/components/Conversation.tsx', import.meta.url));
 const compiled: { exports: Record<string, any> } = { exports: {} };
@@ -27,8 +27,9 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
-    onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {}, onAnswer: async () => {},
-    pending: [], onPendingSend: async () => {}, onPendingDiscard: async () => {},
+    onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
+    onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),
+    pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {},
     onConfigure: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
@@ -129,6 +130,10 @@ test('a prompt keeps its delivery status beside the bubble, never inside it', ()
   assert.match(failed, /cv-send-failed/);
   assert.match(failed, /aria-label="发送失败，点击重新发送"/);
   assert.match(failed, /title="fixture failure"/);
+  const uncertain = render({ messages: [{ ...message, delivery: 'unconfirmed' as const, deliveryError: '送达未确认' }] });
+  assert.match(uncertain, /cv-send-unconfirmed/);
+  assert.match(uncertain, /aria-label="送达未确认，点击检查"/);
+  assert.match(uncertain, /title="送达未确认"/);
   assert.doesNotMatch(render({ messages: [{ ...message, delivery: undefined }] }), /cv-send-status|cv-message-has-status/);
 });
 
@@ -141,6 +146,56 @@ test('a busy Agent still allows sending and shows queued messages', () => {
   assert.match(queued, /later please/);
   assert.match(queued, /等待下一轮/);
   assert.match(queued, /立即发送/);
+});
+
+test('a queued message waits for a model change instead of offering a doomed send', () => {
+  const agent = { ...props().agent, status: 'running' as const, pendingConfig: { model: 'sonnet', state: 'queued' as const } };
+  const html = render({ agent, pending: [{ id: 'q', agentId: 'a', panelId: 'p', text: 'after switch', contexts: [], state: 'queued', createdAt: '' }] });
+  assert.match(html, /等待模型设置生效/);
+  assert.doesNotMatch(html, /立即发送/, 'send-now would fail while the model change owns the prompt surface');
+  assert.match(html, /删除排队消息/);
+});
+
+test('delivery outcomes stay beside the bubble, not duplicated in the queue', () => {
+  const base = { agentId: 'a', panelId: 'p', text: 'kept', contexts: [], createdAt: '' };
+  const html = render({ pending: [
+    { ...base, id: 'u', state: 'unconfirmed', error: '送达未确认' },
+    { ...base, id: 'e', state: 'error', error: '模型设置正在应用' },
+  ] });
+  assert.doesNotMatch(html, /等待确认送达|模型设置正在应用/, 'the queue only carries messages the Agent has not taken');
+  assert.doesNotMatch(html, /排队消息/);
+});
+
+test('delivery states stay actionable on desktop and phone', { timeout: 60000 }, async () => {
+  for (const [width, height] of [[1200, 800], [390, 844]] as const) {
+    const pending = [
+      { id: 'q', agentId: 'a', panelId: 'p', text: 'waiting for model', contexts: [], state: 'queued' as const, createdAt: '' },
+      { id: 'u', agentId: 'a', panelId: 'p', text: 'uncertain', contexts: [], state: 'unconfirmed' as const, error: '送达未确认', createdAt: '' },
+      { id: 'e', agentId: 'a', panelId: 'p', text: 'failed', contexts: [], state: 'error' as const, error: 'fixture failure', createdAt: '' },
+    ];
+    const messages = [
+      { id: 'pending:u', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 'u', delivery: 'unconfirmed' as const, deliveryError: '送达未确认', blocks: [{ type: 'text' as const, text: 'uncertain' }] },
+      { id: 'pending:e', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 'e', delivery: 'error' as const, deliveryError: 'fixture failure', blocks: [{ type: 'text' as const, text: 'failed' }] },
+    ];
+    const agent = { ...props().agent, pendingConfig: { model: 'sonnet', state: 'queued' as const } };
+    const app = await openComposer(width, height, [], { agent, pending, messages });
+    try {
+      await app.page.locator('.cv-queue').waitFor();
+      assert.match(await app.page.locator('.cv-queue').innerText(), /等待模型设置生效/);
+      assert.equal(await app.page.getByRole('button', { name: '立即发送' }).count(), 0, 'send now is hidden while the model change is queued');
+      // Once the model change is gone the queued row is immediately sendable again.
+      await app.page.evaluate(`window.qa.update({ agent: { ...window.qa.state.agent, pendingConfig: undefined } })`);
+      await app.page.getByRole('button', { name: '立即发送', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.retries.includes('q')`);
+      await app.page.locator('.cv-send-unconfirmed').click();
+      await app.page.getByRole('menuitem', { name: '检查状态' }).click();
+      await app.page.waitForFunction(`window.qa.reconciles.includes('u')`);
+      await app.page.locator('.cv-send-failed').click();
+      await app.page.getByRole('menuitem', { name: '重新发送' }).click();
+      await app.page.waitForFunction(`window.qa.retries.includes('e')`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
 });
 
 test('a blocked Agent shows the terminal question and answer controls', () => {
@@ -379,6 +434,81 @@ test('a pending question lives in the transcript and a pill returns to it', { ti
   } finally { await app.close(); }
 });
 
+test('question answers distinguish submitting, delivered, unknown, stale and handled states', { timeout: 60000 }, async () => {
+  for (const [width, height] of [[1200, 800], [390, 844]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const pending = (promptId: string, contentKey?: string) => ({
+        ...props().agent, status: 'queued' as const, inputReady: false,
+        pendingInput: { callId: 'ask', promptId, ...(contentKey ? { contentKey } : {}), questionIndex: 0, verified: true, questions: [{ header: 'Route', question: 'PICK_PATH', options: [{ label: 'Fast' }, { label: 'Safe' }] }] },
+      });
+      const show = (promptId: string, contentKey?: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: pending(promptId, contentKey) })})`);
+      const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const card = app.page.locator('.cv-pending-inline');
+
+      // Submitting: the card stays, the clicked option spins, and the payload carries the identity.
+      await show('abcdef0123456789');
+      await card.waitFor();
+      await queue({ outcome: 'delivered', delay: 250 });
+      await card.locator('.cv-pending-options button').first().click();
+      await card.locator('.cv-spinner').first().waitFor({ timeout: 2000 });
+      assert.equal(await card.count(), 1, `${width}px: the card must not unmount while submitting`);
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
+      const first = (await answers())[0];
+      assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.option, 0);
+      assert.ok(first.requestId, 'every attempt carries its own request id');
+      assert.match(first.requestId, /^[0-9a-f][0-9a-f-]{35}$/);
+
+      // Unknown: the card and options stay, and retry sends the current prompt with a new id.
+      await show('fedcba9876543210');
+      await card.locator('.cv-pending-options button').nth(1).waitFor();
+      await queue({ error: { message: '无法确认回答是否生效。', status: 502, code: 'answer_unknown' } });
+      await card.locator('.cv-pending-options button').nth(1).click();
+      await card.getByText('无法确认回答是否生效。请检查对话内容后重试。').waitFor();
+      assert.equal(await card.locator('.cv-pending-retry').count(), 1, `${width}px: unknown must offer a retry`);
+      assert.equal(await card.locator('.cv-pending-options button').count(), 2, 'options remain after an unknown outcome');
+      const beforeRetry = (await answers()).length;
+      await show('0123456789abcdef');
+      await queue({ outcome: 'delivered' });
+      await card.locator('.cv-pending-retry').click();
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
+      const retried = (await answers())[beforeRetry];
+      assert.equal(retried.promptId, '0123456789abcdef', 'a retry reads the current prompt');
+      assert.notEqual(retried.requestId, first.requestId, 'a retry is a new attempt');
+
+      // Stale: explain the refresh without claiming the question was answered.
+      await show('1111111111111111');
+      await card.locator('.cv-pending-options button').first().waitFor();
+      await queue({ error: { message: '问题已经更新，请按最新选项回答。', status: 409, code: 'prompt_changed' } });
+      await card.locator('.cv-pending-options button').first().click();
+      await card.getByText('问题已经更新，请按最新选项回答。').waitFor();
+      assert.equal(await card.locator('.cv-pending-options button').count(), 2, 'stale keeps the refreshed options');
+      assert.equal(await card.getByText('已回答，等待 Agent 继续…').count(), 0);
+
+      // Handled elsewhere: the card says so instead of pretending this panel answered.
+      await show('2222222222222222');
+      await card.locator('.cv-pending-options button').first().waitFor();
+      await queue({ error: { message: '这个问题已经由终端处理。', status: 409, code: 'not_waiting' } });
+      await card.locator('.cv-pending-options button').first().click();
+      await card.getByText('这个问题已经由终端处理。').waitFor();
+      // A retry belongs to the prompt it failed on; once the question content changes it must not resend.
+      await show('3333333333333333', 'aaaaaaaaaaaaaaaa');
+      await card.locator('.cv-pending-options button').first().waitFor();
+      await queue({ error: { message: '无法确认回答是否生效。', status: 502, code: 'answer_unknown' } });
+      await card.locator('.cv-pending-options button').first().click();
+      await card.locator('.cv-pending-retry').waitFor();
+      const beforeStaleRetry = (await answers()).length;
+      await show('4444444444444444', 'bbbbbbbbbbbbbbbb');
+      await card.locator('.cv-pending-retry').click();
+      await card.getByText('问题已经更新，请按最新选项回答。').waitFor();
+      assert.equal((await answers()).length, beforeStaleRetry, `${width}px: a retry from an older prompt must not send`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
 test('a live process group says 处理中 with the sheen, then reports its duration', { timeout: 30000 }, async () => {
   const app = await openComposer(400, 800);
   try {
@@ -412,15 +542,24 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { Conversation } from './src/components/Conversation';
+      import { ApiError } from './src/api';
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], discards: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
         onPendingSend: async id => { qa.retries.push(id); },
+        onPendingReconcile: async id => { qa.reconciles.push(id); },
         onPendingDiscard: async id => { qa.discards.push(id); },
+        onAnswer: async input => {
+          qa.answers.push(input);
+          const next = qa.answerQueue.shift() ?? { outcome: 'delivered' };
+          if (next.delay) await new Promise(resolve => setTimeout(resolve, next.delay));
+          if (next.error) throw new ApiError(next.error.message, next.error.status, next.error.code);
+          return { ok: true, requestId: input.requestId, ...next };
+        },
         onUploadFile: async file => { qa.uploaded = file.name; return '.herdr-attachments/' + file.name; },
         listCommands: async () => commands,
         listProjectFiles: async path => { qa.calls.push(path); return path === ''
