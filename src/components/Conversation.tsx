@@ -46,6 +46,10 @@ export interface ConversationProps {
   onPendingSend: (id: string) => Promise<void>;
   onPendingReconcile: (id: string) => Promise<void>;
   onPendingDiscard: (id: string) => Promise<void>;
+  /** Resends text that is already in the Herdr input box, without typing it again. */
+  onPendingSubmit: (id: string) => Promise<void>;
+  /** Clears only the matching text that is still in the Herdr input box. */
+  onPendingClear: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
   onOpenFile: (path: string, change?: FileChange) => void;
   /** Opens the tools rail on the background task tab and reveals this task. */
@@ -313,9 +317,10 @@ function Block({ block, user, changes, onOpenFile, onOpenBackgroundTask, backgro
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
-const MessageView = memo(function MessageView({ message, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onReconcileDelivery, onDiscardDelivery }: {
+const MessageView = memo(function MessageView({ message, agentName, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onReconcileDelivery, onDiscardDelivery, onSubmitDelivery, onClearDelivery }: {
   message: Message; agentName: string; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[]; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
   onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onReconcileDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
+  onSubmitDelivery: (message: Message) => Promise<void>; onClearDelivery: (message: Message) => Promise<void>;
 }) {
   const mount = useCallback((node: HTMLElement | null) => onMount(message.id, node), [message.id, onMount]);
   // Phones fold the trace so the answer stays above the fold; desktop keeps the full log.
@@ -332,16 +337,31 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
   // Delivery status sits beside the bubble, never inside it, so the bubble never changes height.
   const delivery = message.role === 'user' ? message.delivery : undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'reconcile' | 'discard' | null>(null);
+  const [deliveryBusy, setDeliveryBusy] = useState<'retry' | 'reconcile' | 'discard' | 'submit' | 'clear' | null>(null);
+  const [deliveryActionError, setDeliveryActionError] = useState('');
   const statusRef = useRef<HTMLDivElement>(null);
   // A retry that succeeds turns into a spinner and an upserted status removes the menu anyway.
-  useEffect(() => { if (delivery !== 'error' && delivery !== 'unconfirmed') setMenuOpen(false); }, [delivery]);
-  async function runDeliveryAction(action: 'retry' | 'reconcile' | 'discard') {
+  useEffect(() => { if (delivery !== 'error' && delivery !== 'unconfirmed' && delivery !== 'typed_not_submitted') setMenuOpen(false); }, [delivery]);
+  async function runDeliveryAction(action: 'retry' | 'reconcile' | 'discard' | 'submit' | 'clear') {
     if (!message.pendingId || deliveryBusy) return;
+    setDeliveryActionError('');
     setDeliveryBusy(action);
-    try { await (action === 'retry' ? onRetryDelivery(message) : action === 'reconcile' ? onReconcileDelivery(message) : onDiscardDelivery(message)); }
-    catch { /* The server records the failure on this message. */ }
-    finally { setDeliveryBusy(null); setMenuOpen(false); }
+    try {
+      await (action === 'retry' ? onRetryDelivery(message)
+        : action === 'reconcile' ? onReconcileDelivery(message)
+        : action === 'discard' ? onDiscardDelivery(message)
+        : action === 'submit' ? onSubmitDelivery(message)
+        : onClearDelivery(message));
+      setMenuOpen(false);
+    } catch (error) {
+      // The server records the failure on this message. Typed actions keep the menu
+      // open with the refusal text so it never reads as a success.
+      if (action === 'submit' || action === 'clear') {
+        setDeliveryActionError(error instanceof Error ? error.message : '操作失败，请在 Herdr 中处理。');
+      } else {
+        setMenuOpen(false);
+      }
+    } finally { setDeliveryBusy(null); }
   }
   if (!message.blocks.length && !delivery && !message.contexts?.length) return null;
   return <article ref={mount} data-message-id={message.id} className={`cv-message cv-message-${message.role}${delivery ? ' cv-message-has-status' : ''}${streaming ? ' cv-message-streaming' : ''}`} onAnimationEnd={event => {
@@ -360,17 +380,29 @@ const MessageView = memo(function MessageView({ message, agentName, onOpenFile, 
     {delivery && <div className="cv-send-status" ref={statusRef}>
       {delivery === 'sending'
         ? <span className="cv-send-spinner" role="status" aria-label="发送中"><span className="cv-spinner" /></span>
-        : <>
-          <button type="button" className={delivery === 'unconfirmed' ? 'cv-send-unconfirmed' : 'cv-send-failed'} aria-label={delivery === 'unconfirmed' ? '送达未确认，点击检查' : '发送失败，点击重新发送'} title={message.deliveryError || (delivery === 'unconfirmed' ? '送达未确认；请先在 Herdr 中查看，避免重复发送。' : '发送失败')} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
-            {deliveryBusy === 'retry' || deliveryBusy === 'reconcile' ? <span className="cv-spinner" /> : delivery === 'unconfirmed' ? '…' : '!'}
-          </button>
-          {menuOpen && !mobile && <Popover open onClose={() => setMenuOpen(false)} title={delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" header={false} anchor={statusRef.current} align="end" width={120} className="cv-send-menu is-overlay">
-            {delivery === 'unconfirmed'
-              ? <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('reconcile')}>检查状态</button>
-              : <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>}
-            <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
-          </Popover>}
-        </>}
+        : delivery === 'typed_not_submitted'
+          ? <>
+            <button type="button" className="cv-send-typed" aria-label="已填入输入框但未发送，点击处理" title={message.deliveryError || '已填入输入框但未发送'} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { setDeliveryActionError(''); if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
+              {deliveryBusy === 'submit' || deliveryBusy === 'clear' ? <span className="cv-spinner" /> : '…'}
+            </button>
+            {menuOpen && !mobile && <Popover open onClose={() => { setMenuOpen(false); setDeliveryActionError(''); }} title="已填入输入框，未发送" role="menu" header={false} anchor={statusRef.current} align="end" width={132} className="cv-send-menu is-overlay">
+              {deliveryActionError && <p className="cv-send-menu-error" role="alert">{deliveryActionError}</p>}
+              <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('submit')}>{deliveryBusy === 'submit' ? <span className="cv-spinner" /> : '补发'}</button>
+              <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('clear')}>{deliveryBusy === 'clear' ? <span className="cv-spinner" /> : '清空'}</button>
+              <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
+            </Popover>}
+          </>
+          : <>
+            <button type="button" className={delivery === 'unconfirmed' ? 'cv-send-unconfirmed' : 'cv-send-failed'} aria-label={delivery === 'unconfirmed' ? '送达未确认，点击检查' : '发送失败，点击重新发送'} title={message.deliveryError || (delivery === 'unconfirmed' ? '送达未确认；请先在 Herdr 中查看，避免重复发送。' : '发送失败')} aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={menuOpen || undefined} onClick={() => { if (mobile) onOpenSendMenu(message); else setMenuOpen(open => !open); }}>
+              {deliveryBusy === 'retry' || deliveryBusy === 'reconcile' ? <span className="cv-spinner" /> : delivery === 'unconfirmed' ? '…' : '!'}
+            </button>
+            {menuOpen && !mobile && <Popover open onClose={() => setMenuOpen(false)} title={delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" header={false} anchor={statusRef.current} align="end" width={120} className="cv-send-menu is-overlay">
+              {delivery === 'unconfirmed'
+                ? <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('reconcile')}>检查状态</button>
+                : <button type="button" role="menuitem" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('retry')}>重新发送</button>}
+              <button type="button" role="menuitem" className="is-danger" disabled={!!deliveryBusy} onClick={() => void runDeliveryAction('discard')}>删除</button>
+            </Popover>}
+          </>}
     </div>}
   </article>;
 });
@@ -600,7 +632,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard' | 'onPendingSubmit' | 'onPendingClear'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -626,7 +658,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, inputRef, apiRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -658,6 +690,10 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const [confirmCommand, setConfirmCommand] = useState<{ name: string; text: string } | null>(null);
   const [menuRoom, setMenuRoom] = useState<number | null>(null);
   const [queueAction, setQueueAction] = useState<{ id: string; action: 'send' | 'discard' } | null>(null);
+  // Text left in the Herdr input box is not queued: it needs its own resend/clear
+  // notice above the composer, and only the newest typed pending drives it.
+  const [typedAction, setTypedAction] = useState<'submit' | 'clear' | null>(null);
+  const [typedActionError, setTypedActionError] = useState('');
   // Uploaded files live where the Agent can read them; the draft carries their
   // project-relative path as a context file, never as visible prompt text.
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -1113,6 +1149,23 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   // Only messages the Agent has not taken yet belong in the queue. Delivery outcomes live
   // beside the message bubble, as the rest of the conversation's send status does.
   const waiting = pending.filter(item => item.state === 'queued' || (item.state === 'sending' && queueAction?.id === item.id));
+  // The newest typed pending explains what is stranded in the TUI input box.
+  const typedPending = pending.findLast(item => item.state === 'typed_not_submitted');
+  // A different stranded message is a new problem; never carry the old refusal over.
+  useEffect(() => { setTypedActionError(''); }, [typedPending?.id]);
+  async function runTypedAction(action: 'submit' | 'clear') {
+    if (!typedPending || typedAction) return;
+    setTypedActionError('');
+    setTypedAction(action);
+    try {
+      await (action === 'submit' ? onPendingSubmit(typedPending.id) : onPendingClear(typedPending.id));
+      setTypedActionError('');
+    } catch (error) {
+      // Keep the notice and the pending item: the server refused (409) or the
+      // request failed, and the user needs the reason to act in Herdr.
+      setTypedActionError(error instanceof Error ? error.message : '操作失败，请在 Herdr 中处理。');
+    } finally { setTypedAction(null); }
+  }
   // The queue card lingers for a beat after it empties, so it can fade out instead of vanishing.
   const queueLive = waiting.length > 0;
   const [queueSettled, setQueueSettled] = useState(true);
@@ -1157,6 +1210,17 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       </div>
     </div>}
     {showQueue && <ol className={`cv-queue${queueLive ? '' : ' is-leaving'}`} aria-label="排队消息">{queueLive ? liveRows : queueRows.current}</ol>}
+    {typedPending && <div className="cv-typed-notice" aria-label="TUI 输入框里有未发送的内容">
+      <span className="cv-typed-notice-copy">
+        <span className="cv-typed-notice-title" role="status">TUI 输入框里有未发送的内容</span>
+        {typedPending.draft && <span className="cv-typed-notice-draft" title={typedPending.draft}>{typedPending.draft}</span>}
+      </span>
+      <span className="cv-typed-notice-actions">
+        <button type="button" disabled={!connected || !!typedAction} aria-busy={typedAction === 'submit' || undefined} onClick={() => void runTypedAction('submit')}>{typedAction === 'submit' ? <span className="cv-spinner" /> : '补发'}</button>
+        <button type="button" disabled={!connected || !!typedAction} aria-busy={typedAction === 'clear' || undefined} onClick={() => void runTypedAction('clear')}>{typedAction === 'clear' ? <span className="cv-spinner" /> : '清空'}</button>
+      </span>
+      {typedActionError && <p className="cv-typed-notice-error" role="alert">{typedActionError}</p>}
+    </div>}
     <form ref={composerRef} className="cv-composer" aria-label="消息输入" onSubmit={event => { event.preventDefault(); void send(); }}>
       {/* A phone keeps the autocomplete inline above the keyboard: a modal
           sheet would cover the keyboard and lose the caret. Desktop uses the
@@ -1344,10 +1408,12 @@ function ConversationContent(props: ConversationProps) {
   // A failed send is retried from beside its bubble; phones confirm through a
   // shared Sheet, desktop through an anchored Popover.
   const [sendMenu, setSendMenu] = useState<Message | null>(null);
+  const [sendMenuBusy, setSendMenuBusy] = useState<'submit' | 'clear' | 'retry' | 'reconcile' | 'discard' | null>(null);
+  const [sendMenuError, setSendMenuError] = useState('');
   // Functions in a ref keep MessageView memoized; the props themselves are rebuilt each render.
-  const deliveryActions = useRef({ send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard });
-  deliveryActions.current = { send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard };
-  const openSendMenu = useCallback((message: Message) => setSendMenu(message), []);
+  const deliveryActions = useRef({ send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear });
+  deliveryActions.current = { send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear };
+  const openSendMenu = useCallback((message: Message) => { setSendMenuError(''); setSendMenuBusy(null); setSendMenu(message); }, []);
   // The composer's own layout effect runs first (children commit before parents); settling here
   // moves the transcript with the input in a single frame, instead of squashing it then lifting it.
   const settleComposerGrow = useRef<(state: { wasAtBottom: boolean; topBefore: number }) => void>(() => {});
@@ -1376,6 +1442,31 @@ function ConversationContent(props: ConversationProps) {
   const discardDelivery = useCallback(async (message: Message) => {
     if (message.pendingId) await deliveryActions.current.discard(message.pendingId);
   }, []);
+  // A typed prompt is already in the TUI box: resend or clear it there, never by retyping.
+  const submitDelivery = useCallback(async (message: Message) => {
+    if (message.pendingId) await deliveryActions.current.submit(message.pendingId);
+  }, []);
+  const clearDelivery = useCallback(async (message: Message) => {
+    if (message.pendingId) await deliveryActions.current.clear(message.pendingId);
+  }, []);
+  // The phone sheet stays open while the server works, so a refusal can be read
+  // in place instead of vanishing with the closed sheet.
+  async function runSendMenuAction(action: 'submit' | 'clear' | 'retry' | 'reconcile' | 'discard') {
+    if (!sendMenu || sendMenuBusy) return;
+    const target = sendMenu;
+    setSendMenuError('');
+    setSendMenuBusy(action);
+    try {
+      await (action === 'submit' ? submitDelivery(target)
+        : action === 'clear' ? clearDelivery(target)
+        : action === 'retry' ? retryDelivery(target)
+        : action === 'reconcile' ? reconcileDelivery(target)
+        : discardDelivery(target));
+      setSendMenu(null);
+    } catch (error) {
+      setSendMenuError(error instanceof Error ? error.message : '操作失败，请在 Herdr 中处理。');
+    } finally { setSendMenuBusy(null); }
+  }
   const ownMessages = useMemo(() => messages.filter(message => message.agentId === agent.id), [messages, agent.id]);
   firstMessageId.current = ownMessages[0]?.id;
   listRef.current = ownMessages;
@@ -1844,7 +1935,7 @@ function ConversationContent(props: ConversationProps) {
   ];
   const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
     ? <ProcessGroup messages={row.messages} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
-    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onReconcileDelivery={reconcileDelivery} onDiscardDelivery={discardDelivery} />;
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onReconcileDelivery={reconcileDelivery} onDiscardDelivery={discardDelivery} onSubmitDelivery={submitDelivery} onClearDelivery={clearDelivery} />;
 
   // Dropping a file is an attachment gesture, not a navigation gesture: dragging text
   // over the pane must stay untouched, so only drags carrying `Files` arm the overlay.
@@ -1962,12 +2053,16 @@ function ConversationContent(props: ConversationProps) {
       </nav>}
     </div>
     </div>
-    {mobile && sendMenu && <Sheet open onClose={() => setSendMenu(null)} title={sendMenu.delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+    {mobile && sendMenu && <Sheet open onClose={() => { setSendMenu(null); setSendMenuError(''); }} title={sendMenu.delivery === 'typed_not_submitted' ? '已填入输入框，未发送' : sendMenu.delivery === 'unconfirmed' ? '送达未确认' : '发送失败'} role="menu" mobile navAction="cancel" className="cv-action-sheet is-overlay" scrimClassName="cv-sheet-layer">
+      {sendMenuError && <p className="cv-sheet-error" role="alert">{sendMenuError}</p>}
       <div className="cv-action-group">
-        {sendMenu.delivery === 'unconfirmed'
-          ? <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void reconcileDelivery(target).catch(() => {}); }}>检查状态</button>
-          : <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void retryDelivery(target).catch(() => {}); }}>重新发送</button>}
-        <button type="button" role="menuitem" onClick={() => { const target = sendMenu; setSendMenu(null); void discardDelivery(target).catch(() => {}); }}>删除</button>
+        {sendMenu.delivery === 'typed_not_submitted' ? <>
+          <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('submit')}>{sendMenuBusy === 'submit' ? <span className="cv-spinner" /> : '补发'}</button>
+          <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('clear')}>{sendMenuBusy === 'clear' ? <span className="cv-spinner" /> : '清空'}</button>
+        </> : sendMenu.delivery === 'unconfirmed'
+          ? <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('reconcile')}>{sendMenuBusy === 'reconcile' ? <span className="cv-spinner" /> : '检查状态'}</button>
+          : <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('retry')}>{sendMenuBusy === 'retry' ? <span className="cv-spinner" /> : '重新发送'}</button>}
+        <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('discard')}>{sendMenuBusy === 'discard' ? <span className="cv-spinner" /> : '删除'}</button>
       </div>
     </Sheet>}
     {fileDrag && !mobile && <div className="cv-drop-overlay" role="status" aria-live="polite">

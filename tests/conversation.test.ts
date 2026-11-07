@@ -29,7 +29,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
     onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),
-    pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {},
+    pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {}, onPendingSubmit: async () => {}, onPendingClear: async () => {},
     onConfigure: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
@@ -137,6 +137,22 @@ test('a prompt keeps its delivery status beside the bubble, never inside it', ()
   assert.doesNotMatch(render({ messages: [{ ...message, delivery: undefined }] }), /cv-send-status|cv-message-has-status/);
 });
 
+test('a typed prompt keeps its submit, clear and delete actions beside the bubble', () => {
+  const typed = { id: 'pending:t', panelId: 'p', agentId: 'a', role: 'user' as const, createdAt: '', pendingId: 't', delivery: 'typed_not_submitted' as const, deliveryDraft: 'old draft', deliveryError: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', blocks: [{ type: 'text' as const, text: 'old draft' }] };
+  const pending = [{ id: 't', agentId: 'a', panelId: 'p', text: 'old draft', contexts: [], state: 'typed_not_submitted' as const, draft: 'old draft', error: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', createdAt: '' }];
+  const html = render({ messages: [typed], pending });
+  assert.match(html, /cv-message-has-status/);
+  assert.match(html, /class="cv-send-typed"/);
+  assert.doesNotMatch(html, /class="cv-send-failed"|class="cv-send-unconfirmed"/);
+  assert.match(html, /aria-label="已填入输入框但未发送，点击处理"/);
+  assert.match(html, /title="已填入 Herdr 输入框，但未能确认发送。请补发或清空。"/);
+  assert.match(html, /TUI 输入框里有未发送的内容/);
+  assert.match(html, /cv-typed-notice-draft[^>]*>old draft</);
+  assert.doesNotMatch(html, /cv-queue/, 'typed text is never a queued row');
+  const plain = render({ messages: [{ ...typed, delivery: undefined, deliveryDraft: undefined, deliveryError: undefined }] });
+  assert.doesNotMatch(plain, /cv-send-typed|cv-typed-notice|TUI 输入框里有未发送的内容/, 'nothing appears without a typed prompt');
+});
+
 test('a busy Agent still allows sending and shows queued messages', () => {
   const agent = { ...props().agent, status: 'running' as const };
   const html = render({ agent, draft: { text: 'next', contexts: [] } });
@@ -193,6 +209,140 @@ test('delivery states stay actionable on desktop and phone', { timeout: 60000 },
       await app.page.locator('.cv-send-failed').click();
       await app.page.getByRole('menuitem', { name: '重新发送' }).click();
       await app.page.waitForFunction(`window.qa.retries.includes('e')`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('typed prompts resend or clear from the bubble and the composer notice on both layouts', { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const pending = [{ id: 't', agentId: 'a', panelId: 'p', text: 'old draft', contexts: [], state: 'typed_not_submitted' as const, draft: 'old draft', error: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', createdAt: '' }];
+    const message = { id: 'pending:t', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 't', delivery: 'typed_not_submitted' as const, deliveryDraft: 'old draft', deliveryError: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', blocks: [{ type: 'text' as const, text: 'old draft' }] };
+    const app = await openComposer(width, height, [], { pending, messages: [message] });
+    try {
+      const notice = app.page.locator('.cv-typed-notice');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /TUI 输入框里有未发送的内容/);
+      assert.match(await notice.innerText(), /old draft/);
+      assert.equal(await app.page.locator('.cv-queue').count(), 0, 'typed text never appears as a queued row');
+      const wide = await app.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.ok(wide[0] <= wide[1], `no horizontal scrolling (${wide[0]} <= ${wide[1]})`);
+
+      // The bubble opens three actions: resend, clear, delete.
+      const openActions = async () => {
+        // A successful action closes its surface after the server answers.
+        if (mobile) await app.page.locator('.cv-action-sheet').waitFor({ state: 'detached' });
+        else await app.page.locator('.cv-send-menu').waitFor({ state: 'detached' });
+        await app.page.locator('.cv-send-typed').click();
+        if (mobile) await app.page.locator('.cv-action-sheet').waitFor();
+        else await app.page.locator('.cv-send-menu').waitFor();
+      };
+      await openActions();
+      const sheetActions = mobile
+        ? await app.page.locator('.cv-action-sheet .cv-action-group button').allInnerTexts()
+        : await app.page.getByRole('menuitem').allInnerTexts();
+      assert.deepEqual(sheetActions, ['补发', '清空', '删除']);
+      if (mobile) {
+        for (const name of ['补发', '清空', '删除']) {
+          const box = await app.page.getByRole('menuitem', { name, exact: true }).boundingBox();
+          assert.ok(box && box.height >= 40, `${name} must be at least 40px tall`);
+        }
+      }
+      await app.page.getByRole('menuitem', { name: '补发', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.submits.includes('t')`);
+      await openActions();
+      await app.page.getByRole('menuitem', { name: '清空', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.clears.includes('t')`);
+      await openActions();
+      await app.page.getByRole('menuitem', { name: '删除', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.discards.includes('t')`);
+
+      // The composer notice carries the same two recoveries.
+      if (mobile) {
+        for (const name of ['补发', '清空']) {
+          const box = await notice.getByRole('button', { name, exact: true }).boundingBox();
+          assert.ok(box && box.height >= 40, `notice ${name} must be at least 40px tall`);
+        }
+      }
+      await notice.getByRole('button', { name: '补发', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.submits.length === 2`);
+      await notice.getByRole('button', { name: '清空', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.clears.length === 2`);
+      // The server pushes the cleared state; the notice disappears with it.
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ pending: [], messages: [{ ...message, delivery: undefined, deliveryDraft: undefined, deliveryError: undefined }] })})`);
+      await notice.waitFor({ state: 'detached' });
+      assert.equal(await app.page.locator('.cv-send-typed').count(), 0);
+      const narrow = await app.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.ok(narrow[0] <= narrow[1], `no horizontal scrolling after the notice (${narrow[0]} <= ${narrow[1]})`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a refused typed action keeps its surface and explains why on both layouts', { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const pending = [{ id: 't', agentId: 'a', panelId: 'p', text: 'old draft', contexts: [], state: 'typed_not_submitted' as const, draft: 'old draft', error: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', createdAt: '' }];
+    const message = { id: 'pending:t', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 't', delivery: 'typed_not_submitted' as const, deliveryDraft: 'old draft', deliveryError: '已填入 Herdr 输入框，但未能确认发送。请补发或清空。', blocks: [{ type: 'text' as const, text: 'old draft' }] };
+    const app = await openComposer(width, height, [], { pending, messages: [message] });
+    try {
+      // The composer notice shows the server's refusal and stays usable.
+      const notice = app.page.locator('.cv-typed-notice');
+      await notice.waitFor();
+      await app.page.evaluate(`window.qa.clearError = '草稿包含多行或附件，请在 Herdr 中处理。'`);
+      await notice.getByRole('button', { name: '清空', exact: true }).click();
+      const noticeError = app.page.locator('.cv-typed-notice-error');
+      await noticeError.waitFor();
+      assert.match(await noticeError.innerText(), /草稿包含多行或附件，请在 Herdr 中处理。/);
+      assert.equal(await notice.isVisible(), true, 'the notice survives a refused clear');
+      assert.equal(await notice.getByRole('button', { name: '清空', exact: true }).isEnabled(), true, 'the notice button recovers after the refusal');
+      const scroll = await app.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.ok(scroll[0] <= scroll[1], `no horizontal scrolling after the error (${scroll[0]} <= ${scroll[1]})`);
+      // A second attempt clears the previous refusal before it runs.
+      await app.page.evaluate(`window.qa.clearError = ''`);
+      await notice.getByRole('button', { name: '清空', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.clears.length === 2`);
+      assert.equal(await app.page.locator('.cv-typed-notice-error').count(), 0, 'a new attempt clears the old refusal');
+
+      // The bubble's own surface keeps the refusal in place, too.
+      await app.page.locator('.cv-send-typed').click();
+      if (mobile) {
+        const sheet = app.page.locator('.cv-action-sheet');
+        await sheet.waitFor();
+        await app.page.evaluate(`window.qa.clearError = '草稿包含多行或附件，请在 Herdr 中处理。'`);
+        await sheet.getByRole('menuitem', { name: '清空', exact: true }).click();
+        await app.page.waitForFunction(`window.qa.clears.length === 3`);
+        const sheetError = app.page.locator('.cv-action-sheet [role="alert"]');
+        await sheetError.waitFor();
+        assert.match(await sheetError.innerText(), /草稿包含多行或附件/);
+        assert.equal(await sheet.count(), 1, 'the sheet stays open after a refused clear');
+        assert.equal(await sheet.getByRole('menuitem', { name: '清空', exact: true }).isEnabled(), true, 'sheet actions recover after the refusal');
+        await app.page.evaluate(`window.qa.clearError = ''`);
+        await sheet.getByRole('menuitem', { name: '清空', exact: true }).click();
+        await app.page.waitForFunction(`window.qa.clears.length === 4`);
+        await sheet.waitFor({ state: 'detached' });
+        // Delete is destructive in the TUI too; a refused delete keeps the sheet and the reason.
+        await app.page.locator('.cv-send-typed').click();
+        await sheet.waitFor();
+        await app.page.evaluate(`window.qa.discardError = '删除失败，请在 Herdr 中处理。'`);
+        await sheet.getByRole('menuitem', { name: '删除', exact: true }).click();
+        await app.page.waitForFunction(`window.qa.discards.length === 1`);
+        await sheet.locator('[role="alert"]').waitFor();
+        assert.match(await sheet.locator('[role="alert"]').innerText(), /删除失败/);
+        assert.equal(await sheet.count(), 1, 'the sheet stays open after a refused delete');
+      } else {
+        await app.page.locator('.cv-send-menu').waitFor();
+        await app.page.evaluate(`window.qa.submitError = '输入框内容已变化'`);
+        await app.page.getByRole('menuitem', { name: '补发', exact: true }).click();
+        await app.page.waitForFunction(`window.qa.submits.length === 1`);
+        const menuError = app.page.locator('.cv-send-menu [role="alert"]');
+        await menuError.waitFor();
+        assert.match(await menuError.innerText(), /输入框内容已变化/);
+        assert.equal(await app.page.locator('.cv-send-menu').count(), 1, 'the menu stays open after a refused resend');
+        await app.page.evaluate(`window.qa.submitError = ''`);
+        await app.page.getByRole('menuitem', { name: '补发', exact: true }).click();
+        await app.page.waitForFunction(`window.qa.submits.length === 2`);
+        await app.page.locator('.cv-send-menu').waitFor({ state: 'detached' });
+      }
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
   }
@@ -546,13 +696,15 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
         onPendingSend: async id => { qa.retries.push(id); },
         onPendingReconcile: async id => { qa.reconciles.push(id); },
-        onPendingDiscard: async id => { qa.discards.push(id); },
+        onPendingDiscard: async id => { qa.discards.push(id); if (qa.discardError) throw new Error(qa.discardError); },
+        onPendingSubmit: async id => { qa.submits.push(id); if (qa.submitError) throw new Error(qa.submitError); },
+        onPendingClear: async id => { qa.clears.push(id); if (qa.clearError) throw new Error(qa.clearError); },
         onAnswer: async input => {
           qa.answers.push(input);
           const next = qa.answerQueue.shift() ?? { outcome: 'delivered' };

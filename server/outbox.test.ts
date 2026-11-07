@@ -31,6 +31,19 @@ test('outbox round-trips non-terminal messages in delivery order', async t => {
   assert.deepEqual(restored.receipts, [receipt('request-1', 'a')]);
 });
 
+test('a typed message and its draft survive the outbox round-trip', async t => {
+  const root = await directory(t);
+  const path = join(root, 'outbox.json');
+  const typed: PendingMessage = {
+    ...pending('typed', 'typed_not_submitted', '2026-01-01T00:00:03.000Z'),
+    draft: '未发送的草稿', blockedBy: 'older-pending',
+  };
+  await writeOutbox(path, { pending: [typed], receipts: [{ ...receipt('request-typed', 'typed'), state: 'typed_not_submitted' }] });
+  const restored = await readOutbox(path);
+  assert.deepEqual(restored.pending, [typed]);
+  assert.equal(restored.receipts[0].state, 'typed_not_submitted');
+});
+
 test('a missing or malformed outbox is an empty outbox, not a boot failure', async t => {
   const root = await directory(t);
   assert.deepEqual(await readOutbox(join(root, 'missing.json')), { pending: [], receipts: [] });

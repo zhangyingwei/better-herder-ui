@@ -22,7 +22,7 @@ export interface OutboxState {
   receipts: OutboxReceipt[];
 }
 
-const STATES = new Set<PendingMessage['state']>(['queued', 'sending', 'sent', 'unconfirmed', 'error']);
+const STATES = new Set<PendingMessage['state']>(['queued', 'sending', 'sent', 'unconfirmed', 'error', 'typed_not_submitted']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -37,7 +37,9 @@ function validPending(value: unknown): value is PendingMessage {
     && Array.isArray(value.contexts) && value.contexts.every(context => typeof context === 'string')
     && typeof value.state === 'string' && STATES.has(value.state as PendingMessage['state'])
     && typeof value.createdAt === 'string' && Number.isFinite(Date.parse(value.createdAt))
-    && (value.error === undefined || typeof value.error === 'string');
+    && (value.error === undefined || typeof value.error === 'string')
+    && (value.draft === undefined || typeof value.draft === 'string')
+    && (value.blockedBy === undefined || typeof value.blockedBy === 'string');
 }
 
 function validReceipt(value: unknown): value is OutboxReceipt {

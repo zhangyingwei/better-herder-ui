@@ -40,6 +40,9 @@ function pushKeys(): { p256dh: string; auth: string } {
 
 const W1 = 'herdr-workspace-one', W2 = 'herdr-workspace-two';
 const T1 = 'herdr-tab-one', T2 = 'herdr-tab-two', A1 = 'herdr-pane-agent';
+/** Claude's prompt box between its two rules; typed text carries a foreground color, as in the TUI. */
+const EMPTY_CLAUDE_BOX = '────────────────────────────────\n❯ \n────────────────────────────────\n';
+const claudeBox = (text: string) => `────────────────────────────────\n❯ \x1b[37m${text}\x1b[0m\n────────────────────────────────\n`;
 const capability: AgentCapability = { kind: 'claude', name: 'Claude Code', available: true, models: [{ id: '', name: 'CLI 默认' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'gpt-6-sol', name: 'GPT-6-Sol' }], reasoning: ['', 'low', 'high'], commands: [], supportsSubagents: true };
 type Rpc = { method: string; params: Record<string, unknown>; timeoutMs?: number };
 
@@ -52,6 +55,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   /** Test-only gate at the start of workspace.create; tests can hold a restore mid-flight. */
   onCreate?: (params: Record<string, unknown>) => void | Promise<void>;
   onPrompt?: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+  onRead?: (params: Record<string, unknown>) => void | Promise<void>;
   onSendText?: (params: Record<string, unknown>) => void | Promise<void>;
   /** Lets a test advance the visible menu after a key, the way a real TUI redraws. */
   onSendKeys?: (params: Record<string, unknown>) => void | Promise<void>;
@@ -72,7 +76,15 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       case 'session.snapshot':
         result = { snapshot: structuredClone({ ...this.native, agents: this.native.panes.filter(pane => pane.agent) }) };
         break;
-      case 'agent.read': result = { read: { text: this.output.get(String(params.target)) || '' } }; break;
+      case 'agent.read': {
+        await this.onRead?.(params);
+        const pane = this.native.panes.find(item => item.pane_id === String(params.target));
+        const raw = this.output.get(String(params.target)) || '';
+        // A Claude pane always has an input box in an idle TUI. An unset fixture screen would
+        // otherwise look unreadable to the send gate and block every existing send test.
+        result = { read: { text: raw === '' && params.format === 'ansi' && pane?.agent === 'claude' ? EMPTY_CLAUDE_BOX : raw } };
+        break;
+      }
       case 'pane.list': result = { panes: this.native.panes.map(pane => ({ pane_id: pane.pane_id })) }; break;
       case 'workspace.create': {
         await this.onCreate?.(params);
@@ -1813,6 +1825,237 @@ test('a delivered prompt stays idempotent for the same request ID', async t => {
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a delivered prompt is never sent twice');
 });
 
+/** A stalled prompt leaves the text in Claude's box; this is the state the workbench must expose. */
+async function typedFixture(t: TestContext, text = 'OLD DRAFT') {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => {
+    f.herdr.output.set(A1, claudeBox(text));
+    throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' });
+  };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: text, requestId: `typed-${text}` });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'typed_not_submitted'), 'the stalled prompt to become typed_not_submitted');
+  return { f, pendingId };
+}
+
+test('a draft already in Claude\'s box blocks a new send instead of merging the two texts', async t => {
+  const { f, pendingId: oldId } = await typedFixture(t);
+  const typed = f.server.snapshot().pending.find(item => item.id === oldId)!;
+  assert.equal(typed.draft, 'OLD DRAFT');
+  const bubble = f.server.snapshot().messages.find(message => message.pendingId === oldId)!;
+  assert.equal(bubble.delivery, 'typed_not_submitted');
+  assert.equal(bubble.deliveryDraft, 'OLD DRAFT');
+  assert.equal((await f.call('POST', `/api/agents/${A1}/pending/${oldId}/send`, {})).statusCode, 409);
+
+  const second = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'draft-new' });
+  assert.equal(second.statusCode, 200, second.body);
+  const newId = second.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === newId && item.state === 'error'), 'the new send to be refused by the old draft');
+  const blocked = f.server.snapshot().pending.find(item => item.id === newId)!;
+  assert.equal(blocked.blockedBy, oldId);
+  assert.equal(blocked.draft, 'OLD DRAFT');
+  assert.match(blocked.error ?? '', /上一条未发送/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'the new message is never typed over the old draft');
+  assert.equal(f.server.snapshot().pending.find(item => item.id === oldId)?.state, 'typed_not_submitted');
+  const blockedBubble = f.server.snapshot().messages.find(message => message.pendingId === newId)!;
+  assert.equal(blockedBubble.delivery, 'error');
+  assert.equal(blockedBubble.deliveryBlockedBy, oldId);
+});
+
+test('an unrecognized draft is refused and never cleared automatically', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, claudeBox('MANUAL DRAFT'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'foreign-draft' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the foreign draft to block the send');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.equal(item.blockedBy, undefined);
+  assert.equal(item.draft, 'MANUAL DRAFT');
+  assert.match(item.error ?? '', /先在 Herdr 中处理/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'a foreign draft is never cleared');
+});
+
+test('a non-empty screen without a Claude box fails closed', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, 'REVIEW YOUR ANSWERS\n❯ 1. Submit');
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'no-box' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the unreadable box to block the send');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.match(item.error ?? '', /无法读取 Herdr 输入框/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+});
+
+test('retrying an error whose text is already in the box becomes typed, not a dead end', async t => {
+  const f = await setup(t);
+  f.herdr.onPrompt = () => { throw new Error('fixture prompt failure'); };
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'ERROR DRAFT', requestId: 'error-draft' });
+  assert.equal(first.statusCode, 200, first.body);
+  const pendingId = first.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the first attempt to fail definitively');
+  // A later TUI frame can reveal that the failed call did type the text after all.
+  f.herdr.output.set(A1, claudeBox('ERROR DRAFT'));
+  const retried = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/send`, {});
+  assert.equal(retried.statusCode, 409, retried.body);
+  await waitUntil(() => f.server.snapshot().pending.find(item => item.id === pendingId)?.state === 'typed_not_submitted', 'the retry to expose the existing text as typed');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.equal(item.draft, 'ERROR DRAFT');
+  assert.equal(item.blockedBy, undefined);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'the retry must not type the same text again');
+});
+
+test('a blank visible frame fails closed instead of typing blind', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, '   \n  \n');
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'blank-frame' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the blank frame to block the send');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.match(item.error ?? '', /无法读取 Herdr 输入框/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+});
+
+test('a grey suggestion is not a draft and does not block the send', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, '────────────────────────────────\n❯ \x1b[2m建议的下一句\x1b[0m\n────────────────────────────────\n');
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'suggestion-only' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'sent'), 'a suggestion-only box to allow the send');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+});
+
+test('补发 sends Enter for the matching box text and never retypes it', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.onSendKeys = params => {
+    if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  };
+  const submitted = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/submit`, {});
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().state, 'unconfirmed');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.equal(item.state, 'unconfirmed');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, '补发 must not call agent.prompt again');
+});
+
+test('清空 removes the warning only after the matching box is actually empty', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.onSendKeys = async params => {
+    if ((params.keys as string[]).includes('ctrl+k')) f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  };
+  const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(cleared.json().cleared, 'OLD DRAFT');
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+  const keys = f.herdr.callsFor('agent.send_keys').at(-1)?.params.keys;
+  assert.deepEqual(keys, ['ctrl+k', 'ctrl+u']);
+  assert.equal(f.server.snapshot().messages.some(message => message.pendingId === pendingId), false);
+});
+
+test('a failed 清空 keeps the typed warning instead of hiding the leftover text', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.onSendKeys = () => { /* The TUI did not clear. */ };
+  const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
+  assert.equal(cleared.statusCode, 409, cleared.body);
+  assert.match(cleared.json().error, /清空失败/);
+  assert.equal(f.server.snapshot().pending.find(item => item.id === pendingId)?.state, 'typed_not_submitted');
+});
+
+test('清空 removes a stale warning when the TUI box is already empty', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(cleared.json().cleared, '');
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'nothing is typed into an already empty box');
+});
+
+test('清空 and 补发 refuse when the box now holds a different draft', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
+  assert.equal(cleared.statusCode, 409, cleared.body);
+  assert.match(cleared.json().error, /内容已变化/);
+  const submitted = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/submit`, {});
+  assert.equal(submitted.statusCode, 409, submitted.body);
+  assert.match(submitted.json().error, /内容已变化/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'a different draft is never cleared or submitted');
+  assert.equal(f.server.snapshot().pending.find(item => item.id === pendingId)?.state, 'typed_not_submitted');
+});
+
+test('删除 a typed warning leaves a different draft untouched', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const discarded = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/discard`, {});
+  assert.equal(discarded.statusCode, 200, discarded.body);
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'the foreign draft is not ours to clear');
+});
+
+test('deleting a typed message clears its box before removing the warning', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  f.herdr.onSendKeys = async params => {
+    if ((params.keys as string[]).includes('ctrl+k')) f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  };
+  const discarded = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/discard`, {});
+  assert.equal(discarded.statusCode, 200, discarded.body);
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+  assert.ok(f.herdr.callsFor('agent.send_keys').some(call => Array.isArray(call.params.keys) && (call.params.keys as string[]).includes('ctrl+k')));
+});
+
+test('a typed message survives a restart and is never resent automatically', async t => {
+  const { f, pendingId } = await typedFixture(t);
+  await f.restart();
+  const state = f.server.snapshot();
+  const item = state.pending.find(entry => entry.id === pendingId);
+  assert.equal(item?.state, 'typed_not_submitted');
+  assert.equal(item?.draft, 'OLD DRAFT');
+  const bubble = state.messages.find(message => message.pendingId === pendingId);
+  assert.equal(bubble?.delivery, 'typed_not_submitted');
+  assert.equal(bubble?.deliveryDraft, 'OLD DRAFT');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'restoring a typed message must not type it again');
+});
+
+test('a typed warning clears once the transcript proves the user submitted it in the TUI', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  f.herdr.onPrompt = () => {
+    f.herdr.output.set(A1, claudeBox('SENT BY HAND'));
+    throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' });
+  };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'SENT BY HAND', requestId: 'typed-then-manual' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'typed_not_submitted'), 'the stalled prompt to become typed');
+  const panelId = f.server.snapshot().agents.find(item => item.id === A1)!.panelId;
+  transcript = [{ id: 'manual-row', agentId: A1, panelId, role: 'user', createdAt: new Date().toISOString(), blocks: [{ type: 'text', text: 'SENT BY HAND' }] }];
+  const pane = f.herdr.native.panes.find(item => item.pane_id === A1)!;
+  pane.revision = (pane.revision ?? 0) + 1;
+  await f.server.source.refreshFresh();
+  await waitUntil(() => f.server.snapshot().messages.find(message => message.pendingId === pendingId)?.delivery === undefined, 'the manual submit to clear the typed warning');
+  const reconciled = f.server.snapshot().pending.find(item => item.id === pendingId);
+  assert.ok(!reconciled || reconciled.state === 'sent', 'the typed receipt is either sent or pruned after the transcript proof');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'reconciliation must not type the prompt again');
+});
+
+test('a model change is not typed over an existing Claude draft', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  f.herdr.output.set(A1, claudeBox('KEEP MY DRAFT'));
+  const changed = await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet' });
+  assert.equal(changed.statusCode, 409, changed.body);
+  assert.match(changed.json().error, /未发送的内容/);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  assert.equal(f.server.snapshot().agents.find(item => item.id === A1)?.pendingConfig?.state, 'error');
+});
+
 test('a stalled prompt is not called sent just because the Agent state changed', async t => {
   const f = await setup(t);
   f.herdr.onPrompt = () => {
@@ -2467,7 +2710,7 @@ test('a queued model change is applied before the next queued message, not after
   assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
 
   f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
-  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  f.herdr.output.set(A1, `❯ /model sonnet\n  ⎿  Set model to Sonnet\n${EMPTY_CLAUDE_BOX}`);
   await f.call('GET', '/api/state');
   for (let i = 0; i < 30 && f.herdr.callsFor('agent.prompt').length < 2; i++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'hello after switch']);
@@ -2498,7 +2741,7 @@ test('send now while a model change is queued keeps the message queued instead o
   assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'neither the model change nor the message may type while the Agent is working');
 
   f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
-  f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
+  f.herdr.output.set(A1, `❯ /model sonnet\n  ⎿  Set model to Sonnet\n${EMPTY_CLAUDE_BOX}`);
   await f.call('GET', '/api/state');
   await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === 'after the switch'), 'the queued message to send after the model change');
   assert.deepEqual(f.herdr.callsFor('agent.prompt').map(call => call.params.text), ['/model sonnet', 'after the switch']);

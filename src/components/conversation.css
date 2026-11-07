@@ -89,14 +89,23 @@
 .cv-send-unconfirmed { display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-circle); background: #b58a3c; color: var(--color-white); font-size: 12px; font-weight: 700; line-height: 1; }
 .cv-send-unconfirmed .cv-spinner { width: 11px; height: 11px; border-color: var(--color-white); border-right-color: transparent; }
 .cv-send-unconfirmed:hover { background: #9c752f; }
+/* The text is already in the TUI box; the amber mark says it never left. */
+.cv-send-typed { display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-circle); background: #b07f2f; color: var(--color-white); font-size: 12px; font-weight: 700; line-height: 1; }
+.cv-send-typed .cv-spinner { width: 11px; height: 11px; border-color: var(--color-white); border-right-color: transparent; }
+.cv-send-typed:hover { background: #986a24; }
+.cv-send-menu .cv-spinner { width: 12px; height: 12px; margin: 0 auto; }
+/* The shared popover puts the buttons in its body; keep them a vertical menu. */
+.cv-send-menu .ui-overlay-body { display: flex; flex-direction: column; }
 .cv-send-menu { position: absolute; right: calc(100% + 6px); bottom: 0; display: flex; flex-direction: column; min-width: 104px; padding: 4px; border: 1px solid #e4e4de; border-radius: var(--radius-xl); background: var(--color-white); box-shadow: 0 12px 32px rgba(35, 35, 30, .14); }
 /* The shared Popover now owns placement and the outside click; the class keeps
    the menu's chrome and is the E2E hook. Inline engine coordinates win. */
 .cv-send-menu.is-overlay { position: fixed; inset: auto; z-index: 6; min-width: 0; }
-.cv-send-menu button { padding: 7px 11px; border-radius: var(--radius-md); color: var(--color-ink); font-size: var(--text-base); text-align: left; white-space: nowrap; }
+.cv-send-menu button { padding: 7px 11px; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-ink); font: inherit; font-size: var(--text-base); text-align: left; white-space: nowrap; }
 .cv-send-menu button:hover:not(:disabled) { background: var(--color-fill); }
 .cv-send-menu button:disabled { opacity: .5; }
 .cv-send-menu .is-danger { color: #b04a33; }
+/* 132px wide: wrap the server's refusal instead of clipping it. */
+.cv-send-menu .cv-send-menu-error { margin: 2px 0 4px; padding: 0 8px; color: #a2553f; font-size: var(--text-sm); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
 .cv-markdown { min-width: 0; overflow-wrap: anywhere; }
 .cv-markdown > :first-child { margin-top: 0; }
 .cv-markdown > :last-child { margin-bottom: 0; }
@@ -424,6 +433,18 @@
 .cv-queue-action { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 64px; height: 26px; padding: 0 10px; border: 1px solid #dcdcd2; border-radius: var(--radius-pill); background: var(--color-white); color: var(--color-ink-secondary); font-size: var(--text-md); white-space: nowrap; }
 .cv-queue-discard { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-circle); color: var(--color-muted-mid); }
 .cv-queue-discard:hover { background: var(--color-fill-strong); color: var(--color-ink-secondary); }
+/* Text stranded in the TUI input box: one compact row above the composer, not a banner. */
+.cv-typed-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; max-width: 780px; min-width: 0; margin: 0 auto 8px; padding: 7px 9px 7px 12px; border: 1px solid #eadbc0; border-radius: var(--radius-xl); background: #fdf8ee; animation: cv-queue-in var(--dur-popover) var(--ease-pane) both; }
+.cv-typed-notice-copy { display: flex; align-items: baseline; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.cv-typed-notice-title { flex: none; color: #85602c; font-size: var(--text-md); font-weight: 500; white-space: nowrap; }
+.cv-typed-notice-draft { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a2895f; font: var(--text-sm)/1.5 var(--cv-mono); }
+.cv-typed-notice-actions { display: flex; flex: none; align-items: center; gap: 4px; }
+.cv-typed-notice-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 26px; padding: 0 9px; border: 1px solid #e5d4b4; border-radius: var(--radius-md); background: #fffdf8; color: #7a5a2c; font-size: var(--text-md); white-space: nowrap; }
+.cv-typed-notice-actions button:hover:not(:disabled) { background: #f6ecda; }
+.cv-typed-notice-actions button:disabled { opacity: .5; }
+.cv-typed-notice-actions .cv-spinner { width: 12px; height: 12px; }
+/* A refused resend/clear keeps the notice; this line says why. */
+.cv-typed-notice-error { flex: 1 1 100%; margin: 0; color: #a2553f; font-size: var(--text-sm); line-height: 1.55; overflow-wrap: anywhere; }
 /* The run status floats over the messages: no strip of its own, the reply scrolls behind it. */
 .cv-running-dock { display: flex; flex: none; justify-content: center; pointer-events: none; animation: cv-dock-in var(--dur-popover) var(--ease-pane) .14s both; }
 .cv-running-dock.is-leaving { animation: cv-dock-out var(--dur-slow) ease both; }
@@ -556,6 +577,12 @@
   .cv-markdown h3 { font-size: var(--text-4xl); }
   .cv-markdown :is(h4, h5, h6) { font-size: var(--text-3xl); }
   .cv-pending-arrow { height: 40px; padding: 0 10px; }
+  /* Phones let the typed notice wrap instead of squeezing the draft off-screen. */
+  .cv-typed-notice { flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; }
+  .cv-typed-notice-copy { flex: 1 1 160px; }
+  .cv-typed-notice-title { font-size: var(--text-base); white-space: normal; }
+  .cv-typed-notice-actions { margin-left: auto; }
+  .cv-typed-notice-actions button { min-height: 40px; padding-inline: 14px; font-size: var(--text-lg); }
   .cv-pending-retry { min-height: 40px; }
   .cv-pending-jump { min-height: 44px; }
   .cv-pending { padding: 15px 14px; }
@@ -597,6 +624,8 @@
   .cv-action-group button { display: block; width: 100%; min-height: 50px; border-bottom: .5px solid rgba(85, 85, 75, .18); color: var(--color-ink); font-size: var(--text-2xl); text-align: center; }
   .cv-action-group button:last-child { border-bottom: 0; }
   .cv-action-group button:active:not(:disabled) { transform: none; background: var(--color-fill-strong); }
+  /* A refused action keeps the sheet open; the reason sits above the grouped rows. */
+  .cv-sheet-error { margin: 0 2px 10px; color: #a2553f; font-size: var(--text-lg); line-height: 1.55; text-align: center; overflow-wrap: anywhere; }
   .cv-history-group { overflow: hidden; border-radius: var(--radius-xl); background: rgba(255, 255, 255, .98); }
   .cv-history-item { display: block; width: 100%; min-height: 50px; padding: 12px 16px; border-bottom: .5px solid rgba(85, 85, 75, .18); color: var(--color-ink); font-size: var(--text-lg); line-height: 1.5; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cv-history-item:last-child { border-bottom: 0; }

@@ -25,6 +25,7 @@ import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRoo
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
 import { parseQuestionMenu, promptShape, reviewing, type Menu, type PromptShape } from './question-menu.js';
+import { parseClaudeInput, previewClaudeInput, sameClaudeInput, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
 import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
@@ -294,7 +295,7 @@ export async function createApp(options: AppOptions) {
   function outboxPending() {
     const cutoff = Date.now() - 7 * 24 * 60 * 60_000;
     return allPending()
-      .filter(item => (item.state === 'queued' || item.state === 'sending' || item.state === 'unconfirmed') && Date.parse(item.createdAt) >= cutoff)
+      .filter(item => (item.state === 'queued' || item.state === 'sending' || item.state === 'unconfirmed' || item.state === 'typed_not_submitted') && Date.parse(item.createdAt) >= cutoff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       // A hard cap keeps a pathological queue from turning every snapshot into a large object.
       .slice(-500);
@@ -352,7 +353,7 @@ export async function createApp(options: AppOptions) {
       ? { ...stored, state: 'unconfirmed' as const, error: '服务重启前这条消息正在发送；送达未确认，请先在 Herdr 中查看，避免重复发送。' }
       : stored;
     const list = pending.get(item.agentId) ?? []; list.push(item); pending.set(item.agentId, list);
-    if (item.state === 'unconfirmed') hydrateProvisional(item);
+    if (item.state === 'unconfirmed' || item.state === 'typed_not_submitted') hydrateProvisional(item);
   }
   for (const stored of restoredOutbox.receipts) {
     if (stored.expires <= Date.now()) continue;
@@ -403,6 +404,104 @@ export async function createApp(options: AppOptions) {
       }
       throw error;
     }
+  }
+  /**
+   * Claude's prompt is an append-only text box: `agent.prompt` adds to whatever is already
+   * typed there. Reading the box before and after a send is the only way to tell an old draft
+   * from our own text without a second message database.
+   */
+  type ClaudeBox = { state: ClaudeInputState; raw: string };
+  type ClaudeGateBlock = { code: 'input_draft' | 'input_unreadable'; message: string; draft?: string; ownerId?: string; self?: boolean };
+  const TYPED_NOT_SUBMITTED_ERROR = '已填入 Herdr 输入框，但未能确认发送。请补发或清空。';
+  const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  const claudeBoxMatches = (draft: string, item: PendingMessage) =>
+    sameClaudeInput(draft, promptText(item)) || sameClaudeInput(draft, item.text);
+  async function readClaudeBox(targetId: string): Promise<ClaudeBox> {
+    const read = async () => screenText(await transport.call<any>('agent.read', {
+      target: targetId, source: 'visible', format: 'ansi', strip_ansi: false,
+    }, 2000));
+    let raw = '';
+    try { raw = await read(); }
+    catch { return { state: { kind: 'unreadable', reason: 'ansi' }, raw }; }
+    let state = parseClaudeInput(raw);
+    // A TUI redraw can be caught between the two horizontal rules. One short retry absorbs that
+    // torn frame; a still unreadable box fails closed instead of typing into unknown content.
+    if (state.kind === 'unreadable') {
+      await pause(120);
+      try { raw = await read(); state = parseClaudeInput(raw); } catch { /* Keep the first result. */ }
+    }
+    return { state, raw };
+  }
+  /** Find the pending message whose text is already sitting in the box, newest first. */
+  function claudeDraftOwner(agentId: string, draft: string, excludeId?: string) {
+    return allPending()
+      .filter(item => item.agentId === agentId && item.id !== excludeId
+        && (item.state === 'unconfirmed' || item.state === 'error' || item.state === 'typed_not_submitted'))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .find(item => claudeBoxMatches(draft, item));
+  }
+  /** A non-empty box blocks the send; it never authorizes clearing text we cannot identify. */
+  async function claudeSendGate(target: { id: string; kind?: string }, item: PendingMessage): Promise<ClaudeGateBlock | null> {
+    if (target.kind !== 'claude') return null;
+    const { state } = await readClaudeBox(target.id);
+    if (state.kind === 'empty' || state.kind === 'suggestion') return null;
+    // A completely blank visible frame can be a TUI redraw or a pane that has not drawn yet.
+    // Treat it like an unreadable box: never type into a screen we cannot identify.
+    if (state.kind === 'none' || state.kind === 'unreadable') return { code: 'input_unreadable', message: '无法读取 Herdr 输入框，请稍后重试。' };
+    const draft = previewClaudeInput(state.content);
+    // A retry can find its own text from an earlier attempt that Herdr failed to confirm. That
+    // is not a foreign draft: expose it as typed so the bubble offers 补发/清空 instead of a
+    // dead-end error whose only actions would type the same text again.
+    if (claudeBoxMatches(state.content, item)) {
+      return { code: 'input_draft', message: '这条消息的文本已在输入框中，请补发或清空。', draft, self: true };
+    }
+    const owner = claudeDraftOwner(target.id, state.content, item.id);
+    if (owner) return { code: 'input_draft', message: 'Herdr 输入框里还有上一条未发送的内容，请先补发或清空。', draft, ownerId: owner.id };
+    return { code: 'input_draft', message: 'Herdr 输入框里有未发送的内容，请先在 Herdr 中处理。', draft };
+  }
+  /**
+   * After a failed prompt, prove whether the text is still in the box. A stalled call usually
+   * means the text was typed but Enter was not consumed; that is a distinct, actionable state.
+   */
+  async function claudeTypedAfterFailure(targetId: string, item: PendingMessage): Promise<string | null> {
+    let matched = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) await pause(200);
+      const { state } = await readClaudeBox(targetId);
+      if (state.kind === 'draft') {
+        if (!claudeBoxMatches(state.content, item)) return null;
+        // Require two consecutive frames. A single torn redraw can still show the pre-submit
+        // box while the turn is already starting; a real leftover draft persists.
+        if (matched) return previewClaudeInput(state.content);
+        matched = true;
+        continue;
+      }
+      if (state.kind === 'unreadable') { matched = false; continue; }
+      return null;
+    }
+    return null;
+  }
+  /** Clear keys and prove the box is actually empty; a failed clear must keep the warning. */
+  async function clearClaudeBox(targetId: string) {
+    await transport.call('agent.send_keys', { target: targetId, keys: ['ctrl+k', 'ctrl+u'] }, 5000);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await pause(attempt ? 250 : 120);
+      const { state } = await readClaudeBox(targetId);
+      if (state.kind === 'empty' || state.kind === 'suggestion' || state.kind === 'none') return;
+      if (state.kind === 'unreadable') continue;
+    }
+    fail('清空失败，请在 Herdr 中处理。', 409);
+  }
+  /** Deleting a typed warning must not leave the same text in the TUI to merge with the next send. */
+  async function discardTypedItem(target: { id: string; kind?: string }, item: PendingMessage) {
+    const box = await readClaudeBox(target.id);
+    if (box.state.kind === 'unreadable' || box.state.kind === 'none') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
+    if (box.state.kind === 'empty' || box.state.kind === 'suggestion') return;
+    if (box.state.kind === 'draft' && claudeBoxMatches(box.state.content, item)) {
+      if (!box.state.clearable) fail('草稿包含多行或附件，请在 Herdr 中处理。', 409);
+      await clearClaudeBox(target.id);
+    }
+    // A different draft is not ours; removing the bubble leaves it untouched.
   }
   /**
    * Herdr acknowledges a prompt once the text and Enter are queued, not when the Agent starts a
@@ -506,7 +605,10 @@ export async function createApp(options: AppOptions) {
       message: {
         id: provisionalId(item.id), panelId: item.panelId, agentId: item.agentId, role: 'user',
         blocks: [{ type: 'text', text: item.text }], contexts: item.contexts, createdAt: item.createdAt,
-        delivery: 'unconfirmed', deliveryError: item.error ?? '送达未确认；请先在 Herdr 中查看，避免重复发送。', pendingId: item.id,
+        delivery: item.state === 'typed_not_submitted' ? 'typed_not_submitted' : item.state === 'error' ? 'error' : 'unconfirmed',
+        deliveryError: item.error ?? (item.state === 'typed_not_submitted' ? TYPED_NOT_SUBMITTED_ERROR : '送达未确认；请先在 Herdr 中查看，避免重复发送。'),
+        ...(item.draft ? { deliveryDraft: item.draft } : {}), ...(item.blockedBy ? { deliveryBlockedBy: item.blockedBy } : {}),
+        pendingId: item.id,
       },
     });
   }
@@ -514,7 +616,7 @@ export async function createApp(options: AppOptions) {
     const id = provisionalId(item.id), existing = provisional.get(id);
     if (existing) {
       existing.message.delivery = 'sending';
-      delete existing.message.deliveryError;
+      delete existing.message.deliveryError; delete existing.message.deliveryDraft; delete existing.message.deliveryBlockedBy;
     } else {
       provisional.set(id, {
         item,
@@ -532,14 +634,16 @@ export async function createApp(options: AppOptions) {
     const entry = provisional.get(provisionalId(item.id));
     if (!entry) return;
     entry.message.delivery = undefined;
-    delete entry.message.deliveryError;
+    delete entry.message.deliveryError; delete entry.message.deliveryDraft; delete entry.message.deliveryBlockedBy;
     publishView();
   }
   function markProvisionalError(item: PendingMessage, error: unknown) {
     const entry = provisional.get(provisionalId(item.id));
     if (!entry) return;
     entry.message.delivery = 'error';
-    entry.message.deliveryError = deliveryErrorText(error);
+    entry.message.deliveryError = item.error ?? deliveryErrorText(error);
+    if (item.draft) entry.message.deliveryDraft = item.draft; else delete entry.message.deliveryDraft;
+    if (item.blockedBy) entry.message.deliveryBlockedBy = item.blockedBy; else delete entry.message.deliveryBlockedBy;
     publishView();
   }
   function markProvisionalUnconfirmed(item: PendingMessage) {
@@ -547,6 +651,16 @@ export async function createApp(options: AppOptions) {
     if (!entry) return;
     entry.message.delivery = 'unconfirmed';
     entry.message.deliveryError = item.error || '送达未确认；请先在 Herdr 中查看，避免重复发送。';
+    delete entry.message.deliveryDraft; delete entry.message.deliveryBlockedBy;
+    publishView();
+  }
+  function markProvisionalTyped(item: PendingMessage) {
+    const entry = provisional.get(provisionalId(item.id));
+    if (!entry) return;
+    entry.message.delivery = 'typed_not_submitted';
+    entry.message.deliveryError = item.error || TYPED_NOT_SUBMITTED_ERROR;
+    if (item.draft) entry.message.deliveryDraft = item.draft; else delete entry.message.deliveryDraft;
+    delete entry.message.deliveryBlockedBy;
     publishView();
   }
   function dropProvisional(item: PendingMessage) {
@@ -595,7 +709,7 @@ export async function createApp(options: AppOptions) {
       return body.startsWith(item.text) || (body.includes(item.text) && body.length <= item.text.length + 2048);
     });
   }
-  type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue';
+  type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue' | 'typed';
   async function deliver(target: { id: string; kind?: string }, item: PendingMessage): Promise<DeliveryOutcome> {
     const blockedByConfig = configBlocking(target.id);
     if (blockedByConfig) {
@@ -604,19 +718,58 @@ export async function createApp(options: AppOptions) {
       if (item.state !== 'queued') { item.state = 'queued'; delete item.error; publishPending(); }
       return 'requeue';
     }
-    item.state = 'sending'; delete item.error; publishPending();
+    item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
     showProvisional(item);
+    let gate: ClaudeGateBlock | null = null;
+    let typedDraft: string | null = null;
+    // Read through functions so TypeScript does not narrow the captured values to their
+    // initialization; the assignments happen inside the Agent-lock callback.
+    const currentGate = () => gate;
+    const currentTyped = () => typedDraft;
     try {
       await withAgentLock(target.id, async () => {
         // A change requested in the composer owns the prompt surface until it is applied.
         if (configBlocking(target.id)) throw Object.assign(new Error('模型设置正在应用，请稍后发送。'), { requeue: true });
-        await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
+        gate = await claudeSendGate(target, item);
+        if (gate) throw Object.assign(new Error(gate.message), { claudeGate: gate });
+        try {
+          await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
+        } catch (error) {
+          // A failed call may still have typed the text. Read before classifying so a stall
+          // becomes an actionable "补发/清空" state instead of a failed message that gets retyped.
+          if (target.kind === 'claude') typedDraft = await claudeTypedAfterFailure(target.id, item);
+          throw error;
+        }
       });
     } catch (error) {
       if ((error as { requeue?: boolean }).requeue) {
         dropProvisional(item);
-        item.state = 'queued'; delete item.error; publishPending();
+        item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
         return 'requeue';
+      }
+      const blocked = currentGate();
+      if (blocked) {
+        if (blocked.self) {
+          // Our own unsubmitted text is actionable: it becomes the same typed state as a
+          // failed post-send read, so 补发/清空 are offered instead of another blind retry.
+          item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR;
+          if (blocked.draft !== undefined) item.draft = blocked.draft; else delete item.draft;
+          delete item.blockedBy; publishPending(); markProvisionalTyped(item);
+          return 'typed';
+        }
+        // Never clear someone else's draft, and never type the new message over it. The new
+        // message becomes an error the user can retry after resolving the older one.
+        item.state = 'error'; item.error = blocked.message;
+        if (blocked.draft !== undefined) item.draft = blocked.draft; else delete item.draft;
+        if (blocked.ownerId) item.blockedBy = blocked.ownerId; else delete item.blockedBy;
+        publishPending(); markProvisionalError(item, error);
+        return 'error';
+      }
+      const typed = currentTyped();
+      if (typed !== null) {
+        item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR; item.draft = typed; delete item.blockedBy;
+        publishPending(); markProvisionalTyped(item);
+        return 'typed';
       }
       if (await landedAfterUncertain(target, item, error)) {
         // The prompt did land despite the uncertain reply; fall through to the sent state.
@@ -648,8 +801,10 @@ export async function createApp(options: AppOptions) {
     reconcileProvisional(source.snapshot());
     let changed = false;
     for (const item of allPending()) {
-      if (item.state !== 'unconfirmed' || !landedNow(item)) continue;
-      item.state = 'sent'; delete item.error; sentAt.set(item.id, Date.now());
+      if ((item.state !== 'unconfirmed' && item.state !== 'typed_not_submitted') || !landedNow(item)) continue;
+      // A user can press Enter in the TUI themselves; the transcript then proves the text did
+      // leave the box. The typed warning must not outlive that evidence.
+      item.state = 'sent'; delete item.error; delete item.draft; delete item.blockedBy; sentAt.set(item.id, Date.now());
       markProvisionalSent(item);
       changed = true;
     }
@@ -717,6 +872,12 @@ export async function createApp(options: AppOptions) {
         }
         const fresh = configCommands(current.kind, { model: current.model, reasoning: current.reasoning }, resolved);
         if (fresh.error) throw new Error(fresh.error);
+        // A model command is typed into the same box. Never append it to a draft the user is
+        // still editing; the TUI has no way to tell the two apart once they merge.
+        if (current.kind === 'claude') {
+          const box = await readClaudeBox(current.id);
+          if (box.state.kind === 'draft') throw new Error('Herdr 输入框里有未发送的内容，请先补发或清空，再切换模型。');
+        }
         commands = fresh.commands;
         for (const command of commands) await submitAgentText(current, command);
       });
@@ -779,9 +940,9 @@ export async function createApp(options: AppOptions) {
     for (const [agentId, list] of pending) {
       const kept = list.filter(item => {
         if (item.state !== 'sent') {
-          // Unconfirmed/error receipts cannot hold the queue forever; the bubble is the record
-          // until it is reconciled or discarded, and a week is long enough to act on it.
-          if ((item.state === 'unconfirmed' || item.state === 'error') && Date.parse(item.createdAt) < stale) {
+          // Unconfirmed/error/typed receipts cannot hold the queue forever; the bubble is the
+          // record until it is reconciled, cleared or discarded, and a week is long enough.
+          if ((item.state === 'unconfirmed' || item.state === 'error' || item.state === 'typed_not_submitted') && Date.parse(item.createdAt) < stale) {
             dropProvisional(item);
             changed = true; return false;
           }
@@ -1459,11 +1620,12 @@ export async function createApp(options: AppOptions) {
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'sent') return { ok: true, state: 'sent' as const };
+    if (item.state === 'typed_not_submitted') fail('这条消息已填入输入框，请使用补发或清空。', 409);
     if (item.state === 'unconfirmed') fail('这条消息的送达结果还未确认，请先检查状态', 409);
     if (configBlocking(target.id)) {
       // The model change owns the prompt surface. Keep the message queued and let drain send it
       // after the change applies; marking it failed here was an avoidable dead end.
-      item.state = 'queued'; delete item.error; publishPending();
+      item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
       await source.refreshFresh();
       return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
     }
@@ -1472,9 +1634,71 @@ export async function createApp(options: AppOptions) {
       await source.refreshFresh();
       return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
     }
+    if (outcome === 'typed') fail('消息已填入输入框但未发送，请补发或清空。', 409, 'typed_not_submitted');
     if (outcome === 'error') fail(`消息未发送：${item.error || '发送失败'}`, 502);
     await source.refreshFresh();
     return { ok: true, state: outcome, queued: outcome === 'unconfirmed' };
+  });
+  // Resend the text that is already in the box: Enter only, never agent.prompt (which would type it twice).
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/submit', async request => {
+    await ready(); const target = agent(request.params.id);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sent') return { ok: true, state: 'sent' as const };
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state !== 'typed_not_submitted') fail('这条消息不在输入框中，不能补发。', 409);
+    await withAgentLock(target.id, async () => {
+      // Two clients can click 补发 together; the first Enter moves the item out of typed.
+      if (!allPending().includes(item)) fail('消息不在队列中', 404);
+      if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
+      const box = await readClaudeBox(target.id);
+      if (box.state.kind === 'unreadable') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
+      if (box.state.kind !== 'draft' || !claudeBoxMatches(box.state.content, item)) fail('Herdr 输入框内容已变化，请在终端中确认。', 409);
+      await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await pause(attempt ? 250 : 150);
+        const after = await readClaudeBox(target.id);
+        if (after.state.kind === 'empty' || after.state.kind === 'suggestion' || after.state.kind === 'none') {
+          // The Enter was consumed; the transcript is still the authority on whether a turn started.
+          item.state = 'unconfirmed'; item.error = '补发后等待确认；请稍后检查状态。';
+          delete item.draft; delete item.blockedBy; publishPending(); markProvisionalUnconfirmed(item);
+          return;
+        }
+        if (after.state.kind === 'unreadable') continue;
+        if (after.state.kind === 'draft' && claudeBoxMatches(after.state.content, item)) continue;
+        fail('Herdr 输入框内容已变化，请在终端中确认。', 409);
+      }
+      fail('补发后内容仍在输入框，请先在 Herdr 中查看。', 409);
+    });
+    await source.refreshFresh();
+    return { ok: true, state: 'unconfirmed' as const };
+  });
+  // Clear only the exact text this pending message left behind; never a draft we cannot identify.
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/clear', async request => {
+    await ready(); const target = agent(request.params.id);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'sent') fail('这条消息已经发送，不能再清空输入框。', 409);
+    if (item.state !== 'typed_not_submitted') fail('这条消息不在输入框中，不能清空。', 409);
+    const cleared = await withAgentLock(target.id, async () => {
+      if (!allPending().includes(item)) fail('消息不在队列中', 404);
+      if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
+      const box = await readClaudeBox(target.id);
+      if (box.state.kind === 'unreadable' || box.state.kind === 'none') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
+      // The text is already gone (the user cleared or submitted it in the TUI). Removing the
+      // stale warning is safe; there is nothing to type and no draft to preserve.
+      if (box.state.kind === 'empty' || box.state.kind === 'suggestion') return '';
+      if (box.state.kind !== 'draft' || !claudeBoxMatches(box.state.content, item)) fail('Herdr 输入框内容已变化，请在终端中确认。', 409);
+      if (!box.state.clearable) fail('草稿包含多行或附件，请在 Herdr 中处理。', 409);
+      const preview = previewClaudeInput(box.state.content);
+      await clearClaudeBox(target.id);
+      return preview;
+    });
+    dropProvisional(item);
+    removePending(target.id, item.id);
+    await source.refreshFresh();
+    return { ok: true, cleared };
   });
   // Recheck an uncertain delivery without sending it again.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/reconcile', async request => {
@@ -1485,6 +1709,7 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'queued') return { ok: true, state: 'queued' as const };
     if (item.state === 'error') return { ok: true, state: 'error' as const, message: item.error || '发送失败' };
+    if (item.state === 'typed_not_submitted') return { ok: true, state: 'typed_not_submitted' as const, message: item.error || TYPED_NOT_SUBMITTED_ERROR };
     await source.refreshFresh();
     if (landedNow(item)) {
       item.state = 'sent'; delete item.error; sentAt.set(item.id, Date.now());
@@ -1500,9 +1725,20 @@ export async function createApp(options: AppOptions) {
     const list = pending.get(target.id) ?? [];
     const index = list.findIndex(entry => entry.id === request.params.pendingId);
     if (index < 0) fail('消息不在队列中', 404);
-    if (list[index].state === 'sending') fail('消息正在发送', 409);
-    dropProvisional(list[index]);
-    sentAt.delete(list[index].id); list.splice(index, 1);
+    const item = list[index];
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'typed_not_submitted') {
+      // Deleting the warning must not leave the text in the TUI to merge with the next send.
+      await withAgentLock(target.id, async () => {
+        if (!list.includes(item)) fail('消息不在队列中', 404);
+        if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
+        await discardTypedItem(target, item);
+      });
+    }
+    dropProvisional(item);
+    sentAt.delete(item.id);
+    const current = list.indexOf(item);
+    if (current >= 0) list.splice(current, 1);
     if (list.length) pending.set(target.id, list); else pending.delete(target.id);
     publishPending(); return { ok: true };
   });
