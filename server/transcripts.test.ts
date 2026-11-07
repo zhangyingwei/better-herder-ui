@@ -354,6 +354,63 @@ test('Claude subagent status follows meta and the parent tool result without inv
   assert.deepEqual(result.children!.map(child => child.agent.name).sort(), ['后台', '失败', '完成']);
 });
 
+test('Claude subagents without completion metadata finish on their own final end_turn', async t => {
+  const f = await fixture(t);
+  const directory = subagentDir(f);
+  await jsonl(f.claudePath(), [f.claude('user', { message: { role: 'user', content: 'latest parent page without the original Agent call' } })]);
+  for (const id of ['teammate', 'no-meta']) {
+    await jsonl(join(directory, `agent-${id}.jsonl`), [
+      f.claude('user', { uuid: `${id}-user`, isSidechain: true, message: { role: 'user', content: 'research' } }),
+      f.claude('assistant', { uuid: `${id}-final`, isSidechain: true, message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Research delivered' }] } }),
+      f.claude('progress', { data: { type: 'hook_progress' } }),
+      f.claude('user', { isMeta: true, message: { role: 'user', content: 'system reminder' } }),
+    ]);
+  }
+  await writeFile(join(directory, 'agent-teammate.meta.json'), JSON.stringify({
+    agentType: 'research-core', description: '研究', taskKind: 'in_process_teammate', requestShape: 'background',
+  }));
+  const result = await f.read(f.input);
+  assert.equal(result.children?.length, 2);
+  assert.deepEqual(result.children?.map(child => child.agent.status), ['done', 'done']);
+});
+
+test('Claude subagent completion resets when its own transcript resumes while the parent stays unchanged', async t => {
+  const f = await fixture(t);
+  const path = join(subagentDir(f), 'agent-resumed.jsonl');
+  await jsonl(f.claudePath(), [f.claude('user', { message: { role: 'user', content: 'research' } })]);
+  await jsonl(path, [f.claude('assistant', { uuid: 'first-final', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'First result' }] } })]);
+  assert.equal((await f.read(f.input)).children?.[0].agent.status, 'done');
+
+  await appendFile(path, JSON.stringify(f.claude('user', { uuid: 'follow-up', message: { role: 'user', content: 'Please check one more source' } })) + '\n');
+  assert.equal((await f.read(f.input)).children?.[0].agent.status, 'running', 'new work invalidates the earlier end_turn');
+  await appendFile(path, JSON.stringify(f.claude('assistant', { uuid: 'next-tool', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'read-source', name: 'Read', input: { file_path: 'source.md' } }] } })) + '\n');
+  assert.equal((await f.read(f.input)).children?.[0].agent.status, 'running');
+  await appendFile(path, JSON.stringify(f.claude('assistant', { uuid: 'next-final', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Follow-up delivered' }] } })) + '\n');
+  assert.equal((await f.read(f.input)).children?.[0].agent.status, 'done');
+});
+
+test('Claude subagent fallback requires a final text end_turn and preserves explicit running metadata', async t => {
+  const f = await fixture(t);
+  const directory = subagentDir(f);
+  await jsonl(f.claudePath(), [f.claude('user', { message: { role: 'user', content: 'research' } })]);
+  const cases = [
+    { id: 'partial', stop: null, content: [{ type: 'text', text: 'Working' }] },
+    { id: 'limit', stop: 'max_tokens', content: [{ type: 'text', text: 'Cut off' }] },
+    { id: 'thinking', stop: 'end_turn', content: [{ type: 'thinking', thinking: 'Still preparing the answer' }] },
+    { id: 'tool', stop: 'tool_use', content: [{ type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: 'source.md' } }] },
+    { id: 'background', stop: 'end_turn', content: [{ type: 'text', text: 'Waiting for background children' }] },
+  ];
+  for (const { id, stop, content } of cases) {
+    await jsonl(join(directory, `agent-${id}.jsonl`), [f.claude('assistant', {
+      uuid: id, message: { role: 'assistant', stop_reason: stop, content },
+    })]);
+  }
+  await writeFile(join(directory, 'agent-background.meta.json'), JSON.stringify({ finished: false }));
+  const result = await f.read(f.input);
+  assert.equal(result.children?.length, cases.length);
+  assert.deepEqual(result.children?.map(child => child.agent.status), cases.map(() => 'running'));
+});
+
 test('Claude ignores subagent logs that escape the session directory', { timeout: 2000 }, async t => {
   if (process.platform === 'win32') return t.skip('POSIX fixture');
   const f = await fixture(t);

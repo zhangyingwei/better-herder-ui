@@ -512,6 +512,21 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
   return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning, background: out.notifications() };
 }
 
+/** Teammate logs may have neither finished metadata nor a parent toolUseId. Only the
+ * latest non-meta turn can finish them: a follow-up user message/tool call resumes work. */
+function claudeChildTurnFinished(records: RecordLine[]): boolean {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const data = records[i].data;
+    if (data.isMeta === true || (data.type !== 'user' && data.type !== 'assistant')) continue;
+    const message = object(data.message);
+    if (message.role !== data.type) continue;
+    return data.type === 'assistant' && message.stop_reason === 'end_turn'
+      && array(message.content).some(block => block.type === 'text' && !!text(block.text))
+      && !array(message.content).some(block => block.type === 'tool_use');
+  }
+  return false;
+}
+
 /** Only children with real parsed content are published; metadata alone is not a subagent. */
 async function claudeChildren(root: string, files: ChildFile[], input: TranscriptInput, parentMessages: Message[]): Promise<NonNullable<AgentTranscript['children']>> {
   const toolStatus = new Map<string, string>();
@@ -530,7 +545,7 @@ async function claudeChildren(root: string, files: ChildFile[], input: Transcrip
       if (!parsed.messages.length) continue;
       const result = toolStatus.get(text(meta.toolUseId)) ?? '';
       const finished = meta.finished === true ? 'done' as const : meta.finished === false ? 'running' as const : undefined;
-      const status: Status = result === 'error' ? 'error' : finished ?? (result === 'done' ? 'done' : 'running');
+      const status: Status = result === 'error' ? 'error' : finished ?? (result === 'done' || claudeChildTurnFinished(records) ? 'done' : 'running');
       children.push({
         agent: {
           id, panelId: input.panelId, parentAgentId: input.agentId, kind: 'claude',
