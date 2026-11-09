@@ -7,6 +7,7 @@ import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, Pendin
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
+import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
@@ -119,7 +120,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery()) {
     super();
     this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -451,6 +452,10 @@ export class HerdrService extends EventEmitter {
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
       for (const key of this.askings.keys()) if (!native.panes.some(p => p.pane_id === key)) this.askings.delete(key);
       for (const key of this.promptReads.keys()) if (!native.panes.some(p => p.pane_id === key)) this.promptReads.delete(key);
+      // terminal-browser panes are siblings of Agent panes in the same tabs. Discovery is
+      // best-effort; an empty list leaves the rest of the snapshot untouched.
+      const browserPanes = await this.discoverBrowserPanes(native.panes).catch(() => []);
+      const paneOrder = native.panes.map(pane => pane.pane_id);
       const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
@@ -750,7 +755,7 @@ export class HerdrService extends EventEmitter {
       }
       // Fresh objects: the publish diff compares JSON, and the ledger itself is mutated in place.
       const backgroundTasks = [...this.background.values()].flatMap(ledger => [...ledger.tasks.values()]).map(task => ({ ...task }));
-      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes: [], paneOrder: [], ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
+      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
     } catch (error) {
       this.view = { ...this.view, runtime: { name: 'Herdr', version: this.view.runtime.version, status: 'offline', detail: `Herdr 连接中断：${error instanceof Error ? error.message : '请确认 Herdr 正在运行'}。当前显示最后一次读取的内容。` } };
     }

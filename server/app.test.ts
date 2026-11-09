@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFi
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from './app.js';
 import { HerdrClientError } from './herdr-client.js';
 import { normalizeRelativePath } from './native-path.js';
@@ -177,6 +177,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         if (this.native.focused_tab_id === params.tab_id) this.native.focused_tab_id = this.native.tabs[0]?.tab_id;
         result = { ok: true }; break;
       }
+      case 'tab.focus': {
+        assert.ok(this.native.tabs.some(tab => tab.tab_id === params.tab_id), 'Focus must address a real tab');
+        this.native.focused_tab_id = String(params.tab_id);
+        result = { ok: true }; break;
+      }
       default: throw new Error(`Unexpected native RPC: ${method}`);
     }
     return result as T;
@@ -264,6 +269,7 @@ async function setup(t: TestContext, legacy = false, readTranscript: AppOptions[
   let herdr = new FakeHerdr(native);
   const transcriptCalls: unknown[] = [];
   const options: AppOptions = { dataDir, trustedRoots: [root], previewRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
+    browserPaneDiscovery: async () => [],
     readTranscript: async input => { transcriptCalls.push(input); return readTranscript!(input); } };
   const peers = new Set<WebSocket>();
   let server: Awaited<ReturnType<typeof createApp>>;
@@ -627,6 +633,81 @@ test('browser live connection issues panel-bound one-time tickets and streams a 
   assert.equal(deleted.statusCode, 200, deleted.body);
   const [code] = await closed;
   assert.equal(code, 4000, 'deleting a project closes its browser sessions');
+});
+
+test('browser pane mirror tickets are pane-bound, single-use, and the mirror never injects input', { timeout: 20_000 }, async t => {
+  const calls: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+  let cdpPort = 0;
+  let resolveStop!: () => void;
+  const stopped = new Promise<void>(resolve => { resolveStop = resolve; });
+  const cdp = createServer((request, response) => {
+    if (request.url !== '/json/list') { response.statusCode = 404; response.end(); return; }
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify([{ id: 'page', type: 'page', title: '团队空间', url: 'http://127.0.0.1:5175/', webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/page` }]));
+  });
+  const cdpWs = new WebSocketServer({ server: cdp });
+  cdpWs.on('connection', socket => {
+    socket.on('message', raw => {
+      const message = JSON.parse(String(raw)) as { id?: number; method: string; params: Record<string, unknown> };
+      calls.push(message);
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: message.id, result }));
+      if (message.method === 'Page.captureScreenshot') reply({ data: Buffer.from('jpeg-first').toString('base64') });
+      else if (message.method === 'Page.getLayoutMetrics') reply({ cssVisualViewport: { clientWidth: 944, clientHeight: 1000 } });
+      else if (message.method === 'Page.startScreencast') {
+        reply({});
+        socket.send(JSON.stringify({ method: 'Page.screencastFrame', params: { data: Buffer.from('jpeg-second').toString('base64'), sessionId: 3, metadata: {} } }));
+      } else if (message.method === 'Page.stopScreencast') { reply({}); resolveStop(); }
+      else reply({});
+    });
+  });
+  await new Promise<void>(resolve => cdp.listen(0, '127.0.0.1', resolve));
+  cdpPort = (cdp.address() as { port: number }).port;
+  t.after(async () => {
+    for (const peer of cdpWs.clients) peer.terminate();
+    await new Promise<void>(resolve => cdpWs.close(() => resolve()));
+    await new Promise<void>(resolve => cdp.close(() => resolve()));
+  });
+
+  const browserPane = { id: 'herdr-pane-empty', panelId: T2, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort, order: 1 };
+  const f = await setup(t, false, undefined, { browserPaneDiscovery: async () => [browserPane] });
+  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
+  const appOrigin = `http://127.0.0.1:${address.port}`;
+  assert.deepEqual(f.server.snapshot().browserPanes, [browserPane], 'the snapshot carries the discovered pane');
+  assert.deepEqual(f.server.snapshot().paneOrder, [A1, 'herdr-pane-empty'], 'pane order comes from Herdr');
+
+  assert.equal((await f.call('POST', '/api/browser-panes/herdr-pane-unknown/ticket', {})).statusCode, 404, 'unknown panes get no ticket');
+  const ticketResponse = await f.call('POST', `/api/browser-panes/${encodeURIComponent(browserPane.id)}/ticket`, {});
+  assert.equal(ticketResponse.statusCode, 200, ticketResponse.body);
+  const ticket = ticketResponse.json().ticket as string;
+  const livePath = `/api/browser-panes/${encodeURIComponent(browserPane.id)}/live?ticket=${ticket}`;
+  const peer = f.socket(`ws://127.0.0.1:${address.port}${livePath}`, appOrigin);
+  const events: { type: string; pane?: unknown; viewport?: unknown }[] = [];
+  let first: Buffer | undefined, second: Buffer | undefined;
+  peer.on('message', (data, isBinary) => {
+    if (isBinary) { if (first) second ??= Buffer.from(data as Buffer); else first = Buffer.from(data as Buffer); return; }
+    events.push(JSON.parse(String(data)));
+  });
+  await once(peer, 'open');
+  await waitUntil(() => events.some(event => event.type === 'ready') && Boolean(first), 'mirror first frame');
+  const ready = events.find(event => event.type === 'ready')!;
+  assert.deepEqual(ready.pane, browserPane);
+  assert.deepEqual(ready.viewport, { width: 944, height: 1000 });
+  assert.deepEqual(first, Buffer.from('jpeg-first'));
+  await waitUntil(() => Boolean(second), 'mirror screencast frame');
+  assert.deepEqual(second, Buffer.from('jpeg-second'));
+  assert.equal(calls.filter(call => call.method.startsWith('Input.')).length, 0, 'no input injection');
+  assert.ok(calls.some(call => call.method === 'Page.screencastFrameAck'), 'every frame is acknowledged');
+
+  // The ticket was consumed by the first upgrade and is bound to this pane only.
+  await rejectedSocket(f.socket(`ws://127.0.0.1:${address.port}${livePath}`, appOrigin));
+  peer.close();
+  await stopped;
+
+  const focus = await f.call('POST', `/api/panels/${encodeURIComponent(T2)}/focus`, {});
+  assert.equal(focus.statusCode, 200, focus.body);
+  assert.deepEqual(f.herdr.callsFor('tab.focus').at(-1)?.params, { tab_id: T2 });
+  assert.equal((await f.call('POST', '/api/panels/herdr-tab-missing/focus', {})).statusCode, 404);
 });
 
 async function waitUntil(predicate: () => boolean, label: string, timeout = 15_000) {
@@ -1092,6 +1173,21 @@ test('new panels call tab.create; every Agent selection starts a new tab in the 
   assert.equal(f.herdr.native.panes.find(pane => pane.pane_id === first.id)?.agent, 'claude');
   const names = f.server.snapshot().agents.filter(agent => agent.panelId === panelId).map(agent => agent.name);
   assert.deepEqual(names, ['Claude Code', 'Claude Code 2', 'Codex']);
+});
+
+test('adding an Agent splits beside a browser pane instead of starting on it', async t => {
+  const browserPane = { id: 'herdr-pane-empty', panelId: T2, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 };
+  const f = await setup(t, false, undefined, { browserPaneDiscovery: async () => [browserPane] });
+  const added = await f.call('POST', `/api/panels/${T2}/agents`, { kind: 'codex' });
+  assert.equal(added.statusCode, 200, added.body);
+  const split = f.herdr.callsFor('pane.split');
+  assert.equal(split.length, 1, 'a browser pane is not an available shell, so a new pane is split');
+  assert.deepEqual(split[0].params, { target_pane_id: browserPane.id, direction: 'right', cwd: join(f.root, 'two'), focus: false });
+  const starts = f.herdr.callsFor('agent.start');
+  assert.equal(starts.length, 1);
+  assert.notEqual(starts[0].params.pane_id, browserPane.id, 'agent.start must target the new pane, not the browser pane');
+  assert.equal(added.json().id, starts[0].params.pane_id);
+  assert.equal(f.herdr.native.panes.find(pane => pane.pane_id === browserPane.id)?.agent, undefined, 'the browser pane stays untouched');
 });
 
 test('a new shell pre-spawn rejection refreshes its empty pane and retries with the identical Agent start name', async t => {
@@ -2394,6 +2490,42 @@ test('closing an Agent tab selects its right neighbor, the left one at the end, 
 
   assert.equal((await f.call('DELETE', `/api/agents/${fourthId}`, {})).statusCode, 200);
   assert.equal(active(), A1, 'closing the last tab falls back to the left neighbor');
+});
+
+test('ui panel selection persists browser and Agent pane ids but rejects foreign ids', async t => {
+  const browserPane = { id: 'herdr-pane-empty', panelId: T2, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 };
+  const f = await setup(t, false, undefined, { browserPaneDiscovery: async () => [browserPane] });
+  const selected = (panelId: string) => f.server.snapshot().ui.panels[panelId];
+
+  assert.equal((await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: browserPane.id } } })).statusCode, 200);
+  assert.equal(selected(T2).activePaneId, browserPane.id, 'a browser pane in this panel is saved');
+
+  assert.equal((await f.call('PATCH', '/api/ui', { panels: { [T1]: { activePaneId: A1 } } })).statusCode, 200);
+  assert.equal(selected(T1).activePaneId, A1, 'a top-level Agent pane in this panel is saved');
+
+  // Both selections describe the same panel and must be able to coexist.
+  await f.call('PATCH', '/api/ui', { panels: { [T1]: { activeAgentId: A1, activePaneId: A1 } } });
+  assert.equal(selected(T1).activeAgentId, A1);
+  assert.equal(selected(T1).activePaneId, A1);
+  const saved = JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'));
+  assert.equal(saved.panels[T1].activePaneId, A1, 'the selection reaches the shared preferences file');
+  await f.restart();
+  assert.equal(selected(T1).activePaneId, A1, 'the selection survives a restart, so other devices see it');
+  assert.equal(selected(T2).activePaneId, browserPane.id, 'the browser selection is persisted too');
+
+  await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: '' } } });
+  assert.equal(selected(T2).activePaneId, '', 'an empty string explicitly clears the browser selection');
+
+  // A pane from another panel and an unknown id are ignored without failing the request.
+  await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: A1, viewport: '375x812' } } });
+  assert.equal(selected(T2).activePaneId, '', 'an Agent from another panel is not saved');
+  assert.equal(selected(T2).viewport, '375x812', 'the other fields in the same patch still apply');
+
+  await f.call('PATCH', '/api/ui', { panels: { [T1]: { activePaneId: browserPane.id } } });
+  assert.notEqual(selected(T1).activePaneId, browserPane.id, 'a browser pane from another panel is not saved');
+
+  await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: 'herdr-pane-missing' } } });
+  assert.equal(selected(T2).activePaneId, '', 'an unknown pane id leaves the previous value alone');
 });
 
 test('native project preview and binary assets retain authentication, size and project path boundaries', async t => {

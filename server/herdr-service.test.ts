@@ -75,7 +75,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   get snapshotCalls() { return this.calls.filter(call => call.method === 'session.snapshot').length; }
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => []) {
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
@@ -95,7 +95,7 @@ async function fixture(t: TestContext) {
     if (missing.has(input.agentId)) return { source: 'unavailable' as const, missing: true, messages: [], children: [] };
     if (unavailable.has(input.agentId)) throw new Error('native transcript unavailable');
     return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...nativeConfig.get(input.agentId) };
-  });
+  }, browserPaneDiscovery);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, cwd, uiPath, preferences, api, service, history, nativeConfig, children, backgrounds, transcriptCalls, unavailable, missing };
 }
@@ -119,6 +119,37 @@ test('empty Herdr stays empty and a single native Agent never becomes three pres
   assert.equal(f.service.snapshot().agents.length, 1);
   assert.equal(f.service.snapshot().agents[0].id, native.pane_id);
   assert.equal(f.service.snapshot().agents[0].kind, 'codex');
+});
+
+test('snapshot interleaves discovered browser panes using Herdr pane order', async t => {
+  const seen: string[][] = [];
+  const f = await fixture(t, async panes => {
+    seen.push(panes.map(item => item.pane_id));
+    return [
+      { id: 'native-workspace:tab-7:pane-2', panelId: 'native-workspace:tab-7', title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: panes.findIndex(item => item.pane_id === 'native-workspace:tab-7:pane-2') },
+    ];
+  });
+  f.api.native = nativeSnapshot([
+    pane(f.cwd, 'native-workspace:tab-7:pane-1', 'claude'),
+    pane(f.cwd, 'native-workspace:tab-7:pane-2'),
+  ]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.paneOrder, ['native-workspace:tab-7:pane-1', 'native-workspace:tab-7:pane-2'], 'pane order follows the native Herdr snapshot');
+  assert.deepEqual(snapshot.browserPanes, [{ id: 'native-workspace:tab-7:pane-2', panelId: 'native-workspace:tab-7', title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 }]);
+  assert.deepEqual(seen.at(-1), ['native-workspace:tab-7:pane-1', 'native-workspace:tab-7:pane-2'], 'discovery filters against the live Herdr panes');
+  assert.deepEqual(snapshot.agents.map(agent => agent.id).sort(), ['native-workspace:tab-7:pane-1', 'native-workspace:tab-7:pane-2'], 'Agent projection is unchanged');
+});
+
+test('a failed browser discovery leaves the rest of the snapshot alone', async t => {
+  const f = await fixture(t, async () => { throw new Error('terminal-browser unavailable'); });
+  f.api.native = nativeSnapshot([pane(f.cwd)]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.browserPanes, []);
+  assert.deepEqual(snapshot.paneOrder, ['native-workspace:tab-7:pane-19']);
+  assert.equal(snapshot.agents.length, 1);
+  assert.equal(snapshot.runtime.status, 'ready');
 });
 
 test('panels use the session topic until the Herdr tab is explicitly renamed', async t => {
@@ -404,7 +435,7 @@ test('a prompt id minted before a restart cannot answer the new process', async 
   // A fresh process has a new salt, so the id the client saw is no longer valid.
   const restarted = new HerdrService(f.api, f.preferences, capabilities, async input => ({
     source: 'native' as const, messages: structuredClone(f.history.get(input.agentId) ?? []), children: [],
-  }));
+  }), async () => []);
   t.after(() => restarted.close());
   await restarted.refresh();
   const after = await restarted.promptIdentity(native.pane_id, screen);

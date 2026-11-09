@@ -13,6 +13,7 @@ import { HerdrService, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
+import { BrowserPaneMirror } from './browser-pane-mirror.js';
 import { compress, preferredEncoding } from './compression.js';
 import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
@@ -144,7 +145,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -219,7 +220,7 @@ export async function createApp(options: AppOptions) {
   // are discovered per project on demand (they depend on the cwd and its command files).
   let capabilities = discovered.map(cap => ({ ...cap, commands: [], supportsSubagents: false }));
   const canRediscover = !options.capabilities;
-  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript);
+  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript, options.browserPaneDiscovery);
   // Command files change rarely; the menu asks once a minute at most. Sending reads the same cache
   // so a typed terminal-only command cannot slip past the guard while the browser is closed.
   const commandCache = new Map<string, { at: number; commands: SlashCommand[] }>();
@@ -247,6 +248,9 @@ export async function createApp(options: AppOptions) {
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const browserTickets = new Map<string, { expires: number; panelId: string }>();
+  const browserPaneTickets = new Map<string, { expires: number; paneId: string }>();
+  /** One live mirror per connection; closing the socket stops its screencast. */
+  const paneMirrors = new Set<BrowserPaneMirror>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number; pendingId?: string; state?: PendingMessage['state'] }>();
   /**
    * One answer attempt under its request id. The receipt is written before any key is sent;
@@ -1346,6 +1350,12 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh(); const value = panel(created.tab.tab_id);
     await source.updateUi({ activePanelId: value.id, lastPanels: { [owner.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) }); return value;
   });
+  // The mirror is read-only; "view in terminal" asks Herdr to focus the owning tab.
+  app.post<{ Params: { id: string } }>('/api/panels/:id/focus', async request => {
+    await ready(); const tab = panel(request.params.id);
+    await transport.call('tab.focus', { tab_id: tab.id });
+    return { ok: true };
+  });
   app.delete<{ Params: { id: string } }>('/api/panels/:id', async request => {
     await ready(); const tab = panel(request.params.id);
     if (snapshot().panels.filter(item => item.projectId === tab.projectId).length <= 1) fail('每个项目至少保留一个 Panel');
@@ -1491,7 +1501,10 @@ export async function createApp(options: AppOptions) {
     startingAgents.add(tab.id);
     try {
       // Every selection opens a new Agent tab; existing Agents stay untouched and switchable.
-      let pane = source.raw?.panes.find(p => p.tab_id === tab.id && !p.agent);
+      // A terminal-browser pane has no Agent either, but it is not an available shell: splitting
+      // beside it is the only way to start an Agent in that tab.
+      const browserPaneIds = new Set(snapshot().browserPanes.map(item => item.id));
+      let pane = source.raw?.panes.find(p => p.tab_id === tab.id && !p.agent && !browserPaneIds.has(p.pane_id));
       if (!pane) {
         const activeId = preferences.ui.panels[tab.id]?.activeAgentId;
         const target = source.raw?.panes.find(p => p.pane_id === activeId && p.tab_id === tab.id) ?? source.raw?.panes.find(p => p.tab_id === tab.id);
@@ -1534,6 +1547,15 @@ export async function createApp(options: AppOptions) {
         const value = object(raw), previous = { ...DEFAULT_PANEL_UI, ...preferences.ui.panels[id] };
         const next: PanelUi = { ...previous };
         if (typeof value.activeAgentId === 'string' && snapshot().agents.some(a => a.id === value.activeAgentId && a.panelId === id && !a.parentAgentId)) next.activeAgentId = value.activeAgentId;
+        // The selected pane follows the same rule as the Agent selection: an empty
+        // string clears it, otherwise it must name a pane that lives in this panel.
+        if (typeof value.activePaneId === 'string') {
+          const paneId = value.activePaneId;
+          const known = paneId === ''
+            || snapshot().agents.some(a => a.id === paneId && a.panelId === id && !a.parentAgentId)
+            || snapshot().browserPanes.some(pane => pane.id === paneId && pane.panelId === id);
+          if (known) next.activePaneId = paneId;
+        }
         if (typeof value.toolOpen === 'boolean') next.toolOpen = value.toolOpen;
         if (['browser', 'files', 'subagents', 'background'].includes(String(value.toolTab))) next.toolTab = value.toolTab as PanelUi['toolTab'];
         if (typeof value.toolWidth === 'number' && Number.isFinite(value.toolWidth)) next.toolWidth = Math.min(720, Math.max(280, value.toolWidth));
@@ -2247,6 +2269,17 @@ export async function createApp(options: AppOptions) {
     browserTickets.set(ticket, { expires: Date.now() + 30000, panelId: request.params.id });
     return { ticket };
   });
+  // A mirror ticket is single-use and bound to one discovered pane; the CDP port
+  // always comes from discovery, never from the client.
+  app.post<{ Params: { paneId: string } }>('/api/browser-panes/:paneId/ticket', async request => {
+    const pane = snapshot().browserPanes.find(item => item.id === request.params.paneId);
+    if (!pane) fail('浏览器分屏不存在或已关闭', 404);
+    for (const [key, entry] of browserPaneTickets) if (entry.expires <= Date.now()) browserPaneTickets.delete(key);
+    if (browserPaneTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    browserPaneTickets.set(ticket, { expires: Date.now() + 30000, paneId: pane.id });
+    return { ticket };
+  });
   // The preview browser cannot read the viewer's disk. Files picked in the remote
   // page are uploaded here, staged in memory, and handed to Playwright's chooser.
   const maxBrowserFileBytes = 20 * 1024 * 1024;
@@ -2383,6 +2416,25 @@ export async function createApp(options: AppOptions) {
       });
       return;
     }
+    const paneLive = /^\/api\/browser-panes\/([^/]+)\/live$/.exec(url.pathname);
+    if (paneLive) {
+      const entry = browserPaneTickets.get(ticket); browserPaneTickets.delete(ticket);
+      let paneId = '';
+      try { paneId = decodeURIComponent(paneLive[1]); } catch { reject(); return; }
+      const pane = entry && entry.expires > Date.now() && entry.paneId === paneId
+        ? source.snapshot().browserPanes.find(item => item.id === paneId)
+        : undefined;
+      if (!pane) { reject(); return; }
+      browserWss.handleUpgrade(request, socket, head, peer => {
+        browserAlive.set(peer, true);
+        peer.on('pong', () => browserAlive.set(peer, true));
+        const mirror = new BrowserPaneMirror(pane, peer);
+        paneMirrors.add(mirror);
+        peer.on('close', () => paneMirrors.delete(mirror));
+        void mirror.start();
+      });
+      return;
+    }
     reject();
   });
   function broadcast(event: Record<string, unknown>) {
@@ -2391,7 +2443,10 @@ export async function createApp(options: AppOptions) {
   }
   const publish = (value: Snapshot) => {
     value = visible(value);
-    if (JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
+    // Browser panes and pane order are not Entities; any change ships a full reset.
+    const browserChanged = JSON.stringify(value.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
+      || JSON.stringify(value.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
+    if (browserChanged || JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
       const seq = ++eventSeq;
       emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);
     } else {
@@ -2431,8 +2486,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }
