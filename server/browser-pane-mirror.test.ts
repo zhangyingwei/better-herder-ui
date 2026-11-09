@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
-import { BrowserPaneMirror, chooseTarget, jpegSize, trustedCdpTargetUrl, viewportFromMetrics } from './browser-pane-mirror.js';
+import { BrowserPaneMirror, chooseTarget, jpegSize, parseCursorPayload, trustedCdpTargetUrl, viewportFromMetrics } from './browser-pane-mirror.js';
 import type { BrowserPane } from '../shared/types.js';
 
 const FIRST = Buffer.from('first-jpeg-frame');
@@ -18,6 +18,8 @@ interface CdpFixture {
   calls: CdpCall[];
   /** Resolves when the mirror sends Page.stopScreencast. */
   stopped: Promise<void>;
+  /** Push an event as if the page emitted it. */
+  emit: (method: string, params: unknown) => void;
   drop: () => void;
   close: () => Promise<void>;
 }
@@ -71,7 +73,7 @@ async function cdpServer(t: TestContext, options: { answerScreenshot?: boolean; 
     await new Promise<void>(resolve => server.close(() => resolve()));
   };
   t.after(close);
-  return { port, calls, stopped, drop: () => { for (const socket of sockets) socket.terminate(); }, close };
+  return { port, calls, stopped, emit: (method, params) => { for (const socket of sockets) socket.send(JSON.stringify({ method, params })); }, drop: () => { for (const socket of sockets) socket.terminate(); }, close };
 }
 
 type Received = { type: 'json'; value: Record<string, unknown> } | { type: 'binary'; value: Buffer };
@@ -137,7 +139,8 @@ test('mirrors a first JPEG frame and then screencast frames, acknowledging each 
   assert.ok(start, 'screencast started');
   assert.deepEqual(start.params, { format: 'jpeg', quality: 80, maxWidth: 944, maxHeight: 1000, everyNthFrame: 2 });
   assert.equal(cdp.calls.find(call => call.method === 'Page.captureScreenshot')?.params.quality, 80);
-  assert.deepEqual(cdp.calls.filter(call => !['Page.enable', 'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.startScreencast', 'Page.screencastFrameAck', 'Page.stopScreencast'].includes(call.method)), [], 'the mirror only speaks Page commands');
+  assert.deepEqual(cdp.calls.filter(call => call.method.startsWith('Input.')), [], 'the mirror never injects input');
+  assert.deepEqual(cdp.calls.filter(call => !['Page.enable', 'Runtime.enable', 'Runtime.addBinding', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate', 'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.startScreencast', 'Page.screencastFrameAck', 'Page.stopScreencast'].includes(call.method)), [], 'the mirror only speaks Page and cursor-observation Runtime commands');
   assert.equal(cdp.calls.filter(call => call.method.startsWith('Input.')).length, 0, 'no input injection');
 });
 
@@ -222,4 +225,33 @@ test('chooses the page target and reads dimensions from layout metrics or the JP
   ]);
   assert.deepEqual(jpegSize(jpeg), { width: 944, height: 1000 });
   assert.equal(jpegSize(Buffer.from('not a jpeg')), undefined);
+});
+
+test('cursor payloads are validated, mapped and clamped', () => {
+  assert.deepEqual(parseCursorPayload(JSON.stringify({ action: 'mousemove', x: 0.25, y: 0.5 })), { action: 'move', x: 0.25, y: 0.5 });
+  assert.deepEqual(parseCursorPayload(JSON.stringify({ action: 'mousedown', x: 1.4, y: -0.2 })), { action: 'down', x: 1, y: 0 }, 'coordinates are clamped');
+  assert.deepEqual(parseCursorPayload(JSON.stringify({ action: 'click', x: 0, y: 1 })), { action: 'click', x: 0, y: 1 });
+  assert.equal(parseCursorPayload('not json'), undefined);
+  assert.equal(parseCursorPayload(JSON.stringify({ action: 'keydown', x: 0.5, y: 0.5 })), undefined, 'only mouse actions are accepted');
+  assert.equal(parseCursorPayload(JSON.stringify({ action: 'mousemove', x: 'bad', y: 0.5 })), undefined);
+  assert.equal(parseCursorPayload(42), undefined);
+});
+
+test('forwards observed page mouse events as normalized cursor updates', async t => {
+  const cdp = await cdpServer(t);
+  const client = await mirrorClient(t, cdp);
+  await waitFor(() => binaryEvents(client.received).length >= 1 ? true : undefined, 'first frame');
+
+  cdp.emit('Runtime.bindingCalled', { name: '__betterHerdrCursor', payload: JSON.stringify({ action: 'mousemove', x: 0.25, y: 0.5 }) });
+  const move = await waitFor(() => jsonEvents(client.received).find(event => event.type === 'cursor'), 'cursor move');
+  assert.deepEqual(move, { type: 'cursor', action: 'move', x: 0.25, y: 0.5 }, 'page coordinates are normalized and forwarded');
+
+  cdp.emit('Runtime.bindingCalled', { name: '__betterHerdrCursor', payload: JSON.stringify({ action: 'click', x: 0.4, y: 0.6 }) });
+  const click = await waitFor(() => jsonEvents(client.received).find(event => event.type === 'cursor' && event.action === 'click'), 'cursor click');
+  assert.deepEqual(click, { type: 'cursor', action: 'click', x: 0.4, y: 0.6 });
+
+  cdp.emit('Runtime.bindingCalled', { name: '__betterHerdrCursor', payload: JSON.stringify({ action: 'mousemove', x: 'bad', y: 0.5 }) });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(jsonEvents(client.received).filter(event => event.type === 'cursor').length, 2, 'a malformed payload is ignored');
+  assert.equal(jsonEvents(client.received).filter(event => event.type === 'error').length, 0, 'a malformed payload is not a mirror failure');
 });

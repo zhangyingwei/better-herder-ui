@@ -1,8 +1,9 @@
 /**
  * Read-only mirror of a terminal-browser pane.
  *
- * The workbench never drives the browser: this module only speaks the readonly
- * half of CDP (`Page.*`). There is deliberately no `Input.*` call and the
+ * The workbench never drives the browser: this module speaks the readonly
+ * half of CDP (`Page.*`, plus one `Runtime` binding that only observes the
+ * page's own mouse events). There is deliberately no `Input.*` call and the
  * client socket carries no commands, so nothing here can act on the page.
  */
 
@@ -32,6 +33,50 @@ const JPEG_QUALITY = 80;
 const FIRST_FRAME_TIMEOUT_MS = BROWSER_PANE_LIMITS.firstFrameTimeoutMs;
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const CDP_REQUEST_TIMEOUT_MS = 10_000;
+/** A page-level binding: the injected listener only reports coordinates. */
+const CURSOR_BINDING = '__betterHerdrCursor';
+const CURSOR_THROTTLE_MS = 32;
+const CURSOR_SCRIPT = `(() => {
+  try {
+    if (window.top !== window) return;
+    if (window.__betterHerdrCursorCleanup) window.__betterHerdrCursorCleanup();
+    const send = (event) => {
+      const binding = window.__betterHerdrCursor;
+      if (typeof binding !== 'function') return;
+      const width = Math.max(1, window.innerWidth || 0);
+      const height = Math.max(1, window.innerHeight || 0);
+      try {
+        binding(JSON.stringify({
+          action: event.type,
+          x: Math.max(0, Math.min(1, event.clientX / width)),
+          y: Math.max(0, Math.min(1, event.clientY / height)),
+        }));
+      } catch (_) {}
+    };
+    const types = ['mousemove', 'mousedown', 'mouseup', 'click'];
+    for (const type of types) window.addEventListener(type, send, { capture: true, passive: true });
+    window.__betterHerdrCursorCleanup = () => {
+      for (const type of types) window.removeEventListener(type, send, { capture: true });
+      delete window.__betterHerdrCursorCleanup;
+    };
+  } catch (_) {}
+})();`;
+
+export interface CursorObservation { action: 'move' | 'down' | 'up' | 'click'; x: number; y: number }
+
+/** Validate one binding payload; anything the page invents is ignored. */
+export function parseCursorPayload(payload: unknown): CursorObservation | undefined {
+  if (typeof payload !== 'string') return undefined;
+  let value: { action?: unknown; x?: unknown; y?: unknown };
+  try { value = JSON.parse(payload); } catch { return undefined; }
+  const action = value.action;
+  const mapped = action === 'mousemove' ? 'move' : action === 'mousedown' ? 'down' : action === 'mouseup' ? 'up' : action === 'click' ? 'click' : undefined;
+  if (!mapped) return undefined;
+  const x = typeof value.x === 'number' && Number.isFinite(value.x) ? Math.min(1, Math.max(0, value.x)) : -1;
+  const y = typeof value.y === 'number' && Number.isFinite(value.y) ? Math.min(1, Math.max(0, value.y)) : -1;
+  if (x < 0 || y < 0) return undefined;
+  return { action: mapped, x, y };
+}
 
 async function fetchTargets(port: number, timeoutMs: number): Promise<CdpTarget[]> {
   const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
@@ -213,6 +258,8 @@ export class BrowserPaneMirror {
   private stopped = false;
   private timer?: ReturnType<typeof setTimeout>;
   private live = false;
+  private lastCursorAt = 0;
+  private lastCursorKey = '';
   private readonly options: {
     fetchTargets: (port: number, timeoutMs: number) => Promise<CdpTarget[]>;
     firstFrameTimeoutMs: number;
@@ -248,6 +295,13 @@ export class BrowserPaneMirror {
       cdp.onEvent((method, params) => this.onEvent(method, params));
 
       await cdp.send('Page.enable');
+      // A screencast frame cannot carry the cursor. A passive page binding
+      // reports the page's own mouse events so the client can draw one; this
+      // observes only and never dispatches input.
+      await cdp.send('Runtime.enable').catch(() => undefined);
+      await cdp.send('Runtime.addBinding', { name: CURSOR_BINDING }).catch(() => undefined);
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: CURSOR_SCRIPT }).catch(() => undefined);
+      await cdp.send('Runtime.evaluate', { expression: CURSOR_SCRIPT }).catch(() => undefined);
       const shot = await cdp.send<{ data?: unknown }>('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY });
       const frame = typeof shot.data === 'string' ? Buffer.from(shot.data, 'base64') : Buffer.alloc(0);
       if (!frame.length) throw new Error('浏览器分屏首帧为空');
@@ -289,12 +343,14 @@ export class BrowserPaneMirror {
     this.cdp = undefined;
     if (!cdp) return;
     void (async () => {
+      try { await cdp.send('Runtime.evaluate', { expression: "window['__betterHerdrCursorCleanup']?.()" }); } catch { /* already gone */ }
       try { await cdp.send('Page.stopScreencast'); } catch { /* already gone */ }
       cdp.close();
     })();
   }
 
   private onEvent(method: string, params: unknown) {
+    if (method === 'Runtime.bindingCalled') { this.onCursorBinding(params); return; }
     if (method !== 'Page.screencastFrame') return;
     const event = params as { data?: unknown; sessionId?: unknown } | undefined;
     // Every frame is acknowledged even when this one is dropped, or Chromium stops streaming.
@@ -304,6 +360,26 @@ export class BrowserPaneMirror {
     const frame = Buffer.from(event.data, 'base64');
     if (!frame.length || frame.length > this.options.maxFrameBytes) return;
     this.sendFrame(frame);
+  }
+
+  /** The passive page listener reported a mouse event; forward it as a cursor. */
+  private onCursorBinding(params: unknown) {
+    if (!this.live || this.stopped) return;
+    const event = params as { name?: unknown; payload?: unknown } | undefined;
+    if (event?.name !== CURSOR_BINDING) return;
+    const cursor = parseCursorPayload(event.payload);
+    if (!cursor) return;
+    const now = Date.now();
+    // Movement is throttled and deduplicated; clicks always pass so a rapid
+    // click never disappears behind a move event.
+    if (cursor.action === 'move') {
+      if (now - this.lastCursorAt < CURSOR_THROTTLE_MS) return;
+      const key = `${cursor.x.toFixed(3)}:${cursor.y.toFixed(3)}`;
+      if (key === this.lastCursorKey) return;
+      this.lastCursorKey = key;
+    }
+    this.lastCursorAt = now;
+    this.event({ type: 'cursor', ...cursor });
   }
 
   private sendFrame(frame: Buffer) {
