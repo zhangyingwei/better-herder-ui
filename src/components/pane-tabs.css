@@ -1,0 +1,7 @@
+/* The read-only chip on a browser pane's desktop tab. Geometry follows the
+   approved prototype: a small mono capsule in the Agent status lane. */
+.agent-tab .readonly-chip{
+  font-family:var(--font-mono);font-size:var(--text-2xs);line-height:1;letter-spacing:.02em;
+  color:var(--color-accent-ink);background:var(--color-accent-soft);
+  border-radius:var(--radius-xs);padding:3px 5px;white-space:nowrap;
+}

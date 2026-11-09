@@ -70,3 +70,12 @@ test('the stored map stops growing once a device has seen many panels', () => {
 test('the background tools tab is a renderable saved value', () => {
   assert.equal(toolUiView({ toolTab: 'background' }).toolTab, 'background');
 });
+
+test('the remembered browser pane is a view choice that can be cleared', () => {
+  assert.equal(toolUiView({ toolWidth: 510, activePaneId: 'w1Z:p16' }).activePaneId, 'w1Z:p16');
+  assert.equal(toolUiView({ toolWidth: 510 }).activePaneId, undefined, 'no selection stays absent');
+  assert.equal(toolUiView({ toolWidth: 510, activePaneId: '' }).activePaneId, '', 'the empty string clears the selection');
+  const store = storage();
+  saveToolUi({ tab: { ...closed, activePaneId: 'w1Z:p16' } }, store);
+  assert.equal(loadToolUi(store).tab?.activePaneId, 'w1Z:p16');
+});

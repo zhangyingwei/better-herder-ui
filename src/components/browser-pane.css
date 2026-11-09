@@ -1,0 +1,63 @@
+/* Read-only browser mirror filling the conversation column. Desktop is the
+   primary layout; the phone block at the bottom is the only override. */
+.browser-mirror{
+  position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;
+  background:var(--color-fill);
+}
+.browser-mirror-bar{
+  flex:0 0 44px;display:flex;align-items:center;gap:9px;min-width:0;
+  padding:0 16px;background:var(--color-surface-raised);
+  border-bottom:1px solid var(--color-line);
+}
+.browser-mirror-globe{color:var(--color-muted-strong);flex:none}
+.browser-mirror-meta{min-width:0;flex:1;display:flex;align-items:baseline;gap:8px}
+.browser-mirror-meta strong{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:var(--text-lg);font-weight:550;
+}
+.browser-mirror-meta span{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--font-mono);font-size:var(--text-sm);color:var(--color-muted-faint);
+}
+.browser-mirror-actions{display:flex;align-items:center;gap:7px;flex:none}
+.browser-mirror-pill{
+  font-family:var(--font-mono);font-size:var(--text-2xs);line-height:1;letter-spacing:.02em;
+  color:var(--color-accent-ink);background:var(--color-accent-soft);
+  border-radius:var(--radius-xs);padding:4px 6px;white-space:nowrap;
+}
+.browser-mirror-focus{
+  border:1px solid var(--color-line);background:var(--color-white);color:var(--color-ink-soft);
+  border-radius:var(--radius-sm);padding:5px 8px;font-size:var(--text-md);white-space:nowrap;
+}
+.browser-mirror-focus:hover:not(:disabled){background:var(--color-fill)}
+.browser-mirror-focus:disabled{color:var(--color-muted-faint)}
+.browser-mirror-focus-error{padding:8px 16px 0}
+.browser-mirror-stage{
+  position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
+  padding:16px;overflow:hidden;
+}
+.browser-mirror-frame{
+  display:block;width:auto;height:auto;max-width:100%;max-height:100%;
+  background:var(--color-white);border:1px solid var(--color-line);
+  box-shadow:0 6px 20px rgba(37,37,32,.1);
+}
+.browser-mirror-frame.is-pending{visibility:hidden}
+.browser-mirror-notice{display:flex;justify-content:center;max-width:100%}
+.browser-mirror-notice.is-overlay{position:absolute;left:16px;bottom:12px;right:16px;justify-content:flex-start}
+.browser-mirror-note{
+  position:absolute;left:16px;bottom:12px;
+  font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--color-muted-faint);
+  background:rgba(255,255,255,.82);border:1px solid var(--color-line);
+  border-radius:var(--radius-xs);padding:4px 6px;pointer-events:none;
+}
+/* The note and an overlay notice share the bottom edge; the notice wins, and
+   the component stops rendering the note while the notice is up. */
+
+@media (max-width:959px){
+  .browser-mirror-bar{flex-basis:40px;padding:0 12px;gap:7px;background:var(--color-white)}
+  .browser-mirror-meta span{display:none}
+  .browser-mirror-stage{padding:10px;align-items:flex-start;justify-content:center}
+  .browser-mirror-frame{width:100%;max-height:none;border:0;box-shadow:0 3px 12px rgba(37,37,32,.07)}
+  .browser-mirror-notice.is-overlay{left:10px;right:10px;bottom:10px}
+  .browser-mirror-note{display:none}
+}

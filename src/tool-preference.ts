@@ -20,6 +20,13 @@ export interface ToolUiView {
   /** File tree width inside the Files tab; absent until this view drags it. */
   fileTreeWidth?: number;
   selectedFile: string;
+  /**
+   * The pane this view shows when it is not an Agent (a browser mirror).
+   * Empty means "no browser selected", which is distinct from absent: it lets
+   * this device fall back to its Agent even when another device left a shared
+   * browser selection behind.
+   */
+  activePaneId?: string;
 }
 
 export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number; fileTreeWidth?: number };
@@ -51,6 +58,9 @@ export function toolUiView(input: ToolUiInput): ToolUiView {
     selectedFile: typeof file === 'string' ? file.slice(0, 4096) : DEFAULT_PANEL_UI.selectedFile,
   };
   if (typeof ratio === 'number' && Number.isFinite(ratio)) view.toolWidthRatio = Math.min(1, Math.max(0, ratio));
+  // The empty string is a real value here: it clears a browser selection that
+  // another device stored, so the fall back to this view's Agent is deliberate.
+  if (typeof input.activePaneId === 'string') view.activePaneId = input.activePaneId.slice(0, 256);
   // Stored widths share the file tree constants so a damaged entry can never
   // render a column wider than any live drag would allow.
   if (typeof treeWidth === 'number' && Number.isFinite(treeWidth)) view.fileTreeWidth = clampFileTreeWidth(treeWidth, FILE_TREE_MAX_WIDTH + FILE_TREE_VIEWER_MIN_WIDTH);

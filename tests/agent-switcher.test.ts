@@ -32,6 +32,18 @@ function render(agents: Agent[], seen: { completion?: Record<string, number>; at
   }));
 }
 
+function browser(id: string, title: string) {
+  return { id, panelId: 'panel', title, url: `http://127.0.0.1:5175/${id}`, cdpPort: 9222, order: 0 };
+}
+
+function renderPanes(agents: Agent[], browsers: ReturnType<typeof browser>[], paneOrder: string[], activeId: string) {
+  assert.equal(typeof compiled.exports.AgentSwitcher, 'function', 'AgentSwitcher must be exported');
+  return renderToStaticMarkup(createElement(compiled.exports.AgentSwitcher, {
+    agents, browsers, paneOrder, activeId, completionSeen: {}, attentionSeen: {},
+    onSelect: () => {}, onCloseAgent: () => {},
+  }));
+}
+
 test('one Agent needs no rail, so nothing renders', () => {
   assert.equal(render([agent('a', 'Claude')]), '');
 });
@@ -82,4 +94,38 @@ test('seen watermarks clear the waiting and unread wording', () => {
   const after = render(agents, { attention: { b: 3 }, completion: { b: 2 } });
   assert.doesNotMatch(after, /等待你的回答/);
   assert.doesNotMatch(after, /已完成 · 未读/);
+});
+
+test('browser panes share the rail in Herdr pane order', () => {
+  const html = renderPanes(
+    [agent('w1Z:p2', 'Claude'), agent('w1Z:p4', 'Codex')],
+    [browser('w1Z:p1', '团队空间'), browser('w1Z:p3', '文档')],
+    ['w1Z:p1', 'w1Z:p2', 'w1Z:p3', 'w1Z:p4'],
+    'w1Z:p1',
+  );
+  assert.equal((html.match(/class="agent-card(?: is-active)?"/g) ?? []).length, 4);
+  const order = ['团队空间', 'Claude', '文档', 'Codex'].map(name => html.indexOf(name));
+  assert.deepEqual([...order].sort((left, right) => left - right), order, 'cards follow paneOrder, not Agents-first');
+  assert.match(html, /浏览器，团队空间，只读，当前/);
+  assert.match(html, /agent-card-dot is-browser/);
+  assert.match(html, /ui-icon/, 'the browser card carries the globe icon');
+});
+
+test('a browser card never offers the long-press close menu', () => {
+  const html = renderPanes([agent('a', 'Claude')], [browser('p', '团队空间')], ['p', 'a'], 'a');
+  const cards = html.split('<button').filter(part => part.includes('class="agent-card'));
+  assert.equal(cards.length, 2);
+  const browserCard = cards.find(card => card.includes('团队空间'));
+  const agentCard = cards.find(card => card.includes('Claude'));
+  assert.ok(browserCard, 'the browser card is rendered');
+  assert.ok(agentCard, 'the Agent card is rendered');
+  assert.doesNotMatch(browserCard!, /长按可关闭/);
+  assert.doesNotMatch(browserCard!, /oncontextmenu/i);
+  assert.match(agentCard!, /长按可关闭/);
+});
+
+test('two browsers alone still get a rail', () => {
+  const html = renderPanes([], [browser('p1', '甲'), browser('p2', '乙')], ['p1', 'p2'], 'p2');
+  assert.equal((html.match(/class="agent-card(?: is-active)?"/g) ?? []).length, 2);
+  assert.match(html, /agent-card is-active[^>]*aria-label="浏览器，乙，只读，当前"/);
 });

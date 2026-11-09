@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Agent } from '../../shared/types';
+import type { Agent, BrowserPane } from '../../shared/types';
 import { KIND_LABELS } from '../agent-kind';
 import { STATUS_TEXT } from '../status-copy';
 import { isUnread, needsAttention } from '../unread';
+import { mergePaneEntries, type PaneEntry } from '../panes';
+import { Icon } from '../ui';
 import { useHistoryDismiss } from '../use-history-dismiss';
 import { AgentMark } from './AgentMark';
 import './agent-switcher.css';
@@ -16,13 +18,18 @@ function cardState(agent: Agent, attention: boolean, unread: boolean): { text: s
 }
 
 /**
- * Phones see the panel's Agents as a rail of cards under the navigation bar: name
- * on two lines, one line of state beneath, one tap to switch. A row of equal-width
- * tabs squeezed every name to four characters and put the close button next to the
- * switch target; the rail keeps the full name and moves closing to a long press.
+ * Phones see the panel's panes as a rail of cards under the navigation bar:
+ * name on two lines, one line of state beneath, one tap to switch. A row of
+ * equal-width tabs squeezed every name to four characters and put the close
+ * button next to the switch target; the rail keeps the full name and moves
+ * closing to a long press. Browser panes reuse the same card but are always
+ * read-only: no long-press menu and no close action.
  */
-export function AgentSwitcher({ agents, activeId, completionSeen, attentionSeen, onSelect, onCloseAgent }: {
+export function AgentSwitcher({ agents, browsers = [], paneOrder = [], activeId, completionSeen, attentionSeen, onSelect, onCloseAgent }: {
   agents: Agent[];
+  /** Already scoped to this panel; merged with the Agents in Herdr's pane order. */
+  browsers?: BrowserPane[];
+  paneOrder?: string[];
   activeId: string;
   completionSeen: Record<string, number>;
   attentionSeen: Record<string, number>;
@@ -35,6 +42,7 @@ export function AgentSwitcher({ agents, activeId, completionSeen, attentionSeen,
   const press = useRef<{ timer?: number; x: number; y: number; fired: boolean; moved: boolean }>({ x: 0, y: 0, fired: false, moved: false });
   // The sheet is a top-level overlay; system back must close it, not the app.
   useHistoryDismiss(!!menu, () => setMenu(undefined));
+  const entries = mergePaneEntries(agents, browsers, paneOrder);
   // Keep the current card in sight without scrolling the page under it. A rail
   // that already shows it stays put, so opening a panel never starts mid-way.
   useEffect(() => {
@@ -44,9 +52,9 @@ export function AgentSwitcher({ agents, activeId, completionSeen, attentionSeen,
     if (left >= rail.scrollLeft && right <= rail.scrollLeft + rail.clientWidth) return;
     rail.scrollTo({ left: Math.max(0, left - (rail.clientWidth - card.offsetWidth) / 2), behavior: 'smooth' });
   }, [activeId]);
-  // One Agent needs no rail: the navigation title already names the conversation.
-  if (agents.length < 2) return null;
-  const active = agents.find(agent => agent.id === activeId) ?? agents[0];
+  // One pane needs no rail: the navigation title already names the conversation.
+  if (entries.length < 2) return null;
+  const active = entries.find(entry => entry.id === activeId) ?? entries[0];
 
   function startPress(event: React.PointerEvent, agent: Agent) {
     // Take the gesture before the browser does: a long press must open the menu
@@ -84,38 +92,58 @@ export function AgentSwitcher({ agents, activeId, completionSeen, attentionSeen,
   }
   function cancelPress() { window.clearTimeout(press.current.timer); press.current.timer = undefined; }
 
+  function renderAgent(agent: Agent, current: boolean) {
+    const attention = needsAttention(agent, attentionSeen);
+    const unread = isUnread(agent, completionSeen);
+    const state = cardState(agent, attention, unread);
+    return <button key={agent.id} ref={current ? activeRef : undefined} type="button" role="tab" aria-selected={current}
+      className={`agent-card${current ? ' is-active' : ''}`} title={`${KIND_LABELS[agent.kind] ?? agent.kind} · ${agent.name} · ${state.text}`}
+      aria-label={`${KIND_LABELS[agent.kind] ?? agent.kind}，${agent.name}，${state.text}${current ? '，当前' : ''}。长按可关闭`}
+      onPointerDown={event => startPress(event, agent)}
+      onPointerUp={() => endPress(agent)} onPointerLeave={cancelPress} onPointerCancel={cancelPress}
+      onPointerMove={movePress}
+      onContextMenu={event => { event.preventDefault(); setMenu(agent); }}
+      onClick={event => { if (event.detail === 0) onSelect(agent.id); }}>
+      <span className="agent-card-top">
+        <span className="agent-card-kind" aria-hidden="true"><AgentMark kind={agent.kind} size={13} /></span>
+        <span className="agent-card-name">{agent.name}</span>
+      </span>
+      <span className={`agent-card-state is-${state.tone}`}>
+        <i className={`agent-card-dot is-${state.tone}`} aria-hidden="true" />
+        <span className="agent-card-state-text">{state.text}</span>
+      </span>
+    </button>;
+  }
+
+  function renderBrowser(entry: Extract<PaneEntry, { kind: 'browser' }>, current: boolean) {
+    const title = entry.browser.title || '浏览器分屏';
+    return <button key={entry.id} ref={current ? activeRef : undefined} type="button" role="tab" aria-selected={current}
+      className={`agent-card${current ? ' is-active' : ''}`} title={`浏览器 · ${title}`}
+      aria-label={`浏览器，${title}，只读${current ? '，当前' : ''}`}
+      onClick={() => onSelect(entry.id)}>
+      <span className="agent-card-top">
+        <span className="agent-card-kind" aria-hidden="true"><Icon name="browser" size={13} /></span>
+        <span className="agent-card-name">{title}</span>
+      </span>
+      <span className="agent-card-state is-browser">
+        <i className="agent-card-dot is-browser" aria-hidden="true" />
+        <span className="agent-card-state-text">浏览器</span>
+      </span>
+    </button>;
+  }
+
   return <>
-    <div className="agent-rail" role="tablist" aria-label="Agent" ref={railRef}
+    <div className="agent-rail" role="tablist" aria-label="分屏" ref={railRef}
       onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        const index = agents.findIndex(agent => agent.id === active.id);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? agents.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + agents.length) % agents.length;
-        onSelect(agents[next].id);
+        const index = entries.findIndex(entry => entry.id === active.id);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + entries.length) % entries.length;
+        onSelect(entries[next].id);
       }}>
-      {agents.map(agent => {
-        const attention = needsAttention(agent, attentionSeen);
-        const unread = isUnread(agent, completionSeen);
-        const state = cardState(agent, attention, unread);
-        const current = agent.id === active.id;
-        return <button key={agent.id} ref={current ? activeRef : undefined} type="button" role="tab" aria-selected={current}
-          className={`agent-card${current ? ' is-active' : ''}`} title={`${KIND_LABELS[agent.kind] ?? agent.kind} · ${agent.name} · ${state.text}`}
-          aria-label={`${KIND_LABELS[agent.kind] ?? agent.kind}，${agent.name}，${state.text}${current ? '，当前' : ''}。长按可关闭`}
-          onPointerDown={event => startPress(event, agent)}
-          onPointerUp={() => endPress(agent)} onPointerLeave={cancelPress} onPointerCancel={cancelPress}
-          onPointerMove={movePress}
-          onContextMenu={event => { event.preventDefault(); setMenu(agent); }}
-          onClick={event => { if (event.detail === 0) onSelect(agent.id); }}>
-          <span className="agent-card-top">
-            <span className="agent-card-kind" aria-hidden="true"><AgentMark kind={agent.kind} size={13} /></span>
-            <span className="agent-card-name">{agent.name}</span>
-          </span>
-          <span className={`agent-card-state is-${state.tone}`}>
-            <i className={`agent-card-dot is-${state.tone}`} aria-hidden="true" />
-            <span className="agent-card-state-text">{state.text}</span>
-          </span>
-        </button>;
-      })}
+      {entries.map(entry => entry.kind === 'agent'
+        ? renderAgent(entry.agent, entry.id === active.id)
+        : renderBrowser(entry, entry.id === active.id))}
     </div>
     {menu && createPortal(<>
       <button className="menu-scrim" aria-label="关闭 Agent 菜单" onClick={() => setMenu(undefined)} />
