@@ -1839,6 +1839,30 @@ async function typedFixture(t: TestContext, text = 'OLD DRAFT') {
   return { f, pendingId };
 }
 
+test('a stalled prompt left in the box submits with Enter instead of becoming a dead end', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const prompt = '看一下图\n\n项目内参考文件：\n- hello.txt';
+  f.herdr.onPrompt = () => {
+    // The text reached Claude's box; the encoded Enter did not.
+    f.herdr.output.set(A1, claudeBox(prompt));
+    throw Object.assign(new Error('agent prompt produced no observed working or blocked state within 5000ms'), { code: 'agent_prompt_stalled' });
+  };
+  f.herdr.onSendKeys = params => {
+    if (!(params.keys as string[]).includes('enter')) return;
+    f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+    transcript = [{ id: 'native-image-prompt', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: prompt }], createdAt: new Date().toISOString() }];
+  };
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '看一下图', contexts: ['hello.txt'], requestId: 'image-stall' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.find(item => item.id === pendingId)?.state === 'sent', 'the stalled prompt to be submitted by the automatic Enter');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'the text is never typed a second time');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+  const bubble = f.server.snapshot().messages.find(message => message.pendingId === pendingId)!;
+  assert.equal(bubble.delivery, undefined);
+});
+
 test('a draft already in Claude\'s box blocks a new send instead of merging the two texts', async t => {
   const { f, pendingId: oldId } = await typedFixture(t);
   const typed = f.server.snapshot().pending.find(item => item.id === oldId)!;
@@ -1970,33 +1994,36 @@ test('a failed 清空 keeps the typed warning instead of hiding the leftover tex
 test('清空 removes a stale warning when the TUI box is already empty', async t => {
   const { f, pendingId } = await typedFixture(t);
   f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  const before = f.herdr.callsFor('agent.send_keys').length;
   const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
   assert.equal(cleared.statusCode, 200, cleared.body);
   assert.equal(cleared.json().cleared, '');
   assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
-  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'nothing is typed into an already empty box');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before, 'nothing is typed into an already empty box');
 });
 
 test('清空 and 补发 refuse when the box now holds a different draft', async t => {
   const { f, pendingId } = await typedFixture(t);
   f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const before = f.herdr.callsFor('agent.send_keys').length;
   const cleared = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear`, {});
   assert.equal(cleared.statusCode, 409, cleared.body);
   assert.match(cleared.json().error, /内容已变化/);
   const submitted = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/submit`, {});
   assert.equal(submitted.statusCode, 409, submitted.body);
   assert.match(submitted.json().error, /内容已变化/);
-  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'a different draft is never cleared or submitted');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before, 'a different draft is never cleared or submitted');
   assert.equal(f.server.snapshot().pending.find(item => item.id === pendingId)?.state, 'typed_not_submitted');
 });
 
 test('删除 a typed warning leaves a different draft untouched', async t => {
   const { f, pendingId } = await typedFixture(t);
   f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const before = f.herdr.callsFor('agent.send_keys').length;
   const discarded = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/discard`, {});
   assert.equal(discarded.statusCode, 200, discarded.body);
   assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
-  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'the foreign draft is not ours to clear');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before, 'the foreign draft is not ours to clear');
 });
 
 test('deleting a typed message clears its box before removing the warning', async t => {

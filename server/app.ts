@@ -481,6 +481,27 @@ export async function createApp(options: AppOptions) {
     }
     return null;
   }
+  /**
+   * Herdr writes the text and the encoded Enter in one submission, but it can lose the Enter:
+   * the exact message then sits in Claude's box unsubmitted. Press Enter once for that proven
+   * draft — never agent.prompt again, which would append a second copy — and read the box back
+   * to prove the key was consumed.
+   */
+  async function enterClaudeDraft(target: { id: string; kind?: string }, item: PendingMessage) {
+    if (target.kind !== 'claude') return false;
+    const box = await readClaudeBox(target.id);
+    if (box.state.kind !== 'draft' || !claudeBoxMatches(box.state.content, item)) return false;
+    await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await pause(attempt ? 250 : 150);
+      const after = await readClaudeBox(target.id);
+      if (after.state.kind === 'empty' || after.state.kind === 'suggestion' || after.state.kind === 'none') return true;
+      if (after.state.kind === 'unreadable') continue;
+      if (after.state.kind === 'draft' && claudeBoxMatches(after.state.content, item)) continue;
+      return false;
+    }
+    return false;
+  }
   /** Clear keys and prove the box is actually empty; a failed clear must keep the warning. */
   async function clearClaudeBox(targetId: string) {
     await transport.call('agent.send_keys', { target: targetId, keys: ['ctrl+k', 'ctrl+u'] }, 5000);
@@ -693,6 +714,19 @@ export async function createApp(options: AppOptions) {
     return transcriptLanded(item, source.snapshot().messages.filter(message => !claimed.has(message.id)));
   }
   /**
+   * A recovered submission is proven by the transcript, which lags the box by a poll. Give that
+   * poll a moment so a send that already went through is not flashed as uncertain first.
+   */
+  async function waitForTranscriptLanding(item: PendingMessage, timeoutMs = 2000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      await source.refreshFresh();
+      if (landedNow(item)) return true;
+      if (Date.now() >= deadline) return false;
+      await pause(250);
+    }
+  }
+  /**
    * A transcript row proves delivery only when it is new enough to be this send, not claimed by
    * another pending message, and carries this text or this command chip. A live working state is
    * not proof: another client can start a turn, and an old identical prompt can already exist.
@@ -767,11 +801,25 @@ export async function createApp(options: AppOptions) {
       }
       const typed = currentTyped();
       if (typed !== null) {
-        item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR; item.draft = typed; delete item.blockedBy;
-        publishPending(); markProvisionalTyped(item);
-        return 'typed';
-      }
-      if (await landedAfterUncertain(target, item, error)) {
+        // The box holds exactly this message, so the only missing step is the Enter. Submit it
+        // once and continue as a normal send when the transcript confirms it; otherwise leave
+        // the actionable typed warning for the user.
+        let submitted = false;
+        try { submitted = await withAgentLock(target.id, () => enterClaudeDraft(target, item)); }
+        catch { /* An unreadable box or a failed key press falls back to the typed warning. */ }
+        if (submitted && await waitForTranscriptLanding(item)) {
+          // Recovered; fall through to the sent state below.
+        } else if (submitted) {
+          item.state = 'unconfirmed';
+          item.error = '已自动补发，等待确认；请稍后检查状态。';
+          delete item.draft; delete item.blockedBy; publishPending(); markProvisionalUnconfirmed(item);
+          return 'unconfirmed';
+        } else {
+          item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR; item.draft = typed; delete item.blockedBy;
+          publishPending(); markProvisionalTyped(item);
+          return 'typed';
+        }
+      } else if (await landedAfterUncertain(target, item, error)) {
         // The prompt did land despite the uncertain reply; fall through to the sent state.
       } else if (uncertainDelivery(error)) {
         item.state = 'unconfirmed';
