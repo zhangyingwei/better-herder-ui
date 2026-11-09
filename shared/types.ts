@@ -12,6 +12,23 @@ export interface Project { id: string; name: string; path: string; createdAt: st
 export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
 export interface WorktreeListing { worktrees: WorktreeSummary[]; branches: string[]; currentBranch: string; repoName: string; repoRoot: string }
 export interface Panel { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
+/**
+ * A terminal-browser pane inside a Herdr tab. It is a sibling of the tab's
+ * Agent panes and is mirrored read-only; the workbench never sends input to it.
+ */
+export interface BrowserPane {
+  /** Herdr pane id, for example `w1Z:p16`. */
+  id: string;
+  /** Herdr tab id, for example `w1Z:t6`. */
+  panelId: string;
+  /** Page title reported by terminal-browser; may be empty before the first paint. */
+  title: string;
+  url: string;
+  /** Local CDP port from `terminal-browser ls --all --json`. */
+  cdpPort: number;
+  /** Index in Herdr's pane order, used to interleave with Agent tabs. */
+  order: number;
+}
 export interface PendingAgentConfig { model?: string; reasoning?: string; state: 'queued' | 'sending' | 'error'; error?: string }
 export type CommandInteraction = 'none' | 'terminal' | 'dialog' | 'unknown';
 export type CommandMatch = 'bare' | 'other' | { sub: string };
@@ -68,11 +85,11 @@ export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?:
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'unconfirmed' | 'error' | 'typed_not_submitted'; deliveryError?: string; deliveryDraft?: string; deliveryBlockedBy?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
-export interface PanelUi { activeAgentId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
+export interface PanelUi { activeAgentId?: string; /** Selected browser pane; when set, the conversation column shows its read-only mirror. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
 export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; createdAt: string }
-export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
+export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and browsers. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
 export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
 export interface FileEntry { name: string; path: string; type: 'directory' | 'file'; size: number }
