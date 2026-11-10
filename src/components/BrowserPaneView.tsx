@@ -10,6 +10,8 @@ import { InlineNotice } from './Notices';
 import './browser-pane.css';
 
 type FrameSource = ImageBitmap | HTMLImageElement;
+type CursorEvent = Extract<BrowserPaneEvent, { type: 'cursor' }>;
+type CursorState = CursorEvent & { seq: number };
 const isBitmap = (source: FrameSource): source is ImageBitmap => typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap;
 
 /**
@@ -26,8 +28,45 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
   const [attempt, setAttempt] = useState(0);
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState('');
+  const [cursor, setCursor] = useState<CursorState | null>(null);
+  const [canvasBox, setCanvasBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const hasFrameRef = useRef(false);
+  const cursorTimer = useRef<number | undefined>(undefined);
+  const cursorSeq = useRef(0);
+
+  const measureCanvas = () => {
+    const canvas = canvasRef.current, stage = stageRef.current;
+    if (!canvas || !stage) return;
+    const c = canvas.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    const next = { left: c.left - s.left, top: c.top - s.top, width: c.width, height: c.height };
+    setCanvasBox(previous => previous
+      && previous.left === next.left && previous.top === next.top
+      && previous.width === next.width && previous.height === next.height
+      ? previous : next);
+  };
+
+  // The canvas is sized by CSS (max-width/max-height plus the phone width
+  // rule), so the cursor has to follow its rendered box rather than the
+  // intrinsic frame size.
+  useEffect(() => {
+    measureCanvas();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measureCanvas);
+      return () => window.removeEventListener('resize', measureCanvas);
+    }
+    const observer = new ResizeObserver(measureCanvas);
+    if (canvasRef.current) observer.observe(canvasRef.current);
+    if (stageRef.current) observer.observe(stageRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!hasFrame) return;
+    const frame = requestAnimationFrame(measureCanvas);
+    return () => cancelAnimationFrame(frame);
+  }, [hasFrame]);
 
   useEffect(() => {
     let disposed = false;
@@ -37,6 +76,8 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
     let frameToken = 0;
 
     setMirror(current => ({ status: 'connecting', message: '', viewport: current.viewport }));
+    setCursor(null);
+    window.clearTimeout(cursorTimer.current);
 
     // A new connection is a new picture. Clearing the previous frame and its
     // `hasFrame` flag keeps a failed reconnect from passing an old image off as
@@ -103,7 +144,22 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
       next.onmessage = message => {
         if (disposed) return;
         if (typeof message.data === 'string') {
-          try { setMirror(current => mirrorAfterEvent(current, JSON.parse(message.data) as BrowserPaneEvent)); } catch { /* Ignore malformed control frames. */ }
+          try {
+            const event = JSON.parse(message.data) as BrowserPaneEvent;
+            if (event.type === 'cursor') {
+              if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+              setCursor({
+                ...event,
+                x: Math.min(1, Math.max(0, event.x)),
+                y: Math.min(1, Math.max(0, event.y)),
+                seq: ++cursorSeq.current,
+              });
+              window.clearTimeout(cursorTimer.current);
+              cursorTimer.current = window.setTimeout(() => setCursor(null), 2600);
+              return;
+            }
+            setMirror(current => mirrorAfterEvent(current, event));
+          } catch { /* Ignore malformed control frames. */ }
           return;
         }
         if (message.data instanceof ArrayBuffer) frame(message.data);
@@ -122,6 +178,7 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
       disposed = true;
       decoding = false;
       pendingFrame = null;
+      window.clearTimeout(cursorTimer.current);
       socket?.close();
     };
     // The effect restarts when the pane identity, its CDP port, or the retry
@@ -161,8 +218,16 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
       </div>
     </div>
     {focusError && <div className="browser-mirror-focus-error"><InlineNotice tone="error">{focusError}</InlineNotice></div>}
-    <div className="browser-mirror-stage">
+    <div className="browser-mirror-stage" ref={stageRef}>
       <canvas ref={canvasRef} className={`browser-mirror-frame${hasFrame ? '' : ' is-pending'}`} role="img" aria-label={`${title} 的只读镜像`} />
+      {cursor && canvasBox && hasFrame && <div
+        className={`browser-mirror-cursor${cursor.action === 'down' ? ' is-down' : ''}`}
+        style={{ left: canvasBox.left + cursor.x * canvasBox.width, top: canvasBox.top + cursor.y * canvasBox.height }}
+        aria-hidden="true"
+      >
+        <svg className="browser-mirror-cursor-arrow" width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><path d="M1 1 L1 14.2 L4.6 10.9 L7.1 16.5 L9.7 15.3 L7.2 9.7 L12 9.5 Z" /></svg>
+        {cursor.action === 'click' && <i key={cursor.seq} className="browser-mirror-click" />}
+      </div>}
       {notice && <div className={`browser-mirror-notice${hasFrame ? ' is-overlay' : ''}`}>
         <InlineNotice tone={mirror.status === 'error' ? 'error' : 'info'} loading={notice.loading} retry={notice.retry ? () => setAttempt(value => value + 1) : undefined}>{notice.text}</InlineNotice>
       </div>}

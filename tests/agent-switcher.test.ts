@@ -28,7 +28,7 @@ function render(agents: Agent[], seen: { completion?: Record<string, number>; at
   assert.equal(typeof compiled.exports.AgentSwitcher, 'function', 'AgentSwitcher must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.AgentSwitcher, {
     agents, activeId, completionSeen: seen.completion ?? {}, attentionSeen: seen.attention ?? {},
-    onSelect: () => {}, onCloseAgent: () => {},
+    onSelect: () => {}, onCloseAgent: () => {}, onClosePane: () => {},
   }));
 }
 
@@ -36,11 +36,15 @@ function browser(id: string, title: string) {
   return { id, panelId: 'panel', title, url: `http://127.0.0.1:5175/${id}`, cdpPort: 9222, order: 0 };
 }
 
-function renderPanes(agents: Agent[], browsers: ReturnType<typeof browser>[], paneOrder: string[], activeId: string) {
+function terminal(id: string, title: string) {
+  return { id, panelId: 'panel', title, cwd: '/work', order: 0 };
+}
+
+function renderPanes(agents: Agent[], browsers: ReturnType<typeof browser>[], paneOrder: string[], activeId: string, terminals: ReturnType<typeof terminal>[] = [], closingId?: string) {
   assert.equal(typeof compiled.exports.AgentSwitcher, 'function', 'AgentSwitcher must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.AgentSwitcher, {
-    agents, browsers, paneOrder, activeId, completionSeen: {}, attentionSeen: {},
-    onSelect: () => {}, onCloseAgent: () => {},
+    agents, browsers, terminals, paneOrder, activeId, completionSeen: {}, attentionSeen: {}, closingId,
+    onSelect: () => {}, onCloseAgent: () => {}, onClosePane: () => {},
   }));
 }
 
@@ -111,21 +115,39 @@ test('browser panes share the rail in Herdr pane order', () => {
   assert.match(html, /ui-icon/, 'the browser card carries the globe icon');
 });
 
-test('a browser card never offers the long-press close menu', () => {
-  const html = renderPanes([agent('a', 'Claude')], [browser('p', '团队空间')], ['p', 'a'], 'a');
+test('browser and terminal cards advertise the long-press close menu too', () => {
+  const html = renderPanes([agent('a', 'Claude')], [browser('p', '团队空间')], ['p', 't', 'a'], 'a', [terminal('t', '终端')]);
   const cards = html.split('<button').filter(part => part.includes('class="agent-card'));
-  assert.equal(cards.length, 2);
+  assert.equal(cards.length, 3);
   const browserCard = cards.find(card => card.includes('团队空间'));
+  const terminalCard = cards.find(card => card.includes('终端'));
   const agentCard = cards.find(card => card.includes('Claude'));
   assert.ok(browserCard, 'the browser card is rendered');
+  assert.ok(terminalCard, 'the terminal card is rendered');
   assert.ok(agentCard, 'the Agent card is rendered');
-  assert.doesNotMatch(browserCard!, /长按可关闭/);
-  assert.doesNotMatch(browserCard!, /oncontextmenu/i);
+  assert.match(browserCard!, /长按可关闭/);
+  assert.match(terminalCard!, /长按可关闭/);
   assert.match(agentCard!, /长按可关闭/);
 });
 
 test('two browsers alone still get a rail', () => {
   const html = renderPanes([], [browser('p1', '甲'), browser('p2', '乙')], ['p1', 'p2'], 'p2');
   assert.equal((html.match(/class="agent-card(?: is-active)?"/g) ?? []).length, 2);
-  assert.match(html, /agent-card is-active[^>]*aria-label="浏览器，乙，只读，当前"/);
+  assert.match(html, /agent-card is-active[^>]*aria-label="浏览器，乙，只读，当前。长按可关闭"/);
+});
+
+test('a closing pane keeps its card, blocked and spinning until the snapshot drops it', () => {
+  const html = renderPanes([agent('a', 'Claude')], [browser('p', '团队空间')], ['p', 't', 'a'], 'a', [terminal('t', '终端')], 't');
+  const cards = html.split('<button').filter(part => part.includes('class="agent-card'));
+  assert.equal(cards.length, 3, 'the closing card is not removed early');
+  const closing = cards.find(card => card.includes('终端') && card.includes('is-closing'));
+  assert.ok(closing, 'the closing terminal card is rendered');
+  assert.match(closing!, /agent-card is-closing"/);
+  assert.match(closing!, /aria-busy="true"/);
+  assert.match(closing!, /disabled=""/, 'the closing card cannot be tapped');
+  assert.match(closing!, /aria-label="终端，终端，正在关闭"/);
+  assert.match(closing!, /role="status" aria-label="正在关闭"/);
+  assert.match(closing!, /正在关闭…/);
+  assert.doesNotMatch(closing!, /长按可关闭/);
+  assert.match(html, /aria-label="浏览器，团队空间，只读。长按可关闭"/, 'other cards still switch normally');
 });

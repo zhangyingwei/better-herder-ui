@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { DEFAULT_PANEL_UI, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
+import { DEFAULT_PANEL_UI, type Agent, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
 import { HerdrService, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
@@ -84,20 +84,34 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   await preferences.load();
   const api = new FakeHerdr();
   const history = new Map<string, Message[]>();
+  const paging = new Map<string, { cursor: number; hasMore: boolean; older: Message[] }>();
+  /** Native message byte offsets returned with a successful Claude read. */
+  const offsets = new Map<string, Record<string, number>>();
   const nativeConfig = new Map<string, { model?: string; reasoning?: string }>();
   const children = new Map<string, NonNullable<AgentTranscript['children']>>();
   const backgrounds = new Map<string, AgentTranscript['background']>();
   const transcriptCalls: TranscriptInput[] = [];
+  /** Pauses a transcript read, so a test can observe the service mid-refresh. */
+  const readGates = new Map<string, () => Promise<void>>();
   const unavailable = new Set<string>();
+  /** A read that fails without saying the native log is missing (a transient failure). */
+  const transient = new Set<string>();
   const missing = new Set<string>();
-  const service = new HerdrService(api, preferences, capabilities, async input => {
+  const service = new HerdrService(api, preferences, capabilities, async (input, page) => {
     transcriptCalls.push(structuredClone(input));
+    await readGates.get(input.agentId)?.();
     if (missing.has(input.agentId)) return { source: 'unavailable' as const, missing: true, messages: [], children: [] };
     if (unavailable.has(input.agentId)) throw new Error('native transcript unavailable');
-    return { source: 'native' as const, messages: structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId)), children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...nativeConfig.get(input.agentId) };
+    const messages = structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId));
+    // A paged read returns a synthetic older window; the native window is only the default read.
+    if (page?.before !== undefined) return { source: 'native' as const, messages: structuredClone(paging.get(input.agentId)?.older ?? []), children: [], cursor: 0, hasMore: false };
+    if (transient.has(input.agentId)) return { source: 'unavailable' as const, messages: [], children: [] };
+    const window = paging.get(input.agentId);
+    const messageOffsets = offsets.get(input.agentId);
+    return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
   }, browserPaneDiscovery);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, uiPath, preferences, api, service, history, nativeConfig, children, backgrounds, transcriptCalls, unavailable, missing };
+  return { root, cwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, transcriptCalls, readGates, unavailable, transient, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -1189,4 +1203,205 @@ test('a notice for a foreground tool never invents a background task', async t =
   f.backgrounds.set(agent.pane_id, [{ toolId: 'call-fg', taskId: 'task-fg', status: 'done', summary: 'done' }]);
   await f.service.refresh();
   assert.deepEqual(f.service.snapshot().backgroundTasks, []);
+});
+
+test('history pages are pure reads that never grow the snapshot or move the native cursor', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'history-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const nativeMessages = transcript(agent.pane_id, agent.tab_id);
+  f.history.set(agent.pane_id, nativeMessages);
+  const older: Message[] = [{ id: 'older-message', panelId: agent.tab_id, agentId: agent.pane_id, role: 'assistant', createdAt: '2026-10-27T00:00:00.000Z', blocks: [{ type: 'text', text: 'OLDER_ONLY' }] }];
+  f.paging.set(agent.pane_id, { cursor: 42, hasMore: true, older });
+  await f.service.refresh();
+
+  const before = f.service.snapshot();
+  assert.deepEqual(before.messages.map(message => message.id).sort(), nativeMessages.map(message => message.id).sort(), 'the snapshot carries only the native tail window');
+  const history = before.agents[0].history!;
+  assert.equal(history.cursor, 42, 'refresh sets the cursor from the window it just read');
+  assert.equal(history.hasMore, true, 'refresh carries the native hasMore flag');
+  assert.equal(typeof history.identity, 'string', 'the Agent advertises a stable transcript identity');
+
+  const changes: string[] = [];
+  const onChange = () => changes.push('change');
+  f.service.on('change', onChange);
+  const first = await f.service.historyPage(agent.pane_id, 42, history.identity);
+  const second = await f.service.historyPage(agent.pane_id, 42, history.identity);
+  f.service.off('change', onChange);
+
+  assert.deepEqual(first, second, 'the same cursor returns the same page twice');
+  assert.deepEqual(first.messages, older, 'the page comes from the transcript, not the snapshot');
+  assert.equal(first.identity, history.identity, 'the page echoes the Agent identity');
+  assert.deepEqual(changes, [], 'paging emits no change event');
+  assert.deepEqual(f.service.snapshot().messages, before.messages, 'paging does not grow the shared snapshot');
+  assert.deepEqual(f.service.snapshot().agents[0].history, history, 'paging does not move the shared cursor');
+
+  await f.service.refresh();
+  assert.deepEqual(f.service.snapshot().messages, before.messages, 'refresh never merges a paged window back into the snapshot');
+  assert.deepEqual(f.service.snapshot().agents[0].history, history, 'refresh restarts from the native window, not a paged cursor');
+
+  await assert.rejects(f.service.historyPage(agent.pane_id, 42, 'stale-identity'), /会话已变化/);
+  assert.deepEqual((await f.service.historyPage(agent.pane_id, 42)).messages, older, 'a client without identity stays compatible');
+  await assert.rejects(f.service.historyPage('missing-pane', 42), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+});
+
+test('a transiently unavailable transcript keeps the last history and paging input', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'transient-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const older: Message[] = [{ id: 'older-message', panelId: agent.tab_id, agentId: agent.pane_id, role: 'assistant', createdAt: '2026-10-27T00:00:00.000Z', blocks: [{ type: 'text', text: 'OLDER_ONLY' }] }];
+  f.history.set(agent.pane_id, transcript(agent.pane_id, agent.tab_id));
+  f.paging.set(agent.pane_id, { cursor: 42, hasMore: true, older });
+  await f.service.refresh();
+  const before = f.service.snapshot().agents[0].history!;
+  assert.equal(before.cursor, 42, 'the initial window seeds the history');
+
+  f.transient.add(agent.pane_id);
+  await f.service.refresh();
+  const during = f.service.snapshot();
+  assert.deepEqual(during.agents[0].history, before, 'a transient read failure keeps identity/cursor/hasMore');
+  assert.equal(during.agents[0].historySource, 'terminal', 'the terminal fallback still renders');
+  assert.deepEqual((await f.service.historyPage(agent.pane_id, before.cursor, before.identity)).messages.map(message => message.id), ['older-message'], 'paging still resolves against the captured input');
+
+  f.transient.delete(agent.pane_id);
+  f.paging.set(agent.pane_id, { cursor: 30, hasMore: true, older });
+  await f.service.refresh();
+  const after = f.service.snapshot().agents[0].history!;
+  assert.equal(after.identity, before.identity, 'recovery keeps the same transcript identity');
+  assert.equal(after.cursor, 30, 'recovery takes the cursor from the new native window');
+  assert.equal(after.hasMore, true);
+});
+
+test('a missing log, a session change or an exited Agent drops the paging input', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'exit-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  f.history.set(agent.pane_id, transcript(agent.pane_id, agent.tab_id));
+  f.paging.set(agent.pane_id, { cursor: 42, hasMore: true, older: [] });
+  await f.service.refresh();
+  const history = f.service.snapshot().agents[0].history!;
+
+  f.missing.add(agent.pane_id);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].history, undefined, 'a missing native log clears the history');
+  await assert.rejects(f.service.historyPage(agent.pane_id, history.cursor, history.identity), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  f.missing.delete(agent.pane_id);
+  await f.service.refresh();
+
+  f.api.native = nativeSnapshot([{ ...agent, agent_session: { ...agent.agent_session!, value: 'new-session' } }]);
+  await f.service.refresh();
+  const changed = f.service.snapshot().agents[0].history!;
+  assert.notEqual(changed.identity, history.identity, 'a new session has a new identity');
+  await assert.rejects(f.service.historyPage(agent.pane_id, history.cursor, history.identity), /会话已变化/);
+  assert.equal((await f.service.historyPage(agent.pane_id, changed.cursor, changed.identity)).identity, changed.identity);
+
+  // The pane stays open as a plain terminal, but the Agent is gone.
+  f.api.native = nativeSnapshot([{ ...agent, agent: undefined }]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents.length, 0, 'the exited Agent is removed from the snapshot');
+  await assert.rejects(f.service.historyPage(agent.pane_id, changed.cursor, changed.identity), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+});
+
+test('transport projection bounds Claude windows and follows identity and lifecycle', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'window-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const messages: Message[] = Array.from({ length: 60 }, (_, index) => ({
+    id: `window-${index}`, panelId: agent.tab_id, agentId: agent.pane_id, role: 'assistant', createdAt: `2026-10-28T00:00:${String(index).padStart(2, '0')}.000Z`,
+    blocks: [{ type: 'text', text: `message ${index}` }],
+  }));
+  f.history.set(agent.pane_id, messages);
+  f.offsets.set(agent.pane_id, Object.fromEntries(messages.map((message, index) => [message.id, index * 1000])));
+  f.paging.set(agent.pane_id, { cursor: 0, hasMore: false, older: [] });
+  await f.service.refresh();
+
+  const full = f.service.snapshot();
+  assert.equal(full.messages.length, 60, 'the internal snapshot keeps every message');
+  const identity = full.agents[0].history!.identity!;
+  const projected = f.service.projectForTransport(full, { messages: 40, bytes: Number.POSITIVE_INFINITY });
+  assert.deepEqual(projected.messages.map(message => message.id), messages.slice(20).map(message => message.id), 'only the newest 40 messages ship');
+  assert.deepEqual(projected.agents[0].history, { cursor: 20_000, hasMore: true, identity }, 'the wire cursor points at the oldest kept message');
+  assert.equal(full.messages.length, 60, 'projection never mutates the internal snapshot');
+
+  // F1: a transient read failure keeps history and offsets, so a bounded copy is still possible.
+  f.transient.add(agent.pane_id);
+  await f.service.refresh();
+  const during = f.service.snapshot();
+  assert.deepEqual(during.agents[0].history, full.agents[0].history, 'F1 keeps the history');
+  assert.equal(f.service.projectForTransport({ ...during, messages }, { messages: 40, bytes: Number.POSITIVE_INFINITY }).messages.length, 40, 'F1 keeps the offsets usable');
+  f.transient.delete(agent.pane_id);
+  await f.service.refresh();
+
+  // A session change gives the offsets a new identity; a stale snapshot must not be cut with them.
+  f.api.native = nativeSnapshot([{ ...agent, agent_session: { ...agent.agent_session!, value: 'window-new-session' } }]);
+  await f.service.refresh();
+  const changed = f.service.snapshot();
+  assert.equal(f.service.projectForTransport(full, { messages: 40, bytes: Number.POSITIVE_INFINITY }), full, 'a stale identity is never cut with the new offsets');
+  const fresh = f.service.projectForTransport(changed, { messages: 40, bytes: Number.POSITIVE_INFINITY });
+  assert.equal(fresh.messages.length, 40, 'the new session is bounded by its own offsets');
+  assert.equal(fresh.agents[0].history!.identity, changed.agents[0].history!.identity);
+
+  // An exited Agent (pane retained) drops its offsets with its history.
+  f.api.native = nativeSnapshot([{ ...agent, agent: undefined }]);
+  await f.service.refresh();
+  assert.equal(f.service.projectForTransport(changed, { messages: 40, bytes: Number.POSITIVE_INFINITY }), changed, 'an exited Agent leaves no offsets behind');
+});
+
+test('subagent windows are written, replaced and cleared with their parent', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'child-parent-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const childId = `${agent.pane_id}:subagent:s1`;
+  const childMessages: Message[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `child-${index}`, panelId: agent.tab_id, agentId: childId, role: 'assistant',
+    createdAt: `2026-10-28T01:0${index}:00.000Z`, blocks: [{ type: 'text', text: `child ${index}` }],
+  }));
+  const childAgent: Agent = { id: childId, panelId: agent.tab_id, parentAgentId: agent.pane_id, kind: 'claude', name: '子代理', status: 'running', model: '', reasoning: '', source: 'herdr', inputReady: false };
+  const offsets = Object.fromEntries(childMessages.map((message, index) => [message.id, index * 1000]));
+  f.children.set(agent.pane_id, [{ agent: childAgent, messages: childMessages, runs: [], window: { identity: `${childId}:stamp-1`, offsets } }]);
+  await f.service.refresh();
+
+  const full = f.service.snapshot();
+  assert.equal(full.messages.filter(message => message.agentId === childId).length, 10, 'the internal view keeps every subagent message');
+  const projected = f.service.projectForTransport(full, { messages: 40, bytes: Number.POSITIVE_INFINITY }, { messages: 4, bytes: Number.POSITIVE_INFINITY });
+  assert.equal(projected.messages.filter(message => message.agentId === childId).length, 4, 'the subagent window keeps its newest messages');
+  assert.equal(projected.agents.find(item => item.id === childId)?.history, undefined, 'subagents never gain a history field');
+
+  // A new stamp with no offsets must not inherit the old ones.
+  f.children.set(agent.pane_id, [{ agent: childAgent, messages: childMessages, runs: [], window: { identity: `${childId}:stamp-2`, offsets: {} } }]);
+  await f.service.refresh();
+  const reStamped = f.service.snapshot();
+  assert.equal(f.service.projectForTransport(reStamped, { messages: 40, bytes: Number.POSITIVE_INFINITY }, { messages: 4, bytes: Number.POSITIVE_INFINITY }).messages.filter(message => message.agentId === childId).length, 10, 'old offsets no longer cut a re-stamped child');
+
+  // Removing the child clears its offsets; a stale snapshot is then left untouched.
+  f.children.set(agent.pane_id, []);
+  await f.service.refresh();
+  assert.equal(f.service.projectForTransport(full, { messages: 40, bytes: Number.POSITIVE_INFINITY }, { messages: 4, bytes: Number.POSITIVE_INFINITY }), full, 'a removed subagent leaves no offsets behind');
+});
+
+test('a reset during refresh still sees subagent windows', async t => {
+  const f = await fixture(t);
+  const agent = pane(f.cwd, 'mid-refresh-pane', 'claude');
+  f.api.native = nativeSnapshot([agent]);
+  const childId = `${agent.pane_id}:subagent:mid`;
+  const childMessages: Message[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `mid-${index}`, panelId: agent.tab_id, agentId: childId, role: 'assistant',
+    createdAt: `2026-10-28T02:0${index}:00.000Z`, blocks: [{ type: 'text', text: `mid ${index}` }],
+  }));
+  const childAgent: Agent = { id: childId, panelId: agent.tab_id, parentAgentId: agent.pane_id, kind: 'claude', name: '子代理', status: 'running', model: '', reasoning: '', source: 'herdr', inputReady: false };
+  f.children.set(agent.pane_id, [{ agent: childAgent, messages: childMessages, runs: [], window: { identity: `${childId}:stamp`, offsets: Object.fromEntries(childMessages.map((message, index) => [message.id, index * 1000])) } }]);
+  await f.service.refresh();
+
+  const full = f.service.snapshot();
+  const limits = { messages: 40, bytes: Number.POSITIVE_INFINITY };
+  const childLimits = { messages: 4, bytes: Number.POSITIVE_INFINITY };
+  let during: Snapshot | undefined;
+  f.readGates.set(agent.pane_id, async () => { during = f.service.projectForTransport(full, limits, childLimits); });
+  await f.service.refresh();
+  f.readGates.delete(agent.pane_id);
+
+  assert.ok(during, 'the gate ran in the middle of a refresh');
+  assert.equal(during!.messages.filter(message => message.agentId === childId).length, 4, 'pane cleanup no longer removes subagent offsets mid-refresh');
+  const after = f.service.projectForTransport(f.service.snapshot(), limits, childLimits);
+  assert.equal(after.messages.filter(message => message.agentId === childId).length, 4, 'the subagent window is still written after refresh');
 });

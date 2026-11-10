@@ -3,11 +3,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
+import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
@@ -16,11 +17,6 @@ export interface NativeSnapshot { version: string; protocol: number; focused_tab
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
-/** Keep one copy of each native message when a page and the newest window overlap. */
-function mergeMessages(older: Message[], latest: Message[]): Message[] {
-  const seen = new Set<string>();
-  return [...older, ...latest].filter(message => seen.has(message.id) ? false : (seen.add(message.id), true));
-}
 const numericLabel = /^\d+$/;
 const generatedName = /^web-(?:claude|codex|pi)-/;
 // A plain shell reports its working directory as the terminal title; that is not a session name.
@@ -106,8 +102,18 @@ export class HerdrService extends EventEmitter {
   private promptReads = new Map<string, { identity: string; at: number; text: string }>();
   /** A process run cannot accept a prompt id minted before its restart. */
   private readonly runSalt = randomBytes(6).toString('hex');
-  // Claude transcript pages loaded on demand; only the newest window comes from the initial read.
-  private pages = new Map<string, { identity: string; input: TranscriptInput; older: Message[]; cursor: number; hasMore: boolean }>();
+  /**
+   * Where each top-level Claude Agent's native transcript currently lives. Read-only:
+   * paging reads from here without storing loaded pages or a shared cursor, so every
+   * client can walk its own history independently.
+   */
+  private historyInputs = new Map<string, { identity: string; input: TranscriptInput }>();
+  /**
+   * Native message byte offsets per Agent, used only to bound the copy sent to clients.
+   * The internal view keeps every message; this map lets the transport projection cut a
+   * window and advertise the cursor that pages the rest back.
+   */
+  private windowOffsets = new Map<string, WindowOffsets>();
   /**
    * A background task outlives the transcript window that started it. Keep the start record
    * per Agent and apply later completion notices even when the tool call has left the page.
@@ -122,10 +128,18 @@ export class HerdrService extends EventEmitter {
   private completionBaseline = false;
   constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery()) {
     super();
-    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
+    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
+  /**
+   * A bounded copy for `/api/state` and reset frames. The internal view stays complete:
+   * business logic keeps reading `snapshot()`, while clients page the rest back through
+   * the same history contract using the projected `history.cursor`.
+   */
+  projectForTransport(value: Snapshot, limits = TRANSPORT_WINDOW, childLimits = TRANSPORT_CHILD_WINDOW): Snapshot {
+    return projectSnapshot(value, this.windowOffsets, limits, childLimits);
+  }
   get raw() { return this.native; }
   /**
    * The panel delivered an answer, but the native transcript only marks the question answered
@@ -263,22 +277,20 @@ export class HerdrService extends EventEmitter {
       if (task.status !== 'running') ledger.tasks.delete(key);
     }
   }
-  /** Load the page of messages before the current oldest one; Claude only. */
-  async historyPage(agentId: string, before: number) {
-    const entry = this.pages.get(agentId);
-    if (!entry || entry.input.kind !== 'claude') throw Object.assign(new Error('当前会话不支持加载更早的消息'), { statusCode: 400, expose: true });
-    if (!Number.isSafeInteger(before) || before <= 0 || before !== entry.cursor) throw Object.assign(new Error('历史位置已变化，请刷新后重试'), { statusCode: 409, expose: true });
+  /**
+   * Read the page before `before` from the Agent's native transcript. This is a pure read:
+   * it never touches `view`, emits no change, and keeps no cursor, so two clients (or the
+   * same client twice) can request one cursor without interfering.
+   */
+  async historyPage(agentId: string, before: number, identity?: string) {
+    const entry = this.historyInputs.get(agentId);
+    if (!entry) throw Object.assign(new Error('当前会话不支持加载更早的消息'), { statusCode: 404, expose: true });
+    // A client that knows the identity opts into change detection; an older client that
+    // never sends one keeps reading the current file, as it always did.
+    if (identity !== undefined && identity !== entry.identity) throw Object.assign(new Error('会话已变化，请刷新后重试'), { statusCode: 409, expose: true });
     const page = await this.readTranscript(entry.input, { before });
     if (page.source !== 'native') throw Object.assign(new Error(page.reason || '无法读取更早的消息'), { statusCode: 422, expose: true });
-    const known = new Set(entry.older.map(message => message.id));
-    entry.older = [...page.messages.filter(message => !known.has(message.id)), ...entry.older];
-    entry.cursor = page.cursor ?? 0;
-    entry.hasMore = Boolean(page.hasMore);
-    const messages = mergeMessages(entry.older, this.view.messages).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
-    const agents = this.view.agents.map(agent => agent.id === agentId ? { ...agent, history: { cursor: entry.cursor, hasMore: entry.hasMore } } : agent);
-    this.view = { ...this.view, messages, agents, seq: this.seq };
-    this.seq++; this.view.seq = this.seq; this.emit('change', this.snapshot());
-    return { messages: page.messages, cursor: entry.cursor, hasMore: entry.hasMore };
+    return { messages: page.messages, cursor: page.cursor ?? 0, hasMore: Boolean(page.hasMore), identity: entry.identity };
   }
   private seen(id: string) { if (!this.firstSeen.has(id)) this.firstSeen.set(id, new Date().toISOString()); return this.firstSeen.get(id)!; }
   private async branch(path: string) {
@@ -445,6 +457,10 @@ export class HerdrService extends EventEmitter {
       for (const set of [this.prompted, this.worked, this.finished]) for (const key of set) if (!native.panes.some(p => p.pane_id === key)) set.delete(key);
       for (const key of this.configs.keys()) if (!native.panes.some(p => p.pane_id === key)) this.configs.delete(key);
       for (const key of this.background.keys()) if (!native.panes.some(p => p.pane_id === key)) this.background.delete(key);
+      for (const key of this.historyInputs.keys()) if (!native.panes.some(p => p.pane_id === key)) this.historyInputs.delete(key);
+      // windowOffsets is not swept here: subagent ids are not pane ids, and deleting them
+      // mid-refresh could let a concurrent reset ship unbounded subagent messages. The
+      // windowAgents sweep at the end of this refresh owns that map.
       for (const key of this.modelState.keys()) if (!native.panes.some(p => p.pane_id === key)) this.modelState.delete(key);
       for (const key of this.footers.keys()) if (!native.panes.some(p => p.pane_id === key)) this.footers.delete(key);
       for (const key of this.lastKnown.keys()) if (!native.panes.some(p => p.pane_id === key)) this.lastKnown.delete(key);
@@ -456,6 +472,21 @@ export class HerdrService extends EventEmitter {
       // best-effort; an empty list leaves the rest of the snapshot untouched.
       const browserPanes = await this.discoverBrowserPanes(native.panes).catch(() => []);
       const paneOrder = native.panes.map(pane => pane.pane_id);
+      // Everything that is neither an Agent nor a terminal-browser is a plain
+      // terminal pane. It gets a real terminal view; Herdr already tells us its
+      // tab, title and working directory.
+      const agentPaneIds = new Set([...native.agents.map(agent => agent.pane_id), ...native.panes.filter(pane => pane.agent).map(pane => pane.pane_id)]);
+      const browserPaneIds = new Set(browserPanes.map(pane => pane.id));
+      const terminalPanes: TerminalPane[] = native.panes.flatMap((pane, order) => {
+        if (agentPaneIds.has(pane.pane_id) || browserPaneIds.has(pane.pane_id)) return [];
+        return [{
+          id: pane.pane_id,
+          panelId: pane.tab_id,
+          title: pane.terminal_title_stripped || pane.terminal_title || '终端',
+          cwd: pane.foreground_cwd || pane.cwd || '',
+          order,
+        }];
+      });
       const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
@@ -481,6 +512,11 @@ export class HerdrService extends EventEmitter {
         return { id: tab.tab_id, projectId: tab.workspace_id, title: panelTitle(tab, panes, labels), branch: await this.branchFor(panes, project?.path ?? '', this.preferences.ui.panels[tab.tab_id]?.activeAgentId), createdAt: this.seen(tab.tab_id), updatedAt: this.seen(tab.tab_id) };
       })));
       const agents: Agent[] = [], messages: Message[] = [], runs: Run[] = [];
+      // Top-level Agents that still own a usable native transcript this round. Anything else
+      // loses its paging input, including an Agent that exited while its pane stayed open.
+      const historyAgents = new Set<string>();
+      // Agents (top-level or subagent) whose transport offsets were refreshed this round.
+      const windowAgents = new Set<string>();
       const actualPanes = native.panes.map(pane => ({ ...pane, ...native.agents.find(a => a.pane_id === pane.pane_id) }));
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
@@ -534,24 +570,43 @@ export class HerdrService extends EventEmitter {
         if (history?.source === 'native') {
           agent.historySource = 'native';
           this.nativeSeen.add(agent.id);
-          // Pages loaded by the reader stay merged with the newest window on every refresh.
-          const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
-          if (this.pages.get(agent.id)?.identity !== identity) this.pages.delete(agent.id);
-          const page = this.pages.get(agent.id);
-          messages.push(...mergeMessages(page?.older ?? [], history.messages));
+          messages.push(...history.messages);
+          // Paging reads the native file directly; the snapshot only ever carries this tail
+          // window, and every refresh restarts the cursor at that window instead of a paged one.
           if (transcriptInput && kind === 'claude' && history.cursor !== undefined) {
-            if (page) {
-              page.input = transcriptInput;
-              if (!page.older.length) { page.cursor = history.cursor; page.hasMore = Boolean(history.hasMore); }
-            } else {
-              this.pages.set(agent.id, { identity, input: transcriptInput, older: [], cursor: history.cursor, hasMore: Boolean(history.hasMore) });
-            }
-            const entry = this.pages.get(agent.id)!;
-            agent.history = { cursor: entry.cursor, hasMore: entry.hasMore };
+            const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
+            this.historyInputs.set(agent.id, { identity, input: transcriptInput });
+            this.windowOffsets.set(agent.id, { identity, offsets: history.messageOffsets ?? {} });
+            agent.history = { cursor: history.cursor, hasMore: Boolean(history.hasMore), identity };
+            historyAgents.add(agent.id);
+            windowAgents.add(agent.id);
+          } else {
+            this.historyInputs.delete(agent.id);
+            this.windowOffsets.delete(agent.id);
           }
-          for (const child of history.children ?? []) { agents.push(child.agent); messages.push(...child.messages); runs.push(...child.runs); }
+          for (const child of history.children ?? []) {
+            agents.push(child.agent); messages.push(...child.messages); runs.push(...child.runs);
+            // Subagents have no paging entry; their window is a bounded view only.
+            if (child.window) { this.windowOffsets.set(child.agent.id, child.window); windowAgents.add(child.agent.id); }
+          }
         } else {
-          this.pages.delete(agent.id);
+          // An unreadable-but-present transcript is usually transient. Keep the last successful
+          // history so the client does not lose its paged depth, but only while the same session
+          // is still on screen; a missing log, a changed kind/session/cwd, or an exited Agent
+          // still clears it.
+          const historyIdentity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
+          const previous = kind === 'claude' && history?.source === 'unavailable' && history.missing !== true
+            ? this.view.agents.find(item => item.id === agent.id)?.history
+            : undefined;
+          if (previous?.identity === historyIdentity && this.historyInputs.get(agent.id)?.identity === historyIdentity) {
+            // Keep the previous offsets too: this round's read had none to replace them.
+            agent.history = previous;
+            historyAgents.add(agent.id);
+            windowAgents.add(agent.id);
+          } else {
+            this.historyInputs.delete(agent.id);
+            this.windowOffsets.delete(agent.id);
+          }
           // A freshly started Claude/Codex has no native log until its first turn, and Herdr may
           // publish agent_session only after that turn. Until the Agent has been prompted or has
           // completed a turn, keep the conversation empty rather than showing the startup banner;
@@ -707,6 +762,11 @@ export class HerdrService extends EventEmitter {
         }
       }));
       agents.sort((a, b) => a.panelId.localeCompare(b.panelId) || a.id.localeCompare(b.id));
+      // An exited Agent can leave its Herdr pane behind as a plain terminal, which the
+      // pane-presence sweep cannot see; drop every input no top-level Agent still owns.
+      for (const key of this.historyInputs.keys()) if (!historyAgents.has(key)) this.historyInputs.delete(key);
+      // Offsets also cover subagents, whose ids are not pane ids, so this set is separate.
+      for (const key of this.windowOffsets.keys()) if (!windowAgents.has(key)) this.windowOffsets.delete(key);
       const usedNames = new Map<string, number>();
       for (const agent of agents) {
         if (agent.parentAgentId) continue;
@@ -755,7 +815,7 @@ export class HerdrService extends EventEmitter {
       }
       // Fresh objects: the publish diff compares JSON, and the ledger itself is mutated in place.
       const backgroundTasks = [...this.background.values()].flatMap(ledger => [...ledger.tasks.values()]).map(task => ({ ...task }));
-      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
+      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, terminalPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
     } catch (error) {
       this.view = { ...this.view, runtime: { name: 'Herdr', version: this.view.runtime.version, status: 'offline', detail: `Herdr 连接中断：${error instanceof Error ? error.message : '请确认 Herdr 正在运行'}。当前显示最后一次读取的内容。` } };
     }

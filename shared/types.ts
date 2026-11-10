@@ -29,13 +29,30 @@ export interface BrowserPane {
   /** Index in Herdr's pane order, used to interleave with Agent tabs. */
   order: number;
 }
+/**
+ * A plain terminal pane inside a Herdr tab: no Agent owns it and it is not a
+ * terminal-browser pane. It is shown as a real (interactive) terminal.
+ */
+export interface TerminalPane {
+  /** Herdr pane id, for example `w1K:p1`. */
+  id: string;
+  /** Herdr tab id, for example `w1K:t1`. */
+  panelId: string;
+  /** Herdr's pane title, usually the cwd or the foreground application. */
+  title: string;
+  cwd: string;
+  /** Index in Herdr's pane order, used to interleave with Agent tabs. */
+  order: number;
+}
 export interface PendingAgentConfig { model?: string; reasoning?: string; state: 'queued' | 'sending' | 'error'; error?: string }
 export type CommandInteraction = 'none' | 'terminal' | 'dialog' | 'unknown';
 export type CommandMatch = 'bare' | 'other' | { sub: string };
 export interface CommandForm { match: CommandMatch; interaction: CommandInteraction; dialog?: string }
 /** A slash command the composer may offer, or guard when it is typed by hand. */
 export interface SlashCommand { name: string; description: string; source: 'builtin' | 'command' | 'skill' | 'prompt'; origin?: 'user' | 'project' | 'plugin' | 'bundled'; trigger?: '/' | '$' | '@'; forms?: CommandForm[]; visibility?: 'offered' | 'terminal' | 'agent-hidden'; argumentHint?: string; danger?: boolean }
-export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
+/** One user message in the conversation rail; independent of the trimmed transport window. */
+export interface HistoryAnchor { id: string; text: string; createdAt: string }
+export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean; /** Stable transcript identity; local history stays valid only while it matches. */ identity?: string; /** User-message anchors from the full native tail window, even when their messages are trimmed from transport. */ anchors?: HistoryAnchor[] }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
 export interface InteractionOption { label: string; description?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
@@ -85,13 +102,36 @@ export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?:
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'unconfirmed' | 'error' | 'typed_not_submitted'; deliveryError?: string; deliveryDraft?: string; deliveryBlockedBy?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
-export interface PanelUi { activeAgentId?: string; /** Selected browser pane; when set, the conversation column shows its read-only mirror. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
+export interface PanelUi { activeAgentId?: string; /** Selected non-Agent pane; when set, the conversation column shows its mirror or terminal. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
 export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; createdAt: string }
-export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and browsers. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
+export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
-export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
+/**
+ * Lightweight events keep the hot broadcast path off the multi-megabyte `reset`:
+ * `panes` carries non-Entity pane metadata, `runtime` carries the Herdr runtime
+ * and Agent capabilities. `reset` is reserved for reconnect, initial sync and a
+ * genuine full recovery.
+ */
+export type StateEventType = 'upsert' | 'remove' | 'ui' | 'reset' | 'pending' | 'panes' | 'runtime';
+export interface StateEvent {
+  seq: number;
+  type: StateEventType;
+  entity?: Entity;
+  record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo;
+  id?: string;
+  ui?: UiState;
+  pending?: PendingMessage[];
+  snapshot?: Snapshot;
+  /** `panes`: the complete pane metadata after the change, never a delta. */
+  browserPanes?: BrowserPane[];
+  terminalPanes?: TerminalPane[];
+  paneOrder?: string[];
+  /** `runtime`: the complete runtime and capability lists after the change. */
+  runtime?: RuntimeInfo;
+  capabilities?: AgentCapability[];
+}
 export interface FileEntry { name: string; path: string; type: 'directory' | 'file'; size: number }
 /** How far file previews may reach outside the current project. */
 export type PreviewScope = 'project' | 'roots' | 'any';

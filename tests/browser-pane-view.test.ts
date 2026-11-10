@@ -77,6 +77,8 @@ test('ready, live, dropped and failed events map to honest mirror states', () =>
   assert.equal(dropped.status, 'disconnected');
   assert.equal(dropped.message, '浏览器分屏已断开');
   assert.equal(mirrorAfterEvent(ready, { type: 'state', live: true }).status, 'live');
+  const cursor = mirrorAfterEvent(ready, { type: 'cursor', action: 'move', x: 0.5, y: 0.5 });
+  assert.equal(cursor.status, 'live', 'a cursor observation never changes the mirror state');
   const failed = mirrorAfterEvent(ready, { type: 'error', message: '无法连接 CDP' });
   assert.equal(failed.status, 'error');
   assert.equal(failed.message, '无法连接 CDP');
@@ -161,6 +163,18 @@ test('a new CDP port on the same pane resubscribes and drops the old frame', { t
     await page.evaluate(`window.__sockets[0].emitBinary('${TINY_JPEG}')`);
     await page.waitForFunction(`!document.querySelector('.browser-mirror-frame').classList.contains('is-pending')`);
     assert.ok(await page.evaluate(`document.querySelector('.browser-mirror-frame').getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0`), 'the first frame is drawn');
+
+    // The page reports a mouse event; the workbench draws its own cursor over
+    // the frame. Clicking the same page must add the ripple without touching
+    // the canvas contents.
+    await page.evaluate(`window.__sockets[0].emit({ type: 'cursor', action: 'move', x: 0.25, y: 0.5 })`);
+    await page.waitForSelector('.browser-mirror-cursor', { state: 'attached' });
+    const cursorStyle = await page.locator('.browser-mirror-cursor').evaluate(element => ({ left: element.style.left, top: element.style.top }));
+    assert.match(cursorStyle.left, /px$/, 'the cursor is positioned horizontally');
+    assert.match(cursorStyle.top, /px$/, 'the cursor is positioned vertically');
+    await page.evaluate(`window.__sockets[0].emit({ type: 'cursor', action: 'click', x: 0.25, y: 0.5 })`);
+    await page.waitForSelector('.browser-mirror-click', { state: 'attached' });
+    assert.equal(await page.locator('.browser-mirror-click').count(), 1, 'a click gets one ripple');
 
     // Same pane id, new CDP port: a fresh ticket, a fresh socket, no stale pixels.
     await page.evaluate('window.__render(9333)');

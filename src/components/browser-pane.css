@@ -42,6 +42,31 @@
   box-shadow:0 6px 20px rgba(37,37,32,.1);
 }
 .browser-mirror-frame.is-pending{visibility:hidden}
+/* A synthetic cursor drawn in the workbench, never in the page. The mirror
+   observes the page's own mouse events; this overlay is the only thing added. */
+.browser-mirror-cursor{
+  position:absolute;z-index:3;pointer-events:none;
+  transform:translate(-1px,-1px);
+}
+.browser-mirror-cursor-arrow{
+  display:block;transform-origin:1px 1px;transition:transform .08s ease;
+  filter:drop-shadow(0 1px 2px rgba(37,37,32,.45));
+}
+.browser-mirror-cursor-arrow path{fill:#fff;stroke:#252520;stroke-width:1.2;stroke-linejoin:round}
+.browser-mirror-cursor.is-down .browser-mirror-cursor-arrow{transform:scale(.88)}
+.browser-mirror-click{
+  position:absolute;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;
+  border:1.5px solid rgba(96,135,110,.85);border-radius:50%;
+  animation:browser-mirror-click .45s ease-out forwards;
+}
+@keyframes browser-mirror-click{
+  from{opacity:.85;transform:scale(.25)}
+  to{opacity:0;transform:scale(1.5)}
+}
+@media(prefers-reduced-motion:reduce){
+  .browser-mirror-cursor-arrow{transition:none}
+  .browser-mirror-click{animation:none;opacity:0}
+}
 .browser-mirror-notice{display:flex;justify-content:center;max-width:100%}
 .browser-mirror-notice.is-overlay{position:absolute;left:16px;bottom:12px;right:16px;justify-content:flex-start}
 .browser-mirror-note{
@@ -58,6 +83,8 @@
   .browser-mirror-meta span{display:none}
   .browser-mirror-stage{padding:10px;align-items:flex-start;justify-content:center}
   .browser-mirror-frame{width:100%;max-height:none;border:0;box-shadow:0 3px 12px rgba(37,37,32,.07)}
+  .browser-mirror-cursor-arrow{width:16px;height:20px}
+  .browser-mirror-click{width:20px;height:20px;margin:-10px 0 0 -10px}
   .browser-mirror-notice.is-overlay{left:10px;right:10px;bottom:10px}
   .browser-mirror-note{display:none}
 }

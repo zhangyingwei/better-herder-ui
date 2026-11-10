@@ -28,6 +28,8 @@ export function mirrorAfterEvent(state: MirrorState, event: BrowserPaneEvent): M
       ? { ...state, status: 'live', message: '' }
       : { ...state, status: 'disconnected', message: event.message || '浏览器分屏已断开' };
   }
+  // Cursor observations are drawn by the view and never change the mirror state.
+  if (event.type === 'cursor') return state;
   return { ...state, status: 'error', message: event.message || '镜像加载失败' };
 }
 

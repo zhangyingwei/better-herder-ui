@@ -1,0 +1,37 @@
+/* Prompt icons (git branches, language logos) live in the Nerd Fonts private
+   use area. The symbols-only face leads the terminal stack but covers only the
+   PUA, so ASCII keeps the text font's metrics. */
+@font-face{
+  font-family:"Symbols Nerd Font Mono";
+  src:url("/fonts/nerd/SymbolsNerdFontMono-Regular.woff2") format("woff2");
+  font-weight:normal;font-style:normal;font-display:swap;
+}
+/* A real terminal pane filling the conversation column. Desktop is primary;
+   the phone block at the bottom is the only override. */
+.terminal-pane{
+  position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;
+  background:var(--color-fill);
+}
+.terminal-pane-stage{
+  position:relative;flex:1;min-height:0;background:var(--color-surface);
+}
+.terminal-pane-host{position:absolute;inset:0;width:100%;height:100%}
+/* Live renderer frame rate: a translucent readout, never a hit target. */
+.terminal-pane-fps{
+  position:absolute;top:9px;right:11px;z-index:3;pointer-events:none;
+  font-family:var(--font-mono);font-size:var(--text-2xs);line-height:1;
+  font-variant-numeric:tabular-nums;letter-spacing:.02em;color:var(--color-muted-strong);
+  padding:4px 7px;border-radius:999px;
+  background:rgba(250,250,247,.55);border:1px solid rgba(226,229,219,.65);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+}
+.terminal-pane-loading,.terminal-pane-notice{
+  display:flex;justify-content:center;max-width:100%;
+}
+.terminal-pane-loading{position:absolute;left:16px;right:16px;top:14px;z-index:2}
+.terminal-pane-notice{position:absolute;left:16px;right:16px;bottom:12px;z-index:2;justify-content:flex-start}
+
+@media (max-width:959px){
+  .terminal-pane-loading,.terminal-pane-notice{left:10px;right:10px}
+  .terminal-pane-fps{top:7px;right:8px;padding:3px 6px}
+}

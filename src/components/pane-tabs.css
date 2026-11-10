@@ -5,3 +5,9 @@
   color:var(--color-accent-ink);background:var(--color-accent-soft);
   border-radius:var(--radius-xs);padding:3px 5px;white-space:nowrap;
 }
+
+/* A closing pane keeps its tab: the switch dims and the close slot spins until
+   the pane leaves the snapshot. */
+.agent-tab.is-closing .agent-tab-switch{opacity:.45}
+.agent-tab-close.is-closing{color:var(--color-muted-mid)}
+.agent-tab-close.is-closing .notice-spinner{width:11px;height:11px;border-width:1.5px}

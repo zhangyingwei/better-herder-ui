@@ -1,0 +1,409 @@
+import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { TerminalClientFrame, TerminalGrid, TerminalServerFrame } from '../shared/terminal-pane.js';
+import { normalizeTerminalGrid } from '../shared/terminal-pane.js';
+
+/**
+ * One Herdr terminal stream, driven through `herdr terminal session control`.
+ *
+ * Herdr owns the terminal and hands us newline-delimited JSON records:
+ * `terminal.frame` carries base64 ANSI bytes and `terminal.closed` ends the
+ * stream. We answer on stdin with `terminal.input`, `terminal.resize` and
+ * `terminal.release`, so no PTY or native module is needed anywhere.
+ *
+ * All browsers watching one pane share this single controller: only one
+ * controller may own a terminal's input and size. A replay buffer lets a client
+ * that joins later paint the screen without replaying a partial sequence.
+ */
+
+const MAX_REPLAY_BYTES = 4 * 1024 * 1024;
+const STDERR_TAIL_CHARS = 4096;
+const FIRST_FRAME_TIMEOUT_MS = 6000;
+const RELEASE_GRACE_MS = 4000;
+const RELEASE_CLOSE_MS = 1000;
+
+export interface TerminalClient {
+  send(frame: TerminalServerFrame): void;
+}
+
+export type TerminalRecord =
+  | { type: 'frame'; chunk: Buffer; bytes: number; full: boolean }
+  | { type: 'closed' };
+
+/** Decode one stdout line from the controller. Unknown records are ignored. */
+export function parseTerminalRecord(line: string): TerminalRecord | undefined {
+  if (!line.trim()) return undefined;
+  let record: unknown;
+  try { record = JSON.parse(line); }
+  catch { return undefined; }
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined;
+  const value = record as Record<string, unknown>;
+  if (value.type === 'terminal.closed') return { type: 'closed' };
+  if (value.type !== 'terminal.frame' || typeof value.bytes !== 'string') return undefined;
+  // Herdr always sends base64. Rejecting malformed input here keeps a corrupt
+  // frame from becoming garbage on the browser's canvas.
+  if (value.bytes.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.bytes)) return undefined;
+  const chunk = Buffer.from(value.bytes, 'base64');
+  return { type: 'frame', chunk, bytes: chunk.length, full: value.full === true };
+}
+
+/**
+ * Encode one browser input payload for the PTY.
+ *
+ * ghostty-vt-js hands us two shapes through `onData`: engine/key-encoder
+ * payloads are latin1 byte-strings (one char per byte), while typed IME text
+ * and clipboard paste are ordinary Unicode strings. ASCII is identical in
+ * both; a codepoint above 0x7F is text in every case that matters (CJK, emoji,
+ * accented keys), so encode UTF-8. Encoding those as latin1 truncated each
+ * character to its low byte, which is why Chinese arrived as `-?K?`.
+ */
+export function terminalInputBytes(data: string): Buffer {
+  return Buffer.from(data, 'utf8');
+}
+
+/** The controller's input command; bytes keep control keys and pasted text intact. */
+export function terminalInputCommand(data: string): string {
+  return JSON.stringify({ type: 'terminal.input', bytes: terminalInputBytes(data).toString('base64') }) + '\n';
+}
+
+export function terminalResizeCommand(grid: TerminalGrid): string {
+  return JSON.stringify({ type: 'terminal.resize', cols: grid.cols, rows: grid.rows }) + '\n';
+}
+
+export function terminalReleaseCommand(): string {
+  return JSON.stringify({ type: 'terminal.release' }) + '\n';
+}
+
+export function sameTerminalGrid(left: TerminalGrid, right: TerminalGrid): boolean {
+  return left.cols === right.cols && left.rows === right.rows;
+}
+
+/**
+ * The grid a shared controller uses. One viewer decides it; with several, the
+ * smallest wins so every viewer can show the whole screen (tmux's default).
+ */
+export function decideTerminalGeometry(proposals: readonly TerminalGrid[], current: TerminalGrid): TerminalGrid {
+  if (proposals.length === 0) return current;
+  if (proposals.length === 1) return normalizeTerminalGrid(proposals[0]) ?? current;
+  return normalizeTerminalGrid({
+    cols: Math.min(...proposals.map(value => value.cols)),
+    rows: Math.min(...proposals.map(value => value.rows)),
+  }) ?? current;
+}
+
+export type SpawnTerminal = typeof nodeSpawn;
+
+export interface TerminalSessionOptions {
+  paneId: string;
+  socketPath: string;
+  initialGrid: TerminalGrid;
+  binary?: string;
+  spawn?: SpawnTerminal;
+  firstFrameTimeoutMs?: number;
+  releaseGraceMs?: number;
+  releaseCloseMs?: number;
+  maxReplayBytes?: number;
+}
+
+type ReadyResult = { ok: true } | { ok: false; message: string };
+
+interface ReplayChunk { data: string; bytes: number; full: boolean }
+
+export class TerminalSession {
+  readonly paneId: string;
+  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly clients = new Map<TerminalClient, TerminalGrid>();
+  private readonly replay: ReplayChunk[] = [];
+  /** UTF-8 may split a character across controller frames; decode the byte stream, not each frame. */
+  private readonly decoder = new TextDecoder('utf-8');
+  private replayBytes = 0;
+  private readonly maxReplayBytes: number;
+  private readonly firstFrameTimeoutMs: number;
+  private readonly releaseGraceMs: number;
+  private readonly releaseCloseMs: number;
+  private geometryValue: TerminalGrid;
+  private stderrTail = '';
+  private stdoutBuffer = '';
+  private settled = false;
+  private closed = false;
+  private released = false;
+  private exitCode: number | null = null;
+  private firstFrameTimer: NodeJS.Timeout | undefined;
+  private releaseTimer: NodeJS.Timeout | undefined;
+  private releaseCloseTimer: NodeJS.Timeout | undefined;
+  private readonly ready: Promise<ReadyResult>;
+  private settleReady!: (result: ReadyResult) => void;
+  /** Called once the process is gone and no client can reuse this session. */
+  onExit: (() => void) | undefined;
+
+  constructor(options: TerminalSessionOptions) {
+    this.paneId = options.paneId;
+    this.geometryValue = normalizeTerminalGrid(options.initialGrid) ?? { cols: 80, rows: 24 };
+    this.firstFrameTimeoutMs = options.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
+    this.releaseGraceMs = options.releaseGraceMs ?? RELEASE_GRACE_MS;
+    this.releaseCloseMs = options.releaseCloseMs ?? RELEASE_CLOSE_MS;
+    this.maxReplayBytes = options.maxReplayBytes ?? MAX_REPLAY_BYTES;
+    this.ready = new Promise<ReadyResult>(resolve => { this.settleReady = resolve; });
+
+    const binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
+    this.child = (options.spawn ?? nodeSpawn)(binary, [
+      'terminal', 'session', 'control', options.paneId,
+      '--cols', String(this.geometryValue.cols),
+      '--rows', String(this.geometryValue.rows),
+    ], {
+      env: { ...process.env, HERDR_SOCKET_PATH: options.socketPath },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    }) as ChildProcessWithoutNullStreams;
+
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', chunk => this.onStdout(String(chunk)));
+    this.child.stderr.setEncoding('utf8');
+    this.child.stderr.on('data', chunk => {
+      this.stderrTail = (this.stderrTail + String(chunk)).slice(-STDERR_TAIL_CHARS);
+    });
+    this.child.on('error', error => this.fail(`无法启动终端：${error.message}`));
+    this.child.on('exit', code => this.onProcessExit(code));
+    this.firstFrameTimer = setTimeout(() => this.fail('终端连接超时，请稍后重试。'), this.firstFrameTimeoutMs);
+    this.firstFrameTimer.unref?.();
+  }
+
+  get geometry(): TerminalGrid { return { ...this.geometryValue }; }
+
+  /** False once the controller is exiting or has been released; a new viewer needs a new session. */
+  get usable(): boolean { return !this.closed && !this.released; }
+
+  async attach(client: TerminalClient, viewport: TerminalGrid): Promise<void> {
+    const ready = await this.ready;
+    if (!ready.ok) { client.send({ kind: 'error', message: ready.message }); return; }
+    if (this.closed || this.released) {
+      client.send({ kind: 'exit', code: this.exitCode });
+      return;
+    }
+    this.cancelRelease();
+    this.clients.set(client, normalizeTerminalGrid(viewport) ?? this.geometryValue);
+    const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
+    const changed = !sameTerminalGrid(geometry, this.geometryValue);
+    if (changed) this.resize(geometry);
+    client.send({ kind: 'attached', sessionId: this.paneId, geometry: this.geometryValue, replay: this.replay.map(chunk => chunk.data).join('') });
+    if (changed) this.broadcastGeometry(client);
+  }
+
+  detach(client: TerminalClient): void {
+    if (!this.clients.delete(client) || this.closed) return;
+    if (this.clients.size > 0) {
+      const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
+      if (!sameTerminalGrid(geometry, this.geometryValue)) { this.resize(geometry); this.broadcastGeometry(); }
+      return;
+    }
+    this.releaseTimer = setTimeout(() => this.release(), this.releaseGraceMs);
+    this.releaseTimer.unref?.();
+  }
+
+  handle(client: TerminalClient, frame: TerminalClientFrame): void {
+    if (this.closed || !this.clients.has(client)) return;
+    if (frame.kind === 'input') this.write(terminalInputCommand(frame.data));
+    else if (frame.kind === 'viewport') {
+      this.clients.set(client, frame.viewport);
+      const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
+      if (!sameTerminalGrid(geometry, this.geometryValue)) { this.resize(geometry); this.broadcastGeometry(); }
+    } else if (frame.kind === 'kill') this.release();
+  }
+
+  /** Stop the controller now; used by the server on shutdown. */
+  dispose(): void {
+    this.released = true;
+    this.closed = true;
+    this.clearTimers();
+    try { this.child.stdin.end(); } catch { /* already closed */ }
+    try { this.child.kill(); } catch { /* already gone */ }
+  }
+
+  private onStdout(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf('\n');
+      if (newline < 0) break;
+      const line = this.stdoutBuffer.slice(0, newline);
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      this.onRecord(line);
+    }
+    // Keep a runaway incomplete line bounded; valid records are far smaller.
+    if (this.stdoutBuffer.length > 2 * 1024 * 1024) this.stdoutBuffer = '';
+  }
+
+  private onRecord(line: string): void {
+    const record = parseTerminalRecord(line);
+    if (!record || this.closed) return;
+    if (record.type === 'closed') { this.finish(null); return; }
+    if (!this.settled) {
+      this.settled = true;
+      if (this.firstFrameTimer) clearTimeout(this.firstFrameTimer);
+      this.firstFrameTimer = undefined;
+      this.settleReady({ ok: true });
+    }
+    // The Ghostty browser terminal's write() encodes strings as UTF-8, so the
+    // controller's bytes must become text here. A streaming decoder keeps a
+    // character split across two terminal.frame records intact.
+    const data = this.decoder.decode(record.chunk, { stream: true });
+    if (record.full) {
+      this.replay.length = 0;
+      this.replayBytes = 0;
+    }
+    this.replay.push({ data, bytes: record.bytes, full: record.full });
+    this.replayBytes += record.bytes;
+    this.trimReplay();
+    this.broadcast({ kind: 'output', data });
+  }
+
+  /** Keep a replay that still paints a complete screen: start at the newest full frame. */
+  private trimReplay(): void {
+    if (this.replayBytes <= this.maxReplayBytes) return;
+    let newestFull = -1;
+    for (let index = this.replay.length - 1; index >= 0; index--) if (this.replay[index].full) { newestFull = index; break; }
+    if (newestFull > 0) {
+      const dropped = this.replay.splice(0, newestFull);
+      for (const chunk of dropped) this.replayBytes -= chunk.bytes;
+    }
+    if (this.replayBytes > this.maxReplayBytes) this.fail('终端输出过长，请重新打开终端分屏。');
+  }
+
+  private resize(grid: TerminalGrid): void {
+    this.geometryValue = grid;
+    this.write(terminalResizeCommand(grid));
+  }
+
+  private write(command: string): void {
+    if (this.closed) return;
+    try { this.child.stdin.write(command); }
+    catch { /* the exit handler reports the broken stream */ }
+  }
+
+  private broadcast(frame: TerminalServerFrame): void {
+    for (const client of this.clients.keys()) {
+      try { client.send(frame); }
+      catch { this.clients.delete(client); }
+    }
+  }
+
+  private broadcastGeometry(exclude?: TerminalClient): void {
+    for (const client of this.clients.keys()) if (client !== exclude) {
+      try { client.send({ kind: 'geometry', geometry: this.geometryValue }); }
+      catch { this.clients.delete(client); }
+    }
+  }
+
+  private fail(message: string): void {
+    if (!this.settled) {
+      this.settled = true;
+      if (this.firstFrameTimer) clearTimeout(this.firstFrameTimer);
+      this.firstFrameTimer = undefined;
+      this.settleReady({ ok: false, message });
+    } else if (!this.closed) {
+      this.broadcast({ kind: 'error', message });
+    }
+    this.finish(null);
+  }
+
+  private onProcessExit(code: number | null): void {
+    this.finish(code);
+  }
+
+  private finish(code: number | null): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.exitCode = code;
+    this.clearTimers();
+    if (!this.settled) {
+      this.settled = true;
+      this.settleReady({ ok: false, message: this.stderrTail.trim() || '终端无法连接。' });
+    } else if (!this.released) {
+      this.broadcast({ kind: 'exit', code });
+      const message = this.stderrTail.trim();
+      if (message && code !== 0) this.broadcast({ kind: 'error', message });
+    }
+    this.clients.clear();
+    this.onExit?.();
+  }
+
+  private release(): void {
+    if (this.closed || this.released) return;
+    this.released = true;
+    this.cancelRelease();
+    this.write(terminalReleaseCommand());
+    this.releaseCloseTimer = setTimeout(() => {
+      try { this.child.stdin.end(); } catch { /* already closed */ }
+      try { this.child.kill(); } catch { /* already gone */ }
+    }, this.releaseCloseMs);
+    this.releaseCloseTimer.unref?.();
+  }
+
+  private cancelRelease(): void {
+    if (this.releaseTimer) clearTimeout(this.releaseTimer);
+    if (this.releaseCloseTimer) clearTimeout(this.releaseCloseTimer);
+    this.releaseTimer = undefined;
+    this.releaseCloseTimer = undefined;
+  }
+
+  private clearTimers(): void {
+    if (this.firstFrameTimer) clearTimeout(this.firstFrameTimer);
+    this.firstFrameTimer = undefined;
+    this.cancelRelease();
+  }
+}
+
+export interface TerminalPaneSessionsOptions {
+  socketPath: string;
+  binary?: string;
+  spawn?: SpawnTerminal;
+  firstFrameTimeoutMs?: number;
+  releaseGraceMs?: number;
+}
+
+/** One shared controller per Herdr pane, across every browser client. */
+export class TerminalPaneSessions {
+  private readonly sessions = new Map<string, TerminalSession>();
+  private readonly options: TerminalPaneSessionsOptions;
+
+  constructor(options: TerminalPaneSessionsOptions) { this.options = options; }
+
+  async attach(paneId: string, client: TerminalClient, viewport: TerminalGrid): Promise<TerminalSession> {
+    let session = this.sessions.get(paneId);
+    if (session && !session.usable) {
+      session.dispose();
+      this.sessions.delete(paneId);
+      session = undefined;
+    }
+    if (!session) {
+      session = new TerminalSession({
+        paneId,
+        socketPath: this.options.socketPath,
+        binary: this.options.binary,
+        spawn: this.options.spawn,
+        initialGrid: viewport,
+        firstFrameTimeoutMs: this.options.firstFrameTimeoutMs,
+        releaseGraceMs: this.options.releaseGraceMs,
+      });
+      this.sessions.set(paneId, session);
+      session.onExit = () => { if (this.sessions.get(paneId) === session) this.sessions.delete(paneId); };
+    }
+    await session.attach(client, viewport);
+    return session;
+  }
+
+  detach(paneId: string, client: TerminalClient): void {
+    this.sessions.get(paneId)?.detach(client);
+  }
+
+  /** Drop one pane's controller immediately; the pane itself is going away. */
+  close(paneId: string): void {
+    const session = this.sessions.get(paneId);
+    if (!session) return;
+    this.sessions.delete(paneId);
+    session.dispose();
+  }
+
+  closeAll(): void {
+    for (const session of this.sessions.values()) session.dispose();
+    this.sessions.clear();
+  }
+}

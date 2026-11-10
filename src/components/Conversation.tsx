@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, Message, MessageBlock, PendingInput, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, HistoryAnchor, Message, MessageBlock, PendingInput, PendingMessage, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
@@ -1358,7 +1358,8 @@ const ownSnippet = (message?: Message) => {
   return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
 };
 
-type RailTick = { index: number; id: string; top: number; snippet: string };
+type RailTick = { index: number | null; id: string; top: number; snippet: string };
+type UserAnchor = HistoryAnchor & { index?: number };
 
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions, keepKeyboardOpen } = props;
@@ -1381,12 +1382,14 @@ function ConversationContent(props: ConversationProps) {
   const pendingShown = useRef('');
   const [earlier, setEarlier] = useState<'idle' | 'loading' | 'error'>('idle');
   // The floating shortcut back to the message you sent just before the part you are reading.
-  const [capsule, setCapsule] = useState<{ index: number; leaving: boolean } | null>(null);
-  const capsuleShown = useRef<number | null>(null);
+  const [capsule, setCapsule] = useState<{ id: string; leaving: boolean } | null>(null);
+  const capsuleShown = useRef<string | null>(null);
   const capsuleEl = useRef<HTMLButtonElement>(null);
   // On wide screens the capsule gives way to a rail of ticks, one per message of mine.
   const [rail, setRail] = useState<{ height: number; ticks: RailTick[] }>({ height: 220, ticks: [] });
   const [railCurrent, setRailCurrent] = useState<number | null>(null);
+  const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
+  const pendingPages = useRef(0);
   const railSig = useRef('');
   // A jump should read as scrolling, not as a cut — and while it is in flight it is our scroll,
   // not the reader's, so it must not flip "following the latest" or start loading older pages.
@@ -1470,6 +1473,23 @@ function ConversationContent(props: ConversationProps) {
   const ownMessages = useMemo(() => messages.filter(message => message.agentId === agent.id), [messages, agent.id]);
   firstMessageId.current = ownMessages[0]?.id;
   listRef.current = ownMessages;
+  // The rail describes the native conversation, not just the bounded transport window:
+  // anchors carry every prompt from the server even when its message is not loaded yet.
+  const userAnchors = useMemo<UserAnchor[]>(() => {
+    const byId = new Map<string, UserAnchor>();
+    for (const anchor of agent.history?.anchors ?? []) byId.set(anchor.id, { ...anchor });
+    ownMessages.forEach((message, index) => {
+      if (message.role !== 'user') return;
+      const known = byId.get(message.id);
+      byId.set(message.id, {
+        id: message.id,
+        text: known?.text || ownSnippet(message),
+        createdAt: message.createdAt || known?.createdAt || '',
+        index,
+      });
+    });
+    return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [agent.history?.anchors, ownMessages]);
   const ownRuns = useMemo(() => runs.filter(run => run.agentId === agent.id), [runs, agent.id]);
   const displayRuns = useMemo(() => ownRuns.filter(run => !isSyntheticHerdrRun(run)), [ownRuns]);
   const activeRun = ownRuns.findLast(run => isActive(run.status));
@@ -1526,6 +1546,24 @@ function ConversationContent(props: ConversationProps) {
       }
     }
   }, [props.onLoadEarlier, agent.history?.hasMore]);
+  // A rail or capsule target can sit pages above the bounded window. Walk history until
+  // it appears, then scroll; the cap keeps a broken page from spinning forever.
+  useEffect(() => {
+    if (!pendingAnchor) return;
+    const index = ownMessages.findIndex(message => message.id === pendingAnchor);
+    if (index >= 0) {
+      setPendingAnchor(null);
+      jumpToCapsule(index);
+      return;
+    }
+    if (!agent.history?.hasMore || earlier === 'error' || pendingPages.current >= 30) {
+      setPendingAnchor(null);
+      return;
+    }
+    if (earlier !== 'idle') return;
+    pendingPages.current += 1;
+    void loadEarlier();
+  }, [pendingAnchor, ownMessages, earlier, agent.history?.hasMore, loadEarlier]);
   const seenMessages = useRef<Set<string> | null>(null);
   if (!seenMessages.current) seenMessages.current = new Set(ownMessages.map(message => message.id));
   const mountMessage = useCallback((id: string, node: HTMLElement | null) => {
@@ -1617,14 +1655,26 @@ function ConversationContent(props: ConversationProps) {
    * means "still far above". `center` is the newest of my messages at or above the viewport's
    * midline — the rail's reading position, which stays meaningful even while the capsule hides.
    */
-  function locateCapsule(): { index: number | null; bottom: number; center: number | null } {
+  /** The newest prompt at or above a visible message; anchors cover prompts whose message is not loaded. */
+  function anchorAbove(createdAt: string): string | null {
+    if (!createdAt) return null;
+    let found: string | null = null;
+    for (const anchor of userAnchors) {
+      if (anchor.createdAt <= createdAt) found = anchor.id;
+      else break;
+    }
+    return found;
+  }
+
+  function locateCapsule(): { id: string | null; bottom: number; center: number | null } {
     const scroller = scrollRef.current;
-    if (!scroller || !ownMessages.length) return { index: null, bottom: Number.NEGATIVE_INFINITY, center: null };
+    if (!scroller || !ownMessages.length) return { id: null, bottom: Number.NEGATIVE_INFINITY, center: null };
     const box = scroller.getBoundingClientRect();
     const midline = box.top + box.height / 2;
     let index = -1;
     let bottom = 0;
     let center: number | null = null;
+    let firstCreatedAt = '';
     if (virtualized) {
       for (const item of virtualizer.getVirtualItems()) {
         const message = rows[item.index]?.messages.find(message => message.role === 'user');
@@ -1636,6 +1686,11 @@ function ConversationContent(props: ConversationProps) {
         if (itemTop + (item.end - item.start) <= midline && (center === null || at > center)) center = at;
       }
       if (index < 0) {
+        for (const item of virtualizer.getVirtualItems()) {
+          if (item.end <= scroller.scrollTop) continue;
+          const message = rows[item.index]?.messages[0];
+          if (message) { firstCreatedAt = message.createdAt; break; }
+        }
         // Nothing of mine is rendered near the top edge: the one above is further up than the window.
         let firstVisible = ownMessages.length;
         for (const item of virtualizer.getVirtualItems()) {
@@ -1645,21 +1700,28 @@ function ConversationContent(props: ConversationProps) {
           if (at >= 0 && at < firstVisible) firstVisible = at;
         }
         const earlier = capsuleIndex(ownMessages, firstVisible, false);
-        return { index: earlier, bottom: Number.NEGATIVE_INFINITY, center: earlier };
+        const id = earlier !== null ? ownMessages[earlier]?.id ?? null : anchorAbove(firstCreatedAt);
+        return { id, bottom: Number.NEGATIVE_INFINITY, center: earlier };
       }
       // Any part of it on screen answers the question: the capsule steps aside.
-      return bottom <= box.top ? { index, bottom, center: center ?? index } : { index: null, bottom, center: center ?? index };
+      return bottom <= box.top
+        ? { id: ownMessages[index].id, bottom, center: center ?? index }
+        : { id: null, bottom, center: center ?? index };
     }
     const indexById = new Map(ownMessages.map((message, at) => [message.id, at]));
     for (const article of scroller.querySelectorAll<HTMLElement>('article[data-message-id]')) {
       const at = indexById.get(article.dataset.messageId ?? '');
-      if (at === undefined || ownMessages[at].role !== 'user') continue;
+      if (at === undefined) continue;
       const rect = article.getBoundingClientRect();
+      if (!firstCreatedAt && rect.bottom > box.top) firstCreatedAt = ownMessages[at].createdAt;
+      if (ownMessages[at].role !== 'user') continue;
       if (rect.top < box.bottom && at > index) { index = at; bottom = rect.bottom; }
       if (rect.bottom <= midline && (center === null || at > center)) center = at;
     }
-    if (index < 0) return { index: null, bottom: Number.NEGATIVE_INFINITY, center };
-    return bottom <= box.top ? { index, bottom, center: center ?? index } : { index: null, bottom, center: center ?? index };
+    if (index < 0) return { id: anchorAbove(firstCreatedAt), bottom: Number.NEGATIVE_INFINITY, center };
+    return bottom <= box.top
+      ? { id: ownMessages[index].id, bottom, center: center ?? index }
+      : { id: null, bottom, center: center ?? index };
   }
 
   /** Where one of my messages sits in the scroll content, in content pixels from the top. */
@@ -1679,29 +1741,38 @@ function ConversationContent(props: ConversationProps) {
   function syncRail() {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    const mine: { index: number; id: string }[] = [];
-    ownMessages.forEach((message, index) => { if (message.role === 'user') mine.push({ index, id: message.id }); });
-    if (!mine.length) {
+    if (!userAnchors.length) {
       railSig.current = '';
       setRail(current => (current.ticks.length ? { ...current, ticks: [] } : current));
       return;
     }
     const total = scroller.scrollHeight;
-    const signature = `${mine.length}:${mine[0].id}:${mine[mine.length - 1].id}:${Math.round(total / 120)}:${Math.round(window.innerHeight)}`;
+    const loaded = userAnchors.filter(anchor => anchor.index !== undefined).length;
+    const signature = `${userAnchors.length}:${userAnchors[0].id}:${userAnchors[userAnchors.length - 1].id}:${loaded}:${Math.round(total / 120)}:${Math.round(window.innerHeight)}`;
     if (signature === railSig.current) return;
     railSig.current = signature;
     const height = Math.round(Math.min(320, Math.max(160, window.innerHeight * .34)));
-    // Proportional to where each message sits in the transcript; once ticks would collide, even spacing wins.
     let tops: number[];
-    if (mine.length * 14 > height - 8) {
+    if (loaded !== userAnchors.length || userAnchors.length * 14 > height - 8) {
+      // Prompts that are still pages away have no DOM position to measure, and a dense rail
+      // reads better evenly spaced: one tick per prompt, in order.
       const span = height - 8;
-      tops = mine.map((_, at) => 4 + (mine.length === 1 ? span / 2 : (at * span) / (mine.length - 1)));
+      tops = userAnchors.map((_, at) => 4 + (userAnchors.length === 1 ? span / 2 : (at * span) / (userAnchors.length - 1)));
     } else {
-      const scaled = mine.map(({ id }) => Math.min(1, messageOffset(id) / Math.max(1, total)) * (height - 8) + 4);
+      // Proportional to where each message sits in the transcript; once ticks would collide, even spacing wins.
+      const scaled = userAnchors.map(({ id }) => Math.min(1, messageOffset(id) / Math.max(1, total)) * (height - 8) + 4);
       tops = [];
       scaled.forEach((top, at) => { tops[at] = Math.max(top, at ? tops[at - 1] + 14 : top); });
     }
-    setRail({ height, ticks: mine.map((entry, at) => ({ index: entry.index, id: entry.id, top: Math.round(tops[at]), snippet: ownSnippet(ownMessages[entry.index]) })) });
+    setRail({
+      height,
+      ticks: userAnchors.map((anchor, at) => ({
+        index: anchor.index ?? null,
+        id: anchor.id,
+        top: Math.round(tops[at]),
+        snippet: anchor.text,
+      })),
+    });
   }
 
   /**
@@ -1709,11 +1780,11 @@ function ConversationContent(props: ConversationProps) {
    * instant: as your message's last line approaches the top edge the capsule lifts, shrinks and
    * dissolves, and scrolling back down brings it straight back. Never a fire-and-forget animation.
    */
-  function positionCapsule(found: { index: number | null; bottom: number }) {
+  function positionCapsule(found: { id: string | null; bottom: number }) {
     const element = capsuleEl.current;
     const scroller = scrollRef.current;
     if (!element) return;
-    if (found.index === null || !scroller) {
+    if (found.id === null || !scroller) {
       element.style.opacity = '0';
       return;
     }
@@ -1729,15 +1800,15 @@ function ConversationContent(props: ConversationProps) {
   function syncCapsule() {
     syncRail();
     const found = locateCapsule();
-    const index = found.index;
-    if (index !== capsuleShown.current) {
-      capsuleShown.current = index;
+    const id = found.id;
+    if (id !== capsuleShown.current) {
+      capsuleShown.current = id;
       clearTimeout(capsuleTimer.current);
-      if (index === null) {
+      if (id === null) {
         setCapsule(current => current ? { ...current, leaving: true } : null);
         capsuleTimer.current = setTimeout(() => setCapsule(null), reducedMotion() ? 0 : 180);
       } else {
-        setCapsule({ index, leaving: false });
+        setCapsule({ id, leaving: false });
       }
     }
     setRailCurrent(found.center);
@@ -1867,7 +1938,7 @@ function ConversationContent(props: ConversationProps) {
     if (!capsule || capsule.leaving) return;
     const frame = requestAnimationFrame(() => positionCapsule(locateCapsule()));
     return () => cancelAnimationFrame(frame);
-  }, [capsule?.index, capsule?.leaving]);
+  }, [capsule?.id, capsule?.leaving]);
   useEffect(() => () => {
     clearTimeout(capsuleTimer.current);
     clearTimeout(jumpTimer.current);
@@ -1888,7 +1959,10 @@ function ConversationContent(props: ConversationProps) {
   }
 
   const renderRun = (run: Run) => <RunCard key={run.id} run={run} connected={connected} busy={busy} pending={pendingActions[run.id]} error={actionErrors[run.id]} onAction={runAction} />;
-  const capsuleSnippet = useMemo(() => ownSnippet(capsule ? ownMessages[capsule.index] : undefined), [capsule, ownMessages]);
+  const capsuleSnippet = useMemo(
+    () => userAnchors.find(anchor => anchor.id === capsule?.id)?.text ?? (capsule ? '我发的消息' : ''),
+    [capsule, userAnchors],
+  );
   /**
    * Every jump between messages glides. Reduced motion keeps the instant cut, and a gesture during
    * the glide hands the scroll straight back to the reader.
@@ -1917,6 +1991,13 @@ function ConversationContent(props: ConversationProps) {
       }
     }
     scheduleCapsule();
+  }
+  /** An anchor can be loaded already, or several pages above the current window. */
+  function jumpToAnchor(id: string) {
+    const index = ownMessages.findIndex(message => message.id === id);
+    if (index >= 0) { jumpToCapsule(index); return; }
+    pendingPages.current = 0;
+    setPendingAnchor(id);
   }
   function jumpToLatest() {
     const scroller = scrollRef.current;
@@ -2043,11 +2124,11 @@ function ConversationContent(props: ConversationProps) {
     </div>
     {/* Floating chrome (capsule, rail) anchors to the reading column via this centered ghost layer. */}
     <div className="cv-float-col">
-      {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToCapsule(capsule.index)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
+      {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToAnchor(capsule.id)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>
         <span className="cv-capsule-text">{capsuleSnippet}</span>
       </button>}
       {rail.ticks.length > 0 && <nav className="cv-rail" style={{ height: rail.height }} aria-label="快速回到我发的消息">
-        {rail.ticks.map(tick => <button key={tick.id} type="button" className={`cv-rail-tick${railCurrent === tick.index ? ' is-current' : ''}`} style={{ top: tick.top }} aria-label={`跳转到：${tick.snippet}`} aria-current={railCurrent === tick.index || undefined} onClick={() => jumpToCapsule(tick.index)}>
+        {rail.ticks.map(tick => <button key={tick.id} type="button" className={`cv-rail-tick${railCurrent !== null && tick.index !== null && railCurrent === tick.index ? ' is-current' : ''}${pendingAnchor === tick.id ? ' is-loading' : ''}`} style={{ top: tick.top }} aria-label={`跳转到：${tick.snippet}`} aria-current={railCurrent !== null && tick.index !== null && railCurrent === tick.index ? true : undefined} onClick={() => jumpToAnchor(tick.id)}>
           <span className="cv-rail-peek" aria-hidden="true">{tick.snippet}</span>
         </button>)}
       </nav>}

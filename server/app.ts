@@ -14,6 +14,9 @@ import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
 import { BrowserPaneMirror } from './browser-pane-mirror.js';
+import { TerminalPaneSessions, type TerminalClient, type TerminalSession } from './terminal-sessions.js';
+import { parseTerminalClientFrame, type TerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
+import { resolveHerdrSocketPath } from './herdr-socket.js';
 import { compress, preferredEncoding } from './compression.js';
 import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
@@ -249,6 +252,12 @@ export async function createApp(options: AppOptions) {
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const browserTickets = new Map<string, { expires: number; panelId: string }>();
   const browserPaneTickets = new Map<string, { expires: number; paneId: string }>();
+  /** One shared Herdr terminal controller per plain terminal pane. */
+  const terminalTickets = new Map<string, { expires: number; paneId: string }>();
+  const terminalSessions = new TerminalPaneSessions({
+    socketPath: resolveHerdrSocketPath({ socketPath: options.herdrSocket }),
+    binary: process.env.BETTER_HERDR_BIN,
+  });
   /** One live mirror per connection; closing the socket stops its screencast. */
   const paneMirrors = new Set<BrowserPaneMirror>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number; pendingId?: string; state?: PendingMessage['state'] }>();
@@ -393,7 +402,19 @@ export async function createApp(options: AppOptions) {
     reconcileProvisional(value);
     return applyProvisional(value);
   };
-  const snapshot = () => ({ ...visible(source.snapshot()), pending: allPending(), seq: eventSeq });
+  /**
+   * A reset replaces the client wholesale, so its pending queue must match every other
+   * full snapshot: `source.snapshot().pending` is only the service view and may lag the
+   * live queue built by pending admission and delivery.
+   */
+  const resetSnapshot = (value: Snapshot): Snapshot => ({ ...value, pending: allPending(), seq: eventSeq });
+  const snapshot = () => resetSnapshot(visible(source.snapshot()));
+  /**
+   * The wire snapshot adds the bounded Claude transcript windows on top of the live
+   * projection. Business logic keeps reading `snapshot()`; clients page the trimmed
+   * messages back through the history endpoint.
+   */
+  const transportSnapshot = () => resetSnapshot(source.projectForTransport(visible(source.snapshot())));
   const promptText = (item: PendingMessage) => item.text + (item.contexts.length ? `\n\n项目内参考文件：\n${item.contexts.map(path => `- ${path}`).join('\n')}` : '');
   const screenText = (read: any) => String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
   async function readAgentScreen(targetId: string, from: 'recent_unwrapped' | 'visible' = 'recent_unwrapped') {
@@ -1083,7 +1104,7 @@ export async function createApp(options: AppOptions) {
     if (tickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
-  app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
+  app.get('/api/state', async () => { await source.refreshFresh(); return transportSnapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无会话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
@@ -1246,6 +1267,12 @@ export async function createApp(options: AppOptions) {
     return [owner, ...snapshot().projects.filter(item => item.id !== owner.id && item.worktree?.repoKey === repoKey && item.worktree.isLinked)];
   }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
+  /**
+   * Queue admission never talks to Herdr: delivery runs later in `drainPending`. Waiting for a
+   * full refresh there held Enter for one to three seconds before the message reached the queue,
+   * while the composer had already cleared. The 750 ms poll is fresh enough for the status check.
+   */
+  function readyForQueue() { if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   app.post('/api/projects', async request => {
     // Resolve the path first: an existing Herdr project is readable regardless
     // of trust, and only a new workspace needs a trusted root.
@@ -1553,7 +1580,8 @@ export async function createApp(options: AppOptions) {
           const paneId = value.activePaneId;
           const known = paneId === ''
             || snapshot().agents.some(a => a.id === paneId && a.panelId === id && !a.parentAgentId)
-            || snapshot().browserPanes.some(pane => pane.id === paneId && pane.panelId === id);
+            || snapshot().browserPanes.some(pane => pane.id === paneId && pane.panelId === id)
+            || snapshot().terminalPanes.some(pane => pane.id === paneId && pane.panelId === id);
           if (known) next.activePaneId = paneId;
         }
         if (typeof value.toolOpen === 'boolean') next.toolOpen = value.toolOpen;
@@ -1613,10 +1641,40 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { ok: true };
   });
-  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/agents/:id/history', async request => {
+  // A plain terminal or a terminal-browser pane is closed by its pane id. The
+  // UI asks first; the server only enforces that a project keeps one session.
+  app.delete<{ Params: { id: string } }>('/api/panes/:id', async request => {
+    await ready();
+    const current = snapshot();
+    const pane = current.terminalPanes.find(item => item.id === request.params.id)
+      ?? current.browserPanes.find(item => item.id === request.params.id);
+    if (!pane) fail('分屏不存在或已关闭', 404);
+    const siblings = [
+      ...current.agents.filter(item => item.panelId === pane.panelId && !item.parentAgentId),
+      ...current.browserPanes.filter(item => item.panelId === pane.panelId),
+      ...current.terminalPanes.filter(item => item.panelId === pane.panelId),
+    ];
+    const tab = current.panels.find(item => item.id === pane.panelId);
+    // The last pane closes its tab with it, so the project needs another panel.
+    if (siblings.length <= 1 && tab && current.panels.filter(item => item.projectId === tab.projectId).length <= 1) {
+      fail('每个项目至少保留一个会话');
+    }
+    await transport.call('pane.close', { pane_id: pane.id });
+    terminalSessions.close(pane.id);
+    for (const mirror of [...paneMirrors]) if (mirror.paneId === pane.id) mirror.stop();
+    const panelPrefs = preferences.ui.panels[pane.panelId];
+    if (panelPrefs?.activePaneId === pane.id) {
+      await source.updateUi({ panels: { [pane.panelId]: { ...DEFAULT_PANEL_UI, ...panelPrefs, activePaneId: '' } } });
+    }
+    // The pane is already gone from Herdr; don't hold the close dialog on a full
+    // transcript refresh. The change event lands the removal in the snapshot.
+    void source.refreshFresh().catch(() => undefined);
+    return { ok: true };
+  });
+  app.get<{ Params: { id: string }; Querystring: { before?: string; identity?: string } }>('/api/agents/:id/history', async request => {
     const before = Number(request.query.before);
     if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
-    return source.historyPage(request.params.id, before);
+    return source.historyPage(request.params.id, before, request.query.identity);
   });
   /** The transcript names the file; the client only ever passes the task ID it was shown. */
   app.get<{ Params: { id: string; taskId: string } }>('/api/agents/:id/tasks/:taskId/output', async request => {
@@ -1641,7 +1699,11 @@ export async function createApp(options: AppOptions) {
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
-      await ready(); const target = agent(request.params.id);
+      // The receipt entry below is registered right after this promise is created; yield once so
+      // admission updates that entry instead of running before it exists. The removed refresh
+      // used to provide the same gap.
+      await Promise.resolve();
+      readyForQueue(); const target = agent(request.params.id);
       if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
@@ -2280,6 +2342,18 @@ export async function createApp(options: AppOptions) {
     browserPaneTickets.set(ticket, { expires: Date.now() + 30000, paneId: pane.id });
     return { ticket };
   });
+  // A terminal socket may reconnect after a network blip, so unlike the mirror
+  // ticket this one is reusable within its short lifetime. It is still bound to
+  // one pane and minted only for an authenticated, same-origin client.
+  app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-ticket', async request => {
+    const pane = snapshot().terminalPanes.find(item => item.id === request.params.paneId);
+    if (!pane) fail('终端分屏不存在或已关闭', 404);
+    for (const [key, entry] of terminalTickets) if (entry.expires <= Date.now()) terminalTickets.delete(key);
+    if (terminalTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    terminalTickets.set(ticket, { expires: Date.now() + 10 * 60_000, paneId: pane.id });
+    return { ticket };
+  });
   // The preview browser cannot read the viewer's disk. Files picked in the remote
   // page are uploaded here, staged in memory, and handed to Playwright's chooser.
   const maxBrowserFileBytes = 20 * 1024 * 1024;
@@ -2339,13 +2413,14 @@ export async function createApp(options: AppOptions) {
         if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' });
         file = join(root, 'index.html');
       }
-      reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+      reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
       // Hashed assets may cache forever. The HTML, manifest and service worker
       // must revalidate: caching either of the last two would pin an old shell.
       // Fonts live under a versioned directory (/fonts/<name>-<version>/), so
       // their immutable cache stays correct across releases.
-      const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest';
+      // The Ghostty WASM is un-hashed at the app root, so it must revalidate too.
+      const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest' || pathname === '/ghostty-vt.wasm';
       reply.header('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=31536000, immutable');
       if (pathname === '/sw.js') reply.header('Service-Worker-Allowed', '/');
       try {
@@ -2373,6 +2448,8 @@ export async function createApp(options: AppOptions) {
   // maxPayload counts UTF-8 bytes. Input text is capped at 128K UTF-16 characters,
   // which can exceed 256K bytes once CJK characters are encoded (and JSON-escaped).
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  // Terminal input arrives as JSON; a large paste is still bounded well below this.
+  const terminalWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   // Mobile browsers often survive a network switch without a close frame; ping like the events channel.
   const browserAlive = new WeakMap<WebSocket, boolean>();
   // The event channel needs the same half-open detection: a frozen PWA can leave a socket that
@@ -2398,7 +2475,7 @@ export async function createApp(options: AppOptions) {
           for (const entry of eventLog) if (entry.seq > since) peer.send(entry.data);
           return;
         }
-        const value = snapshot();
+        const value = transportSnapshot();
         peer.send(JSON.stringify({ type: 'reset', snapshot: value, seq: value.seq }));
       });
       return;
@@ -2435,6 +2512,56 @@ export async function createApp(options: AppOptions) {
       });
       return;
     }
+    const terminalLive = /^\/api\/panes\/([^/]+)\/terminal$/.exec(url.pathname);
+    if (terminalLive) {
+      const entry = terminalTickets.get(ticket);
+      let paneId = '';
+      try { paneId = decodeURIComponent(terminalLive[1]); } catch { reject(); return; }
+      const pane = entry && entry.expires > Date.now() && entry.paneId === paneId
+        ? source.snapshot().terminalPanes.find(item => item.id === paneId)
+        : undefined;
+      if (!pane) { reject(); return; }
+      terminalWss.handleUpgrade(request, socket, head, peer => {
+        browserAlive.set(peer, true);
+        peer.on('pong', () => browserAlive.set(peer, true));
+        let session: TerminalSession | undefined;
+        let closed = false;
+        let attaching = false;
+        const pending: TerminalClientFrame[] = [];
+        const send = (frame: TerminalServerFrame) => {
+          if (peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(frame));
+        };
+        const client: TerminalClient = { send };
+        peer.on('message', raw => {
+          let value: unknown;
+          try { value = JSON.parse(String(raw)); } catch { return; }
+          const frame = parseTerminalClientFrame(value);
+          if (!frame) return;
+          if (frame.kind === 'attach') {
+            if (attaching || session || frame.sessionId !== paneId) return;
+            attaching = true;
+            void terminalSessions.attach(paneId, client, frame.viewport).then(attached => {
+              attaching = false;
+              if (closed) { terminalSessions.detach(paneId, client); return; }
+              session = attached;
+              for (const waiting of pending.splice(0)) attached.handle(client, waiting);
+            }).catch(error => {
+              attaching = false;
+              if (!closed) send({ kind: 'error', message: error instanceof Error ? error.message : '终端连接失败。' });
+            });
+            return;
+          }
+          if (session) session.handle(client, frame);
+          else if (pending.length < 64) pending.push(frame);
+        });
+        peer.on('close', () => {
+          closed = true;
+          pending.length = 0;
+          terminalSessions.detach(paneId, client);
+        });
+      });
+      return;
+    }
     reject();
   });
   function broadcast(event: Record<string, unknown>) {
@@ -2442,25 +2569,31 @@ export async function createApp(options: AppOptions) {
     emit(JSON.stringify({ ...event, seq }), seq);
   }
   const publish = (value: Snapshot) => {
-    value = visible(value);
-    // Browser panes and pane order are not Entities; any change ships a full reset.
-    const browserChanged = JSON.stringify(value.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
-      || JSON.stringify(value.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
-    if (browserChanged || JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
-      const seq = ++eventSeq;
-      emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);
-    } else {
-      for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs'] as const) {
-        const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
-        const current = new Set(value[entity].map(record => record.id));
-        for (const record of value[entity]) if (JSON.stringify(record) !== JSON.stringify(previous.get(record.id))) broadcast({ type: 'upsert', entity, record });
-        for (const id of previous.keys()) if (!current.has(id)) broadcast({ type: 'remove', entity, id });
-      }
-      if (JSON.stringify(value.ui) !== JSON.stringify(previousSnapshot.ui)) broadcast({ type: 'ui', ui: value.ui });
+    // One projection per publish: reconciling provisional messages twice would mutate the
+    // ledger twice and could make the event diff disagree with `previousSnapshot`.
+    const current = visible(value);
+    // Pane metadata and runtime are not Entities, but they are also far smaller than the
+    // snapshot. Ship them as their own lightweight events instead of a multi-megabyte reset.
+    const panesChanged = JSON.stringify(current.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
+      || JSON.stringify(current.terminalPanes) !== JSON.stringify(previousSnapshot.terminalPanes)
+      || JSON.stringify(current.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
+    if (panesChanged) broadcast({ type: 'panes', browserPanes: current.browserPanes, terminalPanes: current.terminalPanes, paneOrder: current.paneOrder });
+    const runtimeChanged = JSON.stringify(current.runtime) !== JSON.stringify(previousSnapshot.runtime)
+      || JSON.stringify(current.capabilities) !== JSON.stringify(previousSnapshot.capabilities);
+    if (runtimeChanged) broadcast({ type: 'runtime', runtime: current.runtime, capabilities: current.capabilities });
+    // The entity diff always runs: a metadata change must not suppress messages or runs.
+    // Keep `agents` before `messages`: the client drops a switched session's messages on
+    // the Agent upsert and relies on the messages that follow to refill the new window.
+    for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs', 'backgroundTasks'] as const) {
+      const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
+      const currentRecords = new Set(current[entity].map(record => record.id));
+      for (const record of current[entity]) if (JSON.stringify(record) !== JSON.stringify(previous.get(record.id))) broadcast({ type: 'upsert', entity, record });
+      for (const id of previous.keys()) if (!currentRecords.has(id)) broadcast({ type: 'remove', entity, id });
     }
-    previousSnapshot = value;
+    if (JSON.stringify(current.ui) !== JSON.stringify(previousSnapshot.ui)) broadcast({ type: 'ui', ui: current.ui });
+    previousSnapshot = current;
     // Fire-and-forget: notifications must never delay or break the live broadcast.
-    try { push.observe(value); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
+    try { push.observe(current); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
   };
   source.on('change', publish);
   const keepalive = setInterval(() => {
@@ -2474,7 +2607,7 @@ export async function createApp(options: AppOptions) {
   // status already changed); keep its receipt open and check it without ever resending.
   const reconcileTimer = setInterval(() => reconcileUnconfirmed(), 5000); reconcileTimer.unref();
   const browserKeepalive = setInterval(() => {
-    for (const peer of browserWss.clients) {
+    for (const clients of [browserWss.clients, terminalWss.clients]) for (const peer of clients) {
       if (browserAlive.get(peer) === false) { peer.terminate(); continue; }
       browserAlive.set(peer, false);
       try { peer.ping(); } catch { peer.terminate(); }
@@ -2486,8 +2619,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }
