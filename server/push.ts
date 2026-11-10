@@ -37,6 +37,8 @@ export interface PushTestOutcome {
   devices: number;
   failed: number;
   error: string;
+  /** Endpoints the push service disowned (404/410) and this send removed. */
+  removed: number;
 }
 
 /** An outbound HTTP proxy for push services that a network blocks or throttles. */
@@ -283,6 +285,19 @@ function sendStatus(error: unknown): number | undefined {
   return typeof statusCode === 'number' ? statusCode : undefined;
 }
 
+/**
+ * Both senders must produce the same error shape. The 404/410 pruning in
+ * `deliver` reads `statusCode`, so a response that only survives as message
+ * text would leave an expired subscription stored and failing forever.
+ */
+function pushResponseError(statusCode: number | undefined, detail = ''): Error {
+  const status = statusCode ?? '未知状态';
+  return Object.assign(
+    new Error(detail ? `推送服务返回 ${status}：${detail}` : `推送服务返回 ${status}`),
+    typeof statusCode === 'number' ? { statusCode } : {},
+  );
+}
+
 /** Only the host reaches a log line or the UI; the endpoint itself is a credential. */
 function endpointHost(endpoint: string): string {
   try { return new URL(endpoint).hostname; } catch { return '推送服务'; }
@@ -341,12 +356,7 @@ export function sendPushRequest(
           if (typeof response.statusCode === 'number' && response.statusCode >= 200 && response.statusCode <= 299) {
             finish();
           } else {
-            const detail = responseBody.trim().slice(0, 200);
-            finish(Object.assign(new Error(
-              detail ? `推送服务返回 ${response.statusCode ?? '未知状态'}：${detail}` : `推送服务返回 ${response.statusCode ?? '未知状态'}`,
-            ), {
-              statusCode: response.statusCode,
-            }));
+            finish(pushResponseError(response.statusCode, responseBody.trim().slice(0, 200)));
           }
         });
         response.on('error', finish);
@@ -405,10 +415,22 @@ export function defaultPushProxy(env: NodeJS.ProcessEnv = process.env): PushProx
  * forward proxy on its own, and a SOCKS proxy would need a dependency, so this
  * writes the request onto the tunneled TLS socket directly.
  */
+export interface PushProxyTransport {
+  /** CONNECT is started here; the tunnel arrives through the `connect` event. */
+  request: (options: RequestOptions) => ClientRequest;
+  tls: (options: { socket: Socket; servername: string }) => TLSSocket;
+}
+
+const defaultProxyTransport: PushProxyTransport = {
+  request: options => httpRequest(options),
+  tls: options => tlsConnect(options),
+};
+
 export function sendPushRequestThroughProxy(
   details: PushRequestDetails,
   timeoutMs: number,
   proxy: PushProxyConfig,
+  transport: PushProxyTransport = defaultProxyTransport,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -433,7 +455,7 @@ export function sendPushRequestThroughProxy(
 
     const connectHeaders: Record<string, string> = { host: authority };
     if (proxy.auth) connectHeaders['proxy-authorization'] = proxy.auth;
-    const connect = httpRequest({
+    const connect = transport.request({
       host: proxy.host,
       port: proxy.port,
       method: 'CONNECT',
@@ -453,7 +475,7 @@ export function sendPushRequestThroughProxy(
         return;
       }
       socket.on('error', finish);
-      secure = tlsConnect({ socket, servername: target.hostname });
+      secure = transport.tls({ socket, servername: target.hostname });
       secure.on('error', finish);
       secure.on('end', () => finish(new Error('push response closed before completion')));
 
@@ -473,7 +495,7 @@ export function sendPushRequestThroughProxy(
         if (status >= 200 && status <= 299) { finish(); return; }
         if (headersEnd >= 0) {
           const body = head.slice(headersEnd + 4).trim().slice(0, 200);
-          finish(new Error(body ? `推送服务返回 ${status}：${body}` : `推送服务返回 ${status}`));
+          finish(pushResponseError(status, body));
         }
       });
 
@@ -694,8 +716,8 @@ export class PushService {
   async sendTest(): Promise<PushTestOutcome> {
     this.assertAvailable();
     const devices = this.subscriptions.length;
-    if (devices === 0) return { devices: 0, failed: 0, error: '' };
-    const { failed, error } = await this.deliver({
+    if (devices === 0) return { devices: 0, failed: 0, error: '', removed: 0 };
+    const { failed, error, removed } = await this.deliver({
       // The OS shows the app name as the source; repeating "Better Herdr" in
       // the title would read as the same line twice.
       title: '推送测试',
@@ -708,7 +730,7 @@ export class PushService {
       // the test because a tab is visible would look exactly like a failure.
       force: true,
     });
-    return { devices, failed, error };
+    return { devices, failed, error, removed };
   }
 
   private collect(value: Snapshot): PushNotification[] {
@@ -776,9 +798,9 @@ export class PushService {
     }
   }
 
-  private async deliver(payload: PushPayload): Promise<{ failed: number; error: string }> {
+  private async deliver(payload: PushPayload): Promise<{ failed: number; error: string; removed: number }> {
     const targets = this.subscriptions.map(subscription => ({ ...subscription }));
-    if (targets.length === 0) return { failed: 0, error: '' };
+    if (targets.length === 0) return { failed: 0, error: '', removed: 0 };
     const message = JSON.stringify(payload);
     const results = await Promise.allSettled(targets.map(target => {
       const { endpoint, expirationTime, keys } = target;
@@ -804,11 +826,13 @@ export class PushService {
       failed += 1;
       if (!error) error = failureText(host, result.reason);
     });
+    let removed = 0;
     if (expired.size > 0) {
-      const before = this.subscriptions.length;
-      this.subscriptions = this.subscriptions.filter(item => !expired.has(`${item.endpoint}\u0000${item.revision}`));
-      if (this.subscriptions.length !== before) await this.persist();
+      const kept = this.subscriptions.filter(item => !expired.has(`${item.endpoint}\u0000${item.revision}`));
+      removed = this.subscriptions.length - kept.length;
+      this.subscriptions = kept;
+      if (removed > 0) await this.persist();
     }
-    return { failed, error };
+    return { failed, error, removed };
   }
 }

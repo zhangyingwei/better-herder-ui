@@ -176,6 +176,13 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
   background: #edf2ec;
   color: var(--color-accent);
 }
+.settings-push-result.is-warning { color: #947431; }
+.settings-push-result.is-warning .settings-push-result-icon {
+  background: #faf6eb;
+  color: #947431;
+  font-size: 10px;
+  font-weight: 600;
+}
 
 .settings-row-action {
   display: grid;

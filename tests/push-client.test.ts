@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, registerOnDemand,
+  badgeCount, enablePush, isIosDevice, pushAvailability, pushNeedsHomeScreenInstall, pushTestSummary, registerOnDemand,
   registrationFailureMessage, sameApplicationServerKey, sendTestNotification, urlBase64ToUint8Array,
   waitForActiveRegistration,
 } from '../src/push-client.js';
@@ -154,6 +154,41 @@ test('the settings test notification uses the authenticated POST route', async (
   assert.equal(calls[0].path, '/api/push/test');
   assert.equal(calls[0].options?.method, 'POST');
   assert.equal(calls[0].options?.body, '{}');
+});
+
+test('sendTestNotification copy separates stale subscriptions from network failures', () => {
+  assert.deepEqual(
+    pushTestSummary({ ok: true, devices: 2, failed: 0, error: '', removed: 0 }),
+    { tone: 'success', text: '已向 2 台设备发送测试通知', reregister: false },
+  );
+
+  const partlyStale = pushTestSummary({ ok: true, devices: 2, failed: 0, error: '', removed: 1 });
+  assert.equal(partlyStale.tone, 'warning');
+  assert.match(partlyStale.text, /已向 1 台设备发送测试通知/);
+  assert.match(partlyStale.text, /关闭再重新开启通知/);
+  assert.equal(partlyStale.reregister, true, '清理失效订阅后要提供重新注册入口');
+
+  const allStale = pushTestSummary({ ok: true, devices: 3, failed: 0, error: '', removed: 3 });
+  assert.equal(allStale.tone, 'warning');
+  assert.match(allStale.text, /已没有可送达的设备/);
+  assert.equal(allStale.reregister, true);
+
+  const offline = pushTestSummary({ ok: true, devices: 1, failed: 1, error: 'fcm.googleapis.com 连接超时' });
+  assert.equal(offline.tone, 'error');
+  assert.match(offline.text, /推送代理/);
+  assert.match(offline.text, /立即生效/, '设置页代理不需要重启，文案不能只说环境变量');
+  assert.match(offline.text, /BETTER_HERDR_PUSH_PROXY/);
+  assert.equal(offline.reregister, false, '网络失败不应该把用户引向重新注册');
+
+  const staleError = pushTestSummary({ ok: true, devices: 1, failed: 1, error: 'web.push.apple.com 返回 410' });
+  assert.equal(staleError.reregister, true);
+  assert.match(staleError.text, /订阅失效/);
+  assert.doesNotMatch(staleError.text, /推送代理/, '订阅失效不是代理问题');
+
+  assert.deepEqual(
+    pushTestSummary({ ok: true, devices: 0 }),
+    { tone: 'warning', text: '没有已开启通知的设备', reregister: false },
+  );
 });
 
 test('pushAvailability explains exactly which prerequisite is missing', () => {

@@ -24,6 +24,66 @@ export interface PushTestResult {
   /** Devices the push service could not be reached for; `error` names the host. */
   failed?: number;
   error?: string;
+  /** Stale subscriptions (404/410) the server removed during this send. */
+  removed?: number;
+}
+
+export interface PushTestSummary {
+  tone: 'success' | 'warning' | 'error';
+  text: string;
+  /** The push service disowned a subscription, so this device must re-register. */
+  reregister: boolean;
+}
+
+/**
+ * The test button's copy is the only place a person learns what a failed send
+ * means. A stale subscription and an unreachable network need different next
+ * steps, so classify before wording. Toggling notifications off and on mints a
+ * fresh endpoint; re-uploading the old one would just repeat the same 410.
+ */
+export function pushTestSummary(result: PushTestResult): PushTestSummary {
+  const failed = result.failed ?? 0;
+  const removed = result.removed ?? 0;
+  const reached = Math.max(0, result.devices - failed - removed);
+  if (result.devices === 0) {
+    return { tone: 'warning', text: '没有已开启通知的设备', reregister: false };
+  }
+  if (failed > 0) {
+    const stale = removed > 0 ? `另有 ${removed} 台设备的失效订阅已清理。` : '';
+    return {
+      tone: 'error',
+      text: `测试通知未送达 ${failed} 台设备：${result.error || '连接推送服务失败'}。${stale}${pushFailureHint(result.error)}`,
+      reregister: removed > 0 || staleSubscription(result.error),
+    };
+  }
+  if (removed > 0) {
+    const stale = `${removed} 台设备的订阅已失效并清理`;
+    return {
+      tone: 'warning',
+      text: reached > 0
+        ? `已向 ${reached} 台设备发送测试通知；${stale}，请在对应设备上关闭再重新开启通知完成重新注册。`
+        : `${stale}，已没有可送达的设备。请在对应设备上关闭再重新开启通知完成重新注册。`,
+      reregister: true,
+    };
+  }
+  return { tone: 'success', text: `已向 ${reached} 台设备发送测试通知`, reregister: false };
+}
+
+/** A 404/410 is the push service disowning an endpoint, not a network problem. */
+export function staleSubscription(error: string | undefined): boolean {
+  return /返回 (?:404|410)\b|Unregistered|BadJwtToken/i.test(error ?? '');
+}
+
+function pushFailureHint(error: string | undefined): string {
+  if (staleSubscription(error)) {
+    return '这是设备订阅失效，不是网络问题；请在对应设备上关闭再重新开启通知完成重新注册。';
+  }
+  if (/连接超时|无法连接|发送失败|提前关闭|timeout|ECONN|ENOTFOUND|EAI_AGAIN|socket hang up|closed before completion/i.test(error ?? '')) {
+    // The settings proxy takes effect on save; the environment variable is the
+    // last resort and is the only one that needs a restart.
+    return '若服务器无法直连推送服务，请先在设置页「推送代理」填入代理并保存（立即生效）；仍无效再配置 BETTER_HERDR_PUSH_PROXY 并重启工作台。';
+  }
+  return '请稍后重试；若持续失败，请在对应设备上关闭再重新开启通知完成重新注册。';
 }
 
 type ApiFetch = <T>(path: string, options?: RequestInit) => Promise<T>;

@@ -3,7 +3,7 @@ import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import { isStandaloneNow } from '../pwa';
 import {
-  disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, readPushState,
+  disablePush, enablePush, pushNeedsHomeScreenInstall, pushSubscriptionMatchesKey, pushTestSummary, readPushState,
   sendTestNotification, syncPushSubscription, type PushKeyResponse, type PushState,
 } from '../push-client';
 import { Button, Field, ListRow, Switch } from '../ui';
@@ -29,6 +29,9 @@ export function NotificationSettings() {
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState('');
+  const [testWarning, setTestWarning] = useState(false);
+  /** The push service disowned a subscription; offer the one-tap re-register. */
+  const [reregisterSuggested, setReregisterSuggested] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -91,7 +94,7 @@ export function NotificationSettings() {
   }, [reload]);
 
   async function enable() {
-    setBusy(true); setError(''); setTestResult('');
+    setBusy(true); setError(''); setTestResult(''); setTestWarning(false); setReregisterSuggested(false);
     try {
       const next = await enablePush(api);
       setState(next);
@@ -105,7 +108,7 @@ export function NotificationSettings() {
   }
 
   async function disable() {
-    setBusy(true); setError(''); setTestResult('');
+    setBusy(true); setError(''); setTestResult(''); setTestWarning(false); setReregisterSuggested(false);
     try {
       const next = await disablePush(api);
       setState(next);
@@ -119,20 +122,42 @@ export function NotificationSettings() {
   }
 
   async function testNotification() {
-    setTesting(true); setError(''); setTestResult('');
+    setTesting(true); setError(''); setTestResult(''); setTestWarning(false); setReregisterSuggested(false);
     try {
       const result = await sendTestNotification(api);
-      if (result.devices === 0) { setTestResult('没有已开启通知的设备'); return; }
       // The delivery happens on another device, so the row states the outcome itself.
-      const reached = result.devices - (result.failed ?? 0);
-      if (result.failed) {
-        setError(`测试通知未送达 ${result.failed} 台设备：${result.error || '连接推送服务失败'}。服务器若无法直连该推送服务，请配置 BETTER_HERDR_PUSH_PROXY 后重启工作台。`);
-      } else if (reached > 0) {
-        setTestResult(`已向 ${reached} 台设备发送测试通知`);
-      }
+      // Stale subscriptions are reported separately from network failures; only
+      // the latter should send the person to the proxy field.
+      const summary = pushTestSummary(result);
+      setTestWarning(summary.tone === 'warning');
+      setReregisterSuggested(summary.reregister);
+      if (summary.tone === 'error') setError(summary.text);
+      else setTestResult(summary.text);
     } catch (caught) {
       setError(userErrorText(caught));
     } finally { setTesting(false); }
+  }
+
+  /**
+   * Final fallback when the push service disowns this device: only minting a
+   * new endpoint can replace the 410'd one. Re-uploading the live subscription
+   * would repeat the same request, so unsubscribe first, then subscribe again.
+   */
+  async function reregister() {
+    setBusy(true); setError(''); setTestResult(''); setTestWarning(false); setReregisterSuggested(false);
+    try {
+      await disablePush(api);
+      const next = await enablePush(api);
+      setState(next);
+      setKeyMatches(next.subscribed ? true : null);
+      setKeyChecking(false);
+      setKeyCheckFailed(false);
+      setSyncFailed(false);
+      if (next.subscribed) setTestResult('本机通知已重新注册，可以再发送一次测试通知');
+      else setError('本机通知没有重新开启，请检查系统的通知权限。');
+    } catch (caught) {
+      setError(userErrorText(caught));
+    } finally { setBusy(false); }
   }
 
   /**
@@ -218,12 +243,17 @@ export function NotificationSettings() {
                             {canTest && !busy && <button type="button" className="settings-row settings-card-action" disabled={testing} onClick={() => void testNotification()}>
                               {testing ? '正在发送…' : '发送测试通知'}
                             </button>}
-                            {testResult && <p className="settings-push-result" role="status">
+                            {testResult && <p className={`settings-push-result${testWarning ? ' is-warning' : ''}`} role="status">
                               <span className="settings-push-result-icon" aria-hidden="true">
-                                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
+                                {testWarning
+                                  ? '!'
+                                  : <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>}
                               </span>
                               <span>{testResult}</span>
                             </p>}
+                            {reregisterSuggested && state.subscribed && !busy && <button type="button" className="settings-row settings-card-action" onClick={() => void reregister()}>
+                              重新注册本机通知
+                            </button>}
                           </div>}
     {/* The proxy is a server-wide setting: the browser only edits it. */}
     {proxy && <div className="settings-card settings-add-row settings-push-proxy">

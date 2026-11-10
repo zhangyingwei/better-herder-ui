@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { generateKeyPairSync } from 'node:crypto';
 import type { ClientRequest, IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 import webpush from 'web-push';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   allowedPushHosts, parsePushProxy, parsePushSubscription, pushHostAllowed, PushService, sendPushRequest,
-  type PushPayload, type PushRequestDetails, type PushRequestFactory, type PushSend, type PushSubscriptionRecord,
+  sendPushRequestThroughProxy,
+  type PushPayload, type PushProxyTransport, type PushRequestDetails, type PushRequestFactory, type PushSend, type PushSubscriptionRecord,
 } from './push.js';
 import type { Agent, Message, Snapshot } from '../shared/types.js';
 
@@ -271,6 +273,45 @@ test('sendPushRequest preserves the push service status for expired subscription
     error => (error as { statusCode?: number }).statusCode === 410
       && /BadJwtToken/.test(error instanceof Error ? error.message : String(error)),
   );
+});
+
+test('the proxy sender preserves the push service status for expired subscriptions', async () => {
+  let connect!: FakeRequest;
+  const secure = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writes: [] as Buffer[],
+    write(chunk: Buffer): boolean { this.writes.push(chunk); return true; },
+    destroy(): unknown { this.destroyed = true; return this; },
+  });
+  const transport: PushProxyTransport = {
+    request: () => {
+      connect = new FakeRequest();
+      queueMicrotask(() => {
+        // The CONNECT tunnel opens first; the TLS socket carries the response.
+        connect.emit('connect', { statusCode: 200 }, Object.assign(new EventEmitter(), {
+          destroy(): unknown { return this; },
+        }) as unknown as Socket);
+      });
+      return connect as unknown as ClientRequest;
+    },
+    tls: () => {
+      queueMicrotask(() => {
+        secure.emit('data', Buffer.from('HTTP/1.1 410 Gone\r\nContent-Length: 25\r\n\r\n{"reason":"Unregistered"}'));
+      });
+      return secure as unknown as ReturnType<PushProxyTransport['tls']>;
+    },
+  };
+
+  await assert.rejects(
+    () => sendPushRequestThroughProxy(requestDetails, 100, { host: '127.0.0.1', port: 8080 }, transport),
+    // Without statusCode here the 410 looks like a generic outage and the
+    // subscription is retried forever, which is exactly the bug this guards.
+    error => (error as { statusCode?: number }).statusCode === 410
+      && /Unregistered/.test(error instanceof Error ? error.message : String(error)),
+  );
+  assert.equal(connect.ended, true);
+  assert.match(String(secure.writes[0]), /^POST \/device HTTP\/1\.1/);
+  assert.deepEqual(secure.writes[1], requestDetails.body);
 });
 
 test('sendPushRequest cancels a request at an absolute deadline even while bytes arrive', async () => {
@@ -551,7 +592,7 @@ test('sendTest notifies every stored device without changing the Agent baseline'
   await service.add(subscription('one'));
   await service.add(subscription('two'));
 
-  assert.deepEqual(await service.sendTest(), { devices: 2, failed: 0, error: '' });
+  assert.deepEqual(await service.sendTest(), { devices: 2, failed: 0, error: '', removed: 0 });
   assert.equal(sent.length, 2);
   assert.equal(sent[0].payload.title, '推送测试');
   assert.equal(sent[0].payload.body, '推送链路正常，点开回到工作台');
@@ -571,7 +612,7 @@ test('sendTest notifies every stored device without changing the Agent baseline'
 test('sendTest reports zero when no device has enabled notifications', async t => {
   const dir = await temp(t);
   const service = await PushService.create({ dataDir: dir, send: async () => undefined });
-  assert.deepEqual(await service.sendTest(), { devices: 0, failed: 0, error: '' });
+  assert.deepEqual(await service.sendTest(), { devices: 0, failed: 0, error: '', removed: 0 });
 });
 
 test('sendTest names the unreachable push service instead of claiming success', async t => {
@@ -583,9 +624,25 @@ test('sendTest names the unreachable push service instead of claiming success', 
 
   const outcome = await service.sendTest();
 
-  assert.deepEqual(outcome, { devices: 1, failed: 1, error: 'fcm.googleapis.com 连接超时' }, '失败要写进设置页的返回值');
+  assert.deepEqual(outcome, { devices: 1, failed: 1, error: 'fcm.googleapis.com 连接超时', removed: 0 }, '失败要写进设置页的返回值');
   assert.equal(logs.filter(entry => entry.event === 'push-send-failed').length, 1);
   assert.match(logs.find(entry => entry.event === 'push-send-failed')?.detail ?? '', /fcm\.googleapis\.com/, '日志带上推送主机名');
+});
+
+test('sendTest reports cleaned stale devices instead of counting them as sent', async t => {
+  const dir = await temp(t);
+  const logs: { event: string; detail?: string }[] = [];
+  const send: PushSend = async () => { throw failure(410); };
+  const service = await PushService.create({ dataDir: dir, send, log: (event, detail) => logs.push({ event, detail }) });
+  await service.add(subscription('stale'));
+
+  assert.deepEqual(
+    await service.sendTest(),
+    { devices: 1, failed: 0, error: '', removed: 1 },
+    '清理失效订阅不能伪装成送达成功',
+  );
+  assert.deepEqual(await subscriptionsOnDisk(dir), [], '失效订阅必须从磁盘移除');
+  assert.equal(logs.filter(entry => entry.event === 'push-subscription-expired').length, 1);
 });
 
 test('a blocked push host is the failure the proxy exists for', () => {

@@ -3397,7 +3397,7 @@ test('the push test route reports how many devices were targeted', async t => {
   assert.equal((await f.call('POST', '/api/push/subscribe', record)).statusCode, 200);
   const result = await f.call('POST', '/api/push/test', {});
   assert.equal(result.statusCode, 200, result.body);
-  assert.deepEqual(result.json(), { ok: true, devices: 1, failed: 0, error: '' });
+  assert.deepEqual(result.json(), { ok: true, devices: 1, failed: 0, error: '', removed: 0 });
   assert.equal(sent.length, 1);
   assert.match(sent[0], /推送测试/);
 });
