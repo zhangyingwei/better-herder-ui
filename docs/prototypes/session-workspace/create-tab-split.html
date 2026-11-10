@@ -1,0 +1,607 @@
+<title>新建对话与分屏</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Layout: warm-paper design sheet; creation entry points for desktop and iPad, two levels of tabs. */
+  :root{
+    color-scheme:light;
+    --paper:#f3f2ec;--paper-deep:#eae9e1;--surface:#fffef9;--surface-raised:#ffffff;
+    --ink:#2c2c26;--ink-soft:#55554c;--muted:#8b8b7f;--faint:#aaa99d;
+    --line:#e4e3d9;--line-strong:#d4d3c7;
+    --accent:#5f856c;--accent-ink:#3f5f49;--accent-soft:#e8eee5;
+    --claude:#d97757;--amber:#b5651d;--danger:#a75f51;
+    --shadow-mock:0 18px 44px rgba(44,44,38,.12),0 2px 6px rgba(44,44,38,.05);
+    --shadow-pop:0 14px 34px rgba(44,44,38,.16);
+    --font-ui:system-ui,-apple-system,"SF Pro Text","Segoe UI",sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-ui);padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));-webkit-font-smoothing:antialiased}
+  .page{max-width:1120px;margin:0 auto;padding-block:42px 86px}
+  .masthead{max-width:760px}
+  .eyebrow{font:10px/1 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 16px}
+  h1{font-size:clamp(26px,4vw,34px);line-height:1.12;letter-spacing:-.035em;font-weight:630;margin:0 0 14px;text-wrap:balance}
+  .lede{font-size:15px;line-height:1.75;color:var(--ink-soft);margin:0;max-width:66ch}
+  .principles{display:flex;flex-wrap:wrap;gap:7px;margin-top:22px}
+  .principles span{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11.5px;color:var(--ink-soft)}
+  .principles i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:block}
+
+  .rule-note{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}
+  .rule-note div{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px 16px}
+  .rule-note h3{margin:0 0 6px;font-size:12.5px;font-weight:600}
+  .rule-note p{margin:0;font-size:12.5px;line-height:1.7;color:var(--ink-soft)}
+  .rule-note b{color:var(--ink)}
+
+  .section{border-top:1px solid var(--line);margin-top:54px;padding-top:26px}
+  .section-head{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:14px;align-items:start;margin-bottom:22px}
+  .section-id{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font:600 13px var(--font-mono)}
+  .section-head h2{font-size:20px;line-height:1.3;letter-spacing:-.025em;font-weight:620;margin:1px 0 5px}
+  .section-head p{margin:0;font-size:13.5px;line-height:1.7;color:var(--muted);max-width:68ch}
+  .flag{align-self:start;height:24px;display:inline-flex;align-items:center;padding:0 8px;border-radius:6px;font:10px/1 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;background:var(--accent-soft);color:var(--accent-ink)}
+
+  .stage{background:var(--paper-deep);border:1px solid var(--line);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:24px;align-items:center;overflow-x:auto}
+  .mock{background:var(--surface);border:1px solid var(--line-strong);border-radius:14px;overflow:hidden;box-shadow:var(--shadow-mock);flex:none;position:relative}
+  .desktop{width:940px}
+  .ipad{width:780px;border:10px solid #35352e;border-radius:28px;overflow:hidden}
+  .ipad.portrait{width:560px;height:760px;border:10px solid #35352e;border-radius:30px;display:flex;flex-direction:column}
+  .mock-label{font:10px/1.4 var(--font-mono);letter-spacing:.04em;color:var(--faint);text-align:center}
+
+  .topbar{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fffef9,#faf9f3)}
+  .folder{width:23px;height:23px;border-radius:6px;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent-ink);flex:none}
+  .title{min-width:0}
+  .title strong{display:block;font-size:13px;font-weight:650;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title small{display:block;margin-top:2px;font:9.5px/1.3 var(--font-mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top-actions{margin-left:auto;display:flex;gap:4px}
+  .icon{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--muted);background:#efeee7;border:0;flex:none}
+  .ipad .topbar{height:56px;padding:0 18px}
+  .ipad .icon{width:34px;height:34px;border-radius:8px}
+  .ipad .title strong{font-size:15px}
+  .ipad .title small{font-size:10.5px}
+
+  /* Two tab levels: conversation row, then pane row. Each row owns its own +. */
+  .level{display:flex;align-items:stretch;padding:0 10px;border-bottom:1px solid var(--line);background:var(--surface);position:relative}
+  .level.conv{height:44px}
+  .level.pane{height:38px;background:#fbfaf5}
+  .level-label{display:flex;align-items:center;padding-right:8px;font:9px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);flex:none}
+  .tabs{display:flex;align-items:stretch;gap:2px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{display:flex;align-items:center;gap:6px;padding:0 9px;white-space:nowrap;color:var(--muted);font-size:12px;border-bottom:2px solid transparent;background:none;border-top:0;border-left:0;border-right:0;font-family:inherit;min-width:0;flex:none}
+  .tab.is-active{color:var(--ink);border-bottom-color:var(--accent-ink);background:linear-gradient(180deg,rgba(95,133,108,.055),transparent)}
+  .tab .mark{width:13px;height:13px;display:grid;place-items:center;flex:none;color:var(--muted)}
+  .tab.is-active .mark{color:var(--accent-ink)}
+  .tab .name{overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .tab.is-active .name{font-weight:600}
+  .dot{width:5px;height:5px;border-radius:50%;background:#c4c3b9;flex:none}
+  .dot.running{background:var(--accent)}
+  .dot.attention{background:var(--amber)}
+  .add{margin-left:auto;align-self:center;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#f0efe8;border:1px solid var(--line);color:var(--ink-soft);font-size:15px;flex:none;position:relative}
+  .add:hover{background:var(--surface-raised);border-color:var(--accent)}
+  .add.is-target{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 0 3px rgba(95,133,108,.12)}
+  .ipad .level.conv{height:52px;padding:0 16px}
+  .ipad .level.pane{height:46px;padding:0 16px}
+  .ipad .add{width:44px;height:44px;border-radius:9px;font-size:19px}
+  .ipad .tab{padding:0 12px;font-size:13px;min-height:44px}
+
+  .pane-tab{display:flex;align-items:center;gap:6px;padding:0 8px;font-size:11px;color:var(--muted);border-bottom:2px solid transparent;background:none;border-top:0;border-left:0;border-right:0;font-family:inherit;flex:none}
+  .pane-tab.is-active{color:var(--ink);border-bottom-color:var(--accent-ink);background:var(--surface-raised)}
+  .pane-tab .mark{width:12px;height:12px;display:grid;place-items:center;color:var(--muted)}
+  .pane-tab.is-active .mark{color:var(--accent-ink)}
+  .pane-tab .readonly{font:8px/1 var(--font-mono);color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:3px 4px}
+
+  .body{display:flex;min-height:0;flex:1}
+  .conversation{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;padding:16px 18px 12px;background:var(--surface);min-height:300px}
+  .msg{max-width:78%;padding:8px 10px;border-radius:10px;background:#f1f0e8;color:var(--ink-soft);font-size:11.5px;line-height:1.6}
+  .msg.user{align-self:flex-end;background:var(--accent-soft);color:var(--accent-ink)}
+  .msg small{display:block;margin-bottom:3px;font:9px/1 var(--font-mono);color:var(--faint)}
+  .composer{margin-top:auto;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--white,#fff);display:flex;align-items:center;padding:0 10px;font-size:10.5px;color:var(--faint)}
+
+  /* Split menu anchored to the pane +. */
+  .pop{position:absolute;z-index:8;width:270px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow-pop);padding:6px}
+  .pop-head{font:9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:7px 8px 6px}
+  .pop-row{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:var(--ink-soft);font:11.5px/1.3 var(--font-ui);text-align:left}
+  .pop-row:hover{background:#f4f3ec}
+  .pop-row .mark{width:16px;height:16px;display:grid;place-items:center;color:var(--muted);flex:none}
+  .pop-row .hint{margin-left:auto;font:9px/1 var(--font-mono);color:var(--faint)}
+  .pop-row:disabled{opacity:.55;cursor:default}
+  .pop-sep{height:1px;background:var(--line);margin:5px 6px}
+  .pop-note{padding:7px 8px 3px;font-size:10.5px;line-height:1.55;color:var(--muted)}
+
+  .callout{display:flex;align-items:flex-start;gap:8px;max-width:420px;font-size:12px;line-height:1.65;color:var(--ink-soft)}
+  .num{width:20px;height:20px;border-radius:50%;background:var(--accent);color:white;display:grid;place-items:center;font:600 10px/1 var(--font-mono);flex:none;margin-top:1px}
+
+  /* iPad portrait / phone: the N1 rail owns creation. */
+  .safe-top{height:44px;flex:none;background:var(--surface)}
+  .mobile-topbar{height:60px;flex:none;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .mobile-back{width:36px;height:44px;display:grid;place-items:center;color:var(--accent-ink);font-size:22px;background:none;border:0}
+  .mobile-title{flex:1;min-width:0}
+  .mobile-title strong{display:block;font-size:15.5px;font-weight:650;letter-spacing:-.25px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mobile-title small{display:block;margin-top:3px;font:10px/1.4 var(--font-mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mobile-icon{width:38px;height:44px;display:grid;place-items:center;color:var(--muted);background:none;border:0;font-size:19px;flex:none}
+  .rail{flex:none;display:flex;gap:10px;padding:9px 14px 10px;overflow-x:auto;border-bottom:1px solid var(--line);background:#fbfaf5;scrollbar-width:none}
+  .rail::-webkit-scrollbar{display:none}
+  .conv-card{flex:none;width:150px;min-height:64px;padding:8px 10px 9px;border-radius:14px;background:#f0efe8;border:1px solid transparent;text-align:left;display:flex;flex-direction:column;gap:7px;cursor:pointer;--card-bg:#f0efe8}
+  .conv-card.is-active{background:var(--surface-raised);border-color:var(--accent);box-shadow:0 2px 8px rgba(44,44,38,.07);--card-bg:var(--surface-raised)}
+  .conv-top{display:flex;align-items:center;gap:6px;min-width:0}
+  .conv-mark{width:14px;height:14px;display:grid;place-items:center;flex:none;color:var(--muted)}
+  .conv-title{flex:1;min-width:0;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .conv-state{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none}
+  .pane-strip{display:flex;align-items:center;gap:6px}
+  .pane-stack{display:flex;align-items:center;flex:none;padding-left:1px}
+  .pane-stack .pane-chip{margin-left:-8px;box-shadow:0 0 0 1.5px var(--card-bg,#f0efe8)}
+  .pane-stack .pane-chip:first-child{margin-left:0;z-index:5}
+  .pane-stack .pane-chip:nth-child(2){z-index:4}
+  .pane-stack .pane-chip:nth-child(3){z-index:3}
+  .pane-stack .pane-chip:nth-child(4){z-index:2}
+  .pane-stack .pane-chip.is-active{box-shadow:0 0 0 1.5px var(--card-bg,#f0efe8),0 0 0 2.5px var(--accent);z-index:6}
+  .pane-chip{width:24px;height:24px;border-radius:7px;background:#e7e6dd;border:1px solid transparent;display:grid;place-items:center;color:var(--muted);font-size:10px;flex:none;position:relative}
+  .pane-chip.is-active{background:var(--surface-raised);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .pane-chip .pd{position:absolute;right:3px;bottom:3px;width:5px;height:5px;border-radius:50%;background:#b9b8ac}
+  .pane-chip .pd.running{background:var(--accent)}
+  .pane-chip .pd.attention{background:var(--amber)}
+  .pane-add{width:24px;height:24px;border-radius:7px;border:1px dashed var(--line-strong);background:transparent;color:var(--muted);display:grid;place-items:center;font-size:14px;flex:none}
+  .pane-add.is-target{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft)}
+  .new-conv-card{flex:none;width:110px;min-height:64px;border-radius:14px;border:1px dashed var(--line-strong);background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);font-size:11px}
+  .new-conv-card .plus{font-size:20px;line-height:1;color:var(--faint)}
+  .mobile-convo{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:13px 14px 10px;background:var(--surface);overflow:hidden}
+  .mobile-convo .msg{font-size:11px}
+  .mobile-convo .composer{height:34px;font-size:11px}
+
+  /* Phone frames: 390pt logical width, same topbar/rail geometry as the app. */
+  .phone-row{display:flex;gap:26px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  .phone{position:relative;width:390px;height:780px;flex:none;border:9px solid #35352e;border-radius:40px;overflow:hidden;background:#fbfaf5;display:flex;flex-direction:column;box-shadow:var(--shadow-mock)}
+  .phone .safe-top{height:44px}
+  .phone-label{font:10px/1.5 var(--font-mono);letter-spacing:.03em;color:var(--faint);text-align:center;margin-top:9px}
+  .phone .conv-card{width:150px}
+  .phone .rail{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 28px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 28px),transparent 100%)}
+  .phone .pane-chip,.phone .pane-add{width:24px;height:24px}
+  .phone .pane-stack .pane-chip{margin-left:-8px}
+  .phone .pane-stack .pane-chip:first-child{margin-left:0}
+
+  /* iOS-style bottom sheet used for both the pane list and new-split menu. */
+  .sheet-scrim{position:absolute;inset:0;background:rgba(44,44,38,.34);z-index:10}
+  .sheet{position:absolute;left:0;right:0;bottom:0;z-index:11;background:var(--surface-raised);border-radius:18px 18px 0 0;border-top:1px solid var(--line);box-shadow:0 -14px 36px rgba(44,44,38,.2);padding:0 14px calc(14px + env(safe-area-inset-bottom,0px))}
+  .sheet-grabber{width:36px;height:4px;border-radius:999px;background:#d8d7cc;margin:8px auto 2px}
+  .sheet-head{position:relative;height:44px;display:flex;align-items:center;justify-content:center}
+  .sheet-cancel{position:absolute;left:0;top:0;height:44px;padding:0;border:0;background:none;color:var(--accent-ink);font:13px/1 var(--font-ui)}
+  .sheet-title{font-size:14px;font-weight:650;letter-spacing:-.1px}
+  .sheet-sub{text-align:center;font:10px/1.4 var(--font-mono);color:var(--faint);margin:0 0 8px}
+  .sheet-row{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:0;border:0;border-top:1px solid var(--line);background:none;text-align:left;font-family:var(--font-ui)}
+  .sheet-row .mark{width:18px;height:18px;display:grid;place-items:center;flex:none;color:var(--muted)}
+  .sheet-row .row-main{flex:1;min-width:0}
+  .sheet-row .row-title{display:block;font-size:13px;font-weight:550;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sheet-row .row-sub{display:block;margin-top:2px;font:9.5px/1.2 var(--font-mono);color:var(--faint)}
+  .sheet-row .status-dot{width:6px;height:6px;border-radius:50%;background:#b9b8ac;flex:none}
+  .sheet-row .status-dot.running{background:var(--accent)}
+  .sheet-row .status-dot.attention{background:var(--amber)}
+  .sheet-row .check{color:var(--accent-ink);font-size:13px;font-weight:700;flex:none}
+  .sheet-sep{height:1px;background:var(--line);margin:5px 0}
+  .sheet-note{padding:10px 0 0;font-size:10.5px;line-height:1.55;color:var(--muted)}
+
+  /* iPad portrait creation popover (anchored to the pane +). */
+  .ipad.portrait .pop{width:300px}
+  .ipad.portrait .pop-row{min-height:44px;font-size:13px}
+  .ipad.portrait .mobile-back,.ipad.portrait .mobile-icon{width:44px}
+  .ipad.portrait .pane-chip,.ipad.portrait .pane-add{width:28px;height:28px}
+  .ipad.portrait .conv-card{min-height:68px}
+
+  .notes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+  .note{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:13px 15px}
+  .note h3{margin:0 0 7px;font:10px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .note p{margin:0;font-size:12.5px;line-height:1.7;color:var(--ink-soft)}
+  .note.good{border-color:#d8e1d3;background:#fbfcf8}
+  .note.cost{border-color:#e8e2d2;background:#fdfcf7}
+  .note.good h3{color:var(--accent-ink)}
+  .note.cost h3{color:#8a7448}
+
+  .matrix{width:100%;border-collapse:collapse;margin-top:16px;font-size:12.5px}
+  .matrix th,.matrix td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  .matrix th{font:9px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);background:#fbfaf5}
+  .matrix td:first-child{font-weight:600;color:var(--ink)}
+  .matrix td{color:var(--ink-soft);line-height:1.6}
+
+  .footnote{margin-top:38px;padding-top:18px;border-top:1px solid var(--line);font-size:12px;line-height:1.75;color:var(--faint);max-width:82ch}
+
+  @media (max-width:860px){
+    .section-head{grid-template-columns:36px minmax(0,1fr);gap:11px}
+    .flag{grid-column:2;justify-self:start;margin-top:2px}
+    .notes,.rule-note{grid-template-columns:1fr}
+    .desktop{width:760px}
+    .ipad{width:680px}
+    .ipad.portrait{width:420px;height:700px}
+  }
+  @media (max-width:520px){
+    .page{padding-block:30px 64px}
+    .stage{padding:14px}
+    .desktop{width:700px}
+    .ipad{width:640px}
+    .ipad.portrait{width:340px;height:650px}
+    .phone{width:340px;height:700px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <p class="eyebrow">Creation design</p>
+    <h1>新建对话与分屏</h1>
+    <p class="lede">创建入口跟着层级走：新建对话在对话行末尾，新建分屏在分屏行末尾；iPad 竖屏和手机则把同样两个动作放进状态轨的「＋ 新建对话」卡和对话卡里的分屏「＋」方块。</p>
+    <div class="principles">
+      <span><i></i>两层创建入口分开</span>
+      <span><i></i>桌面 / iPad 横屏：行末尾 +</span>
+      <span><i></i>iPad 竖屏 / 手机：状态轨 +</span>
+      <span><i></i>乐观插入 · 失败回滚</span>
+    </div>
+  </header>
+
+  <div class="rule-note">
+    <div><h3>新建对话（tab）</h3><p>创建一个新的 herdr tab，自带 root shell，选中后显示 Agent 选择页。新对话不会自动 split。</p></div>
+    <div><h3>新建分屏（split）</h3><p>在当前 tab 里再开一个 pane：Agent（Claude/Codex/Pi）或终端。固定左右分屏（垂直分隔线），不提供方向选择。</p></div>
+  </div>
+
+  <section class="section" id="desktop">
+    <div class="section-head">
+      <div class="section-id">D</div>
+      <div>
+        <h2>桌面与 iPad 横屏：两层行末尾各自 +</h2>
+        <p>对话行末尾的 + 新建对话；分屏行末尾的 + 新建分屏。两个入口不在同一个按钮里，避免把“新对话”和“当前对话再加一个 pane”混为一谈。</p>
+      </div>
+      <span class="flag">44pt 触控</span>
+    </div>
+    <div class="stage">
+      <div class="mock desktop">
+        <div class="topbar">
+          <span class="folder" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.2 1.4h6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" stroke="currentColor" stroke-width="1.3"/></svg></span>
+          <div class="title"><strong>better-herder-ui</strong><small>3 个对话 · 5 个分屏 · feature/tabs</small></div>
+          <div class="top-actions"><span class="icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></span></div>
+        </div>
+
+        <div class="level conv">
+          <span class="level-label">对话</span>
+          <div class="tabs">
+            <button class="tab is-active"><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="name">重构登录流程</span><i class="dot running"></i></button>
+            <button class="tab"><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="name">修 CI 失败</span><i class="dot attention"></i></button>
+            <button class="tab"><span class="mark" style="font:600 10px/1 var(--font-mono)">π</span><span class="name">写发布说明</span></button>
+          </div>
+          <button class="add is-target" aria-label="新建对话">+</button>
+        </div>
+
+        <div class="level pane">
+          <span class="level-label">分屏</span>
+          <div class="tabs">
+            <button class="pane-tab is-active"><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude</button>
+            <button class="pane-tab"><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>localhost:4310 <span class="readonly">只读</span></button>
+            <button class="pane-tab"><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span>npm test</button>
+          </div>
+          <button class="add is-target" aria-label="新建分屏">+</button>
+        </div>
+
+        <div class="pop" style="right:14px;top:132px">
+          <div class="pop-head">新建分屏 · 固定左右</div>
+          <button class="pop-row"><span class="mark"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude<span class="hint">Agent</span></button>
+          <button class="pop-row"><span class="mark"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>Codex<span class="hint">Agent</span></button>
+          <button class="pop-row"><span class="mark" style="font:600 11px/1 var(--font-mono)">π</span>Pi<span class="hint">Agent</span></button>
+          <div class="pop-sep"></div>
+          <button class="pop-row"><span class="mark" style="font:600 9px/1 var(--font-mono)">&gt;_</span>新建终端<span class="hint">Shell</span></button>
+          <button class="pop-row" disabled><span class="mark"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>浏览器<span class="hint">由 Agent 打开</span></button>
+          <div class="pop-note">当前对话已有 3 个分屏；新增后每个 pane 会更窄，屏幕解析可能降级。</div>
+        </div>
+
+        <div class="body">
+          <div class="conversation">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前对话。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:22px;flex-wrap:wrap;justify-content:center">
+        <div class="callout"><span class="num">1</span><span><b>对话行末尾 +</b><br>新建一个空对话 tab，选中后显示 Agent 选择页。不会自动 split。</span></div>
+        <div class="callout"><span class="num">2</span><span><b>分屏行末尾 +</b><br>打开分屏菜单：Agent / 终端；固定左右分屏，浏览器不可直接创建。</span></div>
+      </div>
+      <p class="mock-label">桌面：对话行 44pt，分屏行 38pt；iPad 横屏相同结构，触控目标放大到 44pt</p>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>为什么分两个 +</h3><p>“新建对话”改变 tab 层级，“新建分屏”只改当前 tab 内部的 pane。放在同一行或同一个菜单里，用户会误以为是在新建对话。</p></div>
+      <div class="note cost"><h3>注意</h3><p>分屏 + 只在当前对话有 root shell 时可用；空对话先去 Agent 选择页启动第一个 Agent。分屏超过 3 个时给出变窄提示。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="ipad">
+    <div class="section-head">
+      <div class="section-id">P</div>
+      <div>
+        <h2>iPad 竖屏 / 手机：状态轨里的 + 卡和分屏 + 方块</h2>
+        <p>窄宽度下没有对话行和分屏行，创建入口跟着 N1 状态轨走：轨道末尾是「＋ 新建对话」卡；每张对话卡的分屏图标重叠成头像堆叠，堆叠末尾是「＋」方块，点它就在那个对话里新建分屏；点堆叠本身打开该对话的分屏列表。</p>
+      </div>
+      <span class="flag">N1 状态轨</span>
+    </div>
+    <div class="stage">
+      <div class="mock ipad portrait">
+        <div class="safe-top"></div>
+        <div class="mobile-topbar">
+          <button class="mobile-back" aria-label="返回">‹</button>
+          <div class="mobile-title"><strong>better-herder-ui</strong><small>3 个对话 · 5 个分屏 · 1 个等待</small></div>
+          <button class="mobile-icon" aria-label="新建对话">＋</button>
+          <button class="mobile-icon" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+        </div>
+        <div class="rail">
+          <div class="conv-card is-active" role="button" tabindex="0">
+            <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="conv-title">重构登录流程</span><i class="conv-state"></i></span>
+            <span class="pane-strip">
+              <span class="pane-stack" title="查看 3 个分屏">
+              <span class="pane-chip is-active"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><i class="pd running"></i></span>
+              <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg><i class="pd"></i></span>
+              <span class="pane-chip"><span style="font:600 9px/1 var(--font-mono)">&gt;_</span><i class="pd attention"></i></span>
+              </span>
+              <button class="pane-add is-target" aria-label="在当前对话新建分屏">＋</button>
+            </span>
+          </div>
+          <div class="conv-card" role="button" tabindex="0">
+            <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="conv-title">修 CI 失败</span><i class="conv-state" style="background:var(--amber)"></i></span>
+            <span class="pane-strip">
+              <span class="pane-stack" title="查看 1 个分屏">
+              <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg><i class="pd attention"></i></span>
+              </span>
+              <button class="pane-add" aria-label="新建分屏">＋</button>
+            </span>
+          </div>
+          <button class="new-conv-card"><span class="plus">＋</span>新建对话</button>
+        </div>
+        <div class="mobile-convo">
+          <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+          <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+          <div class="composer">回复…</div>
+        </div>
+        <div class="pop" style="right:14px;top:196px">
+          <div class="pop-head">新建分屏 · 固定左右 · 重构登录流程</div>
+          <button class="pop-row"><span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude</button>
+          <button class="pop-row"><span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>Codex</button>
+          <button class="pop-row"><span class="mark" style="font:600 11px/1 var(--font-mono)">π</span>Pi</button>
+          <div class="pop-sep"></div>
+          <button class="pop-row"><span class="mark" style="font:600 9px/1 var(--font-mono)">&gt;_</span>新建终端</button>
+          <div class="pop-note">iPad 竖屏用 popover；手机上同一个菜单改为底部 action sheet，行高 44pt。</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:22px;flex-wrap:wrap;justify-content:center">
+        <div class="callout"><span class="num">3</span><span><b>轨道末尾 ＋ 新建对话</b><br>和顶栏 ＋ 等价的显式入口；新对话卡乐观插入并滚到可见位置。</span></div>
+        <div class="callout"><span class="num">4</span><span><b>对话卡里的 ＋ 分屏</b><br>直接在那个对话新建分屏，不需要先切过去；成功后自动切到该对话和新分屏。</span></div>
+      </div>
+      <p class="mock-label">iPad 竖屏 / 手机：状态轨负责创建；iPad 用 popover，手机用底部 sheet</p>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>为什么放在轨道里</h3><p>N1 已经把所有对话和分屏放在页面上；把「新建」放在它们旁边，用户不用去顶栏猜。每张卡都有分屏 +，可以直接给任意对话加 pane。</p></div>
+      <div class="note cost"><h3>注意</h3><p>分屏图标压成堆叠后，单个图标不再是独立的点击目标；点堆叠打开分屏列表，列表项用 44pt 行高，避免 24–28pt 小目标误触。分屏数超过 4 个时在堆叠末尾显示 +N。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="phone">
+    <div class="section-head">
+      <div class="section-id">M</div>
+      <div>
+        <h2>手机端：390pt 状态轨与底部 sheet</h2>
+        <p>手机没有 popover，分屏列表和新建分屏都从底部弹出。P1 是状态轨本身：分屏压成头像堆叠；P2 是点堆叠后的分屏列表；P3 是点卡内 + 后的新建分屏 sheet。列表项统一 44pt。</p>
+      </div>
+      <span class="flag">iPhone</span>
+    </div>
+    <div class="stage">
+      <div class="phone-row">
+        <div>
+          <div class="phone">
+            <div class="safe-top"></div>
+            <div class="mobile-topbar">
+              <button class="mobile-back" aria-label="返回">‹</button>
+              <div class="mobile-title"><strong>better-herder-ui</strong><small>3 个对话 · 5 个分屏 · 1 个等待</small></div>
+              <button class="mobile-icon" aria-label="新建对话">＋</button>
+              <button class="mobile-icon" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+            </div>
+            <div class="rail">
+              <div class="conv-card is-active" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="conv-title">重构登录流程</span><i class="conv-state"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 3 个分屏">
+                    <span class="pane-chip is-active"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><i class="pd running"></i></span>
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg><i class="pd"></i></span>
+                    <span class="pane-chip"><span style="font:600 9px/1 var(--font-mono)">&gt;_</span><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add is-target" aria-label="在当前对话新建分屏">＋</button>
+                </span>
+              </div>
+              <div class="conv-card" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="conv-title">修 CI 失败</span><i class="conv-state" style="background:var(--amber)"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 1 个分屏">
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add" aria-label="新建分屏">＋</button>
+                </span>
+              </div>
+              <button class="new-conv-card"><span class="plus">＋</span>新建对话</button>
+            </div>
+            <div class="mobile-convo">
+              <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+              <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+              <div class="composer">回复…</div>
+            </div>
+          </div>
+          <p class="phone-label">P1 · 状态轨：分屏压成头像堆叠</p>
+        </div>
+        <div>
+          <div class="phone">
+            <div class="safe-top"></div>
+            <div class="mobile-topbar">
+              <button class="mobile-back" aria-label="返回">‹</button>
+              <div class="mobile-title"><strong>better-herder-ui</strong><small>3 个对话 · 5 个分屏 · 1 个等待</small></div>
+              <button class="mobile-icon" aria-label="新建对话">＋</button>
+              <button class="mobile-icon" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+            </div>
+            <div class="rail">
+              <div class="conv-card is-active" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="conv-title">重构登录流程</span><i class="conv-state"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 3 个分屏">
+                    <span class="pane-chip is-active"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><i class="pd running"></i></span>
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg><i class="pd"></i></span>
+                    <span class="pane-chip"><span style="font:600 9px/1 var(--font-mono)">&gt;_</span><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add is-target" aria-label="在当前对话新建分屏">＋</button>
+                </span>
+              </div>
+              <div class="conv-card" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="conv-title">修 CI 失败</span><i class="conv-state" style="background:var(--amber)"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 1 个分屏">
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add" aria-label="新建分屏">＋</button>
+                </span>
+              </div>
+              <button class="new-conv-card"><span class="plus">＋</span>新建对话</button>
+            </div>
+            <div class="mobile-convo">
+              <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+              <div class="msg"><small>Claude</small>点分屏堆叠后，列出这个对话的全部分屏。</div>
+              <div class="composer">回复…</div>
+            </div>
+            <div class="sheet-scrim"></div>
+            <div class="sheet" role="dialog" aria-label="分屏列表">
+              <div class="sheet-grabber"></div>
+              <div class="sheet-head">
+                <button class="sheet-cancel">取消</button>
+                <span class="sheet-title">分屏</span>
+              </div>
+              <p class="sheet-sub">重构登录流程 · 3 个分屏</p>
+              <button class="sheet-row">
+                <span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+                <span class="row-main"><span class="row-title">Claude</span><span class="row-sub">主对话 · 运行中</span></span>
+                <span class="status-dot running"></span><span class="check">✓</span>
+              </button>
+              <button class="sheet-row">
+                <span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>
+                <span class="row-main"><span class="row-title">localhost:4310</span><span class="row-sub">浏览器 · 只读</span></span>
+                <span class="status-dot"></span>
+              </button>
+              <button class="sheet-row">
+                <span class="mark"><span style="font:600 11px/1 var(--font-mono)">&gt;_</span></span>
+                <span class="row-main"><span class="row-title">npm test</span><span class="row-sub">终端 · 等待回答</span></span>
+                <span class="status-dot attention"></span>
+              </button>
+              <p class="sheet-note">点一项切到该对话和分屏；点卡片里的 + 新建分屏。</p>
+            </div>
+          </div>
+          <p class="phone-label">P2 · 点堆叠：手机用底部 sheet 列分屏</p>
+        </div>
+        <div>
+          <div class="phone">
+            <div class="safe-top"></div>
+            <div class="mobile-topbar">
+              <button class="mobile-back" aria-label="返回">‹</button>
+              <div class="mobile-title"><strong>better-herder-ui</strong><small>3 个对话 · 5 个分屏 · 1 个等待</small></div>
+              <button class="mobile-icon" aria-label="新建对话">＋</button>
+              <button class="mobile-icon" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+            </div>
+            <div class="rail">
+              <div class="conv-card is-active" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="conv-title">重构登录流程</span><i class="conv-state"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 3 个分屏">
+                    <span class="pane-chip is-active"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><i class="pd running"></i></span>
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg><i class="pd"></i></span>
+                    <span class="pane-chip"><span style="font:600 9px/1 var(--font-mono)">&gt;_</span><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add is-target" aria-label="在当前对话新建分屏">＋</button>
+                </span>
+              </div>
+              <div class="conv-card" role="button" tabindex="0">
+                <span class="conv-top"><span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="conv-title">修 CI 失败</span><i class="conv-state" style="background:var(--amber)"></i></span>
+                <span class="pane-strip">
+                  <span class="pane-stack" title="查看 1 个分屏">
+                    <span class="pane-chip"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg><i class="pd attention"></i></span>
+                  </span>
+                  <button class="pane-add" aria-label="新建分屏">＋</button>
+                </span>
+              </div>
+              <button class="new-conv-card"><span class="plus">＋</span>新建对话</button>
+            </div>
+            <div class="mobile-convo">
+              <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+              <div class="msg"><small>Claude</small>点卡片里的 + 可以给这个对话新建分屏。</div>
+              <div class="composer">回复…</div>
+            </div>
+            <div class="sheet-scrim"></div>
+            <div class="sheet" role="dialog" aria-label="新建分屏">
+              <div class="sheet-grabber"></div>
+              <div class="sheet-head">
+                <button class="sheet-cancel">取消</button>
+                <span class="sheet-title">新建分屏</span>
+              </div>
+              <p class="sheet-sub">重构登录流程 · 固定左右</p>
+              <button class="sheet-row">
+                <span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+                <span class="row-main"><span class="row-title">Claude</span><span class="row-sub">Agent</span></span>
+              </button>
+              <button class="sheet-row">
+                <span class="mark"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>
+                <span class="row-main"><span class="row-title">Codex</span><span class="row-sub">Agent</span></span>
+              </button>
+              <button class="sheet-row">
+                <span class="mark"><span style="font:600 11px/1 var(--font-mono)">π</span></span>
+                <span class="row-main"><span class="row-title">Pi</span><span class="row-sub">Agent</span></span>
+              </button>
+              <div class="sheet-sep"></div>
+              <button class="sheet-row" style="border-top:0">
+                <span class="mark"><span style="font:600 10px/1 var(--font-mono)">&gt;_</span></span>
+                <span class="row-main"><span class="row-title">新建终端</span><span class="row-sub">Shell</span></span>
+              </button>
+              <p class="sheet-note">固定左右分屏，不提供方向选择；当前对话已有 3 个分屏，新增后 pane 会更窄。</p>
+            </div>
+          </div>
+          <p class="phone-label">P3 · 点卡内 +：新建分屏 sheet，固定左右</p>
+        </div>
+      </div>
+      <div style="display:flex;gap:22px;flex-wrap:wrap;justify-content:center">
+        <div class="callout"><span class="num">1</span><span><b>分屏堆叠</b><br>当前 pane 在最前，状态点保留；点整叠打开分屏列表。</span></div>
+        <div class="callout"><span class="num">2</span><span><b>卡内 ＋</b><br>给这张卡的对话新建分屏；手机从底部弹 sheet，固定左右分屏。</span></div>
+        <div class="callout"><span class="num">3</span><span><b>新建对话</b><br>顶栏 ＋ 常显；轨道末尾还有「＋ 新建对话」卡，横向滚动可见。</span></div>
+      </div>
+      <p class="mock-label">手机端：点堆叠 = 分屏列表；点卡内 + = 新建分屏 sheet；点顶栏 + = 新建对话</p>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>为什么手机用 sheet</h3><p>手机屏幕窄，popover 会遮住状态轨；底部 sheet 从手指附近出现，列表项 44pt，适合单选。iPad 仍用锚定 popover。</p></div>
+      <div class="note cost"><h3>状态不藏</h3><p>分屏列表只是切换入口；状态点已经在卡片堆叠里常驻。打开 sheet 不会让用户先失去全局状态。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="rules">
+    <div class="section-head">
+      <div class="section-id">R</div>
+      <div>
+        <h2>平台规则与创建语义</h2>
+        <p>同一套语义，三种入口形态。无论从哪个入口创建，最终都落到同一组 herdr 原语和同一条乐观更新路径。</p>
+      </div>
+      <span class="flag">实现规则</span>
+    </div>
+    <table class="matrix">
+      <thead><tr><th>动作</th><th>桌面</th><th>iPad 横屏</th><th>iPad 竖屏 / 手机</th></tr></thead>
+      <tbody>
+        <tr><td>新建对话</td><td>对话行末尾 +；点击直接建空 tab</td><td>同左，44pt；popover 可选快捷启动 Agent</td><td>顶栏 + 或轨道末尾「＋ 新建对话」卡</td></tr>
+        <tr><td>新建分屏</td><td>分屏行末尾 + → popover（Agent/终端）</td><td>同左；固定左右分屏，无方向选择</td><td>对话卡分屏堆叠末尾 + → iPad popover / 手机 sheet</td></tr>
+        <tr><td>切换分屏</td><td>点分屏行标签</td><td>同左</td><td>点对话卡里的分屏堆叠 → 列表选一项</td></tr>
+        <tr><td>分屏方向</td><td>固定左右（垂直分隔线），不可选</td><td>固定左右（垂直分隔线），不可选</td><td>固定左右（垂直分隔线），不可选</td></tr>
+        <tr><td>关闭</td><td>行内 × / 右键菜单</td><td>行内 × / 长按菜单</td><td>长按对话卡或分屏方块 → 关闭菜单</td></tr>
+        <tr><td>反馈</td><td>新 tab / 新 pane 立即出现，带 spinner</td><td>同左，触控目标 44pt</td><td>轨道卡片 / 方块立即出现；失败回滚</td></tr>
+        <tr><td>浏览器分屏</td><td>不由工作台创建；提示在 Agent 中打开 terminal-browser</td><td>同左</td><td>同左（只读镜像）</td></tr>
+      </tbody>
+    </table>
+    <div class="interaction" style="margin-top:16px">
+      <h3>落地语义</h3>
+      <ol>
+        <li><b>新建对话：</b><code>tab.create</code> → root shell → 选中新 tab → 显示 Agent 选择页；新 tab 不自动 split。</li>
+        <li><b>新建 Agent 分屏：</b><code>pane.split</code>（固定向右 / 垂直分隔线）→ 在新 pane <code>agent.start</code>；成功后轨道 / 分屏行出现新 pane。</li>
+        <li><b>新建终端分屏：</b><code>pane.split</code>，不在新 pane 启动 Agent，直接显示可交互终端。</li>
+        <li><b>乐观更新：</b>先插入 pending tab / pane，失败时移除并就地报错；不要等全量快照。</li>
+        <li><b>保护：</b>当前对话已有 3 个以上分屏时，在菜单里提示变窄；运行中的 Agent 不因新建而被影响。</li>
+      </ol>
+    </div>
+  </section>
+
+  <p class="footnote">原型可点：桌面的两个 + 有高亮；iPad 竖屏的分屏 + 和轨道 + 卡可点击查看目标态。尺寸按桌面 940pt、iPad 横屏 780pt、iPad 竖屏 560pt 设计；iPad 横屏触控目标 44pt。状态与创建语义沿用 N1 状态轨和会话 = workspace 改造方案。</p>
+</div>

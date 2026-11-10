@@ -1,0 +1,644 @@
+<title>会话标签原型</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Layout: a warm-paper prototype sheet; each variant pairs one desktop mock with one phone mock. */
+  :root{
+    color-scheme: light;
+    --paper:#f3f2ec;
+    --paper-deep:#eae9e1;
+    --surface:#fffef9;
+    --surface-raised:#ffffff;
+    --ink:#2c2c26;
+    --ink-soft:#55554c;
+    --muted:#8b8b7f;
+    --faint:#aaa99d;
+    --line:#e4e3d9;
+    --line-strong:#d4d3c7;
+    --accent:#5f856c;
+    --accent-ink:#3f5f49;
+    --accent-soft:#e8eee5;
+    --claude:#d97757;
+    --amber:#b5651d;
+    --amber-soft:#f6eedc;
+    --danger:#a75f51;
+    --white:#ffffff;
+    --shadow-frame:0 18px 40px rgba(44,44,38,.10),0 2px 6px rgba(44,44,38,.05);
+    --shadow-pop:0 14px 34px rgba(44,44,38,.16);
+    --font-ui:system-ui,-apple-system,"SF Pro Text","Segoe UI",sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-ui);
+    padding-left:max(18px,env(safe-area-inset-left,0px));
+    padding-right:max(18px,env(safe-area-inset-right,0px));
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  .page{max-width:1120px;margin:0 auto;padding-block:42px 86px}
+
+  .masthead{max-width:720px}
+  .eyebrow{font:10px/1 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 16px}
+  h1{font-size:clamp(26px,4vw,34px);line-height:1.12;letter-spacing:-.035em;font-weight:630;margin:0 0 14px;text-wrap:balance}
+  .lede{font-size:15px;line-height:1.75;color:var(--ink-soft);margin:0;max-width:62ch}
+  .model{display:flex;flex-wrap:wrap;gap:7px;margin-top:22px}
+  .model span{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11.5px;color:var(--ink-soft)}
+  .model b{font-weight:600;color:var(--ink)}
+  .model i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:block}
+
+  .jump{display:flex;flex-wrap:wrap;gap:6px;margin:32px 0 0;padding-top:22px;border-top:1px solid var(--line)}
+  .jump a{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid transparent;text-decoration:none;color:var(--ink-soft);font-size:12.5px}
+  .jump a:hover{background:var(--surface);border-color:var(--line)}
+  .jump em{font:10px/1 var(--font-mono);font-style:normal;color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:3px 5px}
+
+  .variant{border-top:1px solid var(--line);margin-top:52px;padding-top:26px;scroll-margin-top:18px}
+  .variant-head{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:14px;align-items:start;margin-bottom:20px}
+  .variant-id{width:34px;height:34px;border-radius:9px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font:600 13px var(--font-mono)}
+  .variant-head h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;font-weight:600;margin:1px 0 4px}
+  .variant-head p{margin:0;font-size:13px;line-height:1.65;color:var(--muted);max-width:62ch}
+  .flag{align-self:start;height:24px;display:inline-flex;align-items:center;padding:0 8px;border-radius:6px;font:10px/1 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+  .flag.recommend{background:var(--accent-soft);color:var(--accent-ink)}
+  .flag.alt{background:#efeee7;color:var(--muted)}
+
+  .stage{background:var(--paper-deep);border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;gap:22px;align-items:flex-start;overflow-x:auto;overscroll-behavior-x:contain}
+  .desktop-wrap{flex:1;min-width:650px}
+  .desktop{min-width:650px;background:var(--surface);border:1px solid var(--line-strong);border-radius:13px;overflow:hidden;box-shadow:var(--shadow-frame)}
+  .phone-wrap{flex:none;width:320px}
+  .phone{width:320px;height:620px;background:var(--surface);border:6px solid #35352e;border-radius:34px;overflow:hidden;box-shadow:var(--shadow-frame);position:relative;display:flex;flex-direction:column}
+  .phone-status{height:26px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 17px;font:600 10px var(--font-ui);color:var(--ink);background:var(--surface)}
+  .phone-status span:last-child{font-family:var(--font-mono);font-size:8px;letter-spacing:.06em;color:var(--muted)}
+
+  .mock-topbar{height:46px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fffef9,#faf9f3)}
+  .folder{width:22px;height:22px;border-radius:6px;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent-ink);flex:none}
+  .mock-title{min-width:0}
+  .mock-title strong{display:block;font-size:12px;line-height:1.25;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mock-title small{display:block;font:9.5px/1.4 var(--font-mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mock-actions{margin-left:auto;display:flex;gap:4px}
+  .mock-actions i{width:20px;height:20px;border-radius:5px;background:#efeee7;display:block}
+
+  .tabrow{position:relative;height:42px;flex:none;display:flex;align-items:stretch;gap:2px;padding:0 9px;border-bottom:1px solid var(--line);overflow:hidden;background:var(--surface)}
+  .tab{position:relative;display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;color:var(--muted);font-size:12px;border-bottom:2px solid transparent;background:none;border-top:0;border-left:0;border-right:0;font-family:inherit;cursor:pointer;min-width:0}
+  .tab:hover{color:var(--ink-soft)}
+  .tab.is-active{color:var(--ink);border-bottom-color:var(--accent-ink);background:linear-gradient(180deg,rgba(95,133,108,.055),transparent)}
+  .tab .mark{width:13px;height:13px;flex:none;color:var(--muted);display:grid;place-items:center}
+  .tab.is-active .mark{color:var(--accent-ink)}
+  .tab-name{overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .tab.is-active .tab-name{font-weight:600}
+  .dot{width:5px;height:5px;border-radius:50%;background:#c4c3b9;flex:none}
+  .dot.running{background:var(--accent);animation:pulse 2s ease-in-out infinite}
+  .dot.attention{background:var(--amber)}
+  .dot.unread{background:var(--accent)}
+  @keyframes pulse{50%{opacity:.32}}
+  .badge{height:15px;min-width:15px;padding:0 4px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);font:600 9px/15px var(--font-mono);text-align:center;flex:none}
+  .badge.neutral{background:#efeee7;color:var(--muted)}
+  .tab-add{margin-left:auto;align-self:center;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--faint);font-size:15px;background:none;border:0;cursor:pointer}
+  .tab-add:hover{background:#efeee7;color:var(--ink-soft)}
+
+  .panerow{height:36px;flex:none;display:flex;align-items:center;gap:5px;padding:0 11px;border-bottom:1px solid var(--line);background:#fbfaf5;overflow-x:auto;scrollbar-width:none}
+  .panerow::-webkit-scrollbar{display:none}
+  .panerow-label{font:9px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-right:3px;flex:none}
+  .pane{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--ink-soft);font-size:10.5px;white-space:nowrap;cursor:pointer;font-family:inherit;flex:none;max-width:190px}
+  .pane:hover{background:#f1f0e8}
+  .pane.is-active{background:var(--white);border-color:var(--line-strong);box-shadow:0 1px 2px rgba(44,44,38,.07);color:var(--ink);font-weight:600}
+  .pane .mark{width:12px;height:12px;display:grid;place-items:center;color:var(--muted);flex:none}
+  .pane.is-active .mark{color:var(--accent-ink)}
+  .pane .pane-name{overflow:hidden;text-overflow:ellipsis}
+  .pane .pane-x{color:var(--faint);font-size:10px;margin-left:1px}
+
+  .convo{flex:1;min-height:0;padding:13px 15px 11px;display:flex;flex-direction:column;gap:8px;background:var(--surface);overflow:hidden}
+  .msg{max-width:82%;padding:7px 9px;border-radius:9px;background:#f1f0e8;color:var(--ink-soft);font-size:10.5px;line-height:1.55}
+  .msg.user{align-self:flex-end;background:var(--accent-soft);color:var(--accent-ink)}
+  .msg small{display:block;margin-bottom:2px;font:8.5px/1 var(--font-mono);color:var(--faint)}
+  .composer{margin-top:auto;height:29px;border:1px solid var(--line);border-radius:8px;background:var(--white);display:flex;align-items:center;padding:0 9px;font-size:10px;color:var(--faint)}
+
+  .phone .mock-topbar{height:44px;padding:0 12px}
+  .phone-nav{height:42px;flex:none;display:flex;align-items:center;gap:8px;padding:0 11px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .phone-nav .back{color:var(--accent-ink);font-size:17px;line-height:1}
+  .phone-nav strong{font-size:13px;font-weight:600;flex:1;text-align:center}
+  .phone-nav .more{color:var(--muted);font-size:14px}
+  .phone .tabrow{height:44px;padding:0 6px}
+  .phone .tab{padding:0 7px;font-size:11px}
+  .phone .tab-name{max-width:92px}
+  .phone .panerow{height:34px;padding:0 8px}
+  .phone .pane{height:22px;font-size:10px}
+  .phone .convo{padding:11px 12px 9px;gap:7px}
+  .phone .msg{font-size:10px;padding:6px 8px}
+  .phone .composer{height:27px;font-size:9.5px}
+
+  /* Phone shell mirrors the real mobile layout: safe-top band, 60px topbar with
+     back / title / add / tools, then the conversation. No fake status bar. */
+  .phone button{font-family:inherit;cursor:pointer}
+  .phone-back,.phone-icon,.phone-badge{background:none;border:0;padding:0;font-family:inherit}
+  .phone-safe{height:40px;flex:none;background:var(--surface)}
+  .phone-topbar{height:60px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .phone-back{width:34px;height:44px;display:grid;place-items:center;color:var(--accent-ink);font-size:21px;line-height:1;flex:none}
+  .phone-title{flex:1;min-width:0;padding-left:2px}
+  .phone-title-button{display:flex;align-items:center;gap:3px;max-width:100%;padding:0;border:0;background:none;color:var(--ink);text-align:left;font-family:inherit}
+  .phone-title-button .name{font-size:15px;font-weight:600;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .phone-title-button .chev{font-size:9px;color:var(--faint);flex:none;transform:translateY(1px)}
+  .phone-title small{display:block;font:9.5px/1.4 var(--font-mono);color:var(--faint);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .phone-icon{width:34px;height:44px;display:grid;place-items:center;color:var(--muted);flex:none;background:none;border:0;font-size:17px}
+  .phone-icon svg{display:block}
+  .phone-convo{flex:1;min-height:0;display:flex;flex-direction:column;gap:7px;padding:12px 13px 9px;background:var(--surface);overflow:hidden}
+  .phone-convo .msg{max-width:88%;font-size:10px;line-height:1.55}
+  .phone-convo .composer{height:28px;font-size:9.5px}
+
+  /* Pane switcher row (variant A): the app's iOS segmented control. */
+  .phone-seg-row{height:46px;flex:none;display:flex;align-items:center;justify-content:center;padding:0 12px;border-bottom:1px solid var(--line);background:#fbfaf5}
+  .phone-seg-row .segmented{width:100%;justify-content:space-between;padding:3px}
+  .phone-seg-row .seg{flex:1;justify-content:center;height:24px;font-size:10.5px}
+
+  /* Real AgentSwitcher rail (variant B): 148x56 cards, 8px gap, 14px side padding. */
+  .phone-rail{flex:none;display:flex;gap:8px;padding:2px 14px 8px;overflow:hidden;background:var(--surface)}
+  .agent-card{flex:none;width:148px;height:56px;padding:7px 10px;border-radius:14px;background:#f1f0e8;display:flex;flex-direction:column;justify-content:space-between;gap:2px;border:0;text-align:left;font-family:inherit}
+  .agent-card.is-active{background:var(--white);box-shadow:0 0 0 1.5px var(--line-strong)}
+  .agent-card-top{display:flex;align-items:flex-start;gap:5px;min-width:0}
+  .agent-card-kind{display:grid;place-items:center;flex:none;margin-top:2px;color:var(--muted);width:13px;height:13px}
+  .agent-card-name{min-width:0;font-size:11.5px;line-height:1.25;font-weight:500;letter-spacing:-.1px;color:var(--ink-soft);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .agent-card.is-active .agent-card-name{color:var(--ink);font-weight:650}
+  .agent-card-state{display:flex;align-items:center;gap:4px;font-size:10.5px;line-height:1.3;color:var(--muted)}
+  .agent-card-dot{width:6px;height:6px;border-radius:50%;background:#c4c3b9;flex:none}
+  .agent-card-dot.is-running{background:var(--accent);animation:pulse 2s ease-in-out infinite}
+  .agent-card-dot.is-attention{background:var(--amber)}
+  .agent-card-dot.is-idle{background:#b9b8ac}
+
+  /* Pane menu (variant C): real Sheet shape, bottom-anchored. */
+  .phone-scrim{position:absolute;inset:0;background:#29292133;z-index:6}
+  .phone-sheet{position:absolute;left:0;right:0;bottom:0;z-index:7;background:#fafaf8;border-radius:16px 16px 0 0;box-shadow:0 -12px 34px rgba(44,44,38,.18);padding:7px 14px 12px}
+  .sheet-grabber{width:34px;height:4px;border-radius:2px;background:#d5d4ca;margin:0 auto 10px}
+  .sheet-title{text-align:center;font-size:14px;font-weight:600;margin:0 0 10px}
+  .sheet-row{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:0 8px;border:0;border-top:1px solid #e8e7df;background:none;color:var(--ink-soft);font:12px/1.3 var(--font-ui);text-align:left}
+  .sheet-row:first-of-type{border-top:0}
+  .sheet-row .mark{width:14px;height:14px;display:grid;place-items:center;color:var(--muted);flex:none}
+  .sheet-row .state{margin-left:auto;font:10px/1 var(--font-mono);color:var(--faint)}
+  .sheet-row .state.wait{color:var(--amber)}
+  .sheet-row .check{color:var(--accent-ink);font-size:13px;width:16px;text-align:center}
+  .sheet-cancel{margin-top:9px;width:100%;height:44px;border-radius:10px;background:var(--white);border:1px solid var(--line);color:var(--accent-ink);font-size:13px;font-weight:600}
+  .phone-badge{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);font:10px/1 var(--font-mono);flex:none;margin-right:2px}
+
+  /* Pane swipe (variant D): page dots under the topbar. */
+  .phone-swipe{height:30px;flex:none;display:flex;align-items:center;justify-content:center;gap:7px;border-bottom:1px solid var(--line);background:#fbfaf5;font:9px/1 var(--font-mono);color:var(--faint)}
+  .page-dots{display:flex;gap:4px;align-items:center}
+  .page-dots i{width:5px;height:5px;border-radius:50%;background:#d3d2c6;display:block}
+  .page-dots i.is-active{background:var(--accent);width:14px;border-radius:3px}
+
+  .segmented{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:7px;background:#efeee7;flex:none}
+  .seg{height:20px;padding:0 7px;border-radius:5px;border:0;background:transparent;color:var(--muted);font:10.5px/1 var(--font-ui);display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+  .seg:hover{color:var(--ink-soft)}
+  .seg.is-active{background:var(--white);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(44,44,38,.10)}
+  .seg .mark{width:11px;height:11px;display:grid;place-items:center;color:var(--muted)}
+  .seg.is-active .mark{color:var(--accent-ink)}
+  .tab-expanded{flex:0 1 auto;max-width:390px}
+  .tab-expanded .tab-name{max-width:120px}
+  .tab-expanded .segmented{margin-left:2px}
+
+  .popover{position:absolute;top:40px;right:8px;width:236px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow-pop);padding:5px;z-index:8}
+  .popover-head{font:9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:6px 7px 5px}
+  .popover-row{display:flex;align-items:center;gap:7px;width:100%;height:31px;padding:0 7px;border:0;border-radius:6px;background:transparent;color:var(--ink-soft);font:11px/1 var(--font-ui);text-align:left;cursor:pointer}
+  .popover-row:hover{background:#f4f3ec}
+  .popover-row.is-active{background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+  .popover-row .mark{width:13px;height:13px;display:grid;place-items:center;color:var(--muted);flex:none}
+  .popover-row.is-active .mark{color:var(--accent-ink)}
+  .popover-row .state{margin-left:auto;font:9px/1 var(--font-mono);color:var(--faint);white-space:nowrap}
+  .popover-row .state.wait{color:var(--amber)}
+  .popover-row .x{width:17px;height:17px;border-radius:50%;display:grid;place-items:center;color:var(--faint);flex:none}
+  .popover-row .x:hover{background:#e9e8e0;color:var(--ink-soft)}
+  .badge-button{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);font:10px/1 var(--font-mono);cursor:pointer;flex:none}
+  .badge-button:hover{background:#f4f3ec}
+  .badge-button .caret{font-size:8px;color:var(--faint)}
+
+  .stack{display:inline-flex;align-items:center;padding-left:5px;flex:none;cursor:pointer;background:none;border:0}
+  .avatar{width:17px;height:17px;border-radius:50%;background:var(--surface-raised);border:1.5px solid var(--surface);display:grid;place-items:center;margin-left:-5px;color:var(--muted);box-shadow:0 1px 2px rgba(44,44,38,.10)}
+  .avatar:first-child{margin-left:0}
+  .avatar.claude{color:var(--claude);background:#fbf0eb}
+  .avatar.browser{color:#6d7f8d;background:#eef2f4}
+  .avatar.terminal{color:var(--accent-ink);background:var(--accent-soft)}
+  .avatar.more{font:600 8px/1 var(--font-mono);color:var(--ink-soft);background:#efeee7}
+  .swipe-hint{display:flex;align-items:center;gap:5px;padding:0 13px;height:23px;border-bottom:1px solid var(--line);background:#fbfaf5;font:9px/1 var(--font-mono);color:var(--faint)}
+  .swipe-hint b{color:var(--accent-ink);font-weight:500}
+
+  .callout{font:10px/1.6 var(--font-mono);color:var(--faint);margin:9px 2px 0}
+  .callout b{color:var(--ink-soft);font-weight:500}
+
+  .notes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+  .note{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:13px 15px}
+  .note h3{margin:0 0 7px;font:10px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .note p{margin:0;font-size:12.5px;line-height:1.7;color:var(--ink-soft)}
+  .note.good{border-color:#d8e1d3;background:#fbfcf8}
+  .note.cost{border-color:#e8e2d2;background:#fdfcf7}
+  .note.good h3{color:var(--accent-ink)}
+  .note.cost h3{color:#8a7448}
+
+  .decision{margin-top:58px;border:1px solid #d6e0d1;background:linear-gradient(180deg,#fbfcf8,#f4f7f0);border-radius:16px;padding:24px 26px}
+  .decision h2{font-size:17px;letter-spacing:-.02em;margin:0 0 9px;font-weight:620}
+  .decision p{margin:0 0 10px;font-size:13.5px;line-height:1.75;color:var(--ink-soft);max-width:76ch}
+  .decision p:last-child{margin-bottom:0}
+  .decision b{color:var(--ink)}
+  .decision code{font:11.5px var(--font-mono);background:#e9efe4;color:var(--accent-ink);padding:2px 5px;border-radius:4px}
+
+  .footnote{margin-top:38px;padding-top:18px;border-top:1px solid var(--line);font-size:12px;line-height:1.75;color:var(--faint);max-width:78ch}
+
+  @media (max-width:900px){
+    .stage{flex-direction:column;align-items:stretch}
+    .desktop-wrap{min-width:0}
+    .desktop{min-width:650px}
+    .phone-wrap{align-self:center}
+  }
+  @media (max-width:560px){
+    .page{padding-block:30px 64px}
+    .variant-head{grid-template-columns:32px minmax(0,1fr);gap:11px}
+    .variant-id{width:30px;height:30px;font-size:12px}
+    .flag{grid-column:2;justify-self:start;margin-top:2px}
+    .stage{padding:14px}
+    .notes{grid-template-columns:1fr}
+    .decision{padding:19px 18px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <p class="eyebrow">Interaction prototype</p>
+    <h1>会话标签原型</h1>
+    <p class="lede">新模型里，会话是 workspace，标签是一次对话，分屏是标签内部的事。下面四种方案都在回答同一个问题：一个标签里多出几个 pane 之后，在哪里看见它们、又怎么切换。</p>
+    <div class="model" aria-label="模型">
+      <span><i></i><b>会话</b> = workspace</span>
+      <span><i></i><b>标签</b> = 对话</span>
+      <span><i></i><b>分屏</b> = 标签内的 Agent / 浏览器 / 终端</span>
+    </div>
+  </header>
+
+  <nav class="jump" aria-label="方案导航">
+    <a href="#a"><em>A</em>双层标签栏</a>
+    <a href="#b"><em>B</em>展开式标签</a>
+    <a href="#c"><em>C</em>徽标菜单</a>
+    <a href="#d"><em>D</em>头像滑动</a>
+  </nav>
+
+  <section class="variant" id="a">
+    <div class="variant-head">
+      <div class="variant-id">A</div>
+      <div>
+        <h2>双层标签栏</h2>
+        <p>第一行切换对话，第二行切换当前对话的分屏。层级最清楚，也不牺牲标签名的可读性。</p>
+      </div>
+      <span class="flag recommend">最稳</span>
+    </div>
+    <div class="stage">
+      <div class="desktop-wrap">
+        <div class="desktop" data-mock="a">
+          <div class="mock-topbar">
+            <span class="folder" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.2 1.4h6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" stroke="currentColor" stroke-width="1.3"/></svg>
+            </span>
+            <div class="mock-title"><strong>better-herder-ui</strong><small>会话 · 重构登录流程 · feature/tabs</small></div>
+            <div class="mock-actions" aria-hidden="true"><i></i><i></i></div>
+          </div>
+          <div class="tabrow" role="tablist" aria-label="对话">
+            <button class="tab is-active" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span class="tab-name">重构登录流程</span><span class="dot running"></span></button>
+            <button class="tab" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="tab-name">修 CI 失败</span><span class="dot attention"></span></button>
+            <button class="tab" data-tab><span class="mark" style="font:600 10px/1 var(--font-mono)">π</span><span class="tab-name">写发布说明</span><span class="badge neutral">2</span><span class="dot unread"></span></button>
+            <button class="tab-add" aria-label="新建对话">+</button>
+          </div>
+          <div class="panerow" data-pane-scope>
+            <span class="panerow-label">分屏</span>
+            <button class="pane is-active" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="pane-name">Claude</span><span class="pane-x">×</span></button>
+            <button class="pane" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="pane-name">localhost:4310</span><span class="pane-x">×</span></button>
+            <button class="pane" data-pane><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span><span class="pane-name">npm test</span><span class="pane-x">×</span></button>
+          </div>
+          <div class="convo">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前标签。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+        <p class="callout"><b>桌面：</b>上排点对话，下排点分屏。分屏多时只滚动第二行，标签行保持稳定。</p>
+      </div>
+      <div class="phone-wrap">
+        <div class="phone" data-mock="a-phone">
+          <div class="phone-safe"></div>
+          <div class="phone-topbar">
+            <button class="phone-back" aria-label="返回项目列表">‹</button>
+            <div class="phone-title">
+              <button class="phone-title-button" aria-label="切换对话"><span class="name">重构登录流程</span><span class="chev">⌄</span></button>
+              <small>better-herder-ui · feature/tabs</small>
+            </div>
+            <button class="phone-icon" aria-label="添加 Agent">+</button>
+            <button class="phone-icon" aria-label="工具面板"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+          <div class="phone-seg-row" data-pane-scope>
+            <span class="segmented" role="group" aria-label="分屏">
+              <button class="seg is-active" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude</button>
+              <button class="seg" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>浏览</button>
+              <button class="seg" data-pane><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span>终端</button>
+            </span>
+          </div>
+          <div class="phone-convo">
+            <div class="msg user"><small>你</small>把 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+            <div class="composer">回复…</div>
+          </div>
+        </div>
+        <p class="callout"><b>手机：</b>对话切换点标题（Sheet）；分屏用 iOS 分段控件放在顶栏下方。两层都常驻，高度成本最高。</p>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>分屏多、名字长；需要一眼看到每个分屏的运行/等待状态；桌面键鼠操作多。</p></div>
+      <div class="note cost"><h3>代价</h3><p>多占一行；分屏只有 1 个时这行显得空；手机上竖向空间更紧。</p></div>
+    </div>
+  </section>
+
+  <section class="variant" id="b">
+    <div class="variant-head">
+      <div class="variant-id">B</div>
+      <div>
+        <h2>展开式标签</h2>
+        <p>只有当前标签展开成分段控件，其他标签保持紧凑。所有切换都发生在标签上，是 Apple 分段控件的直接用法。</p>
+      </div>
+      <span class="flag recommend">推荐默认</span>
+    </div>
+    <div class="stage">
+      <div class="desktop-wrap">
+        <div class="desktop" data-mock="b">
+          <div class="mock-topbar">
+            <span class="folder" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.2 1.4h6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" stroke="currentColor" stroke-width="1.3"/></svg></span>
+            <div class="mock-title"><strong>better-herder-ui</strong><small>会话 · 重构登录流程 · feature/tabs</small></div>
+            <div class="mock-actions" aria-hidden="true"><i></i><i></i></div>
+          </div>
+          <div class="tabrow" role="tablist" aria-label="对话">
+            <div class="tab tab-expanded is-active" data-tab data-pane-scope role="tab" tabindex="0">
+              <span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+              <span class="tab-name">重构登录流程</span>
+              <span class="segmented" role="group" aria-label="分屏">
+                <button class="seg is-active" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude</button>
+                <button class="seg" data-pane aria-label="浏览器"><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span></button>
+                <button class="seg" data-pane aria-label="终端"><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span></button>
+              </span>
+            </div>
+            <button class="tab" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="tab-name">修 CI 失败</span><span class="dot attention"></span></button>
+            <button class="tab" data-tab><span class="mark" style="font:600 10px/1 var(--font-mono)">π</span><span class="tab-name">写发布说明</span><span class="badge neutral">2</span><span class="dot unread"></span></button>
+            <button class="tab-add" aria-label="新建对话">+</button>
+          </div>
+          <div class="convo" style="height:142px">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前标签。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+        <p class="callout"><b>桌面：</b>当前标签内嵌分段控件；其他标签只留名字和状态，切走时分段控件跟着消失。</p>
+      </div>
+      <div class="phone-wrap">
+        <div class="phone" data-mock="b-phone">
+          <div class="phone-safe"></div>
+          <div class="phone-topbar">
+            <button class="phone-back" aria-label="返回项目列表">‹</button>
+            <div class="phone-title">
+              <button class="phone-title-button" aria-label="切换对话"><span class="name">重构登录流程</span><span class="chev">⌄</span></button>
+              <small>better-herder-ui · feature/tabs</small>
+            </div>
+            <button class="phone-icon" aria-label="添加 Agent">+</button>
+            <button class="phone-icon" aria-label="工具面板"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+          <div class="phone-rail" data-pane-scope>
+            <button class="agent-card is-active" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><span class="agent-card-name">Claude</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-running"></i>运行中</span>
+            </button>
+            <button class="agent-card" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="agent-card-name">localhost:4310</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-idle"></i>只读镜像</span>
+            </button>
+            <button class="agent-card" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind" style="font:600 9px/1 var(--font-mono)">&gt;_</span><span class="agent-card-name">npm test</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-attention"></i>等待</span>
+            </button>
+          </div>
+          <div class="phone-convo">
+            <div class="msg user"><small>你</small>把 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+            <div class="composer">回复…</div>
+          </div>
+        </div>
+        <p class="callout"><b>手机：</b>完全复用现有 AgentSwitcher 卡片栏（148×56，两行名字 + 一行状态）。对话切换点标题。</p>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>大多数对话只有 1–3 个分屏；希望切换不离开标签；桌面能保持单行标签栏。</p></div>
+      <div class="note cost"><h3>代价</h3><p>标签宽度随分屏增加；4 个以上要折叠成图标；手机上仍然需要两行。</p></div>
+    </div>
+  </section>
+
+  <section class="variant" id="c">
+    <div class="variant-head">
+      <div class="variant-id">C</div>
+      <div>
+        <h2>徽标菜单</h2>
+        <p>标签永远只显示一个分屏入口，分屏数量和切换放进一个徽标菜单。标签栏宽度最稳定。</p>
+      </div>
+      <span class="flag alt">多分屏</span>
+    </div>
+    <div class="stage">
+      <div class="desktop-wrap">
+        <div class="desktop" data-mock="c">
+          <div class="mock-topbar">
+            <span class="folder" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.2 1.4h6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" stroke="currentColor" stroke-width="1.3"/></svg></span>
+            <div class="mock-title"><strong>better-herder-ui</strong><small>会话 · 重构登录流程 · feature/tabs</small></div>
+            <div class="mock-actions" aria-hidden="true"><i></i><i></i></div>
+          </div>
+          <div class="tabrow" role="tablist" aria-label="对话" style="position:relative">
+            <div class="tab is-active" data-tab role="tab" tabindex="0"><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span class="tab-name">重构登录流程</span><button class="badge-button" data-popover-toggle aria-label="切换分屏，共 3 个">3 <span class="caret">▾</span></button></div>
+            <button class="tab" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="tab-name">修 CI 失败</span><span class="dot attention"></span></button>
+            <button class="tab" data-tab><span class="mark" style="font:600 10px/1 var(--font-mono)">π</span><span class="tab-name">写发布说明</span><span class="badge neutral">2</span><span class="dot unread"></span></button>
+            <button class="tab-add" aria-label="新建对话">+</button>
+            <div class="popover" data-popover>
+              <div class="popover-head">分屏 · 3</div>
+              <button class="popover-row is-active" data-pane><span class="mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude<span class="state">运行中</span><span class="x">×</span></button>
+              <button class="popover-row" data-pane><span class="mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>localhost:4310<span class="state">只读</span><span class="x">×</span></button>
+              <button class="popover-row" data-pane><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span>npm test<span class="state wait">等待</span><span class="x">×</span></button>
+            </div>
+          </div>
+          <div class="convo" style="height:142px">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前标签。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+        <p class="callout"><b>桌面：</b>点徽标展开分屏列表；列表里直接切换、关闭，标签栏宽度不变。</p>
+      </div>
+      <div class="phone-wrap">
+        <div class="phone" data-mock="c-phone">
+          <div class="phone-safe"></div>
+          <div class="phone-topbar">
+            <button class="phone-back" aria-label="返回项目列表">‹</button>
+            <div class="phone-title">
+              <button class="phone-title-button" aria-label="切换对话"><span class="name">重构登录流程</span><span class="chev">⌄</span></button>
+              <small>better-herder-ui · feature/tabs</small>
+            </div>
+            <button class="phone-badge" data-sheet-toggle aria-label="切换分屏，共 3 个">3 <span class="chev">⌄</span></button>
+            <button class="phone-icon" aria-label="添加 Agent">+</button>
+            <button class="phone-icon" aria-label="工具面板"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+          <div class="phone-convo">
+            <div class="msg user"><small>你</small>把 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+            <div class="composer">回复…</div>
+          </div>
+          <div class="phone-scrim" data-sheet data-sheet-toggle></div>
+          <div class="phone-sheet" data-sheet>
+            <div class="sheet-grabber"></div>
+            <div class="sheet-title">分屏</div>
+            <button class="sheet-row is-active" data-pane><span class="mark"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>Claude<span class="state">运行中</span><span class="check">✓</span></button>
+            <button class="sheet-row" data-pane><span class="mark"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span>localhost:4310<span class="state">只读</span><span class="check"></span></button>
+            <button class="sheet-row" data-pane><span class="mark" style="font:600 9px/1 var(--font-mono)">&gt;_</span>npm test<span class="state wait">等待</span><span class="check"></span></button>
+            <button class="sheet-cancel" data-sheet-toggle>取消</button>
+          </div>
+        </div>
+        <p class="callout"><b>手机：</b>分屏收进顶栏的「3 ▾」，点开是真实 Sheet（44pt 行高）。对话切换仍点标题。</p>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>分屏经常 4 个以上；标签栏要保持稳定宽度；分屏只是偶尔切换。</p></div>
+      <div class="note cost"><h3>代价</h3><p>切换多一步；状态不能一眼看全；弹出层要处理定位、点击外部关闭和系统返回。</p></div>
+    </div>
+  </section>
+
+  <section class="variant" id="d">
+    <div class="variant-head">
+      <div class="variant-id">D</div>
+      <div>
+        <h2>头像滑动</h2>
+        <p>标签上只放一叠分屏头像，点击循环、左右滑动切换。手机优先，标签最安静。</p>
+      </div>
+      <span class="flag alt">手势优先</span>
+    </div>
+    <div class="stage">
+      <div class="desktop-wrap">
+        <div class="desktop" data-mock="d">
+          <div class="mock-topbar">
+            <span class="folder" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.2 1.4h6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" stroke="currentColor" stroke-width="1.3"/></svg></span>
+            <div class="mock-title"><strong>better-herder-ui</strong><small>会话 · 重构登录流程 · feature/tabs</small></div>
+            <div class="mock-actions" aria-hidden="true"><i></i><i></i></div>
+          </div>
+          <div class="tabrow" role="tablist" aria-label="对话">
+            <button class="tab is-active" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span class="tab-name">重构登录流程</span><span class="stack" data-cycle aria-label="切换分屏，共 3 个"><span class="avatar claude"><svg width="9" height="9" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><span class="avatar browser"><svg width="9" height="9" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="avatar terminal" style="font:600 7px/1 var(--font-mono)">&gt;_</span></span></button>
+            <button class="tab" data-tab><span class="mark"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="tab-name">修 CI 失败</span><span class="dot attention"></span></button>
+            <button class="tab" data-tab><span class="mark" style="font:600 10px/1 var(--font-mono)">π</span><span class="tab-name">写发布说明</span><span class="badge neutral">2</span><span class="dot unread"></span></button>
+            <button class="tab-add" aria-label="新建对话">+</button>
+          </div>
+          <div class="swipe-hint"><b>‹ swipe ›</b>&nbsp;在对话区左右滑动切换分屏 · 点头像循环 · 长按打开列表</div>
+          <div class="panerow" data-pane-scope>
+            <button class="pane is-active" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><span class="pane-name">Claude</span></button>
+            <button class="pane" data-pane><span class="mark"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="pane-name">localhost:4310</span></button>
+            <button class="pane" data-pane><span class="mark" style="font:600 8px/1 var(--font-mono)">&gt;_</span><span class="pane-name">npm test</span></button>
+          </div>
+          <div class="convo" style="height:126px">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前标签。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+        <p class="callout"><b>桌面：</b>头像叠表示还有别的分屏；点击循环，长按/右键直接出列表。</p>
+      </div>
+      <div class="phone-wrap">
+        <div class="phone" data-mock="d-phone">
+          <div class="phone-safe"></div>
+          <div class="phone-topbar">
+            <button class="phone-back" aria-label="返回项目列表">‹</button>
+            <div class="phone-title">
+              <button class="phone-title-button" aria-label="切换对话"><span class="name">重构登录流程</span><span class="chev">⌄</span></button>
+              <small>better-herder-ui · feature/tabs</small>
+            </div>
+            <button class="phone-icon" aria-label="添加 Agent">+</button>
+            <button class="phone-icon" aria-label="工具面板"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+          <div class="phone-swipe"><span class="page-dots"><i class="is-active"></i><i></i><i></i></span>左右滑动切换分屏</div>
+          <div class="phone-rail" data-pane-scope>
+            <button class="agent-card is-active" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><span class="agent-card-name">Claude</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-running"></i>运行中</span>
+            </button>
+            <button class="agent-card" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="agent-card-name">localhost:4310</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-idle"></i>只读镜像</span>
+            </button>
+            <button class="agent-card" data-pane>
+              <span class="agent-card-top"><span class="agent-card-kind" style="font:600 9px/1 var(--font-mono)">&gt;_</span><span class="agent-card-name">npm test</span></span>
+              <span class="agent-card-state"><i class="agent-card-dot is-attention"></i>等待</span>
+            </button>
+          </div>
+          <div class="phone-convo">
+            <div class="msg user"><small>你</small>把 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+            <div class="composer">回复…</div>
+          </div>
+        </div>
+        <p class="callout"><b>手机：</b>滑动切换分屏，卡片栏作为显式入口；点标题切换对话。滑动与列表横滑的冲突需要单独处理。</p>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>手机优先；希望标签极度安静；分屏切换频繁、愿意用滑动。</p></div>
+      <div class="note cost"><h3>代价</h3><p>可发现性差；和标签横向滑动冲突；键盘/读屏不友好；4 个以上循环太慢。</p></div>
+    </div>
+  </section>
+
+  <section class="decision">
+    <h2>推荐组合</h2>
+    <p><b>桌面默认 B（展开式标签）</b>，因为它把切换留在标签行内，最贴近“在 tab 标签内展示和切换”的原始想法；分屏达到 4 个时自动降级成 <b>C 的徽标菜单</b>，标签栏不会无限变宽。</p>
+    <p><b>手机默认 B（现有 AgentSwitcher 卡片栏）</b>：这是仓库里已经在用的移动端分屏组件（148×56 卡片、两行名字、一行状态），不需要新造控件。对话切换点标题打开 Sheet；返回列表也能切换。</p>
+    <p>A 的分段控件适合分屏 2–3 个且名字短；C 的顶栏徽标适合 4 个以上；D 的左右滑动只作为补充手势，必须同时保留卡片栏这个显式入口。</p>
+    <p>无论选哪种，标签激活态和分屏激活态必须是<b>两级</b>：桌面标签底部一条线，分屏用一个填充的白色胶囊；手机则是顶栏标题表示对话、卡片栏表示分屏。两者不要用同一种高亮，否则看不出“我在哪个对话”和“我在这个对话的哪个分屏”。</p>
+    <p>原型里的切换是可点的：A/B 点分屏控件，C 点顶栏徽标/桌面徽标展开列表，D 点卡片或头像叠循环。桌面标签本身也可以点，用来感受激活态。</p>
+  </section>
+
+  <p class="footnote">边界：标签内切换只改变工作台显示哪个 pane，不改变 Herdr 里 pane 的实际列宽。分屏的窄屏解析仍需要后续方案单独处理；本页只设计“看见和切换”的交互。手机端没有新增常驻 tab 条：对话切换走标题 Sheet 或返回列表，分屏切换复用 AgentSwitcher 卡片栏。</p>
+</div>
+
+<script>
+  document.querySelectorAll('[data-mock]').forEach(mock => {
+    mock.addEventListener('click', event => {
+      const tab = event.target.closest('[data-tab]');
+      if (tab) {
+        mock.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('is-active', item === tab));
+      }
+      const pane = event.target.closest('[data-pane]');
+      if (pane) {
+        event.stopPropagation();
+        const scope = pane.closest('[data-pane-scope]') || pane.closest('[data-popover]') || mock;
+        scope.querySelectorAll('[data-pane]').forEach(item => item.classList.toggle('is-active', item === pane));
+        mock.querySelectorAll('[data-pane-scope] > [data-pane]').forEach(item => item.classList.toggle('is-active', item === pane));
+      }
+      const toggle = event.target.closest('[data-popover-toggle]');
+      if (toggle) {
+        event.stopPropagation();
+        const pop = mock.querySelector('[data-popover]');
+        if (pop) pop.hidden = !pop.hidden;
+      }
+      const cycle = event.target.closest('[data-cycle]');
+      if (cycle) {
+        event.stopPropagation();
+        const scope = mock.querySelector('[data-pane-scope]');
+        if (scope) {
+          const items = [...scope.querySelectorAll('[data-pane]')];
+          const at = items.findIndex(item => item.classList.contains('is-active'));
+          const next = items[(at + 1) % items.length];
+          items.forEach(item => item.classList.toggle('is-active', item === next));
+        }
+      }
+    });
+    const pop = mock.querySelector('[data-popover]');
+    if (pop) {
+      mock.addEventListener('click', event => {
+        if (!event.target.closest('[data-popover]') && !event.target.closest('[data-popover-toggle]')) pop.hidden = true;
+      });
+    }
+    if (mock.querySelector('[data-sheet]')) {
+      mock.addEventListener('click', event => {
+        if (!event.target.closest('[data-sheet-toggle]')) return;
+        const sheet = [...mock.querySelectorAll('[data-sheet]')];
+        const hide = !sheet[0].hidden;
+        sheet.forEach(el => { el.hidden = hide; });
+      });
+    }
+  });
+</script>

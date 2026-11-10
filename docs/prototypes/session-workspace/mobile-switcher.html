@@ -1,0 +1,406 @@
+<title>手机端会话状态轨</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Layout: warm-paper design sheet; a conversation status rail pinned under the phone topbar. */
+  :root{
+    color-scheme:light;
+    --paper:#f3f2ec;--paper-deep:#eae9e1;--surface:#fffef9;--surface-raised:#ffffff;
+    --ink:#2c2c26;--ink-soft:#55554c;--muted:#8b8b7f;--faint:#aaa99d;
+    --line:#e4e3d9;--line-strong:#d4d3c7;
+    --accent:#5f856c;--accent-ink:#3f5f49;--accent-soft:#e8eee5;
+    --claude:#d97757;--amber:#b5651d;--amber-soft:#f6eedc;--danger:#a75f51;
+    --shadow-phone:0 22px 50px rgba(44,44,38,.16),0 3px 8px rgba(44,44,38,.06);
+    --font-ui:system-ui,-apple-system,"SF Pro Text","Segoe UI",sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-ui);
+    padding-left:max(18px,env(safe-area-inset-left,0px));
+    padding-right:max(18px,env(safe-area-inset-right,0px));
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  .page{max-width:1120px;margin:0 auto;padding-block:42px 86px}
+  .masthead{max-width:740px}
+  .eyebrow{font:10px/1 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 16px}
+  h1{font-size:clamp(26px,4vw,34px);line-height:1.12;letter-spacing:-.035em;font-weight:630;margin:0 0 14px;text-wrap:balance}
+  .lede{font-size:15px;line-height:1.75;color:var(--ink-soft);margin:0;max-width:64ch}
+  .principles{display:flex;flex-wrap:wrap;gap:7px;margin-top:22px}
+  .principles span{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11.5px;color:var(--ink-soft)}
+  .principles i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:block}
+
+  .jump{display:flex;flex-wrap:wrap;gap:6px;margin:32px 0 0;padding-top:22px;border-top:1px solid var(--line)}
+  .jump a{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid transparent;text-decoration:none;color:var(--ink-soft);font-size:12.5px}
+  .jump a:hover{background:var(--surface);border-color:var(--line)}
+  .jump em{font:10px/1 var(--font-mono);font-style:normal;color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:3px 5px}
+
+  .model-section{border-top:1px solid var(--line);margin-top:54px;padding-top:26px;scroll-margin-top:18px}
+  .model-head{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:14px;align-items:start;margin-bottom:22px}
+  .model-id{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font:600 13px var(--font-mono)}
+  .model-head h2{font-size:20px;line-height:1.3;letter-spacing:-.025em;font-weight:620;margin:1px 0 5px}
+  .model-head p{margin:0;font-size:13.5px;line-height:1.7;color:var(--muted);max-width:66ch}
+  .flag{align-self:start;height:24px;display:inline-flex;align-items:center;padding:0 8px;border-radius:6px;font:10px/1 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+  .flag.recommend{background:var(--accent-soft);color:var(--accent-ink)}
+  .flag.alt{background:#efeee7;color:var(--muted)}
+
+  .stage{background:var(--paper-deep);border:1px solid var(--line);border-radius:20px;padding:24px;display:flex;gap:26px;align-items:flex-start;justify-content:center;overflow-x:auto;flex-wrap:wrap}
+  .phone-col{display:flex;flex-direction:column;gap:9px;align-items:center;flex:none}
+  .phone-label{font:10px/1.4 var(--font-mono);letter-spacing:.04em;color:var(--faint);text-align:center}
+
+  .phone{width:360px;height:720px;background:var(--surface);border:7px solid #35352e;border-radius:40px;overflow:hidden;box-shadow:var(--shadow-phone);position:relative;display:flex;flex-direction:column;flex:none}
+  .phone button{font-family:inherit;cursor:pointer}
+  .safe-top{height:44px;flex:none;background:var(--surface)}
+  .topbar{height:60px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--line);background:var(--surface);position:relative;z-index:2}
+  .back{width:36px;height:44px;display:grid;place-items:center;color:var(--accent-ink);font-size:22px;line-height:1;flex:none;background:none;border:0;padding:0}
+  .title-group{flex:1;min-width:0;padding-left:2px}
+  .title-button{display:flex;align-items:center;gap:4px;max-width:100%;padding:0;border:0;background:none;color:var(--ink);text-align:left}
+  .title-button .name{font-size:15.5px;font-weight:650;letter-spacing:-.25px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title-sub{display:flex;align-items:center;gap:5px;margin-top:3px;font:10px/1.4 var(--font-mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title-sub .waiting{color:var(--amber)}
+  .icon-btn{width:36px;height:44px;display:grid;place-items:center;color:var(--muted);flex:none;background:none;border:0;padding:0;font-size:18px}
+
+  /* Conversation status rail: every conversation card carries every pane's state. */
+  .rail{flex:none;display:flex;gap:10px;padding:9px 14px 10px;overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);background:#fbfaf5;scrollbar-width:none;overscroll-behavior-x:contain}
+  .rail::-webkit-scrollbar{display:none}
+  .conv-card{flex:none;width:150px;min-height:64px;padding:8px 10px 9px;border-radius:14px;background:#f0efe8;border:1px solid transparent;text-align:left;display:flex;flex-direction:column;gap:7px;--card-bg:#f0efe8}
+  .conv-card.is-active{background:var(--surface-raised);border-color:var(--accent);box-shadow:0 2px 8px rgba(44,44,38,.07);--card-bg:var(--surface-raised)}
+  .conv-card.is-current{box-shadow:0 0 0 2px var(--accent)}
+  .conv-top{display:flex;align-items:center;gap:6px;min-width:0}
+  .conv-mark{width:14px;height:14px;display:grid;place-items:center;flex:none;color:var(--muted)}
+  .conv-title{flex:1;min-width:0;font-size:12.5px;line-height:1.3;font-weight:600;letter-spacing:-.1px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .conv-state{display:flex;align-items:center;gap:4px;flex:none}
+  .conv-state .dot{width:5px;height:5px;border-radius:50%;background:#c4c3b9}
+  .conv-state .dot.running{background:var(--accent);animation:pulse 2s ease-in-out infinite}
+  .conv-state .dot.attention{background:var(--amber)}
+  .conv-state .dot.unread{background:var(--accent)}
+  .conv-state .n{font:600 9px/1 var(--font-mono);color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:2px 4px}
+  .pane-strip{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow:visible}
+  /* Facepile: pane icons overlap like a group avatar stack. The active pane sits
+     first and on top; each later icon keeps its right edge — and its status dot —
+     exposed. */
+  .pane-stack{display:flex;align-items:center;flex:none;padding-left:1px}
+  .pane-stack .pane-chip{margin-left:-8px;box-shadow:0 0 0 1.5px var(--card-bg,#f0efe8)}
+  .pane-stack .pane-chip:first-child{margin-left:0;z-index:5}
+  .pane-stack .pane-chip:nth-child(2){z-index:4}
+  .pane-stack .pane-chip:nth-child(3){z-index:3}
+  .pane-stack .pane-chip:nth-child(4){z-index:2}
+  .pane-stack .pane-chip.is-active{box-shadow:0 0 0 1.5px var(--card-bg,#f0efe8),0 0 0 2.5px var(--accent);z-index:6}
+  .pane-chip{position:relative;width:24px;height:24px;border-radius:7px;background:#e7e6dd;border:1px solid transparent;display:grid;place-items:center;flex:none;color:var(--muted);padding:0}
+  .pane-chip .glyph{font-size:10px;line-height:1;display:grid;place-items:center;color:var(--muted)}
+  .pane-chip .glyph svg{display:block}
+  .pane-chip .pd{position:absolute;right:3px;bottom:3px;width:5px;height:5px;border-radius:50%;background:#b9b8ac;box-shadow:0 0 0 1.5px #e7e6dd}
+  .pane-chip .pd.running{background:var(--accent);animation:pulse 2s ease-in-out infinite}
+  .pane-chip .pd.attention{background:var(--amber)}
+  .pane-chip .pd.unread{background:var(--accent)}
+  .pane-chip .pd.error{background:var(--danger)}
+  .pane-chip.is-active{background:var(--surface-raised);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .pane-chip.is-active .glyph{color:var(--accent-ink)}
+  .pane-chip.is-active .pd{box-shadow:0 0 0 1.5px var(--surface-raised)}
+  .pane-chip.claude .glyph{color:var(--claude)}
+  .pane-chip.browser .glyph{color:#6d7f8d}
+  .pane-chip.terminal .glyph{color:var(--accent-ink)}
+  .pane-more{height:24px;min-width:24px;padding:0 5px;border-radius:7px;background:#e7e6dd;border:0;color:var(--muted);font:600 9px/24px var(--font-mono);text-align:center;flex:none;position:relative;z-index:7;margin-left:-6px;box-shadow:0 0 0 1.5px var(--card-bg,#f0efe8)}
+  .rail-legend{display:flex;align-items:center;gap:10px;padding:0 14px 8px;font:9px/1 var(--font-mono);color:var(--faint);background:#fbfaf5}
+  .rail-legend b{display:inline-flex;align-items:center;gap:4px;font-weight:400}
+  .rail-legend i{width:5px;height:5px;border-radius:50%;display:block}
+  .rail-legend .current{background:var(--surface-raised);box-shadow:0 0 0 1px var(--accent)}
+
+  .convo{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:13px 14px 10px;background:var(--surface);overflow:hidden}
+  .msg{max-width:86%;padding:8px 10px;border-radius:11px;background:#f1f0e8;color:var(--ink-soft);font-size:11.5px;line-height:1.6}
+  .msg.user{align-self:flex-end;background:var(--accent-soft);color:var(--accent-ink)}
+  .msg small{display:block;margin-bottom:3px;font:9px/1 var(--font-mono);color:var(--faint)}
+  .composer{margin-top:auto;height:34px;border:1px solid var(--line);border-radius:10px;background:var(--white,#fff);display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--faint)}
+
+  /* Vertical outline alternative: every conversation is a row, panes inline. */
+  .outline{flex:none;max-height:196px;overflow-y:auto;border-bottom:1px solid var(--line);background:#fbfaf5}
+  .outline-row{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;padding:6px 14px;border:0;border-bottom:1px solid #ecebe4;background:transparent;text-align:left}
+  .outline-row:last-child{border-bottom:0}
+  .outline-row.is-active{background:var(--accent-soft)}
+  .outline-mark{width:15px;height:15px;display:grid;place-items:center;flex:none;color:var(--muted)}
+  .outline-title{flex:1;min-width:0;font-size:12.5px;font-weight:550;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .outline-chips{display:flex;align-items:center;gap:4px;flex:none}
+  .outline-row .pane-chip{width:22px;height:22px;border-radius:6px}
+  .outline-row .pane-chip .pd{right:2px;bottom:2px}
+
+  .notes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+  .note{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:13px 15px}
+  .note h3{margin:0 0 7px;font:10px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .note p{margin:0;font-size:12.5px;line-height:1.7;color:var(--ink-soft)}
+  .note.good{border-color:#d8e1d3;background:#fbfcf8}
+  .note.cost{border-color:#e8e2d2;background:#fdfcf7}
+  .note.good h3{color:var(--accent-ink)}
+  .note.cost h3{color:#8a7448}
+
+  .interaction{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px 16px}
+  .interaction h3{margin:0 0 8px;font-size:12.5px;font-weight:600}
+  .interaction ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+  .interaction li{font-size:12.5px;line-height:1.65;color:var(--ink-soft)}
+  .interaction b{color:var(--ink)}
+
+  .decision{margin-top:58px;border:1px solid #d6e0d1;background:linear-gradient(180deg,#fbfcf8,#f4f7f0);border-radius:16px;padding:24px 26px}
+  .decision h2{font-size:17px;letter-spacing:-.02em;margin:0 0 9px;font-weight:620}
+  .decision p{margin:0 0 10px;font-size:13.5px;line-height:1.75;color:var(--ink-soft);max-width:78ch}
+  .decision p:last-child{margin-bottom:0}
+  .decision b{color:var(--ink)}
+
+  .footnote{margin-top:38px;padding-top:18px;border-top:1px solid var(--line);font-size:12px;line-height:1.75;color:var(--faint);max-width:80ch}
+
+  @media (max-width:860px){
+    .model-head{grid-template-columns:36px minmax(0,1fr);gap:11px}
+    .flag{grid-column:2;justify-self:start;margin-top:2px}
+    .notes{grid-template-columns:1fr}
+  }
+  @media (max-width:520px){
+    .page{padding-block:30px 64px}
+    .stage{padding:14px}
+    .phone{width:320px;height:650px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <p class="eyebrow">Mobile status design</p>
+    <h1>手机端会话状态轨</h1>
+    <p class="lede">要求是：在当前页面里直接看到所有对话、以及每个对话里所有分屏的状态。因此不再用 Sheet 藏切换器，而是在导航栏下放一条常驻的会话状态轨：每个对话一张卡，卡里用头像式的重叠堆叠直接列出它的全部分屏和状态点。</p>
+    <div class="principles">
+      <span><i></i>所有对话状态常驻页面</span>
+      <span><i></i>每个分屏都有状态点</span>
+      <span><i></i>点卡切对话 · 点堆叠开分屏列表</span>
+      <span><i></i>N1 状态轨常驻 · 可横向滚动</span>
+    </div>
+  </header>
+
+  <nav class="jump" aria-label="方案导航">
+    <a href="#n1"><em>N1</em>横向状态轨</a>
+    <a href="#n2"><em>N2</em>纵向会话总览</a>
+  </nav>
+
+  <section class="model-section" id="n1">
+    <div class="model-head">
+      <div class="model-id">N1</div>
+      <div>
+        <h2>横向状态轨</h2>
+        <p>导航栏标题是会话名；下面一条可横向滚动的对话卡。每张卡两行：第一行对话名和聚合状态，第二行是这个对话全部分屏的图标 + 状态点。当前分屏有描边。</p>
+      </div>
+      <span class="flag recommend">已选</span>
+    </div>
+    <div class="stage">
+      <div class="phone-col">
+        <div class="phone" data-mock="n1">
+          <div class="safe-top"></div>
+          <div class="topbar">
+            <button class="back" aria-label="返回项目列表">‹</button>
+            <div class="title-group">
+              <div class="title-button"><span class="name">better-herder-ui</span></div>
+              <div class="title-sub">3 个对话 · 5 个分屏 · <span class="waiting">1 个等待</span></div>
+            </div>
+            <button class="icon-btn" aria-label="新建对话">＋</button>
+            <button class="icon-btn" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+
+          <div class="rail" data-pane-scope>
+            <button class="conv-card is-active" data-card>
+              <span class="conv-top">
+                <span class="conv-mark"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+                <span class="conv-title">重构登录流程</span>
+                <span class="conv-state"><i class="dot running"></i></span>
+              </span>
+              <span class="pane-strip">
+                <span class="pane-stack" title="查看 3 个分屏">
+                <span class="pane-chip claude is-active" data-pane title="Claude · 运行中"><span class="glyph"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><i class="pd running"></i></span>
+                <span class="pane-chip browser" data-pane title="localhost:4310 · 只读"><span class="glyph"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><i class="pd"></i></span>
+                <span class="pane-chip terminal" data-pane title="npm test · 等待"><span class="glyph">&gt;_</span><i class="pd attention"></i></span>
+                </span>
+              </span>
+            </button>
+
+            <button class="conv-card" data-card>
+              <span class="conv-top">
+                <span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>
+                <span class="conv-title">修 CI 失败</span>
+                <span class="conv-state"><i class="dot attention"></i><span class="n">1</span></span>
+              </span>
+              <span class="pane-strip">
+                <span class="pane-stack" title="查看 1 个分屏">
+                <span class="pane-chip claude" data-pane title="Codex · 等待回答"><span class="glyph"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><i class="pd attention"></i></span>
+                </span>
+              </span>
+            </button>
+
+            <button class="conv-card" data-card>
+              <span class="conv-top">
+                <span class="conv-mark"><span style="font:600 10px/1 var(--font-mono)">π</span></span>
+                <span class="conv-title">写发布说明</span>
+                <span class="conv-state"><i class="dot unread"></i><span class="n">2</span></span>
+              </span>
+              <span class="pane-strip">
+                <span class="pane-stack" title="查看 2 个分屏">
+                <span class="pane-chip claude" data-pane title="Pi · 已完成未读"><span class="glyph"><span style="font:600 10px/1 var(--font-mono)">π</span></span><i class="pd unread"></i></span>
+                <span class="pane-chip browser" data-pane title="浏览器 · 只读"><span class="glyph"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><i class="pd"></i></span>
+                </span>
+              </span>
+            </button>
+
+            <button class="conv-card" data-card>
+              <span class="conv-top">
+                <span class="conv-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>
+                <span class="conv-title">Windows 连接故障</span>
+                <span class="conv-state"><i class="dot"></i></span>
+              </span>
+              <span class="pane-strip">
+                <span class="pane-stack" title="查看 1 个分屏">
+                <span class="pane-chip claude" data-pane title="Codex · 空闲"><span class="glyph"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><i class="pd"></i></span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <div class="rail-legend">
+            <b><i style="background:var(--accent)"></i>运行 / 未读</b>
+            <b><i style="background:var(--amber)"></i>等待回答</b>
+            <b><i style="background:#c4c3b9"></i>空闲</b>
+            <b><i class="current"></i>当前分屏</b>
+          </div>
+
+          <div class="convo">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId，再把切换收进当前对话。</div>
+            <div class="msg"><small>Claude</small>状态轨里分屏叠成一叠；点这叠打开分屏列表，再点一项切过去。</div>
+            <div class="composer">回复重构登录流程…</div>
+          </div>
+        </div>
+        <p class="phone-label">横向滚动 · 当前页可见 2 张卡</p>
+      </div>
+    </div>
+    <div class="interaction">
+      <h3>展示与操作</h3>
+      <ol>
+        <li><b>看全部：</b>每个对话一张卡；卡内一行方块就是这个对话的全部分屏，方块右下角的点表示状态（绿=运行中、琥珀=等待回答、灰=空闲）。</li>
+        <li><b>切对话：</b>点卡片任意空白处；当前对话有强调描边，卡片会自动滚到可见位置。</li>
+        <li><b>切分屏：</b>点对话卡里的分屏堆叠，打开该对话的分屏列表；列表项显示图标、名称和状态点，点一项同时切换到该对话和分屏。当前分屏在堆叠最前并有描边。</li>
+        <li><b>新建/关闭：</b>顶栏 ＋ 新建对话；长按卡片或分屏堆叠打开关闭菜单，运行中的 Agent 先确认。</li>
+        <li><b>聚合状态：</b>卡片右上角的点表示这个对话里最需要注意的状态，数字是未读数；标题栏副行汇总「对话数 · 分屏数 · 等待数」。</li>
+        <li><b>超过 4 个分屏：</b>卡片里显示前 4 个 +「+N」；点「+N」先切到该对话，再展开它的全部分屏。</li>
+      </ol>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>所有对话和分屏状态都要常驻可见；对话数量中等（2–8）；习惯横向滑动卡片。</p></div>
+      <div class="note cost"><h3>代价</h3><p>占 90pt 左右高度；对话很多时需要横向滚动才能看全；堆叠后单个分屏只露出图标和状态点，名字要在分屏列表里看。</p></div>
+    </div>
+  </section>
+
+  <section class="model-section" id="n2">
+    <div class="model-head">
+      <div class="model-id">N2</div>
+      <div>
+        <h2>纵向会话总览</h2>
+        <p>同一套信息改成纵向列表：一行一个对话，右侧内联它的全部分屏状态点。对话数在 4 个以内时不需要横向滑动，所有状态同时可见。</p>
+      </div>
+      <span class="flag alt">备选</span>
+    </div>
+    <div class="stage">
+      <div class="phone-col">
+        <div class="phone" data-mock="n2">
+          <div class="safe-top"></div>
+          <div class="topbar">
+            <button class="back" aria-label="返回项目列表">‹</button>
+            <div class="title-group">
+              <div class="title-button"><span class="name">better-herder-ui</span></div>
+              <div class="title-sub">3 个对话 · 5 个分屏 · <span class="waiting">1 个等待</span></div>
+            </div>
+            <button class="icon-btn" aria-label="新建对话">＋</button>
+            <button class="icon-btn" aria-label="工具面板"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+          <div class="outline" data-pane-scope>
+            <button class="outline-row is-active" data-card>
+              <span class="outline-mark"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+              <span class="outline-title">重构登录流程</span>
+              <span class="outline-chips">
+                <span class="pane-chip claude is-active" data-pane title="Claude · 运行中"><span class="glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span><i class="pd running"></i></span>
+                <span class="pane-chip browser" data-pane title="浏览器 · 只读"><span class="glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><i class="pd"></i></span>
+                <span class="pane-chip terminal" data-pane title="npm test · 等待"><span class="glyph">&gt;_</span><i class="pd attention"></i></span>
+              </span>
+            </button>
+            <button class="outline-row" data-card>
+              <span class="outline-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>
+              <span class="outline-title">修 CI 失败</span>
+              <span class="outline-chips"><span class="pane-chip claude" data-pane title="Codex · 等待回答"><span class="glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><i class="pd attention"></i></span></span>
+            </button>
+            <button class="outline-row" data-card>
+              <span class="outline-mark"><span style="font:600 10px/1 var(--font-mono)">π</span></span>
+              <span class="outline-title">写发布说明</span>
+              <span class="badge" style="margin-right:2px">2</span>
+              <span class="outline-chips">
+                <span class="pane-chip claude" data-pane title="Pi · 未读"><span class="glyph"><span style="font:600 10px/1 var(--font-mono)">π</span></span><i class="pd unread"></i></span>
+                <span class="pane-chip browser" data-pane title="浏览器 · 只读"><span class="glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" stroke="currentColor" stroke-width="1.1"/></svg></span><i class="pd"></i></span>
+              </span>
+            </button>
+            <button class="outline-row" data-card>
+              <span class="outline-mark"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span>
+              <span class="outline-title">Windows 连接故障</span>
+              <span class="outline-chips"><span class="pane-chip claude" data-pane title="Codex · 空闲"><span class="glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" transform="rotate(45 8 8)" stroke="currentColor" stroke-width="1.5"/></svg></span><i class="pd"></i></span></span>
+            </button>
+          </div>
+          <div class="rail-legend">
+            <b><i style="background:var(--accent)"></i>运行 / 未读</b>
+            <b><i style="background:var(--amber)"></i>等待回答</b>
+            <b><i style="background:#c4c3b9"></i>空闲</b>
+            <b><i class="current"></i>当前分屏</b>
+          </div>
+          <div class="convo">
+            <div class="msg user"><small>你</small>把登录页的 tab 栏改成在标签里切换分屏</div>
+            <div class="msg"><small>Claude</small>我先看一下现在的 PaneTabs 和 activePaneId。</div>
+            <div class="composer">回复…</div>
+          </div>
+        </div>
+        <p class="phone-label">一屏看全 4 个对话 · 5 个分屏</p>
+      </div>
+    </div>
+    <div class="interaction">
+      <h3>展示与操作</h3>
+      <ol>
+        <li><b>看全部：</b>一行一个对话，右侧内联它的全部分屏方块；不用横向滑动。</li>
+        <li><b>切对话：</b>点行；当前行浅绿底。</li>
+        <li><b>切分屏：</b>点方块；和 N1 一样一次点击切换对话 + 分屏。</li>
+        <li><b>对话多时：</b>总览最大高度固定为 3.5 行，超出后纵向滚动；顶栏副行仍显示总数。</li>
+        <li><b>收起：</b>可以加一个「收起总览」手势/按钮，把高度让给对话；但默认展开，满足“页面内看到全部状态”。</li>
+      </ol>
+    </div>
+    <div class="notes">
+      <div class="note good"><h3>适合</h3><p>对话 2–4 个；希望一屏看全，不想横向滑动；状态优先于视觉预览。</p></div>
+      <div class="note cost"><h3>代价</h3><p>比 N1 更占竖向空间；对话超过 4 个仍要滚动；没有卡片预览。</p></div>
+    </div>
+  </section>
+
+  <section class="decision">
+    <h2>最终方案：N1 横向状态轨</h2>
+    <p><b>导航栏：</b>返回 · 会话名 + 副行「对话数 · 分屏数 · 等待数」 · ＋新建对话 · 工具面板。</p>
+    <p><b>状态轨：</b>导航栏下方常驻，高约 90pt（卡片 64pt + 图例）。每张卡一行对话名 + 聚合状态点和未读数，第二行用<strong>头像式堆叠</strong>展示该对话的全部分屏：图标重叠，当前分屏在最前，右下角状态点保留（绿=运行/未读，琥珀=等待回答，灰=空闲）。最多展示 4 个，超过时末尾显示「+N」。</p>
+    <p><b>操作：</b>点卡片标题切对话；点分屏堆叠打开该对话的分屏列表，点列表项切到该对话和分屏；长按卡片或堆叠打开关闭菜单，运行中的 Agent 先确认；当前卡片会自动滚到可见位置。卡片横向滚动，当前页约可见 2 张。</p>
+    <p><b>N2 纵向总览保留为备选</b>：只在对话 ≤4、且希望一屏看全、不做横向滑动时使用。N1 已满足“页面内看到所有对话和所有分屏状态”的要求，状态不放进任何 Sheet。</p>
+  </section>
+
+  <p class="footnote">原型可点：点卡片切对话，点分屏堆叠打开列表，当前项有描边。尺寸按 iPhone 390pt 逻辑宽度设计；导航栏 60pt，卡片 64pt，分屏图标 24pt（重叠 8pt），横向轨道可滚动。</p>
+</div>
+
+<script>
+  document.querySelectorAll('[data-mock]').forEach(mock => {
+    mock.addEventListener('click', event => {
+      const card = event.target.closest('[data-card]');
+      const pane = event.target.closest('[data-pane]');
+      if (pane) {
+        event.stopPropagation();
+        mock.querySelectorAll('[data-card]').forEach(item => item.classList.toggle('is-active', item === pane.closest('[data-card]')));
+        mock.querySelectorAll('[data-card]').forEach(item => item.classList.toggle('is-current', item === pane.closest('[data-card]')));
+        mock.querySelectorAll('[data-pane]').forEach(item => item.classList.toggle('is-active', item === pane));
+        return;
+      }
+      if (card) {
+        mock.querySelectorAll('[data-card]').forEach(item => item.classList.toggle('is-active', item === card));
+        mock.querySelectorAll('[data-card]').forEach(item => item.classList.toggle('is-current', item === card));
+        const first = card.querySelector('[data-pane]');
+        if (first) mock.querySelectorAll('[data-pane]').forEach(item => item.classList.toggle('is-active', item === first));
+      }
+    });
+  });
+</script>
