@@ -591,7 +591,7 @@ export class HerdrService extends EventEmitter {
         const path = this.workspaceMeta.get(w.workspace_id)?.path || this.workspacePaths.get(w.workspace_id) || '';
         return {
           id: w.workspace_id, projectId,
-          title: w.label?.trim() || project?.name || '新会话',
+          title: w.label?.trim() || project?.name || '新工作区',
           branch: await this.branch(path) || await this.branchFor(panes, path),
           createdAt: this.seen(w.workspace_id), updatedAt: this.seen(w.workspace_id),
         };

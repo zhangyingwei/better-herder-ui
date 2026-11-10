@@ -23,7 +23,7 @@ export function archiveAgeLabel(archivedAt: string, now = Date.now()) {
 export function archiveMeta(item: ArchivedProject, now = Date.now()) {
   return [
     archiveAgeLabel(item.archivedAt, now),
-    `${archivedSessionCount(item)} 个会话`,
+    `${archivedSessionCount(item)} 个工作区`,
     // Keep "1 个 Worktree" together: a wrapped line should never split a count from its noun.
     item.worktrees.length > 0 ? `${item.worktrees.length} 个 Worktree` : '',
   ].filter(Boolean).join(' · ');
@@ -47,7 +47,7 @@ export function restoreOutcomeNotice(input: {
   const failed = input.failedCheckouts ?? [];
   if (created <= 0 && failed.length === 0) return undefined;
   const parts: string[] = [];
-  if (created > 0) parts.push(`已补建 ${created} 个空会话；不会恢复原 Agent 对话。`);
+  if (created > 0) parts.push(`已补建 ${created} 个空工作区；不会恢复原 Agent 对话。`);
   if (failed.length > 0) {
     const detail = failed
       .map(item => `${item.path}：${item.error || '未知错误'}`)

@@ -34,19 +34,19 @@ function archived(patch: Partial<ArchivedProject> = {}): ArchivedProject {
 test('old archive records without sessionCount keep the legacy sessions count', () => {
   const item = archived({ sessions: 6, worktrees: [{ path: '/w/a', name: 'a' }, { path: '/w/b', name: 'b' }] });
   assert.equal(archivedSessionCount(item), 6);
-  assert.equal(archiveMeta(item, NOW), '1 天前 · 6 个会话 · 2 个 Worktree');
+  assert.equal(archiveMeta(item, NOW), '1 天前 · 6 个工作区 · 2 个 Worktree');
 });
 
 test('new archive records show sessionCount instead of the legacy tab count', () => {
   const item = archived({ sessions: 6, sessionCount: 2 });
   assert.equal(archivedSessionCount(item), 2);
-  assert.equal(archiveMeta(item, NOW), '1 天前 · 2 个会话');
+  assert.equal(archiveMeta(item, NOW), '1 天前 · 2 个工作区');
 });
 
 test('sessionCount zero is a real count, not a missing value', () => {
   const item = archived({ sessions: 4, sessionCount: 0 });
   assert.equal(archivedSessionCount(item), 0);
-  assert.match(archiveMeta(item, NOW), /0 个会话/);
+  assert.match(archiveMeta(item, NOW), /0 个工作区/);
 });
 
 test('a normal restore with zero creations has no re-creation notice', () => {
@@ -58,7 +58,7 @@ test('recreated sessions say they are empty and never claim the old conversation
   const notice = restoreOutcomeNotice({ createdSessions: 3, failedCheckouts: [] });
   assert.ok(notice, 'created sessions must raise a notice');
   assert.equal(notice.tone, 'info');
-  assert.match(notice.text, /已补建 3 个空会话；不会恢复原 Agent 对话/);
+  assert.match(notice.text, /已补建 3 个空工作区；不会恢复原 Agent 对话/);
   assert.doesNotMatch(notice.text, /已恢复/);
   assert.doesNotMatch(notice.text, /checkout/);
 });
@@ -86,7 +86,7 @@ test('a partial restore shows both what was recreated and what failed', () => {
   });
   assert.ok(notice, 'partial restore must raise a notice');
   assert.equal(notice.tone, 'error');
-  assert.match(notice.text, /已补建 2 个空会话；不会恢复原 Agent 对话/);
+  assert.match(notice.text, /已补建 2 个空工作区；不会恢复原 Agent 对话/);
   assert.match(notice.text, /3 个 checkout 未能补建/);
   assert.match(notice.text, /\/w\/a：boom a/);
   assert.match(notice.text, /\/w\/b：boom b/);
@@ -98,12 +98,12 @@ test('restore notice renders in place with a dismiss control and the right tone'
   const { RestoreNotice } = compiled.exports;
   assert.equal(typeof RestoreNotice, 'function', 'RestoreNotice must compile');
   const html = renderToStaticMarkup(createElement(RestoreNotice, {
-    notice: { tone: 'info', text: '已补建 2 个空会话；不会恢复原 Agent 对话。' },
+    notice: { tone: 'info', text: '已补建 2 个空工作区；不会恢复原 Agent 对话。' },
     onDismiss: () => {},
   }));
   assert.match(html, /class="restore-outcome"/);
   assert.match(html, /notice-inline is-info/);
-  assert.match(html, /已补建 2 个空会话/);
+  assert.match(html, /已补建 2 个空工作区/);
   assert.match(html, /aria-label="关闭恢复提示"/);
 });
 

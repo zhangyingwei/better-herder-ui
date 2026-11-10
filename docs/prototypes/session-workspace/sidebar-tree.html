@@ -1,0 +1,363 @@
+<title>工作区树原型</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Document shell; the product mock keeps the workbench's real light palette. */
+  :root{
+    color-scheme:light;
+    --paper:#f3f2ec;--paper-deep:#eae9e1;--surface:#fffef9;--ink:#2c2c26;--ink-soft:#55554c;
+    --muted:#8b8b7f;--faint:#aaa99d;--line:#e4e3d9;--line-strong:#d4d3c7;
+    --accent:#5f856c;--accent-ink:#3f5f49;--accent-soft:#e8eee5;
+    --shadow-mock:0 18px 44px rgba(44,44,38,.12),0 2px 6px rgba(44,44,38,.05);
+    --font-ui:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      color-scheme:dark;
+      --paper:#1b1b18;--paper-deep:#232320;--surface:#2a2a26;--ink:#ecebe3;--ink-soft:#c6c4b8;
+      --muted:#9c9b8f;--faint:#77766b;--line:#3a3a34;--line-strong:#4a4a42;
+      --accent:#8fb89b;--accent-ink:#b7d6bf;--accent-soft:rgba(143,184,155,.14);
+      --shadow-mock:0 18px 44px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+    }
+  }
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --paper:#1b1b18;--paper-deep:#232320;--surface:#2a2a26;--ink:#ecebe3;--ink-soft:#c6c4b8;
+    --muted:#9c9b8f;--faint:#77766b;--line:#3a3a34;--line-strong:#4a4a42;
+    --accent:#8fb89b;--accent-ink:#b7d6bf;--accent-soft:rgba(143,184,155,.14);
+    --shadow-mock:0 18px 44px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-ui);
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+    -webkit-font-smoothing:antialiased;line-height:1.5;
+  }
+  .page{max-width:1180px;margin:0 auto;padding-block:46px 90px}
+  .masthead{max-width:780px}
+  .eyebrow{font:10px/1 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 15px}
+  h1{font-size:clamp(26px,4vw,34px);line-height:1.14;letter-spacing:-.035em;font-weight:630;margin:0 0 13px;text-wrap:balance}
+  .lede{font-size:14.5px;line-height:1.75;color:var(--ink-soft);margin:0;max-width:70ch}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:20px}
+  .chips span{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11px;color:var(--ink-soft)}
+  .chips i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:block;flex:none}
+
+  .section{border-top:1px solid var(--line);margin-top:44px;padding-top:24px}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+  .section-head h2{font-size:18px;line-height:1.3;letter-spacing:-.02em;font-weight:620;margin:0}
+  .section-head p{margin:0;font-size:12.5px;color:var(--muted);max-width:66ch;line-height:1.65}
+  .stage{background:var(--paper-deep);border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;flex-wrap:wrap;gap:22px;justify-content:center;align-items:flex-start}
+  .frame-wrap{display:flex;flex-direction:column;align-items:center;min-width:0;max-width:100%}
+  .cap{font:10px/1.45 var(--font-mono);letter-spacing:.04em;color:var(--faint);text-align:center;margin:9px 0 0;max-width:100%}
+  .cap b{font-weight:500;color:var(--ink-soft)}
+
+  /* ── Product mock ───────────────────────────────────────────────────── */
+  .app{
+    --a-bg:#f6f6f3;--a-bg2:#efefeb;--a-white:#fff;--a-surface:#fafaf7;
+    --a-ink:#262622;--a-muted:#8c8c83;--a-faint:#a3a398;--a-line:#e5e5de;
+    --a-green:#72977b;--a-accent-ink:#3c6849;
+    --a-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    width:760px;height:690px;display:flex;background:var(--a-white);color:var(--a-ink);
+    border:1px solid var(--line-strong);border-radius:12px;overflow:hidden;position:relative;
+    box-shadow:var(--shadow-mock);font-family:var(--font-ui);flex:none;
+  }
+  .side{width:260px;flex:none;display:flex;flex-direction:column;min-height:0;
+    background:linear-gradient(180deg,var(--a-bg),var(--a-bg2));border-right:1px solid var(--a-line);padding:23px 12px 12px}
+  .brand{display:flex;align-items:center;gap:8px;padding:0 11px 28px;font-size:18px;font-weight:650;letter-spacing:-.9px;white-space:nowrap}
+  .logo{width:20px;height:20px;border-radius:6px;background:#e7efe6;color:#4f7a5b;display:grid;place-items:center;flex:none}
+  .wordmark span{color:#60876e;padding-left:2px}
+  .newp{height:40px;display:flex;align-items:center;gap:10px;border:1px solid #deded6;border-radius:8px;background:var(--a-surface);padding:0 10px;font-size:12px;color:var(--a-ink);text-align:left;box-shadow:0 1px 2px rgba(40,40,30,.04)}
+  .newp kbd{margin-left:auto;font:9px var(--font-ui);color:#9b9b92;border:0;background:none}
+  .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:2px;border-radius:9px;background:rgba(118,118,128,.12);margin:14px 0 4px}
+  .seg span{display:grid;place-items:center;min-height:28px;border-radius:7px;font-size:12px;color:#55554c}
+  .seg .on{background:#fff;color:var(--a-ink);font-weight:500;box-shadow:0 1px 3px rgba(32,32,24,.14)}
+  .head{display:flex;align-items:center;gap:6px;margin:18px 10px 10px;font-size:9px;letter-spacing:.1em;color:#8a8a80}
+  .head .run{margin-left:auto;display:flex;align-items:center;gap:5px;color:#5d8167;font-size:10px;letter-spacing:0}
+  .head .run i{width:5px;height:5px;border-radius:50%;background:var(--a-green)}
+  .list{flex:1;min-height:0;overflow:hidden}
+
+  /* Project: the root node. Its tile centre is the x of the tree rail. */
+  .proj{display:flex;align-items:center;gap:6px;height:36px;padding:0 4px 0 7px;border-radius:6px;margin:0 0 10px}
+  .ptile{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+  .ptile.t1{background:linear-gradient(145deg,#eff6ef,#dfeadd);color:#4d735a}
+  .ptile.t2{background:linear-gradient(145deg,#f8f0e6,#efdfcf);color:#8a6742}
+  .pbody{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+  .pname{font-size:12px;font-weight:530;color:var(--a-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pstatus{display:flex;align-items:center;gap:5px;font-size:10px;color:#94948a;white-space:nowrap;overflow:hidden}
+  .pstatus i{width:5px;height:5px;border-radius:50%;background:var(--a-green);flex:none}
+  .pstatus .sep{color:#c4c4ba}
+  .pmore{width:22px;height:26px;display:grid;place-items:center;color:#a3a398;flex:none;font-size:12px;opacity:0}
+
+  /* The branch: one rail drops from the project tile through every workspace. */
+  .plist{padding:0 0 4px 10px}
+  .ws{position:relative}
+  .ws:first-child::before{content:'';position:absolute;left:12px;top:-13px;width:1px;height:19px;background:#deded4}
+  .ws + .ws::before{content:'';position:absolute;left:12px;top:0;width:1px;height:7px;background:#deded4}
+  .ws-head{position:relative;display:flex;align-items:center;height:30px;padding:0 2px 0 3px;border-radius:6px;gap:7px}
+  .ws-head:hover{background:#ecece6}
+  .ws-node{width:18px;height:18px;border-radius:5px;background:#edf3ee;color:#6f8a74;display:grid;place-items:center;flex:none}
+  .ws-name{font-size:12px;font-weight:600;letter-spacing:-.1px;color:#3a3a33;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .ws-meta{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:9.5px;color:#a3a398;white-space:nowrap;flex:none;transition:opacity .12s ease}
+  .ws-meta .dot{width:5px;height:5px;border-radius:50%;background:var(--a-green)}
+  .ws-actions{position:absolute;right:2px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px;opacity:0;transition:opacity .12s ease}
+  .ws-head:hover .ws-actions{opacity:1}
+  .ws-head:hover .ws-meta{opacity:0}
+  .ws-act{width:18px;height:20px;border-radius:4px;display:grid;place-items:center;color:#96968d;font-size:11px}
+  .convs{position:relative;margin-left:3px;padding:1px 0 3px 18px;display:flex;flex-direction:column}
+  .convs::before{content:'';position:absolute;left:9px;top:-6px;bottom:0;width:1px;background:#deded4}
+  .conv{position:relative;display:flex;align-items:center;gap:7px;min-height:30px;padding:0 7px 0 0;border-radius:5px;font-size:11.5px;color:#5e5e56;white-space:nowrap}
+  .conv::before{content:'';position:absolute;left:-9px;top:15px;width:9px;height:1px;background:#deded4}
+  .conv.selected{background:#e7efe8;color:#263327}
+  .conv.selected::before{background:#cfdccf}
+  .conv .cstate{width:12px;height:12px;border-radius:50%;border:1px solid #cfcfc4;display:grid;place-items:center;flex:none;color:#9a9a8e;font-size:7px;margin-left:4px}
+  .conv .cstate.run{border:1.5px solid #c7d8cb;border-top-color:#5e886c}
+  .conv .cname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .conv .ctime{font-size:9px;color:#b0b0a5;flex:none}
+  .conv.selected .ctime{color:#5d8167}
+  .ws-new{display:flex;align-items:center;gap:7px;height:26px;padding:0 4px 0 3px;margin-top:1px;border-radius:5px;color:#7d8f7f;font-size:10.5px}
+  .ws-new .plus{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;color:#8aa892;font-size:11px;flex:none}
+  .ws-new .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* Checkouts keep their own section; they are not workspaces. */
+  .wts{margin:10px 0 2px}
+  .wts-head{display:flex;align-items:center;gap:6px;margin:0 0 3px 1px;color:#a3a398;font-size:9px;font-weight:600;letter-spacing:.06em}
+  .wts-head b{font-weight:500;color:#b0b0a6}
+  .wt{display:flex;align-items:center;min-height:40px;padding:2px 2px 2px 0;border-radius:6px}
+  .wt:hover{background:#ecece6}
+  .wt .chev{width:11px;color:#a3a3a8;display:grid;place-items:center;font-size:9px;flex:none}
+  .wt .wtile{width:24px;height:24px;border-radius:7px;background:#e9f0ea;color:#5f8068;display:grid;place-items:center;margin-left:6px;flex:none}
+  .wt .wtext{display:flex;flex-direction:column;gap:1px;margin-left:7px;min-width:0;flex:1}
+  .wt .wbranch{font:500 11px var(--a-mono);letter-spacing:-.3px;color:#2f2f2b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wt .wsub{font-size:9.5px;color:#98988e}
+  .wt .wmore{width:28px;height:28px;display:grid;place-items:center;color:#96968d;flex:none;font-size:12px}
+  .foot{display:flex;align-items:center;gap:7px;margin:15px 7px 0;padding:10px 2px 2px;font-size:10px;color:#96968d;flex:none}
+  .foot i{width:5px;height:5px;border-radius:50%;background:#70917a}
+  .foot .gear{margin-left:auto}
+
+  /* Main pane stub */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--a-white)}
+  .top{height:63px;flex:none;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid #efefe9}
+  .tmain{flex:1;min-width:0}
+  .tmain b{display:block;font-size:14px;font-weight:560;letter-spacing:-.2px}
+  .tmain small{display:block;margin-top:3px;font-size:10px;color:#a1a197;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tact{display:flex;gap:8px;color:#96968d;font-size:13px}
+  .tabs{height:37px;flex:none;display:flex;align-items:stretch;gap:10px;padding:0 20px;border-bottom:1px solid #efefe9;overflow:hidden}
+  .tab{display:flex;align-items:center;gap:6px;font-size:11px;color:#33332d;border-bottom:2px solid #44443c;white-space:nowrap}
+  .tab .tdot{width:5px;height:5px;border-radius:50%;background:var(--a-green)}
+  .tab .tx{color:#b3b3a8;margin-left:2px}
+  .feed{flex:1;min-height:0;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden}
+  .bubble{align-self:flex-end;max-width:86%;padding:9px 12px;border-radius:10px;background:#eef3ee;color:#3c4a3d;font-size:11px;line-height:1.6}
+  .toolline{display:flex;align-items:center;gap:7px;font:10px var(--a-mono);color:#7c7c70;padding:5px 7px;border-radius:5px;background:#f7f7f3;border:1px solid #ecece4}
+  .tool-line2{height:7px;border-radius:4px;background:#efeee6}
+  .composer{margin:0 16px 14px;border:1px solid #e3e3d9;border-radius:11px;padding:11px 12px;min-height:64px;display:flex;flex-direction:column;gap:9px;background:#fff}
+  .composer .ph{font-size:11px;color:#a6a69b}
+  .composer .cbar{display:flex;align-items:center;gap:6px;font-size:10px;color:#8f8f84;margin-top:auto}
+  .composer .send{margin-left:auto;width:26px;height:26px;border-radius:50%;background:#dfe6e0;color:#8ea594;display:grid;place-items:center;font-size:11px}
+
+  /* Phone card */
+  .phone{width:390px;height:860px;flex:none;border:7px solid #35352e;border-radius:32px;overflow:hidden;background:#f6f6f3;box-shadow:var(--shadow-mock);position:relative}
+  .ph-screen{height:100%;display:flex;flex-direction:column;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;background:#f6f6f3}
+  .ph-top{padding:20px 16px 0;display:flex;align-items:flex-start}
+  .ph-top h3{margin:0;font-size:34px;line-height:1.1;font-weight:650;letter-spacing:-.6px}
+  .ph-plus{margin-left:auto;width:44px;height:44px;border-radius:50%;background:#eaf2eb;color:#4f745b;display:grid;place-items:center;font-size:20px}
+  .ph-sub{margin:8px 16px 0;font-size:12.5px;color:#8b8b81;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .ph-sub .rdot{width:5px;height:5px;border-radius:50%;background:var(--a-green)}
+  .ph-seg{margin:12px 16px 10px;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:11px;background:rgba(118,118,128,.12)}
+  .ph-seg span{display:grid;place-items:center;min-height:32px;border-radius:9px;font-size:14px;color:#55554c}
+  .ph-seg .on{background:#fff;color:#262622;font-weight:500;box-shadow:0 1px 3px rgba(32,32,24,.14)}
+  .ph-list{flex:1;min-height:0;overflow:hidden;padding:0 12px}
+  .card{background:#fff;border-radius:16px;box-shadow:0 .5px 1px rgba(0,0,0,.04);margin-bottom:10px;overflow:hidden}
+  .crow{display:flex;align-items:center;gap:10px;padding:13px 12px 11px}
+  .ctile{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;flex:none}
+  .ctile.t1{background:linear-gradient(145deg,#eff6ef,#dfeadd);color:#4d735a}
+  .ctile.t2{background:linear-gradient(145deg,#f8f0e6,#efdfcf);color:#8a6742}
+  .ctext{min-width:0;flex:1}
+  .ctext b{display:block;font-size:17px;line-height:1.25;font-weight:620;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ctext small{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11.5px;color:#94948a;white-space:nowrap;overflow:hidden}
+  .ctext small i{width:5px;height:5px;border-radius:50%;background:var(--a-green);flex:none}
+  .ctext .path{display:block;margin-top:2px;font:10.5px var(--a-mono);color:#a3a398;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cmore{margin-left:auto;width:36px;height:36px;border-radius:50%;background:#f0f0ea;color:#8e8e93;display:grid;place-items:center;flex:none;font-size:14px}
+  .sh{display:flex;align-items:center;padding:0 6px 0 16px;min-height:52px;border-top:.5px solid rgba(85,85,75,.16);background:#fff}
+  .sh .snode{width:20px;height:20px;border-radius:6px;background:#edf3ee;color:#6f8a74;display:grid;place-items:center;flex:none;margin-right:9px}
+  .sh .stxt{min-width:0;flex:1}
+  .sh b{display:block;font-size:15px;font-weight:600;line-height:1.25;letter-spacing:-.2px}
+  .sh small{display:flex;align-items:center;gap:5px;margin-top:2px;font-size:11.5px;color:#8b8b81;white-space:nowrap;overflow:hidden}
+  .sh small .bicon{color:#a3a398}
+  .sh small .dot{width:5px;height:5px;border-radius:50%;background:var(--a-green);flex:none}
+  .shact{width:44px;height:44px;display:grid;place-items:center;color:#8e8e93;flex:none}
+  .convrow{display:flex;align-items:center;gap:10px;min-height:46px;padding:0 12px 0 45px;border-top:.5px solid rgba(85,85,75,.16);font-size:15px;color:#262622}
+  .convrow .cstate{width:22px;height:22px;border-radius:50%;border:1.2px solid #c9c9bd;display:grid;place-items:center;flex:none;color:#99998d;font-size:10px}
+  .convrow .cstate.run{border:1.8px solid #c7d8cb;border-top-color:#5e886c}
+  .convrow .cname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .convrow .ctime{font-size:12.5px;color:#a3a398;flex:none}
+  .ph-add{display:flex;align-items:center;gap:8px;min-height:46px;padding:0 16px 0 45px;border-top:.5px solid rgba(85,85,75,.16);color:#3f7254;font-size:15px;background:#fff}
+  .ph-add.tight{padding-left:16px;font-weight:500}
+  .ph-add .plus{color:#3f7254;font-size:16px}
+  .wtsh{padding:14px 16px 7px;border-top:.5px solid rgba(85,85,75,.16);background:#fbfbf8;font-size:10px;font-weight:600;letter-spacing:.06em;color:#a3a398}
+  .wrow{display:flex;align-items:center;min-height:54px;padding:0 6px 0 14px;border-top:.5px solid rgba(85,85,75,.16);background:#fff}
+  .wrow .chev{width:13px;color:#a3a398;display:grid;place-items:center;font-size:10px}
+  .wrow .wtile{width:30px;height:30px;border-radius:8px;background:#edf4ee;color:#6f8a74;display:grid;place-items:center;margin-left:10px}
+  .wrow .wtext{display:flex;flex-direction:column;gap:1px;margin-left:10px;min-width:0;flex:1}
+  .wrow .wtext b{font:500 13.5px var(--a-mono);letter-spacing:-.3px;color:#33332e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wrow .wtext small{font-size:11.5px;color:#a3a398}
+  .wrow .wmore{width:44px;height:54px;display:grid;place-items:center;color:#8e8e93;flex:none}
+  .wnew{display:flex;align-items:center;gap:12px;min-height:54px;padding:8px 16px;border-top:.5px solid rgba(85,85,75,.16);background:#fcfcf8}
+  .wnew .plus{width:30px;height:30px;border-radius:50%;background:#eaf2eb;color:#4f745b;display:grid;place-items:center;font-size:15px;flex:none}
+  .wnew .wt{display:flex;flex-direction:column;gap:1px}
+  .wnew b{font-size:15px;font-weight:500;color:#3f5f4c;line-height:1.3}
+  .wnew small{font-size:11.5px;color:#a0a096}
+  .ph-foot{margin-top:auto;display:flex;align-items:center;gap:6px;padding:11px 16px;border-top:.5px solid rgba(85,85,75,.16);font-size:11px;color:#8b8b81;background:#f6f6f3}
+  .ph-foot i{width:5px;height:5px;border-radius:50%;background:#70917a}
+  .ph-foot .set{margin-left:auto;color:#8e8e93}
+
+  .notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;margin-top:16px}
+  .note{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:12px 14px;min-width:0}
+  .note h3{margin:0 0 5px;font-size:10px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+  .note p{margin:0;font-size:12px;line-height:1.65;color:var(--ink-soft)}
+
+  @media (max-width:900px){
+    .notes{grid-template-columns:1fr}
+    .app{width:100%;height:auto;min-height:600px;flex-direction:column}
+    .side{width:100%;border-right:0;border-bottom:1px solid var(--a-line);padding-bottom:16px}
+    .main{display:none}
+    .menu{left:auto;right:14px;top:280px}
+    .phone{width:min(390px,100%);height:auto;min-height:860px;border-width:5px}
+    .ph-screen{min-height:848px}
+  }
+  @media (max-width:520px){
+    .page{padding-block:30px 60px}
+    .stage{padding:12px}
+    .frame-wrap{width:100%}
+    .phone{border-width:4px;border-radius:26px}
+  }
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <p class="eyebrow">Sidebar · one tree</p>
+    <h1>项目是根，工作区是枝，对话是叶</h1>
+    <p class="lede">只改侧栏这一棵树：项目保留文件夹块，工作区缩成一行挂在树的竖线上，对话再缩进一层挂在枝上。工作区始终展开，标题只当组名，选中和运行状态都落在对话行。</p>
+    <div class="chips">
+      <span><i></i>一条竖线贯穿</span>
+      <span><i></i>工作区一行</span>
+      <span><i></i>不折叠</span>
+      <span><i></i>选中落在对话</span>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>桌面侧栏</h2>
+      <p>竖线从项目文件夹的中心落下，经过每个工作区节点；对话从节点右侧伸出。工作区悬停时出现 ＋ 和 ⋯；⋯ 菜单里是新建对话、重命名工作区、关闭工作区。</p>
+    </div>
+    <div class="stage">
+      <div class="frame-wrap">
+        <div class="app">
+          <aside class="side">
+            <div class="brand"><span class="logo"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 2v12M2 8h12M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/></svg></span><span class="wordmark">better<span> herdr</span></span></div>
+            <div class="newp"><span style="font-size:13px">＋</span>新建项目<kbd>本地项目</kbd></div>
+            <div class="seg"><span class="on">项目 4</span><span>归档 3</span></div>
+            <div class="head"><span>项目</span><span class="run"><i></i>1 进行中</span></div>
+            <div class="list">
+              <div class="proj"><span class="ptile t1"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4l1.5 2H14v6.5H2z"/></svg></span><span class="pbody"><span class="pname">vibe-coding-system</span><span class="pstatus">2 个工作区<span class="sep">·</span>3 天前</span></span><span class="pmore">⋯</span></div>
+              <div class="proj"><span class="ptile t2"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 12.5V4.5h4l1.5 2H12"/><path d="M2.6 12.5 4.8 8H15l-2.2 4.5z"/></svg></span><span class="pbody"><span class="pname">better-herder-ui</span><span class="pstatus"><i></i>1 进行中<span class="sep">·</span>2 个工作区</span></span><span class="pmore">⋯</span></div>
+              <div class="plist">
+                <div class="ws">
+                  <div class="ws-head">
+                    <span class="ws-node"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4" r="1.4"/><circle cx="4" cy="12" r="1.4"/><circle cx="12" cy="4" r="1.4"/><path d="M4 5.4v5.2M12 5.4A6 6 0 0 1 6 11.4"/></svg></span>
+                    <span class="ws-name">主工作区</span>
+                    <span class="ws-meta"><span class="dot"></span>3 对话</span>
+                    <span class="ws-actions"><span class="ws-act">＋</span><span class="ws-act">⋯</span></span>
+                  </div>
+                  <div class="convs">
+                    <div class="conv selected"><span class="cstate run"></span><span class="cname">ppanel 多 agent 消息失效</span><span class="ctime">22:32</span></div>
+                    <div class="conv"><span class="cstate">✓</span><span class="cname">项目一体化打包部署</span><span class="ctime">19:54</span></div>
+                    <div class="conv"><span class="cstate">✓</span><span class="cname">herdr 中新建会话与新建 tab</span><span class="ctime">21:58</span></div>
+                  </div>
+                </div>
+                <div class="ws">
+                  <div class="ws-head">
+                    <span class="ws-node"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4" r="1.4"/><circle cx="4" cy="12" r="1.4"/><circle cx="12" cy="4" r="1.4"/><path d="M4 5.4v5.2M12 5.4A6 6 0 0 1 6 11.4"/></svg></span>
+                    <span class="ws-name">新功能探索</span>
+                    <span class="ws-meta">1 对话</span>
+                    <span class="ws-actions"><span class="ws-act">＋</span><span class="ws-act">⋯</span></span>
+                  </div>
+                  <div class="convs"><div class="conv"><span class="cstate">✓</span><span class="cname">Herdr 会话模型</span><span class="ctime">18:20</span></div></div>
+                </div>
+                <div class="ws-new"><span class="plus">＋</span><span class="txt">新建工作区</span></div>
+                <div class="wts">
+                  <div class="wts-head"><span>WORKTREES</span><b>1</b></div>
+                  <div class="wt"><span class="chev">›</span><span class="wtile"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4" r="1.4"/><circle cx="4" cy="12" r="1.4"/><circle cx="12" cy="4" r="1.4"/><path d="M4 5.4v5.2M12 5.4A6 6 0 0 1 6 11.4"/></svg></span><span class="wtext"><span class="wbranch">weeco/session-workspace</span><span class="wsub">1 个工作区</span></span><span class="wmore">⋯</span></div>
+                </div>
+              </div>
+              <div class="proj"><span class="ptile t1"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4l1.5 2H14v6.5H2z"/></svg></span><span class="pbody"><span class="pname">mypagent</span><span class="pstatus">3 个工作区<span class="sep">·</span>41 分钟前</span></span><span class="pmore">⋯</span></div>
+            </div>
+            <div class="foot"><i></i>Herdr 已连接<span class="gear">⚙</span></div>
+          </aside>
+          <div class="main">
+            <div class="top"><div class="tmain"><b>主工作区</b><small>对话 ppanel 多 agent 消息失效 · main · 3 个对话 · 4 个分屏</small></div><div class="tact">＋ ⧉</div></div>
+            <div class="tabs"><span class="tab"><i class="tdot"></i>ppanel 多 agent 消息失效 · 进行中<span class="tx">×</span></span><span class="tab" style="border-color:transparent;color:#a3a398">＋</span></div>
+            <div class="feed">
+              <div class="tool-line2" style="width:64%"></div>
+              <div class="toolline"><span>思考过程</span><span style="margin-left:auto">›</span></div>
+              <div class="bubble">越改越偏了，反回来，根据实际情况重新改</div>
+              <div class="toolline"><span>Edit</span><span style="color:#8f8f84">src/styles.css</span><span style="margin-left:auto">已应用</span></div>
+              <div class="tool-line2" style="width:52%"></div>
+              <div class="tool-line2" style="width:68%"></div>
+            </div>
+            <div class="composer"><span class="ph">向 ppanel 多 agent 消息失效 发送消息，@ 添加文件，/ 查看命令</span><span class="cbar">＋ DeepSeek-V4-Flash · high<span class="send">↑</span></span></div>
+          </div>
+        </div>
+        <p class="cap"><b>桌面</b> · 项目 → 工作区 → 对话，一条竖线串起来</p>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note"><h3>根</h3><p>项目保留 30px 文件夹块，竖线从它的中心落下。展开和收起仍由文件夹块承担，不再额外加箭头。</p></div>
+      <div class="note"><h3>枝</h3><p>工作区压成一行：18px 节点 + 名称 + 右侧对话数，常开。当前工作区不再整行加底色，状态只落在它下面的对话行。</p></div>
+      <div class="note"><h3>叶</h3><p>对话 30px，细线 + 短横线连回工作区；选中项是浅绿药丸，时间随之变绿。工作区悬停才出现 ＋ 和 ⋯。</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>手机</h2>
+      <p>项目卡片保留。工作区仍是卡片内的一段：20px 分支节点 + 名称 + 副行，对话缩进到名称下方，点击区保持 46px。</p>
+    </div>
+    <div class="stage">
+      <div class="frame-wrap">
+        <div class="phone">
+          <div class="ph-screen">
+            <div class="ph-top"><h3>项目</h3><span class="ph-plus">＋</span></div>
+            <div class="ph-sub">4 个项目 · 8 个工作区<span class="rdot"></span>1 个进行中</div>
+            <div class="ph-seg"><span class="on">项目 4</span><span>归档 3</span></div>
+            <div class="ph-list">
+              <div class="card">
+                <div class="crow"><span class="ctile t1"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4l1.5 2H14v6.5H2z"/></svg></span><span class="ctext"><b>vibe-coding-system</b><small>2 个工作区 · 3 天前</small><span class="path">~/Developer/vibe-coding-system</span></span><span class="cmore">⋯</span></div>
+              </div>
+              <div class="card">
+                <div class="crow"><span class="ctile t2"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4l1.5 2H14v6.5H2z"/></svg></span><span class="ctext"><b>better-herder-ui</b><small><i></i>1 进行中 · 2 个工作区</small><span class="path">~/Developer/better-herder-ui</span></span><span class="cmore">⋯</span></div>
+                <div class="sh"><span class="snode"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4" r="1.4"/><circle cx="4" cy="12" r="1.4"/><circle cx="12" cy="4" r="1.4"/><path d="M4 5.4v5.2M12 5.4A6 6 0 0 1 6 11.4"/></svg></span><span class="stxt"><b>主工作区</b><small><span>main</span><span>3 个对话</span><span class="dot"></span><span>1 进行中</span><span>刚刚</span></small></span><span class="shact">＋</span><span class="shact">⋯</span></div>
+                <div class="convrow"><span class="cstate run"></span><span class="cname">ppanel 多 agent 消息失效</span><span class="ctime">22:32</span></div>
+                <div class="convrow"><span class="cstate">✓</span><span class="cname">项目一体化打包部署</span><span class="ctime">19:54</span></div>
+                <div class="convrow"><span class="cstate">✓</span><span class="cname">herdr 中新建会话与新建 tab 的关系</span><span class="ctime">21:58</span></div>
+                <div class="ph-add"><span class="plus">＋</span>新建对话</div>
+                <div class="ph-add tight" style="border-top:.5px solid rgba(85,85,75,.16)"><span class="plus">＋</span>新建工作区</div>
+                <div class="wtsh">WORKTREES 1</div>
+                <div class="wrow"><span class="chev">›</span><span class="wtile"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4" r="1.4"/><circle cx="4" cy="12" r="1.4"/><circle cx="12" cy="4" r="1.4"/><path d="M4 5.4v5.2M12 5.4A6 6 0 0 1 6 11.4"/></svg></span><span class="wtext"><b>weeco/session-workspace</b><small>1 个工作区</small></span><span class="wmore">⋯</span></div>
+                <div class="wnew"><span class="plus">＋</span><span class="wt"><b>新建 Worktree</b><small>在独立目录里开一个新分支</small></span></div>
+              </div>
+            </div>
+            <div class="ph-foot"><i></i>Herdr 已连接<span class="set">⚙</span></div>
+          </div>
+        </div>
+        <p class="cap"><b>手机</b> · 卡片不变，工作区有节点，对话缩进一层</p>
+      </div>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr);max-width:400px;margin-top:10px;align-self:center">
+        <div class="note"><h3>手机保留什么</h3><p>项目卡片、一条工作区展开、46px 的点击区和分隔线都不动；工作区标题多一个分支节点，和桌面同源。</p></div>
+        <div class="note"><h3>为什么手机不画竖线</h3><p>iOS 列表靠缩进和分隔线表达层级，竖线会和分隔线打架。桌面才用竖线树。</p></div>
+      </div>
+    </div>
+  </section>
+</div>

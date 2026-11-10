@@ -1,6 +1,7 @@
 # 会话/对话/分屏原型
 
 > 状态：用户已确认（2026-11-10）。静态 HTML，不连接后端；直接浏览器打开即可。
+> 后续修订（2026-11-10）：侧栏第三级已承担对话（tab）导航，桌面页面内不再保留对话 tab 行；新建分屏改由顶栏 `+`，分屏行只在多于一个 pane 时出现且行内没有 `+`。原型中的桌面两层 tab 与行内 `+` 仅作历史参考，实现以「侧栏对话导航 + 顶栏新建分屏」为准。手机 N1 轨道不变。
 > 设计文档：[../../session-workspace/plan.md](../../session-workspace/plan.md)
 
 ## 文件
@@ -9,7 +10,7 @@
 | --- | --- | --- |
 | [tab-panes.html](tab-panes.html) | 桌面 A–D 的 tab 内 pane 展示方式；早期手机 mock | 桌面部分参考；手机部分已被取代 |
 | [mobile-switcher.html](mobile-switcher.html) | N1 横向状态轨（已选）；N2 纵向总览（备选） | N1 已选 |
-| [create-tab-split.html](create-tab-split.html) | 桌面/iPad 横屏两层 tab 行；iPad 竖屏与手机状态轨；新建对话/分屏；分屏列表 | 已确认 |
+| [create-tab-split.html](create-tab-split.html) | 桌面/iPad 横屏两层 tab 行；iPad 竖屏与手机状态轨；新建对话/分屏；分屏列表 | 桌面两层 tab 已被「侧栏导航 + 单层分屏行」取代；其余交互仍有效 |
 
 ## 已确认的关键交互
 

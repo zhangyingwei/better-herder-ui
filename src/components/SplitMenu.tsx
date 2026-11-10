@@ -1,17 +1,21 @@
 import type { Agent, AgentCapability } from '../../shared/types';
 import { KIND_LABELS } from '../agent-kind';
 import { AgentMark } from './AgentMark';
-import { Icon, ListRow, Popover, Sheet } from '../ui';
+import { Icon, ListRow, Overlay, Popover, Sheet } from '../ui';
 import './split-menu.css';
 
 const KINDS: Agent['kind'][] = ['claude', 'codex', 'pi'];
 
 /**
- * The one split menu for both layouts: a popover on desktop/iPad portrait, a
- * bottom sheet on phones. Splits are always left/right (Herdr's `pane.split`
- * right), so there is no direction choice; the browser is not created here.
+ * The one split menu for every layout: the topbar `+` opens the old centred
+ * dialog on desktop/iPad landscape, the rail's split `+` anchors a popover on
+ * iPad portrait, and phones use the bottom sheet. Splits are always
+ * left/right (Herdr's `pane.split` right), so there is no direction choice;
+ * the browser is not created here.
  */
-export function SplitMenu({ popover, anchor, title, paneCount, capabilities, busyKind, error, onChoose, onClose }: {
+export function SplitMenu({ dialog = false, popover, anchor, title, paneCount, capabilities, busyKind, error, onChoose, onClose }: {
+  /** Topbar entry: the previous centred dialog instead of an anchored popover. */
+  dialog?: boolean;
   /** Desktop and iPad portrait anchor a popover; phones use the bottom sheet. */
   popover: boolean;
   anchor?: HTMLElement | null;
@@ -65,6 +69,7 @@ export function SplitMenu({ popover, anchor, title, paneCount, capabilities, bus
     {error && <p className="inline-error split-menu-error" role="alert">{error}</p>}
   </div>;
 
+  if (dialog) return <Overlay open title="新建分屏" onClose={onClose} initialFocus="self">{body}</Overlay>;
   return popover
     ? <Popover open mobile={false} anchor={anchor ?? null} onClose={onClose} title="新建分屏" width={280} initialFocus="self">{body}</Popover>
     : <Sheet open onClose={onClose} title="新建分屏" navAction="cancel" mobile>{body}</Sheet>;

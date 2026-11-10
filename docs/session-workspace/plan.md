@@ -281,7 +281,8 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 - `projectGroups` 保留：主项目 + worktree。
 - 项目下渲染 session 行；session 下渲染 conversation 行。
 - 会话行：标题、分支、运行/等待、未读、时间。
-- 对话行：标题、状态、未读。
+- 对话行：标题、状态、未读；桌面的对话切换只走侧栏，页面内不再重复一层对话 tab。
+- 页面内只在多于一个 pane 时显示分屏 tab 行；顶栏 `+` 新建分屏，侧栏会话行 `+` 新建对话；顶栏 meta 行补充当前对话名。
 - `newSession(projectId)`、`newPanel(sessionId)`；选中 Agent 后走“新建对话 → 启动”。
 - `collapsed` 控制项目；`collapsedSessions` 控制会话。
 - 项目菜单去掉重命名；新增会话重命名。
@@ -496,13 +497,13 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 
 **新建对话（tab）**
 
-- 桌面 / iPad 横屏：对话行末尾 `+`；点击立即 `tab.create`，选中新 tab，显示 Agent 选择页。
+- 桌面 / iPad 横屏：对话导航在侧栏；侧栏会话行 `+` 新建对话。点击立即 `tab.create`，选中新 tab，显示 Agent 选择页。
 - iPad 竖屏 / 手机：顶栏 `+`，或 N1 状态轨末尾的「＋ 新建对话」卡。
 - 新对话只创建 root shell，不自动 `pane.split`。
 
 **新建分屏（split）**
 
-- 桌面 / iPad 横屏：分屏行末尾 `+` → popover，选择 Agent（Claude/Codex/Pi）或终端。
+- 桌面 / iPad 横屏：顶栏 `+` → popover，选择 Agent（Claude/Codex/Pi）或终端。分屏 tab 行只在多于一个 pane 时出现，行内不再放 `+`。
 - iPad 竖屏 / 手机：每张对话卡的分屏条末尾 `+` → iPad popover / 手机 sheet；可以直接给非当前对话新建分屏，成功后自动切到该对话和新分屏。
 - 方向固定为**左右分屏（垂直分隔线）**，`pane.split` 固定向右，**不提供方向选择**。
 - 浏览器不在工作台创建；菜单只提示“由 Agent 打开 terminal-browser”。

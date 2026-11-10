@@ -45,6 +45,17 @@ function tabParts(html: string): string[] {
   return html.split('<div class="agent-tab').slice(1).filter(part => !part.startsWith('s"'));
 }
 
+test('the row is the only in-page tab level and owns no create button', () => {
+  const panes = mergePaneEntries([agent('a', 'Claude')], [], [], ['a']);
+  const html = renderToStaticMarkup(createElement(compiled.exports.PaneTabs, {
+    panes, activeId: 'a', completionSeen: {}, attentionSeen: {},
+    onSelect: () => {}, onCloseAgent: () => {}, onClosePane: () => {},
+  }));
+  assert.match(html, /role="tablist" aria-label="分屏"/);
+  assert.doesNotMatch(html, /tab-level-label/, 'the conversation row no longer shares this level label');
+  assert.doesNotMatch(html, /tab-add/, 'new splits come from the topbar +, not this row');
+});
+
 test('desktop tabs interleave the browser pane where Herdr puts it', () => {
   const panes = mergePaneEntries([agent('a', 'Claude')], [browser('p', '团队空间')], [], ['p', 'a']);
   const html = render(panes, 'p');

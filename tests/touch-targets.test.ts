@@ -19,15 +19,13 @@ function block(css: string, selector: string): string {
  * These are the targets the verifier measured below 44pt. Their visual size
  * stays small; the boxes around them grow so a finger can hit them.
  */
-test('phone rail title, facepile and split + are at least 44pt', () => {
+test('phone conversation tabs and fixed strip actions are 44pt or taller', () => {
   const rail = read('../src/components/session-rail.css');
-  assert.match(block(rail, '.rail-card-title'), /min-height:\s*44px/, 'the conversation title hit area is 44 high');
-  const stack = block(rail, '.pane-stack');
-  assert.match(stack, /min-height:\s*44px/, 'the facepile hit area is 44 high');
-  assert.match(stack, /min-width:\s*44px/, 'the facepile hit area is 44 wide');
-  const add = block(rail, '.pane-add');
-  assert.match(add, /width:\s*44px/);
-  assert.match(add, /height:\s*44px/);
+  assert.match(block(rail, '.conv-tab{'), /height:\s*48px/, 'each conversation tab is 48 high');
+  assert.match(block(rail, '.conv-pane-btn,.conv-new'), /height:\s*48px/, 'the fixed strip actions fill the 48px strip');
+  assert.match(block(rail, '.conv-pane-btn{'), /width:\s*46px/, 'the split button is 46 wide');
+  assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation button is 44 wide');
+  assert.doesNotMatch(rail, /\.rail-card-title|\.pane-stack|\.pane-add/, 'the card rail targets are gone');
 });
 
 test('session actions and topbar buttons are 44pt on touch layouts', () => {

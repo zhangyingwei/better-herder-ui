@@ -118,7 +118,7 @@ export function UiGallery() {
         <div style={{ display: 'grid', gap: 10, maxWidth: 520 }}>
           <ListRow title="权限模式" detail="完整权限，危险操作会询问" leading={<Icon name="lock" />} trailing={<Icon name="chevron" />} role="radio" aria-checked selected />
           <ListRow title="文件" detail="~/Developer/better-herder-ui" leading={<Icon name="folder" />} size="sm" />
-          <Field label="分支" optional="可修改" hint="已根据当前会话建议一个名字">
+          <Field label="分支" optional="可修改" hint="已根据当前工作区建议一个名字">
             <input defaultValue="feat/design-system" />
           </Field>
           <StateView kind="empty" title="还没有项目" detail="接入一个项目开始" action={<Button size="sm">接入项目</Button>} />
@@ -190,7 +190,7 @@ export function UiGallery() {
 
       <AlertDialog
         open={alertOpen}
-        title="关闭会话？"
+        title="关闭工作区？"
         message="未发送的草稿会保留。"
         actions={[
           { label: '取消', tone: 'cancel', onSelect: () => setAlertOpen(false) },

@@ -1123,7 +1123,7 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return transportSnapshot(); });
-  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无会话历史存储' }));
+  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
     if (!Array.isArray(value)) fail('访问目录必须是字符串数组');
@@ -1249,7 +1249,7 @@ export async function createApp(options: AppOptions) {
     return { path, name };
   });
   function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('项目不存在或已关闭', 404); return value; }
-  function session(id: string) { const value = snapshot().sessions.find(s => s.id === id); if (!value) fail('会话不存在或已关闭', 404); return value; }
+  function session(id: string) { const value = snapshot().sessions.find(s => s.id === id); if (!value) fail('工作区不存在或已关闭', 404); return value; }
   function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('对话不存在或已关闭', 404); return value; }
   function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
   /** A project groups every session on one canonical checkout. */
@@ -1394,7 +1394,7 @@ export async function createApp(options: AppOptions) {
   }
   app.get<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
     await ready(); const owner = project(request.params.id);
-    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的工作区', 409);
     const result = await transport.call<any>('worktree.list', { workspace_id: anchor.id }).catch(worktreeFailure);
     const worktrees = (Array.isArray(result?.worktrees) ? result.worktrees : []).map((item: unknown) => worktreeSummary(item)).filter((item: WorktreeSummary | null): item is WorktreeSummary => Boolean(item));
     const { branches, current } = await gitBranches(owner.path);
@@ -1406,7 +1406,7 @@ export async function createApp(options: AppOptions) {
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
     await ready(); const owner = project(request.params.id), body = object(request.body);
-    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的工作区', 409);
     const branch = optionalText(body.branch, 200), base = optionalText(body.base, 200);
     const label = optionalText(body.label, 120), destination = expandHome(optionalText(body.path, 4096));
     if (branch && !(await validBranchName(owner.path, branch))) fail('分支名称无效');
@@ -1426,7 +1426,7 @@ export async function createApp(options: AppOptions) {
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees/open', async request => {
     await ready(); const owner = project(request.params.id), body = object(request.body);
-    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的工作区', 409);
     const destination = expandHome(optionalText(body.path, 4096)), branch = optionalText(body.branch, 200);
     if (!destination && !branch) fail('请选择一个 Worktree');
     if (destination) {
@@ -1466,19 +1466,19 @@ export async function createApp(options: AppOptions) {
     await ready();
     const owner = session(request.params.id);
     const raw = object(request.body).name;
-    if (typeof raw !== 'string') fail('会话名称无效', 400);
+    if (typeof raw !== 'string') fail('工作区名称无效', 400);
     const name = raw.trim();
-    if (!name) fail('会话名称不能为空', 400);
-    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('会话名称最多 80 个字符，且不能包含控制字符', 400);
+    if (!name) fail('工作区名称不能为空', 400);
+    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('工作区名称最多 80 个字符，且不能包含控制字符', 400);
     try {
       await source.renameSession(owner.id, name);
     } catch (error) {
       if (error instanceof HerdrClientError) {
-        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('会话不存在或已关闭', 404);
+        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('工作区不存在或已关闭', 404);
         if (error.code === 'timeout' || error.code === 'closed' || error.code === 'protocol_error') {
           fail('Herdr 连接已中断，改名结果未确认；请刷新后检查名称。', 503);
         }
-        fail('Herdr 无法重命名这个会话，请稍后重试。', 409);
+        fail('Herdr 无法重命名这个工作区，请稍后重试。', 409);
       }
       throw error;
     }
@@ -1512,8 +1512,8 @@ export async function createApp(options: AppOptions) {
     const requested = typeof body.projectId === 'string' ? project(body.projectId) : undefined;
     let path = rawPath ? await resolveProjectPath(expandHome(rawPath)) : requested?.path;
     // Both forms may arrive together; they must name the same checkout, never two.
-    if (rawPath && requested && !samePath(requested.path, path!) && projectIdForPath(path!) !== requested.id) fail('项目与会话路径不一致', 409);
-    if (!path) fail(requested ? '项目没有可用目录，无法新建会话' : '缺少项目路径或项目', requested ? 409 : 400);
+    if (rawPath && requested && !samePath(requested.path, path!) && projectIdForPath(path!) !== requested.id) fail('项目与工作区路径不一致', 409);
+    if (!path) fail(requested ? '项目没有可用目录，无法新建工作区' : '缺少项目路径或项目', requested ? 409 : 400);
     const owner = requested ?? projectForPath(path);
     if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     const created = await transport.call<any>('workspace.create', { cwd: path, label: optionalText(body.label, 120) || owner?.name || basename(path), focus: false });
@@ -1533,14 +1533,14 @@ export async function createApp(options: AppOptions) {
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', async request => {
     await ready(); const owner = session(request.params.id), body = plainObject(request.body);
     const tabIds = new Set(snapshot().panels.filter(item => item.sessionId === owner.id).map(item => item.id));
-    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) fail('这个会话中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) fail('这个工作区中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
     try {
       await closeWorkspaceGroup(owner.id, false);
     } catch (error) {
       // A session close never silently widens into a repository-group close.
       if (error instanceof HerdrClientError) {
-        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('会话不存在或已关闭', 404);
-        if (error.code === 'confirmation_required') fail('这个会话关联着 Worktree 工作区，请先关闭整组或删除 Worktree。', 409);
+        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('工作区不存在或已关闭', 404);
+        if (error.code === 'confirmation_required') fail('这个工作区属于一个 Worktree 组，请先关闭整组或删除 Worktree。', 409);
       }
       throw error;
     }
@@ -1565,7 +1565,7 @@ export async function createApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/panels', async request => {
     await ready(); const owner = project(request.params.id);
     const ownerSession = recentSession(owner.id, typeof object(request.body).sessionId === 'string' ? String(object(request.body).sessionId) : undefined);
-    if (!ownerSession) fail('项目下没有可用的会话', 409);
+    if (!ownerSession) fail('项目下没有可用的工作区', 409);
     const created = await transport.call<any>('tab.create', { workspace_id: ownerSession.id, cwd: source.sessionPath(ownerSession.id) || null, label: optionalText(object(request.body).label, 120) || null, focus: false });
     source.rememberRootPane(created?.tab?.tab_id, created?.root_pane?.pane_id ?? created?.pane?.pane_id);
     await source.refreshFresh(); const value = panel(created.tab.tab_id);
@@ -1581,7 +1581,7 @@ export async function createApp(options: AppOptions) {
     await ready(); const tab = panel(request.params.id), body = plainObject(request.body);
     // Contract: closing the last tab deletes the whole workspace and kills its
     // processes, while `tab.close` still answers ok. Refuse before calling it.
-    if (snapshot().panels.filter(item => item.sessionId === tab.sessionId).length <= 1) fail('这是会话的最后一个对话，请关闭会话', 409);
+    if (snapshot().panels.filter(item => item.sessionId === tab.sessionId).length <= 1) fail('这是工作区的最后一个对话，请关闭工作区', 409);
     const agents = snapshot().agents.filter(agent => agent.panelId === tab.id);
     if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && body.force !== true) fail('这个对话中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
     await transport.call('tab.close', { tab_id: tab.id });
@@ -1604,7 +1604,7 @@ export async function createApp(options: AppOptions) {
       const members = snapshot().projects.filter(item => targets.has(item.id));
       const source = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
       const anchor = worktreeAnchor(source.id, 'source');
-      if (!anchor) fail('项目下没有可用的会话', 409);
+      if (!anchor) fail('项目下没有可用的工作区', 409);
       await closeWorkspaceGroup(anchor.id, true);
     } else {
       // A session close must not silently widen to the repository group.
@@ -1679,12 +1679,12 @@ export async function createApp(options: AppOptions) {
       const failedCheckouts: { path: string; error: string }[] = [];
       const createdIds: string[] = [];
       const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
-      const createError = (error: unknown) => messageOf(error, '无法创建会话');
+      const createError = (error: unknown) => messageOf(error, '无法创建工作区');
       const worktreeError = (error: unknown) => error instanceof HerdrClientError
         ? worktreeErrors[error.code] ?? 'Herdr 无法打开这个 Worktree，请检查目录后重试。'
         : messageOf(error, '无法打开这个 Worktree');
       const createSession = async (cwd: string, title: string) => {
-        const label = title.trim() || basename(cwd) || '新会话';
+        const label = title.trim() || basename(cwd) || '新工作区';
         const created = await transport.call<any>('workspace.create', { cwd, label, focus: false });
         createdIds.push(String(created.workspace.workspace_id));
         return String(created.workspace.workspace_id);
@@ -1717,7 +1717,7 @@ export async function createApp(options: AppOptions) {
             failedWorktrees.push({ name: basename(checkout.path), path: checkout.path, error: message });
             continue;
           }
-          const titles = checkout.sessions.length ? checkout.sessions : [basename(worktreePath) || '新会话'];
+          const titles = checkout.sessions.length ? checkout.sessions : [basename(worktreePath) || '新工作区'];
           let failure = '';
           try {
             // The anchor accounts for the checkout's first session. No label is passed, so an
@@ -1804,7 +1804,7 @@ export async function createApp(options: AppOptions) {
       else if (kind === 'codex') args.push('-c', `model_reasoning_effort=${JSON.stringify(reasoning)}`);
       else args.push('--thinking', reasoning);
     }
-    if (startingAgents.has(tab.id)) fail('正在当前会话启动 Agent，请稍候', 409);
+    if (startingAgents.has(tab.id)) fail('正在当前对话启动 Agent，请稍候', 409);
     startingAgents.add(tab.id);
     try {
       // A new conversation starts its Agent in the tab's root pane only; `split: true`
@@ -1928,7 +1928,7 @@ export async function createApp(options: AppOptions) {
     // Native behavior (verified 2026-11-10, herdr 0.9.3): closing a tab's only pane
     // deletes the whole workspace, exactly like closing the last tab. Keep the guard
     // until Herdr offers a way to close just the Agent and leave a shell behind.
-    if (peers.length <= 1) fail('这是对话的最后一个 Agent，关闭会删除整个会话，请改为关闭对话', 409);
+    if (peers.length <= 1) fail('这是对话的最后一个 Agent，关闭会删除整个对话，请改为关闭对话', 409);
     if (['running', 'queued'].includes(target.status) && object(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
     await transport.call('pane.close', { pane_id: target.id });
     source.clearAgentConfig(target.id);
@@ -1961,7 +1961,7 @@ export async function createApp(options: AppOptions) {
     // The last pane closes its tab with it; closing the session's last tab would
     // delete the whole workspace and every Agent in it.
     if (siblings.length <= 1 && tab && current.panels.filter(item => item.sessionId === tab.sessionId).length <= 1) {
-      fail('这是会话的最后一个对话，请关闭会话');
+      fail('这是工作区的最后一个对话，请关闭工作区');
     }
     await transport.call('pane.close', { pane_id: pane.id });
     terminalSessions.close(pane.id);
