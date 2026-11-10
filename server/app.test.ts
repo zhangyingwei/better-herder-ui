@@ -62,6 +62,8 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   onSendKeys?: (params: Record<string, unknown>) => void | Promise<void>;
   /** Test-only branch labels for worktree workspaces; Herdr reports branches in worktree.list, not the snapshot. */
   worktreeBranches = new Map<string, string>();
+  /** Test-only: holds session reads so a test can prove a route does not wait for a refresh. */
+  snapshotGate?: Promise<void>;
   dirtyWorktrees = new Set<string>();
   /** Herdr keeps git worktree metadata across a workspace close; reopening the checkout gets it back. */
   closedWorktrees = new Map<string, NonNullable<NativeSnapshot['workspaces'][number]['worktree']>>();
@@ -75,6 +77,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
     let result: unknown;
     switch (method) {
       case 'session.snapshot':
+        if (this.snapshotGate) await this.snapshotGate;
         result = { snapshot: structuredClone({ ...this.native, agents: this.native.panes.filter(pane => pane.agent) }) };
         break;
       case 'agent.read': {
@@ -923,6 +926,22 @@ test('a Codex Agent without agent_session shows its terminal once the workbench 
   assert.equal(messages.filter(message => message.role === 'user').length, 1, 'the prompt itself is still visible');
 });
 
+test('message admission reaches the queue without waiting for a full session refresh', async t => {
+  const f = await setup(t);
+  let release!: () => void;
+  f.herdr.snapshotGate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const accepted = await Promise.race([
+      f.call('POST', `/api/agents/${A1}/messages`, { content: '你好', requestId: 'admission-without-refresh' }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('admission waited for a full session refresh')), 2000)),
+    ]);
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(accepted.json<{ accepted: boolean }>().accepted, true);
+    const queued = f.server.snapshot().pending.find(item => item.agentId === A1);
+    assert.ok(queued, 'the message reached the queue before the next full refresh');
+  } finally { release(); }
+});
+
 test('agent command catalogs are project-scoped and slash sends are guarded', async t => {
   const f = await setup(t);
   const commandsDir = join(f.root, 'one', '.claude', 'commands');
@@ -961,6 +980,9 @@ test('a Pi Agent rejected as an unnamed agent is prompted by typing into its TUI
   const f = await setup(t);
   const pane = f.herdr.native.panes[0];
   Object.assign(pane, { agent: 'pi', agent_status: 'idle' });
+  // Queue admission uses the last poll instead of forcing a refresh; like the app's 750 ms loop,
+  // this test has to let that poll observe the pane's new kind before sending.
+  await f.server.source.refresh();
   f.herdr.onPrompt = () => { throw new Error(`agent ${A1} is not an active named agent`); };
   const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '你好', requestId: 'pi-typed' });
   assert.equal(sent.statusCode, 200, sent.body);
@@ -2807,6 +2829,34 @@ test('agents close through Herdr without emptying a panel or silently killing a 
   const forced = await f.call('DELETE', `/api/agents/${runningId}`, { force: true });
   assert.equal(forced.statusCode, 200, forced.body);
   assert.equal(f.herdr.callsFor('pane.close').length, 2);
+});
+
+test('terminal and browser panes close through the pane route without emptying a project', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes.push({ pane_id: 'herdr-pane-terminal', workspace_id: W1, tab_id: T1, cwd: '/tmp', agent_status: 'idle' } as any);
+  await f.server.source.refresh();
+  const closed = await f.call('DELETE', '/api/panes/herdr-pane-terminal', {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('pane.close').at(-1)?.params, { pane_id: 'herdr-pane-terminal' });
+  await f.server.source.refreshFresh();
+  assert.equal(f.server.snapshot().terminalPanes.some(pane => pane.id === 'herdr-pane-terminal'), false);
+
+  // The only pane of the only panel in its project would take the tab with it.
+  assert.equal((await f.call('DELETE', '/api/panes/herdr-pane-empty', {})).statusCode, 400);
+  assert.equal((await f.call('DELETE', '/api/panes/herdr-pane-missing', {})).statusCode, 404);
+  assert.equal((await f.call('DELETE', `/api/panes/${A1}`, {})).statusCode, 404, 'Agents keep their own close route');
+});
+
+test('a browser pane closes by its pane id like a terminal pane', async t => {
+  const browserPane = { id: 'herdr-pane-browser', panelId: T1, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 };
+  const f = await setup(t, false, undefined, { browserPaneDiscovery: async panes => panes.some(pane => pane.pane_id === browserPane.id) ? [browserPane] : [] });
+  f.herdr.native.panes.push({ pane_id: browserPane.id, workspace_id: W1, tab_id: T1, cwd: '/tmp', agent_status: 'idle' } as any);
+  await f.server.source.refresh();
+  const closed = await f.call('DELETE', `/api/panes/${browserPane.id}`, {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('pane.close').at(-1)?.params, { pane_id: browserPane.id });
+  await f.server.source.refreshFresh();
+  assert.equal(f.server.snapshot().browserPanes.some(pane => pane.id === browserPane.id), false);
 });
 
 test('closing an Agent tab selects its right neighbor, the left one at the end, and leaves an inactive tab alone', async t => {

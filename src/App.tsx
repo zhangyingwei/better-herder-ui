@@ -10,7 +10,7 @@ import { userErrorText } from './error-copy';
 import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
 import { samePath } from './path-utils';
-import { applyEvent, mergeMessage, rebaseSnapshot } from './state';
+import { addPanel, applyEvent, mergeMessage, rebaseSnapshot } from './state';
 import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
 import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView } from './tool-preference';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
@@ -46,7 +46,7 @@ import { AgentSwitcher } from './components/AgentSwitcher';
 import { PaneTabs } from './components/PaneTabs';
 import { BrowserPaneView } from './components/BrowserPaneView';
 import { TerminalPaneView } from './components/TerminalPaneView';
-import { isStalePaneId, mergePaneEntries, paneTabsVisible, resolvePaneSelection } from './panes';
+import { isStalePaneId, mergePaneEntries, neighbourPaneId, paneTabsVisible, resolvePaneSelection, type ClosablePaneEntry } from './panes';
 import { AttentionBanner } from './components/AttentionBanner';
 import { EmptyState, PanelLoading } from './components/EmptyState';
 import { Wordmark } from './components/Wordmark';
@@ -361,6 +361,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
+  /** The project whose new panel is being created; its row shows the wait instead of the menu. */
+  const [creatingPanelFor, setCreatingPanelFor] = useState('');
   // The sidebar has two views; archives live on the server, so the choice is this view's own.
   const [sidebarView, setSidebarView] = useState<SidebarView>('projects');
   const [archivingProject, setArchivingProject] = useState<Project>();
@@ -387,6 +389,10 @@ export default function App() {
   const [worktreeExpanded, setWorktreeExpanded] = useState<Record<string, boolean>>({});
   const [closingPanel, setClosingPanel] = useState<Panel>();
   const [closingAgent, setClosingAgent] = useState<Agent>();
+  const [closingPane, setClosingPane] = useState<ClosablePaneEntry>();
+  // Stays set for the pane's whole close: the request, then the snapshot that
+  // finally drops it. Its tab/card shows a spinner until then.
+  const [closingPaneId, setClosingPaneId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   // An inline shell icon opens the rail on this task; the value is transient, not persisted.
   const [backgroundFocus, setBackgroundFocus] = useState<{ agentId: string; taskId: string; at: number } | null>(null);
@@ -641,6 +647,31 @@ export default function App() {
   // The panel/agent confirmations keep their subject while animating out.
   const shownClosingPanel = useRetained(closingPanel);
   const shownClosingAgent = useRetained(closingAgent);
+  const closingPaneTitle = closingPane
+    ? closingPane.kind === 'terminal' ? closingPane.terminal.title || '终端' : closingPane.browser.title || '浏览器分屏'
+    : '';
+  const closingPanelId = closingPane
+    ? closingPane.kind === 'terminal' ? closingPane.terminal.panelId : closingPane.browser.panelId
+    : '';
+  const closingPaneIsLast = closingPane ? [
+    ...(state?.agents ?? []).filter(item => item.panelId === closingPanelId && !item.parentAgentId),
+    ...(state?.browserPanes ?? []).filter(item => item.panelId === closingPanelId),
+    ...(state?.terminalPanes ?? []).filter(item => item.panelId === closingPanelId),
+  ].length <= 1 : false;
+  // The pane leaves the snapshot a moment after the request returns; keep its
+  // tab marked as closing until the server agrees it is gone.
+  useEffect(() => {
+    if (!closingPaneId) return;
+    const present = (state?.terminalPanes ?? []).some(item => item.id === closingPaneId)
+      || (state?.browserPanes ?? []).some(item => item.id === closingPaneId);
+    if (!present) setClosingPaneId('');
+  }, [closingPaneId, state?.terminalPanes, state?.browserPanes]);
+  // A close whose snapshot never lands must not pin a spinner forever.
+  useEffect(() => {
+    if (!closingPaneId) return;
+    const timer = window.setTimeout(() => setClosingPaneId(''), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [closingPaneId]);
   // The rail is this view's own too: a panel opens with the default rail here, and
   // only this device's own remembered choice changes it. The live browser's
   // url/viewport/zoom stay shared because they describe one server-side page.
@@ -1082,13 +1113,18 @@ export default function App() {
     } finally { setAgentLaunching(null); setBusy(false); }
   }
   async function newPanel(projectId: string) {
+    if (creatingPanelFor) return;
     setMenuProject('');
+    setCreatingPanelFor(projectId);
     try {
       const created = await api<Panel>(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' });
+      // Open the new conversation now. The panel is already in the server's view; waiting for the
+      // next snapshot put a 7.5 MB reset in front of this page on phones.
+      setState(previous => previous ? addPanel(previous, created) : previous);
       setLocalPanelId(created.id);
       setSwipedPanel('');
       if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
-    } catch (e) { reportError(userErrorText(e)); }
+    } catch (e) { reportError(userErrorText(e)); } finally { setCreatingPanelFor(''); }
   }
   async function copyProjectPath(target: Project) {
     try {
@@ -1179,6 +1215,33 @@ export default function App() {
       setClosingAgent(undefined);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
+  async function closePane() {
+    if (!closingPane) return;
+    setBusy(true);
+    const pane = closingPane.kind === 'terminal' ? closingPane.terminal : closingPane.browser;
+    // Herdr hands focus to a neighbour; pick the same one locally so a
+    // terminal-only tab does not fall back to the launcher after its active
+    // pane closes.
+    const neighbour = neighbourPaneId(panes, pane.id);
+    // Mark the tab immediately: the dialog closes when the request returns, but
+    // the pane itself lingers until the next snapshot.
+    setClosingPaneId(pane.id);
+    try {
+      await api(`/api/panes/${encodeURIComponent(pane.id)}`, { method: 'DELETE', body: '{}' });
+      // Drop the choice now; the next snapshot names whatever pane takes its
+      // place. A terminal-only tab has no Agent to fall back to, so an empty
+      // choice there must pick the remaining pane instead of the launcher.
+      const chooseNeighbour = panelUi.activePaneId === pane.id
+        || (!panelUi.activePaneId && !agent);
+      if (panel?.id === pane.panelId && chooseNeighbour) {
+        patchPanelUi({ activePaneId: neighbour ?? '' });
+      }
+      setClosingPane(undefined);
+    } catch (e) {
+      setClosingPaneId('');
+      reportError(userErrorText(e));
+    } finally { setBusy(false); }
+  }
   async function refreshCapabilities() {
     if (refreshing) return;
     setRefreshing(true);
@@ -1236,7 +1299,8 @@ export default function App() {
       return { ...current, messages, agents: current.agents.map(item => {
         if (item.id !== agentId) return item;
         const historyIdentity = page.identity ?? item.history?.identity;
-        return { ...item, history: { cursor: page.cursor, hasMore: page.hasMore, ...(historyIdentity ? { identity: historyIdentity } : {}) } };
+        const anchors = item.history?.anchors;
+        return { ...item, history: { cursor: page.cursor, hasMore: page.hasMore, ...(historyIdentity ? { identity: historyIdentity } : {}), ...(anchors?.length ? { anchors } : {}) } };
       }) };
     });
   }
@@ -1306,7 +1370,7 @@ export default function App() {
   // tools rail must hand focus and Tab back to the stack while one is open.
   // The overlay stack also sees portals outside this component's tree (for
   // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
-  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || worktreeCreateFor || archivingProject || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || agentPickerOpen || preview || menuProject);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
@@ -1697,14 +1761,18 @@ export default function App() {
                 </span>
               </button>
               {!mobile && <span className="project-row-actions">
-                <button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={16} /></button>
+                {creatingPanelFor === p.id
+                  ? <span className="project-creating" role="status" aria-label="正在新建会话"><span className="panel-loading-spinner" aria-hidden="true" /></span>
+                  : <button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={16} /></button>}
               </span>}
-              {mobile && <button className="project-more-mobile" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={17} /></button>}
+              {mobile && (creatingPanelFor === p.id
+                ? <span className="project-creating project-creating-mobile" role="status" aria-label="正在新建会话"><span className="panel-loading-spinner" aria-hidden="true" /></span>
+                : <button className="project-more-mobile" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={17} /></button>)}
             </div>
             {menuProject === p.id && renderProjectMenu(p)}
             <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
               <div className="panel-sessions">{panels.map(renderSessionRow)}</div>
-              {mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(p.id)}><Glyph name="plus" size={15} />新建会话</button></div>}
+              {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingPanelFor === p.id} onClick={() => void newPanel(p.id)}>{creatingPanelFor === p.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
               {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && (mobile || group.worktrees.length > 0) && <div className="worktree-section">
                 <div className="worktree-section-head">
                   <span>WORKTREES</span>
@@ -1725,12 +1793,12 @@ export default function App() {
                           <span className="worktree-icon" aria-hidden="true"><Glyph name="branch" size={14} /></span>
                           <span className="worktree-text"><span className="worktree-branch">{worktreeBranch}</span><span className="worktree-sub">{worktreeWaitingCount > 0 ? `${worktreeWaitingCount} 等待回答 · ` : ''}{worktreeRunningCount > 0 ? `${worktreeRunningCount} 进行中 · ` : ''}{worktreePanels.length} 个会话</span></span>
                         </button>
-                        <button className="project-action worktree-more" title="Worktree 操作" aria-label={`${worktreeBranch} 操作`} aria-expanded={menuProject === wt.id} onClick={event => openProjectMenu(wt.id, event.currentTarget)}><Glyph name="more" size={16} /></button>
+                        <button className="project-action worktree-more" title="Worktree 操作" aria-label={creatingPanelFor === wt.id ? '正在新建会话' : `${worktreeBranch} 操作`} aria-expanded={menuProject === wt.id} disabled={creatingPanelFor === wt.id} onClick={event => openProjectMenu(wt.id, event.currentTarget)}>{creatingPanelFor === wt.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="more" size={16} />}</button>
                       </div>
                       {menuProject === wt.id && renderProjectMenu(wt)}
                       <AnimatePresence initial={false}>{open && <motion.div className="panel-list worktree-panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
                         {worktreePanels.map(renderSessionRow)}
-                        {mobile && <div className="project-actions"><button type="button" className="project-add" onClick={() => void newPanel(wt.id)}><Glyph name="plus" size={15} />新建会话</button></div>}
+                        {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingPanelFor === wt.id} onClick={() => void newPanel(wt.id)}>{creatingPanelFor === wt.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
                       </motion.div>}</AnimatePresence>
                     </div>;
                   })}
@@ -1763,8 +1831,8 @@ export default function App() {
         <section className="conversation-column" aria-label="Agent 对话" inert={(mobile || narrowTools) && panelUi.toolOpen}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {paneTabsVisible(panes) && (mobile
-            ? <AgentSwitcher key={panel?.id} agents={peers} browsers={panelBrowsers} terminals={panelTerminals} paneOrder={state?.paneOrder ?? []} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} />
-            : <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} />)}
+            ? <AgentSwitcher key={panel?.id} agents={peers} browsers={panelBrowsers} terminals={panelTerminals} paneOrder={state?.paneOrder ?? []} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />
+            : <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}
           {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前会话还没有 Agent。启动一个，或直接使用这个会话的终端。' : '当前会话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
@@ -1832,6 +1900,21 @@ export default function App() {
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingAgent(undefined) },
         { label: busy ? '关闭中…' : mobile ? '关闭 Agent' : '关闭标签页', tone: 'destructive' as const, busy, onSelect: () => void closeAgent() },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(closingPane)}
+      title={closingPane?.kind === 'browser' ? '关闭浏览器分屏' : '关闭终端'}
+      onClose={() => setClosingPane(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>{closingPane?.kind === 'browser'
+          ? `将关闭浏览器分屏「${closingPaneTitle}」，这个页面也会关闭。`
+          : `将关闭终端「${closingPaneTitle}」，其中的进程会立即终止。`}</p>
+        {closingPaneIsLast && <p className="inline-warning">这是该会话的最后一个分屏，关闭后会话也会关闭。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingPane(undefined) },
+        { label: busy ? '关闭中…' : closingPane?.kind === 'browser' ? '关闭浏览器分屏' : '关闭终端', tone: 'destructive' as const, busy, onSelect: () => void closePane() },
       ]}
     />
     {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage connected={connected} capabilities={state?.capabilities ?? []} runningCount={liveRuns.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} keepKeyboardOpen={keepKeyboardOpen} onKeepKeyboardChange={changeKeepKeyboard} /></Modal>}

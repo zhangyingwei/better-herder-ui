@@ -14,6 +14,9 @@ export type PaneEntry =
   | { kind: 'browser'; id: string; browser: BrowserPane }
   | { kind: 'terminal'; id: string; terminal: TerminalPane };
 
+/** Non-Agent panes close through the pane route; Agents keep their own close flow. */
+export type ClosablePaneEntry = Extract<PaneEntry, { kind: 'terminal' | 'browser' }>;
+
 /**
  * Interleave Agents, browsers and terminals by `paneOrder`. A pane Herdr has
  * not reported yet (or a stale id) sorts after every known pane; `Array#sort`
@@ -53,6 +56,17 @@ export function resolvePaneSelection(entries: PaneEntry[], paneId: string | unde
 /** A remembered pane can disappear with its terminal; that selection must fall back, not render nothing. */
 export function isStalePaneId(entries: PaneEntry[], paneId: string | undefined): boolean {
   return Boolean(paneId) && !entries.some(entry => entry.id === paneId);
+}
+
+/**
+ * The pane Herdr focuses after one closes: the next pane in order, else the
+ * previous one. The workbench applies the same choice locally so closing the
+ * active pane of a terminal-only tab does not fall back to the launcher.
+ */
+export function neighbourPaneId(entries: PaneEntry[], paneId: string): string | undefined {
+  const index = entries.findIndex(entry => entry.id === paneId);
+  if (index < 0) return undefined;
+  return (entries[index + 1] ?? entries[index - 1])?.id;
 }
 
 /** One pane needs no tab bar; the conversation already says what it is. */

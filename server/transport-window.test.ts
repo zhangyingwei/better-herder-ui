@@ -143,3 +143,32 @@ test('a message order that disagrees with offsets disables trimming', () => {
   const input = snapshot([agent('a1', 'id-1')], messages);
   assert.equal(projectSnapshot(input, offsets, { messages: 2, bytes: Number.POSITIVE_INFINITY }), input, 'an offset order that disagrees with the array keeps every message');
 });
+
+test('user anchors survive even when their messages are trimmed', () => {
+  const messages = Array.from({ length: 40 }, (_, index) => ({
+    ...message(`m${index}`, 'a1'),
+    role: index % 4 === 0 ? 'user' as const : 'assistant' as const,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+  }));
+  const input = snapshot([agent('a1', 'id-1')], messages);
+  const projected = projectSnapshot(input, offsetsFor(messages, 'id-1'), { messages: 10, bytes: Number.POSITIVE_INFINITY });
+  const anchors = projected.agents[0].history?.anchors ?? [];
+  assert.deepEqual(anchors.map(anchor => anchor.id), messages.filter(item => item.role === 'user').map(item => item.id), 'every prompt keeps an anchor');
+  assert.ok(!projected.messages.some(item => item.id === 'm0'), 'the first prompt is outside the message window');
+  assert.equal(anchors.find(anchor => anchor.id === 'm0')?.text, 'm0', 'its anchor still carries the quote');
+});
+
+test('untrimmed Agents still expose anchors and non-Claude/child Agents do not', () => {
+  const messages = Array.from({ length: 4 }, (_, index) => ({
+    ...message(`m${index}`, 'a1'),
+    role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+  }));
+  const untrimmed = projectSnapshot(snapshot([agent('a1', 'id-1')], messages), offsetsFor(messages, 'id-1'), { messages: 100, bytes: Number.POSITIVE_INFINITY });
+  assert.deepEqual(untrimmed.agents[0].history?.anchors?.map(anchor => anchor.id), ['m0', 'm2'], 'a small session still carries anchors');
+
+  const codex = projectSnapshot(snapshot([agent('a1', 'id-1', 'codex')], messages), offsetsFor(messages, 'id-1'), { messages: 1, bytes: 1 });
+  assert.equal(codex.agents[0].history?.anchors, undefined, 'Codex has no rail anchors');
+
+  const child = projectSnapshot(snapshot([agent('child', undefined, 'claude', 'parent')], messages), new Map(), { messages: 1, bytes: 1 });
+  assert.equal(child.agents[0].history?.anchors, undefined, 'a subagent has no rail anchors');
+});

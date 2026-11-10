@@ -33,10 +33,10 @@ function terminal(id: string, title: string): TerminalPane {
   return { id, panelId: 'tab', title, cwd: '/work', order: 0 };
 }
 
-function render(panes: ReturnType<typeof mergePaneEntries>, activeId: string) {
+function render(panes: ReturnType<typeof mergePaneEntries>, activeId: string, closingId?: string) {
   assert.equal(typeof compiled.exports.PaneTabs, 'function', 'PaneTabs must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.PaneTabs, {
-    panes, activeId, completionSeen: {}, attentionSeen: {}, onSelect: () => {}, onCloseAgent: () => {},
+    panes, activeId, completionSeen: {}, attentionSeen: {}, closingId, onSelect: () => {}, onCloseAgent: () => {}, onClosePane: () => {},
   }));
 }
 
@@ -55,14 +55,14 @@ test('desktop tabs interleave the browser pane where Herdr puts it', () => {
   assert.match(html, /aria-selected="true"[^>]*class="agent-tab-switch"[^>]*>[\s\S]*团队空间/);
 });
 
-test('a browser tab has no close button; an Agent tab keeps one', () => {
+test('every tab has a close button, each keyed to its own pane', () => {
   const panes = mergePaneEntries([agent('a', 'Claude')], [browser('p', '团队空间')], [], ['p', 'a']);
   const html = render(panes, 'a');
   const tabs = tabParts(html);
   assert.equal(tabs.length, 2);
-  assert.equal((html.match(/class="agent-tab-close"/g) ?? []).length, 1, 'only the Agent tab can be closed');
+  assert.equal((html.match(/class="agent-tab-close"/g) ?? []).length, 2, 'both tabs can be closed');
   assert.match(html, /aria-label="关闭 Claude 标签页"/);
-  assert.doesNotMatch(html, /关闭 团队空间/);
+  assert.match(html, /aria-label="关闭 团队空间 标签页"/);
   assert.match(tabs[0], /团队空间/);
 });
 
@@ -75,12 +75,29 @@ test('the active tab follows the selected pane id', () => {
   assert.match(tabs[1], /团队空间/);
 });
 
-test('a terminal tab renders with the prompt icon and no close button', () => {
+test('a terminal tab renders with the prompt icon and its close button', () => {
   const panes = mergePaneEntries([agent('a', 'Claude')], [], [terminal('t', '~/Developer/app')], ['t', 'a']);
   const html = render(panes, 't');
   const tabs = tabParts(html);
   assert.equal(tabs.length, 2);
   assert.match(tabs[0], /aria-label="终端：~\/Developer\/app"/);
   assert.match(tabs[0], /aria-selected="true"/);
-  assert.doesNotMatch(html, /关闭 ~\/Developer\/app/);
+  assert.match(html, /aria-label="关闭 ~\/Developer\/app 标签页"/);
+});
+
+test('a closing pane keeps its tab, blocked and spinning until the snapshot drops it', () => {
+  const panes = mergePaneEntries([agent('a', 'Claude')], [browser('p', '团队空间')], [terminal('t', '终端')], ['p', 't', 'a']);
+  const html = render(panes, 'a', 't');
+  const tabs = tabParts(html);
+  assert.equal(tabs.length, 3, 'the closing tab is not removed early');
+  const closing = tabs.find(tab => tab.includes('终端：'));
+  assert.ok(closing, 'the closing terminal tab is rendered');
+  assert.match(closing!, /^ is-closing"/);
+  assert.match(closing!, /aria-busy="true"/);
+  assert.match(closing!, /disabled=""/, 'the closing tab cannot be switched to');
+  assert.match(closing!, /class="agent-tab-close is-closing" role="status" aria-label="正在关闭"/);
+  assert.match(closing!, /notice-spinner/);
+  assert.doesNotMatch(closing!, /aria-label="关闭 终端 标签页"/, 'the close button is replaced by the spinner');
+  assert.match(html, /aria-label="关闭 团队空间 标签页"/, 'other tabs keep their close buttons');
+  assert.match(html, /aria-label="关闭 Claude 标签页"/);
 });

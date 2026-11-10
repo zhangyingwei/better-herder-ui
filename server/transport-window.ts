@@ -1,4 +1,4 @@
-import type { Agent, Message, Snapshot } from '../shared/types.js';
+import type { Agent, HistoryAnchor, Message, Snapshot } from '../shared/types.js';
 
 /**
  * The wire window for one top-level Claude Agent. Messages stay untouched internally;
@@ -23,6 +23,29 @@ export interface WindowOffsets {
 /** The bytes one message adds to the JSON wire payload. */
 function wireBytes(message: Message): number {
   return Buffer.byteLength(JSON.stringify(message), 'utf8');
+}
+
+/** The one-line quote the conversation rail shows for a message of mine. */
+function anchorText(message: Message): string {
+  for (const block of message.blocks) {
+    if (block.type === 'text' && block.text.trim()) return block.text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (block.type === 'command') return `/${block.name}${block.args ? ` ${block.args}` : ''}`.slice(0, 80);
+  }
+  return '（附件）';
+}
+
+/** User-message anchors stay available even when their full messages fall outside the window. */
+function anchorsFor(value: Snapshot): Map<string, HistoryAnchor[]> {
+  const anchors = new Map<string, HistoryAnchor[]>();
+  for (const agent of value.agents) {
+    if (agent.parentAgentId || agent.kind !== 'claude' || !agent.history?.identity) continue;
+    const list = value.messages
+      .filter(message => message.agentId === agent.id && message.role === 'user')
+      .slice(-200)
+      .map(message => ({ id: message.id, text: anchorText(message), createdAt: message.createdAt }));
+    if (list.length) anchors.set(agent.id, list);
+  }
+  return anchors;
 }
 
 /**
@@ -56,7 +79,8 @@ export function projectSnapshot(
     if (!identity || entry.identity !== identity) continue;
     topLevel.set(agent.id, entry);
   }
-  if ((!topLevel.size && !children.size) || !value.messages.length) return value;
+  const anchors = anchorsFor(value);
+  if ((!topLevel.size && !children.size && !anchors.size) || !value.messages.length) return value;
 
   const byAgent = new Map<string, Message[]>();
   for (const message of value.messages) {
@@ -106,9 +130,17 @@ export function projectSnapshot(
     // Subagents have no paging entry: never invent a history field for them.
     if (topLevel.has(agentId)) histories.set(agentId, { cursor, hasMore: cursor > 0, identity: entry.identity });
   }
-  if (!trimmedAgents.size) return value;
+  // Anchors describe the whole native tail window, not just the messages that survive it.
+  for (const [agentId, list] of anchors) {
+    const agent = value.agents.find(item => item.id === agentId);
+    const history = histories.get(agentId) ?? agent?.history;
+    if (history) histories.set(agentId, { ...history, anchors: list });
+  }
+  if (!trimmedAgents.size && !histories.size) return value;
 
-  const messages = value.messages.filter(message => !trimmedAgents.has(message.agentId) || keep.has(message.id));
+  const messages = trimmedAgents.size
+    ? value.messages.filter(message => !trimmedAgents.has(message.agentId) || keep.has(message.id))
+    : value.messages;
   const agents = value.agents.map(agent => {
     const history = histories.get(agent.id);
     return history ? { ...agent, history } : agent;

@@ -40,6 +40,11 @@
 .agent-card-state.is-attention{color:#8a6a2f}
 .agent-card-state.is-error{color:var(--color-danger)}
 .agent-card-state.is-cancelled{color:#a09a8a}
+/* A closing pane's card stays in the rail with a spinner until the snapshot
+   drops it; the global disabled fade is too faint for the state line. */
+.agent-card.is-closing{opacity:.7;cursor:default;background:var(--color-fill)}
+.agent-card-state.is-closing{color:var(--color-muted-strong)}
+.agent-card-state.is-closing .notice-spinner{width:9px;height:9px;border-width:1.3px}
 
 /* The close menu reuses the drawer's action sheet; phones only, so no overrides. */
 .agent-menu .action-sheet-title{max-width:100%}

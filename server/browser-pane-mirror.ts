@@ -279,6 +279,9 @@ export class BrowserPaneMirror {
     client.on('error', stop);
   }
 
+  /** The pane this mirror belongs to; the close route stops it before the pane vanishes. */
+  get paneId(): string { return this.pane.id; }
+
   async start(): Promise<void> {
     this.timer = setTimeout(() => this.fail('浏览器分屏首帧超时'), this.options.firstFrameTimeoutMs);
     this.timer.unref?.();

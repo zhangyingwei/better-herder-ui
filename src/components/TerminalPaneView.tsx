@@ -3,7 +3,6 @@ import type { TerminalPane } from '../../shared/types';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import { takeTerminalFrames } from '../terminal-frame-meter';
-import { Icon } from '../ui';
 import { InlineNotice } from './Notices';
 import './terminal-pane.css';
 
@@ -81,7 +80,6 @@ export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile:
 
   const retry = () => setAttempt(value => value + 1);
   const url = ticket ? `/api/panes/${encodeURIComponent(pane.id)}/terminal?ticket=${encodeURIComponent(ticket)}` : '';
-  const title = pane.title || '终端';
   const notice = ticketError
     ? { text: ticketError, retry: true }
     : engine === 'error'
@@ -91,14 +89,6 @@ export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile:
         : undefined;
 
   return <div className="terminal-pane" role="region" aria-label="终端分屏">
-    <div className="terminal-pane-bar">
-      <Icon name="terminal" size={14} className="terminal-pane-icon" />
-      <div className="terminal-pane-meta">
-        <strong title={title}>{title}</strong>
-        {!mobile && pane.cwd && <span title={pane.cwd}>{pane.cwd}</span>}
-      </div>
-      <span className="terminal-pane-pill">{mobile ? '终端' : '可输入'}</span>
-    </div>
     <div className="terminal-pane-stage">
       {engine === 'ready' && ticket && <Suspense fallback={<div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}>
         <GhosttyTerminal

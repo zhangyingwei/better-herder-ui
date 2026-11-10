@@ -244,6 +244,9 @@
 .cv-rail-tick:hover::after, .cv-rail-tick:focus-visible::after { background: #a3a399; }
 .cv-rail-tick.is-current { width: 22px; }
 .cv-rail-tick.is-current::after { background: var(--color-ink-secondary); }
+/* A prompt above the loaded window: the tick asks for its page before the jump. */
+.cv-rail-tick.is-loading::after { background: #8f9c8a; animation: cv-rail-pulse 1s ease-in-out infinite; }
+@keyframes cv-rail-pulse { 50% { opacity: .35; } }
 /* Hovering a tick floats the message back in, over the column, like the capsule it replaced. */
 .cv-rail-peek { position: absolute; right: calc(100% + 14px); top: 50%; transform: translateY(-50%); width: max-content; max-width: 320px; padding: 9px 13px; border: 1px solid rgba(120, 120, 110, .14); border-radius: var(--radius-xl); background: rgba(251, 251, 249, .95); box-shadow: 0 8px 28px -14px rgba(38, 38, 36, .3); color: #45453f; font-size: var(--text-base); line-height: 1.6; text-align: left; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; opacity: 0; visibility: hidden; transition: opacity var(--dur-base) ease, visibility 0s var(--dur-base); }
 .cv-rail-tick:hover .cv-rail-peek, .cv-rail-tick:focus-visible .cv-rail-peek { opacity: 1; visibility: visible; transition: opacity var(--dur-base) ease; }

@@ -1,4 +1,4 @@
-import type { Agent, Message, MessageBlock, Snapshot, StateEvent } from '../shared/types';
+import type { Agent, HistoryAnchor, Message, MessageBlock, Panel, Snapshot, StateEvent } from '../shared/types';
 function compareMessages(a: Message, b: Message) { return a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId); }
 /** Identity of one block inside a message, used to merge two parses of the same message. */
 function blockKey(block: MessageBlock): string {
@@ -46,13 +46,28 @@ function sameBlocks(merged: Message, newer: Message): boolean {
  */
 const synthesized = (message: Message) => message.presentation === 'terminal';
 /**
+ * Keep every user-message anchor across a snapshot merge; the server's newest text wins
+ * for an id both sides know, and chronological order is restored once.
+ */
+function mergeAnchors(previous: HistoryAnchor[] = [], next: HistoryAnchor[] = []): HistoryAnchor[] {
+  if (!previous.length) return next;
+  if (!next.length) return previous;
+  const map = new Map<string, HistoryAnchor>();
+  for (const anchor of previous) map.set(anchor.id, anchor);
+  for (const anchor of next) map.set(anchor.id, anchor);
+  return [...map.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+/**
  * The server always reports its native-window cursor; a client that already paged
  * deeper keeps its own cursor while the transcript identity is unchanged. A new
  * session (or an Agent without an identity) takes the incoming record as-is.
  */
 function mergeHistory(previous: Agent | undefined, next: Agent): Agent {
   const identity = previous?.history?.identity;
-  return identity && next.history?.identity === identity ? { ...next, history: previous!.history } : next;
+  if (!identity || next.history?.identity !== identity) return next;
+  const prior = previous!.history!;
+  const anchors = mergeAnchors(prior.anchors, next.history?.anchors);
+  return { ...next, history: { ...prior, ...(anchors.length ? { anchors } : {}) } };
 }
 /**
  * A reset replaces live data, but history the client already paged in is its own and
@@ -94,6 +109,14 @@ function upsertMessage(records: Message[], record: Message): Message[] {
   let index = records.length;
   while (index > 0 && compareMessages(records[index - 1], record) > 0) index--;
   return index === records.length ? [...records, record] : [...records.slice(0, index), record, ...records.slice(index)];
+}
+/**
+ * A panel created locally joins the snapshot immediately, so the new conversation opens before
+ * the next snapshot arrives. The following reset replaces this copy with the server's.
+ */
+export function addPanel(state: Snapshot, panel: Panel): Snapshot {
+  if (state.panels.some(item => item.id === panel.id)) return state;
+  return { ...state, panels: [...state.panels, panel] };
 }
 export function applyEvent(state: Snapshot, event: StateEvent): Snapshot {
   if (event.seq <= state.seq) return state;

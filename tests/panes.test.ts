@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Agent, BrowserPane, TerminalPane } from '../shared/types.js';
-import { displayPaneUrl, isStalePaneId, mergePaneEntries, paneTabsVisible, resolvePaneSelection } from '../src/panes.js';
+import { displayPaneUrl, isStalePaneId, mergePaneEntries, neighbourPaneId, paneTabsVisible, resolvePaneSelection } from '../src/panes.js';
 
 function agent(id: string, name = id): Agent {
   return { id, panelId: 'tab', parentAgentId: null, kind: 'claude', name, status: 'idle', model: '', reasoning: '' };
@@ -76,6 +76,15 @@ test('a selection naming a vanished pane is stale', () => {
   assert.equal(isStalePaneId(entries, 't'), false);
   assert.equal(isStalePaneId(entries, ''), false, 'an empty selection is "none", not stale');
   assert.equal(isStalePaneId(entries, undefined), false);
+});
+
+test('closing a pane picks the next pane, else the previous one', () => {
+  const entries = mergePaneEntries([agent('a')], [browser('b')], [terminal('t')], ['b', 'a', 't']);
+  assert.equal(neighbourPaneId(entries, 'b'), 'a', 'a middle pane hands focus forward');
+  assert.equal(neighbourPaneId(entries, 'a'), 't');
+  assert.equal(neighbourPaneId(entries, 't'), 'a', 'the last pane falls back to the previous one');
+  assert.equal(neighbourPaneId(entries, 'gone'), undefined, 'an unknown pane has no neighbour');
+  assert.equal(neighbourPaneId(entries.slice(0, 1), 'b'), undefined, 'the only pane has no neighbour');
 });
 
 test('the mirror bar drops the local scheme but keeps the rest', () => {

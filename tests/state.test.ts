@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, mergeMessage, rebaseSnapshot } from '../src/state.js';
+import { addPanel, applyEvent, mergeMessage, rebaseSnapshot } from '../src/state.js';
 import type { Snapshot, StateEvent } from '../shared/types.js';
 test('replayed event is idempotent and independent messages retain ownership', () => {
   const state = { seq: 0, messages: [] } as unknown as Snapshot;
@@ -289,4 +289,36 @@ test('replaying the session-switch sequence is deterministic and idempotent', ()
   const second = events.reduce((state, event) => applyEvent(state, event), base());
   assert.deepEqual(first, second, 'the same event order always produces the same state');
   assert.equal(events.reduce((state, event) => applyEvent(state, event), first), first, 'replaying settled events is a no-op');
+});
+
+test('a locally created panel shows up before the snapshot confirms it', () => {
+  const state = { seq: 4, panels: [{ id: 'p1' }] } as unknown as Snapshot;
+  const created = { id: 'p2', projectId: 'w1', title: '面板 2', branch: '', createdAt: '', updatedAt: '' };
+  const next = addPanel(state, created);
+  assert.deepEqual(next.panels.map(item => item.id), ['p1', 'p2']);
+  assert.equal(next.seq, 4);
+  assert.equal(addPanel(next, created), next, 'the same panel must not be duplicated by a later reset');
+});
+
+test('rail anchors survive resets and same-identity upserts, and follow a new session', () => {
+  const anchored = (identity: string, anchors: { id: string; text: string; createdAt: string }[], cursor = 5) => ({
+    ...historyAgent('a1', identity, cursor, true),
+    history: { cursor, hasMore: true, identity, anchors },
+  });
+  const older = { id: 'u1', text: '第一条', createdAt: '2026-10-28T10:00:00.000Z' };
+  const newer = { id: 'u2', text: '第二条', createdAt: '2026-10-28T11:00:00.000Z' };
+  const third = { id: 'u3', text: '新会话', createdAt: '2026-10-28T12:00:00.000Z' };
+  const previous = { seq: 5, messages: [], agents: [anchored('session-1', [older])] } as unknown as Snapshot;
+
+  const upsert = { seq: 6, type: 'upsert', entity: 'agents', record: { ...historyAgent('a1', 'session-1', 20, true), status: 'running' } } as StateEvent;
+  assert.deepEqual(applyEvent(previous, upsert).agents[0].history?.anchors, [older], 'an upsert without anchors keeps the ones already known');
+
+  const nextState = { ...previous, seq: 7, agents: [anchored('session-1', [newer], 30)] } as unknown as Snapshot;
+  const merged = applyEvent(previous, { seq: 7, type: 'reset', snapshot: nextState } as StateEvent);
+  assert.deepEqual(merged.agents[0].history?.anchors?.map(anchor => anchor.id), ['u1', 'u2'], 'a reset merges both anchor lists');
+  assert.equal(merged.agents[0].history?.cursor, 5, 'the deeper local cursor is kept');
+
+  const switched = { ...previous, seq: 8, agents: [anchored('session-2', [third])] } as unknown as Snapshot;
+  const afterSwitch = applyEvent(previous, { seq: 8, type: 'reset', snapshot: switched } as StateEvent);
+  assert.deepEqual(afterSwitch.agents[0].history?.anchors, [third], 'a new transcript takes only its own anchors');
 });

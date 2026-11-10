@@ -583,6 +583,13 @@ html[data-animations-restart] :is(.startup.startup-loading, .startup-mark, .cv-r
 .project-row-actions .project-action{width:32px;height:32px;border-radius:var(--radius-circle);background:var(--color-fill-hover);color:var(--color-ios-label-3)}
 .project-row-actions .project-action:hover{background:var(--color-fill-selected);color:var(--color-ink-soft)}
 .project-row-actions .project-action:active{transform:scale(.94)}
+/* Creating a conversation answers on the row itself; the page opens once the server replies. */
+.project-creating{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:var(--radius-circle);color:#77776e}
+.project-creating .panel-loading-spinner{width:14px;height:14px}
+@media (max-width:959px){
+  .sidebar .project-creating-mobile{width:36px;height:36px;margin-right:4px}
+  .sidebar .project-add .panel-loading-spinner{width:14px;height:14px}
+}
 
 @media (min-width:960px){
   .project-group{margin:0 0 2px}

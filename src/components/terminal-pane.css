@@ -1,6 +1,6 @@
 /* Prompt icons (git branches, language logos) live in the Nerd Fonts private
-   use area. The symbols-only face is a fallback next to the mono font, not the
-   primary face, so ASCII keeps the app's monospace metrics. */
+   use area. The symbols-only face leads the terminal stack but covers only the
+   PUA, so ASCII keeps the text font's metrics. */
 @font-face{
   font-family:"Symbols Nerd Font Mono";
   src:url("/fonts/nerd/SymbolsNerdFontMono-Regular.woff2") format("woff2");
@@ -11,26 +11,6 @@
 .terminal-pane{
   position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;
   background:var(--color-fill);
-}
-.terminal-pane-bar{
-  flex:0 0 44px;display:flex;align-items:center;gap:9px;min-width:0;
-  padding:0 16px;background:var(--color-surface-raised);
-  border-bottom:1px solid var(--color-line);
-}
-.terminal-pane-icon{color:var(--color-muted-strong);flex:none}
-.terminal-pane-meta{min-width:0;flex:1;display:flex;align-items:baseline;gap:8px}
-.terminal-pane-meta strong{
-  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-size:var(--text-lg);font-weight:550;
-}
-.terminal-pane-meta span{
-  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-family:var(--font-mono);font-size:var(--text-sm);color:var(--color-muted-faint);
-}
-.terminal-pane-pill{
-  font-family:var(--font-mono);font-size:var(--text-2xs);line-height:1;letter-spacing:.02em;
-  color:var(--color-accent-ink);background:var(--color-accent-soft);
-  border-radius:var(--radius-xs);padding:4px 6px;white-space:nowrap;flex:none;
 }
 .terminal-pane-stage{
   position:relative;flex:1;min-height:0;background:var(--color-surface);
@@ -52,8 +32,6 @@
 .terminal-pane-notice{position:absolute;left:16px;right:16px;bottom:12px;z-index:2;justify-content:flex-start}
 
 @media (max-width:959px){
-  .terminal-pane-bar{flex-basis:40px;padding:0 12px;gap:7px;background:var(--color-white)}
-  .terminal-pane-meta span{display:none}
   .terminal-pane-loading,.terminal-pane-notice{left:10px;right:10px}
   .terminal-pane-fps{top:7px;right:8px;padding:3px 6px}
 }

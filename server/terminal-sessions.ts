@@ -394,6 +394,14 @@ export class TerminalPaneSessions {
     this.sessions.get(paneId)?.detach(client);
   }
 
+  /** Drop one pane's controller immediately; the pane itself is going away. */
+  close(paneId: string): void {
+    const session = this.sessions.get(paneId);
+    if (!session) return;
+    this.sessions.delete(paneId);
+    session.dispose();
+  }
+
   closeAll(): void {
     for (const session of this.sessions.values()) session.dispose();
     this.sessions.clear();

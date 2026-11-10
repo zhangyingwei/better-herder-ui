@@ -1267,6 +1267,12 @@ export async function createApp(options: AppOptions) {
     return [owner, ...snapshot().projects.filter(item => item.id !== owner.id && item.worktree?.repoKey === repoKey && item.worktree.isLinked)];
   }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
+  /**
+   * Queue admission never talks to Herdr: delivery runs later in `drainPending`. Waiting for a
+   * full refresh there held Enter for one to three seconds before the message reached the queue,
+   * while the composer had already cleared. The 750 ms poll is fresh enough for the status check.
+   */
+  function readyForQueue() { if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   app.post('/api/projects', async request => {
     // Resolve the path first: an existing Herdr project is readable regardless
     // of trust, and only a new workspace needs a trusted root.
@@ -1635,6 +1641,36 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { ok: true };
   });
+  // A plain terminal or a terminal-browser pane is closed by its pane id. The
+  // UI asks first; the server only enforces that a project keeps one session.
+  app.delete<{ Params: { id: string } }>('/api/panes/:id', async request => {
+    await ready();
+    const current = snapshot();
+    const pane = current.terminalPanes.find(item => item.id === request.params.id)
+      ?? current.browserPanes.find(item => item.id === request.params.id);
+    if (!pane) fail('分屏不存在或已关闭', 404);
+    const siblings = [
+      ...current.agents.filter(item => item.panelId === pane.panelId && !item.parentAgentId),
+      ...current.browserPanes.filter(item => item.panelId === pane.panelId),
+      ...current.terminalPanes.filter(item => item.panelId === pane.panelId),
+    ];
+    const tab = current.panels.find(item => item.id === pane.panelId);
+    // The last pane closes its tab with it, so the project needs another panel.
+    if (siblings.length <= 1 && tab && current.panels.filter(item => item.projectId === tab.projectId).length <= 1) {
+      fail('每个项目至少保留一个会话');
+    }
+    await transport.call('pane.close', { pane_id: pane.id });
+    terminalSessions.close(pane.id);
+    for (const mirror of [...paneMirrors]) if (mirror.paneId === pane.id) mirror.stop();
+    const panelPrefs = preferences.ui.panels[pane.panelId];
+    if (panelPrefs?.activePaneId === pane.id) {
+      await source.updateUi({ panels: { [pane.panelId]: { ...DEFAULT_PANEL_UI, ...panelPrefs, activePaneId: '' } } });
+    }
+    // The pane is already gone from Herdr; don't hold the close dialog on a full
+    // transcript refresh. The change event lands the removal in the snapshot.
+    void source.refreshFresh().catch(() => undefined);
+    return { ok: true };
+  });
   app.get<{ Params: { id: string }; Querystring: { before?: string; identity?: string } }>('/api/agents/:id/history', async request => {
     const before = Number(request.query.before);
     if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
@@ -1663,7 +1699,11 @@ export async function createApp(options: AppOptions) {
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
-      await ready(); const target = agent(request.params.id);
+      // The receipt entry below is registered right after this promise is created; yield once so
+      // admission updates that entry instead of running before it exists. The removed refresh
+      // used to provide the same gap.
+      await Promise.resolve();
+      readyForQueue(); const target = agent(request.params.id);
       if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
