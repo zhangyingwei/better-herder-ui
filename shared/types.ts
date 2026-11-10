@@ -9,9 +9,11 @@ export interface ArchivedProject { id: string; name: string; path: string; archi
 /** Restore always returns the main workspace; Worktrees that could not reopen are reported, not fatal. */
 export interface RestoredArchive { project: Project; panel?: Panel; failedWorktrees: { name: string; path: string; error: string }[] }
 export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree; /** Git's own worktree command works on this checkout, whether or not Herdr has attached metadata yet. */ supportsWorktree?: boolean }
+/** One Herdr workspace shown as a workbench session; its tabs are conversations. */
+export interface Session { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
 export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
 export interface WorktreeListing { worktrees: WorktreeSummary[]; branches: string[]; currentBranch: string; repoName: string; repoRoot: string }
-export interface Panel { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
+export interface Panel { id: string; projectId: string; sessionId: string; title: string; branch: string; createdAt: string; updatedAt: string }
 /**
  * A terminal-browser pane inside a Herdr tab. It is a sibling of the tab's
  * Agent panes and is mirrored read-only; the workbench never sends input to it.
@@ -103,11 +105,11 @@ export interface Message { id: string; panelId: string; agentId: string; role: '
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
 export interface PanelUi { activeAgentId?: string; /** Selected non-Agent pane; when set, the conversation column shows its mirror or terminal. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
-export interface UiState { activePanelId?: string; collapsed: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
+export interface UiState { activePanelId?: string; activeSessionId?: string; collapsed: string[]; collapsedSessions: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[] }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; createdAt: string }
-export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
-export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
+export interface Snapshot { projects: Project[]; sessions: Session[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
+export type Entity = 'projects' | 'sessions' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
 /**
  * Lightweight events keep the hot broadcast path off the multi-megabyte `reset`:
  * `panes` carries non-Entity pane metadata, `runtime` carries the Herdr runtime
@@ -119,7 +121,7 @@ export interface StateEvent {
   seq: number;
   type: StateEventType;
   entity?: Entity;
-  record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo;
+  record?: Project | Session | Panel | Agent | Message | Run | BackgroundTaskInfo;
   id?: string;
   ui?: UiState;
   pending?: PendingMessage[];

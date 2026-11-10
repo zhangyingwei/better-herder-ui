@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { UiState } from '../shared/types.js';
-const initial = (): UiState => ({ collapsed: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {}, archivedProjects: [] });
+const initial = (): UiState => ({ collapsed: [], collapsedSessions: [], lastPanels: {}, panels: {}, drafts: {}, suggestionsDismissed: [], completionSeen: {}, attentionSeen: {}, archivedProjects: [] });
 
 /** Only presentation preferences and the archive index reach disk. Drafts never leave process memory. */
 export class Preferences {
