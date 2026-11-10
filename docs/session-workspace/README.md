@@ -1,7 +1,7 @@
 # 会话 = Workspace
 
-> 状态：设计已确认（2026-11-10），实施从 `weeco/session-workspace` worktree 开始。
-> 主方案：[plan.md](plan.md) · 审计：[audit.md](audit.md) · 原型：[../prototypes/session-workspace/](../prototypes/session-workspace/)
+> 状态：设计已确认（2026-11-10）；§0 三项 Herdr 契约已验证；实施从 `weeco/session-workspace` worktree 开始。
+> 主方案：[plan.md](plan.md) · 审计：[audit.md](audit.md) · 契约：[contract-verification.md](contract-verification.md) · 原型：[../prototypes/session-workspace/](../prototypes/session-workspace/)
 
 ## 目标
 
@@ -44,25 +44,33 @@
 | --- | --- |
 | [plan.md](plan.md) | 完整数据模型、API、关闭/归档/worktree 规则、广播、测试与审计闭环 |
 | [audit.md](audit.md) | Codex 对 v1 的只读审计与 P1/P2 问题 |
+| [contract-verification.md](contract-verification.md) | 三项 Herdr 原生契约的实测命令、原始返回与结论 |
 | [tab-panes.html](../prototypes/session-workspace/tab-panes.html) | 桌面 A–D 的 tab/pane 展示原型；手机部分已被后续原型取代 |
 | [mobile-switcher.html](../prototypes/session-workspace/mobile-switcher.html) | N1 横向状态轨（已选）与 N2 纵向总览（备选） |
 | [create-tab-split.html](../prototypes/session-workspace/create-tab-split.html) | 桌面、iPad 横/竖屏、手机的新建对话/分屏与分屏列表 |
 
 原型说明见 [../prototypes/session-workspace/notes.md](../prototypes/session-workspace/notes.md)。
 
-## 开工门槛（方案 §0）
+## Herdr 契约验证（已完成）
 
-三项 Herdr 原生契约未验证前，不写生产实现：
+2026-11-10 已实测，详见 [contract-verification.md](contract-verification.md)。摘要：
 
-1. `tab.close` 关闭最后一个 tab 后：workspace 是否保留、是否自动补 tab、Agent 是否被终止。
-2. 同一 checkout 下多个 workspace 时，`worktree.remove` 需要哪个 workspace_id、是否要求该 workspace 仍存活。
-3. `worktree.open` 的 `already_open` 返回形状；无 worktree 元数据的 linked checkout 如何定位。
+1. `tab.close` 关闭最后一个 tab 会让 **workspace 直接消失**，不补 tab，进程终止；API 必须先拦截并返回 409。
+2. `worktree.remove` 只接受**存活且由 worktree.create/open 打开的 linked anchor**；成功会连 anchor 一起关闭，删除 checkout、保留分支；同 checkout 的其他 workspace 必须先关；`workspace.close --group` 不能替代 remove。
+3. `already_open:true` 返回完整对象（`root_pane`/`tab`/`workspace`/`worktree`），带 `--label` 会重命名；无元数据 checkout 用 `worktree list` 的 `path`/`branch` + `open_workspace_id` 定位，路径比较用 `checkout_path` realpath。
 
-验证记录写入 [contract-verification.md](contract-verification.md)，通过后再进入实现。
+未验证项：真实 Agent kind 的进程终止、运行中并发写入、`--focus`、信任边界、多个 linked worktree 的 group close 精确范围。实现不得写成已保证。
+
+## 实施工作区
+
+- Worktree：`/Users/zhangyw/.herdr/worktrees/better-herder-ui/weeco-session-workspace`
+- Branch：`weeco/session-workspace`
+- Herdr workspace：`w25`（团队 pane `w25:p1`）
+- Run：`r-3aadfeb2da343c77`
 
 ## 实施阶段
 
-1. **契约验证**：隔离环境验证 §0 三项，记录命令、返回与结论。
+1. **契约验证（已完成）**：三项 Herdr 契约已实测并写入 [contract-verification.md](contract-verification.md)。
 2. **共享模型**：`shared/types.ts` 增加 Session、`sessions` 实体、`Panel.sessionId`、`UiState.activeSessionId`/`lastPanels`；不碰 `Agent.sessionId`。
 3. **服务端映射**：`herdr-service.ts` 从 workspace → tab → pane 投影 sessions/panels；项目按 canonical checkout 分组；root pane、branch、transcript 读取按 tab 主 Agent。
 4. **服务端 API**：`workspace.create`、`tab.create`、`workspace.close`、`tab.close`；worktree/归档/外部关闭清理按 plan §6–§8。
@@ -81,7 +89,7 @@
 
 ## 开放项
 
-- 三项 Herdr 契约验证结果。
+- ~~三项 Herdr 契约验证结果~~：已完成，见 [contract-verification.md](contract-verification.md)。
 - 终端分屏服务端路径是否随本次一起实现。
 - 旧 split tab 在新 UI 中如何只读降级（当前决定：不兼容、不补 UI）。
 - 合并、保留或删除 worktree 由用户决定。

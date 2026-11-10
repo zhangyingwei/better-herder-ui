@@ -10,15 +10,17 @@
 
 ---
 
-## 0. 开工前必须确认的三件事
+## 0. Herdr 契约验证（已完成）
 
-这三项属于 Herdr 原生契约，不能靠现有 mock 推断，必须在隔离环境验证：
+2026-11-10 已在 `herdr 0.9.3` 的隔离临时仓库/workspace 中实测，完整命令与原始返回见 [contract-verification.md](contract-verification.md)。三项结论：
 
-1. `tab.close` 关闭**最后一个 tab** 后：workspace 是否保留、是否自动补 tab、Agent 是否被终止。
-2. `worktree.remove` 在**同一 checkout 下存在多个 workspace** 时的删除契约：它需要哪个 workspace_id，是否要求该 workspace 仍存活。
-3. `worktree.open` 的 `already_open` 返回形状，以及无 worktree 元数据的 linked checkout 如何可靠定位。
+1. `tab.close` 关闭**最后一个 tab** 后：workspace **直接消失**，不自动补 tab，pane 与前台进程一并终止；`tab.close` 仍返回 `ok`。因此服务端必须在关闭对话前拦截最后一个 tab 并返回 409。
+2. `worktree.remove` 只接受 **由 `worktree.create`/`worktree.open` 打开、仍存活的 linked workspace**；普通 `workspace.create`（即使 cwd 相同）报 `not_linked_worktree`，anchor 已关闭报 `workspace_not_found`。remove 成功会**同时关闭 anchor 自身**、删除 checkout、保留分支。同 checkout 的其他 workspace 必须先关闭，CLI 不代劳。
+3. `worktree.open` 的 `already_open:true` 仍返回**完整对象**（`root_pane`/`tab`/`workspace`/`worktree`），没有精简形状；带 `--label` 会重命名现有 workspace。无元数据的 linked checkout 用 `worktree list` 的 `path`/`branch` + 是否存在 `open_workspace_id` 定位；路径相等比较用 `checkout_path` 的 realpath，不用 `repo_root` 字符串。
 
-未验证前，本方案不进入实现。
+额外确认：`worktree list` 只读、不隐式创建 workspace；`worktree.create/open` 只传 `--cwd` 且源 checkout 没有 workspace 时，会额外创建源 workspace，服务端应传 `--workspace <已有源 workspace id>`。`workspace.close --group` 只关整组、不删 checkout，且会毁掉 anchor，不能替代 `worktree.remove`。
+
+未验证项：真实 Agent kind 的进程终止、运行中并发写入、`--focus`、信任边界、多个 linked worktree 的 group close 精确范围。实现不得把这些写成已保证。
 
 ---
 
@@ -186,18 +188,21 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 
 所有关闭入口先计算**实际影响集合**，再检查运行状态/保留规则，执行后按成功关闭的对象清理：
 
-- 关闭对话：`tab.close`；最后一个 tab 按 §7.1。
+- 关闭对话：`tab.close`；最后一个 tab 必须先返回 409（见 §7.1，契约已确认会删 workspace）。
 - 关闭 Agent：**删除旧的「每个 Panel 至少保留一个 Agent」规则**（一个 tab 一个 Agent 后会阻止关闭）；改为允许关闭最后一个 Agent，但保留 tab。
 - 关闭 pane：保留现有语义；如果关闭的是 root pane，后续启动 Agent 需要新 tab。
-- 关闭会话：只关闭该 workspace，**不得自动升级为关闭整个仓库组**。
-- 关闭项目：先确定组内所有 session + worktree；worktree 组用 `close_group` 时不要再逐个 `workspace.close` 同一批对象，避免重复关闭。
+- 关闭会话：只关闭该 workspace，**不得自动升级为关闭整个仓库组**。源 workspace 有 linked worktree 时，`workspace.close` 会返回 `workspace_group_close_required`；这时不能偷偷改成 group close，必须让用户确认“关闭整组”或走 worktree 删除。
+- 关闭项目：先确定组内所有 session + worktree；只有用户明确选择“关闭整组”时才用 `close_group`，且**不要**再逐个 `workspace.close` 同一批对象。`close_group` 不删除 checkout，也会让 linked anchor 失效，因此不能当作 worktree 删除。
+- 错误码映射：`confirmation_required`、`workspace_group_close_required`、`dirty_worktree_requires_force`、`not_linked_worktree`（两种 message）、`workspace_not_found`、`not_git_worktree`、`pane_not_found` 都要转成明确 API 错误，不能吞掉。
 - 所有路径都要清理：浏览器 session、browserTickets、terminal controller/mirror/tickets、pending、agent config。不能只复用 `closePanels()`（它不清理 terminal controller/mirror/tickets，`app.ts:1241`）；需要与单 pane 路由的清理逻辑（`app.ts:1663`）合并。
 
 ### 6.2 anchorWorkspace（审计 P2-9）
 
 - 只选择存活 workspace；**不隐式创建**。
-- 只读接口（如 `worktree.list`）没有 anchor 时返回空/明确结果，不能因为列表读取产生 workspace。
+- 只读接口（如 `worktree.list`）没有 anchor 时返回空/明确结果，不能因为列表读取产生 workspace（契约已确认 `worktree list` 只读）。
 - `POST /sessions`、恢复补建等显式创建操作负责建 workspace，并复用现有的路径/信任校验（`trust.ts:6`、`app.ts:1276`）。
+- `worktree.create/open` 已确定源 workspace 时必须传 `--workspace <id>`，避免只传 `--cwd` 时 Herdr 额外创建源 checkout workspace。
+- `already_open:true` 返回完整对象；已有 session 的 open 不要传新 `--label`，否则会重命名现有 workspace。
 - “有 project 无 session”在正常投影中不应出现；只可能出现在关闭过程中的瞬时状态，需要明确返回 404/409。
 
 ---
@@ -207,8 +212,9 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 ### 7.1 关闭对话与会话
 
 - 关闭对话：`tab.close`。
-- 最后一个 tab：需要先验证原生行为（§0）。在验证前不实现自动升级；建议在 API 返回 409 并提示「这是会话的最后一个对话，请关闭会话」，避免误关 workspace。
-- 关闭会话：`workspace.close`；确认框列出该 workspace 下所有对话与运行中 Agent。
+- **最后一个 tab（契约已确认）**：`tab.close` 会让 workspace 直接消失、进程终止；API 必须先在 `tab_count == 1` 时返回 409，提示「这是会话的最后一个对话，请关闭会话」。linked worktree anchor 更要拦截，因为 anchor 消失后 `worktree.remove` 只能报 `workspace_not_found`。
+- 关闭会话：`workspace.close`；确认框列出该 workspace 下所有对话与运行中 Agent。源 workspace 有 linked worktree 时，原生会返回 `workspace_group_close_required`；不要自动升级为 group close，先让用户选择关闭会话还是关闭整组。
+- 关闭整组：只有用户明确选择时才 `close_group`；它不删除 checkout，也不保留 anchor。
 
 ### 7.2 归档恢复（审计 P1-3）
 
@@ -225,16 +231,16 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 
 ### 7.3 Worktree（审计 P1-1）
 
-- `worktree.open` 返回的 workspace 是一个 session；`already_open` 时直接聚焦已有 session，不重复创建。
+- `worktree.open` 返回的 workspace 是一个 session；`already_open` 时直接复用返回的现有 `root_pane`/`tab`/`workspace`，不重复创建；不要给已有 session 传新 `--label`，否则会重命名 workspace。
 - 同一 worktree 下再建会话：`workspace.create(cwd = worktree checkout)`；分组靠路径 + canonical repoKey（§3.3）。
-- **`worktree.remove` 的顺序必须修正**：
-  1. 先确定 linked anchor workspace（带 worktree 元数据的那个）；
-  2. 关闭同一 checkout 下**除 anchor 之外**的 session workspace；
-  3. 用 anchor 的 workspace_id 调 `worktree.remove`；
-  4. 删除成功后再清理 anchor 的本地状态；
-  5. 删除失败时报告明确错误，不能先杀掉所有会话导致无法删除。
+- **`worktree.remove` 的顺序（契约已确认）**：
+  1. 从 `worktree list` 找到 linked anchor：`open_workspace_id` 存在，且对应 workspace 带 `is_linked_worktree:true`；只读接口不会创建 workspace。
+  2. 关闭同一 checkout 下**除 anchor 之外**的 session workspace；不关闭会留下 cwd 已删除的孤儿会话，remove 不会代劳。
+  3. 用 anchor 的 workspace_id 调 `worktree.remove`；成功会删除 checkout、保留分支，并**自动关闭 anchor 自身**。
+  4. 删除成功后再清理 anchor 的本地状态。
+  5. 删除失败（如 `dirty_worktree_requires_force`）时 anchor 与 checkout 都保留；先报告用户，再决定是否 `--force`，不要提前关闭 anchor。
+  6. 不要用 `workspace.close --group` 代替删除：它不删 checkout，还会毁掉 anchor；anchor 已丢失但 checkout 仍在时，先 `worktree.open --path` 重建 anchor 再删除。
 - 现有接口以 linked workspace id 删除（`app.ts:1345`），测试要求目标 workspace 仍存在且有元数据（`app.test.ts:166`），因此本顺序是硬约束。
-- 多 workspace 共享 checkout 的删除契约需在隔离环境验证（§0）。
 
 ---
 
@@ -249,6 +255,7 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 2. **投递前校验原生会话身份**：pane id 会被复用（`herdr-service.ts:455` 已有注释）；队列消息不能只按 agentId 投递，必须比对原生 session identity，避免投给新对话。
 3. 跨 workspace 移动 tab/pane 时，使用返回的新 id（Herdr 会重新分配 workspace-qualified id），旧缓存必须失效。
 4. 这些清理逻辑要覆盖“工作台发起”和“外部发起”两条路径，不能只覆盖前者。
+5. 契约已确认：外部关闭最后一个 tab 时 workspace **直接消失**（不会留下空 workspace），可按 workspace 粒度清理；linked anchor 被外部关闭后，`worktree list` 条目仍保留 `path`/`branch` 但失去 `open_workspace_id`，删除前必须用 `worktree.open --path` 重建 anchor。
 
 ---
 
@@ -510,7 +517,7 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 
 ## 20. 结论
 
-- 方向可行，但 §0 三项契约未验证前不开工。
+- §0 三项 Herdr 契约已于 2026-11-10 实测完成（[contract-verification.md](contract-verification.md)），可以进入实现；关键约束是 last-tab 必拦、worktree 删除用存活 anchor 且先关 sibling、`already_open` 复用完整对象。
 - 本版已修正审计的全部 P1；P2 纳入实现清单。
 - 旧的多 Agent split tab 完全不支持、不迁移、不做过渡 UI；split 由后续独立方案接管。本方案只保证新建对话不产生 split。
 - 若产品目标只是“新对话不再被压窄”，§17 的小方案成本更低；若明确需要“同项目多个独立 workspace 会话”，按本方案执行。
