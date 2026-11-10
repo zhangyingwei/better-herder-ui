@@ -38,6 +38,14 @@ interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: st
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
+/**
+ * Process-memory cache bounds. One entry belongs to one Agent (the key includes its pane and
+ * panel), so the entry count must stay above the number of Agents a workbench keeps open:
+ * below that, the LRU evicts entries every poll and every refresh re-reads and re-parses the
+ * same tail windows. The byte cap keeps that bounded when the retained windows are large.
+ */
+const CACHE_ENTRIES = 64;
+const CACHE_BYTES = 256 * 1024 * 1024;
 /** Claude history is read in tail windows so long sessions keep their messages instead of falling back to terminal text. */
 const CLAUDE_PAGE_BYTES = 4 * 1024 * 1024;
 const CLAUDE_PAGE_RECORDS = 3_000;
@@ -721,7 +729,7 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
     const bytes = input.kind === 'claude' ? Math.min(identity.info.size, CLAUDE_PAGE_BYTES) + childBytes : identity.info.size;
     if (after && after.stamp === identity.stamp) {
       cache.set(key, { stamp: cacheStamp, result, bytes }); cachedBytes += bytes;
-      while (cache.size > 8 || cachedBytes > MAX_BYTES) {
+      while (cache.size > CACHE_ENTRIES || cachedBytes > CACHE_BYTES) {
         const oldest = cache.keys().next().value!;
         cachedBytes -= cache.get(oldest)!.bytes; cache.delete(oldest);
       }

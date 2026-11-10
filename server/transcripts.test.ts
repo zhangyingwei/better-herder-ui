@@ -686,6 +686,22 @@ test('memory cache reuses unchanged logs, invalidates mtime/size, and protects c
   unavailable(await f.read(f.input), f.base);
 });
 
+test('the memory cache holds one entry per Agent instead of thrashing past eight', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [f.claude('user', { uuid: 'u', message: { role: 'user', content: 'Hi' } })]);
+  const actualOpen = fs.open.bind(fs);
+  let opens = 0;
+  t.mock.method(fs, 'open', (...args: Parameters<typeof fs.open>) => { opens++; return actualOpen(...args); });
+  // Cache keys are per Agent; a refresh runs one read per Agent. Twelve Agents must all stay
+  // cached, or the next poll reopens the four that a smaller LRU evicted.
+  const agents = Array.from({ length: 12 }, (_, index) => ({ ...f.input, agentId: `agent-${index}`, panelId: `panel-${index}` }));
+  for (const input of agents) await f.read(input);
+  const cold = opens;
+  assert.equal(cold, agents.length, 'each Agent is read once on the cold poll');
+  for (const input of agents) await f.read(input);
+  assert.equal(opens, cold, 'a second poll over twelve Agents reopens nothing');
+});
+
 test('concurrent polls share one read, while agent/panel association remains exact', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), [f.claude('user', { uuid: 'u', message: { role: 'user', content: 'Hi' } })]);
