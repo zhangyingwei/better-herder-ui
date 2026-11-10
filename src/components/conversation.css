@@ -271,7 +271,10 @@
 .cv-textarea.is-composing { color: var(--cv-ink); }
 .cv-textarea:focus-visible { outline: none; }
 .cv-textarea::placeholder { color: #a3a39b; opacity: 1; transition: color var(--dur-slow) ease; }
-.cv-textarea::selection { background: #d5e0ee; }
+/* The visible glyphs live in the highlight layer under the transparent
+   textarea, so a selection must paint its own ink or the pale selection fill
+   covers the text. Keep this color in sync with .cv-textarea-highlight-inner. */
+.cv-textarea::selection { background: #d5e0ee; color: var(--cv-ink); }
 .cv-textarea-wrap { position: relative; }
 .cv-textarea-highlight { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cv-textarea-highlight-inner { font: var(--text-xl)/1.65 var(--font-sans); color: var(--cv-ink); white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
