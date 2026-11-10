@@ -169,7 +169,8 @@ id = 'p:' + sha256(canonicalCheckoutPath).slice(0, 16)
 | 现有 | 新语义 |
 |---|---|
 | `POST /api/projects` | 路径已有 workspace：返回 project + 最近 session + 其 panel；否则 `workspace.create` |
-| `POST /api/projects/:id/panels` | 改为 `POST /api/projects/:id/sessions`（新建会话/workspace） |
+| `POST /api/projects/:id/panels` | 保留旧别名，只 `tab.create`；新前端不再用它新建会话 |
+| — | `POST /api/sessions`（新建会话/workspace；body `{projectId,path}`；返回 `{session,panel?}`，见 [api-contract.md](api-contract.md)） |
 | — | `POST /api/sessions/:id/panels`（新建对话/tab） |
 | `DELETE /api/panels/:id` | 关闭对话；最后一个 tab 的行为按 §7.1 |
 | `PATCH /api/panels/:id` | **新增**：`tab.rename`（对话重命名） |

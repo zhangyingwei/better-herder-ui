@@ -45,6 +45,7 @@
 | [plan.md](plan.md) | 完整数据模型、API、关闭/归档/worktree 规则、广播、测试与审计闭环 |
 | [audit.md](audit.md) | Codex 对 v1 的只读审计与 P1/P2 问题 |
 | [contract-verification.md](contract-verification.md) | 三项 Herdr 原生契约的实测命令、原始返回与结论 |
+| [api-contract.md](api-contract.md) | 前端/服务端本轮统一的 Session/Panel/分屏/UI 路由与返回形状 |
 | [tab-panes.html](../prototypes/session-workspace/tab-panes.html) | 桌面 A–D 的 tab/pane 展示原型；手机部分已被后续原型取代 |
 | [mobile-switcher.html](../prototypes/session-workspace/mobile-switcher.html) | N1 横向状态轨（已选）与 N2 纵向总览（备选） |
 | [create-tab-split.html](../prototypes/session-workspace/create-tab-split.html) | 桌面、iPad 横/竖屏、手机的新建对话/分屏与分屏列表 |
@@ -66,7 +67,7 @@
 - Worktree：`/Users/zhangyw/.herdr/worktrees/better-herder-ui/weeco-session-workspace`
 - Branch：`weeco/session-workspace`
 - Herdr workspace：`w25`（团队 pane `w25:p1`）
-- Run：`r-3aadfeb2da343c77`
+- Run：`r-1f7812a645d1fe7c`
 
 ## 实施阶段
 
