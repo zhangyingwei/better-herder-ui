@@ -18,10 +18,17 @@ export function isTopOverlay(stack: string[], token: string): boolean {
 
 /**
  * A pop dismisses its overlay only when that overlay is on top and the entry we
- * landed on belongs to something else. In a stack A→B→C one back lands on B:
+ * landed on belongs to something live. In a stack A→B→C one back lands on B:
  * C closes, while A and B see someone else's state and stay put.
+ *
+ * A token that is no longer on the stack is a stale entry from an overlay that
+ * already closed: the module pops it without side effects, so it is not a
+ * navigation away from any layer. Closing on it would close one layer too many
+ * — the phone conversation page fell back to the project list when a split
+ * closed two stacked sheets in one commit.
  */
 export function shouldDismissOnPop(input: { token: string; stack: string[]; stateToken?: string }): boolean {
+  if (isStaleOverlayState(input.stack, input.stateToken)) return false;
   return isTopOverlay(input.stack, input.token) && input.stateToken !== input.token;
 }
 

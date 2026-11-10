@@ -25,10 +25,18 @@ test('isTopOverlay only trusts the last token', () => {
   assert.equal(isTopOverlay(['a'], 'unknown'), false);
 });
 
-test('a single overlay dismisses when the pop lands on another entry', () => {
-  assert.equal(shouldDismissOnPop({ token: 'a', stack: ['a'], stateToken: undefined }), true);
-  assert.equal(shouldDismissOnPop({ token: 'a', stack: ['a'], stateToken: 'other' }), true);
-  assert.equal(shouldDismissOnPop({ token: 'a', stack: ['a'], stateToken: 'a' }), false);
+test('a single overlay dismisses when the pop lands on a real page', () => {
+  assert.equal(shouldDismissOnPop({ token: 'a', stack: ['a'], stateToken: undefined }), true, 'no overlay token means a real page below');
+  assert.equal(shouldDismissOnPop({ token: 'a', stack: ['a'], stateToken: 'a' }), false, 'landing on its own entry is not a dismissal');
+});
+
+test('a pop onto a closed overlay entry never dismisses the layer below', () => {
+  // Phone flow: conversation page → split list sheet → split menu. When the
+  // split lands both sheets close in one commit, so history still holds the
+  // middle sheet's entry while its token is already gone from the live stack.
+  const stack = ['conversation'];
+  assert.equal(isStaleOverlayState(stack, 'split-sheet'), true, 'the middle entry belongs to a closed overlay');
+  assert.equal(shouldDismissOnPop({ token: 'conversation', stack, stateToken: 'split-sheet' }), false, 'the stale hop must not close the conversation page');
 });
 
 test('one back in a two-layer stack closes only the newer overlay', () => {
