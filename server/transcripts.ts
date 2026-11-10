@@ -18,7 +18,7 @@ export interface TranscriptRoots { claude: string; codex: string; pi: string }
 export interface BackgroundTaskEvent { toolId?: string; taskId: string; status: BackgroundTask['status']; output?: string; summary?: string }
 export interface AgentTranscript {
   messages: Message[];
-  children?: { agent: Agent; messages: Message[]; runs: Run[] }[];
+  children?: { agent: Agent; messages: Message[]; runs: Run[]; /** Internal transport-window input for a subagent; never part of the public Agent. */ window?: { identity: string; offsets: Record<string, number> } }[];
   source: 'native' | 'unavailable';
   reason?: string;
   /** The Agent has not written its native log yet; this is not a corrupt or unsupported log. */
@@ -31,8 +31,10 @@ export interface AgentTranscript {
   reasoning?: string;
   /** Completion notices seen in this window; the caller keeps them after the start record leaves the page. */
   background?: BackgroundTaskEvent[];
+  /** Claude only: byte offset of the earliest record for each message id. */
+  messageOffsets?: Record<string, number>;
 }
-interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string; background?: BackgroundTaskEvent[] }
+interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string; background?: BackgroundTaskEvent[]; messageOffsets?: Record<string, number> }
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
@@ -49,7 +51,7 @@ const CHILD_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
 export interface TranscriptPage { before?: number }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Wire = Record<string, unknown>;
-type RecordLine = { data: Wire; line: number };
+type RecordLine = { data: Wire; line: number; /** Byte offset of this record's first line; stripped from the public transcript. */ offset?: number };
 interface ChildFile { path: string; metaPath: string; agentId: string; size: number; stamp: string }
 class TranscriptError extends Error {}
 const object = (value: unknown): Wire => value && typeof value === 'object' && !Array.isArray(value) ? value as Wire : {};
@@ -170,7 +172,7 @@ async function readRange(identity: FileIdentity, start: number, end: number, max
     const kept = records.length > maxRecords ? records.slice(-maxRecords) : records;
     if (!kept.length) return { records: [], cursor };
     cursor = kept[0].offset;
-    return { records: kept.map(({ offset: _offset, ...record }) => record), cursor };
+    return { records: kept, cursor };
   } finally { await file.close(); }
 }
 
@@ -312,11 +314,18 @@ const normalisedTarget = (value: string): string => value.replace(/\\/g, '/').re
 
 function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
   const messages = new Map<string, Message>();
+  /** The byte offset where each message first appears; paging uses the oldest record. */
+  const offsets = new Map<string, number>();
   const tools = new Map<string, PendingTool>();
   const interactions = new Map<string, Extract<MessageBlock, { type: 'interaction' }>>();
   function message(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
     if (!blocks.length) return;
     const id = text(nativeId) || `${input.kind}:${sessionId}:${row.line}`;
+    // A message can span several records; only the earliest one is a valid page boundary.
+    if (row.offset !== undefined) {
+      const previous = offsets.get(id);
+      if (previous === undefined || row.offset < previous) offsets.set(id, row.offset);
+    }
     let entry = messages.get(id);
     if (entry && entry.role !== role) fail('原生会话消息 ID 存在角色冲突');
     if (!entry) {
@@ -422,7 +431,7 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     const block: MessageBlock = args ? { type: 'command', name, args } : { type: 'command', name };
     message(row, 'user', nativeId, [block]);
   }
-  return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices };
+  return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices, messageOffsets: () => Object.fromEntries(offsets) };
 }
 
 /** Validate the Herdr association carried by Claude records; returns whether the window had one. */
@@ -509,7 +518,7 @@ function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = t
   if (unknown && !recognized) fail('无法识别 Claude 原生会话日志格式');
   // The last successful slash command is the user's explicit choice; the assistant row is what ran.
   // Prefer the choice so routed aliases keep the option the user selected.
-  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning, background: out.notifications() };
+  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning, background: out.notifications(), messageOffsets: out.messageOffsets() };
 }
 
 /** Teammate logs may have neither finished metadata nor a parent toolUseId. Only the
@@ -554,6 +563,8 @@ async function claudeChildren(root: string, files: ChildFile[], input: Transcrip
           source: 'herdr', inputReady: false, readOnlyReason: '子代理仅供查看，不能直接发送消息。',
         },
         messages: parsed.messages, runs: [],
+        // The stamp invalidates the offsets as soon as the child log grows or is replaced.
+        ...(parsed.messageOffsets ? { window: { identity: `${id}:${file.stamp}`, offsets: parsed.messageOffsets } } : {}),
       });
     } catch { /* One unreadable child must not hide the parent conversation or its siblings. */ }
   }
@@ -693,7 +704,7 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
         // Tail windows normally carry sessionId/cwd; only fall back to the head when they do not.
         if (!claudeAssociation(records, input)) await claudeHead(identity, input);
         const parsed = claude(records, input, false);
-        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, background: parsed.background, children: [], source: 'native', cursor, hasMore: cursor > 0 };
+        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, background: parsed.background, children: [], source: 'native', cursor, hasMore: cursor > 0, ...(parsed.messageOffsets ? { messageOffsets: parsed.messageOffsets } : {}) };
         if (subagents?.files.length) result.children = await claudeChildren(subagents.root, subagents.files, input, result.messages).catch(() => []);
       } catch (error) { result = unavailable(error); }
     } else {

@@ -10,7 +10,7 @@ import { userErrorText } from './error-copy';
 import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
 import { samePath } from './path-utils';
-import { applyEvent } from './state';
+import { applyEvent, mergeMessage, rebaseSnapshot } from './state';
 import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
 import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView } from './tool-preference';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
@@ -449,7 +449,7 @@ export default function App() {
   }, []);
   const load = useCallback(async () => {
     const session = await api<{ csrf: string }>('/api/session', { credentials: 'same-origin' }); setCsrf(session.csrf);
-    const snapshot = await api<Snapshot>('/api/state'); setState(snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
+    const snapshot = await api<Snapshot>('/api/state'); setState(current => current ? rebaseSnapshot(current, snapshot) : snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
   }, []);
   /**
    * The event socket is the live path, but a frozen PWA can miss frames while HTTP still works.
@@ -459,7 +459,7 @@ export default function App() {
   const syncState = useCallback(async () => {
     try {
       const snapshot = await api<Snapshot>('/api/state');
-      setState(current => current && snapshot.seq < current.seq ? current : snapshot);
+      setState(current => !current ? snapshot : snapshot.seq < current.seq ? current : rebaseSnapshot(current, snapshot));
     } catch { /* The socket reconnect loop owns recovery; keep the last known state. */ }
   }, []);
   const handleBootFailure = useCallback((error: unknown) => {
@@ -1185,7 +1185,7 @@ export default function App() {
     try {
       await api('/api/runtime/refresh', { method: 'POST', body: '{}' });
       const snapshot = await api<Snapshot>('/api/state');
-      setState(snapshot);
+      setState(current => current ? rebaseSnapshot(current, snapshot) : snapshot);
       // The connection list below already shows the fresh result.
     } catch (e) { reportError(userErrorText(e)); }
     finally { setRefreshing(false); }
@@ -1213,15 +1213,31 @@ export default function App() {
     patchPanelUi({ toolOpen: true, toolTab: 'files', selectedFile: '' });
   }
   async function loadEarlier(agentId: string) {
-    const before = stateRef.current?.agents.find(item => item.id === agentId)?.history?.cursor;
+    const agent = stateRef.current?.agents.find(item => item.id === agentId);
+    const before = agent?.history?.cursor;
     if (!before) return;
+    // The identity pins this request to the transcript the client already read; a session
+    // change rejects the stale cursor instead of returning messages from another session.
+    const identity = agent?.history?.identity;
+    const query = identity === undefined ? '' : `&identity=${encodeURIComponent(identity)}`;
     // On failure the conversation shows an inline "加载失败，点击重试" above the first message.
-    const page = await api<{ messages: Message[]; cursor: number; hasMore: boolean }>(`/api/agents/${encodeURIComponent(agentId)}/history?before=${before}`);
+    const page = await api<{ messages: Message[]; cursor: number; hasMore: boolean; identity?: string }>(`/api/agents/${encodeURIComponent(agentId)}/history?before=${before}${query}`);
     setState(current => {
       if (!current) return current;
-      const seen = new Set(current.messages.map(message => message.id));
-      const messages = [...page.messages.filter(message => !seen.has(message.id)), ...current.messages];
-      return { ...current, messages, agents: current.agents.map(item => item.id === agentId ? { ...item, history: { cursor: page.cursor, hasMore: page.hasMore } } : item) };
+      // A page can hold only part of a message that the live copy already shows (the
+      // message spans JSONL records); merge blocks so paging adds detail instead of
+      // discarding the newer copy or the older one.
+      const byId = new Map(current.messages.map(message => [message.id, message]));
+      for (const message of page.messages) {
+        const existing = byId.get(message.id);
+        byId.set(message.id, existing ? mergeMessage(message, existing) : message);
+      }
+      const messages = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId));
+      return { ...current, messages, agents: current.agents.map(item => {
+        if (item.id !== agentId) return item;
+        const historyIdentity = page.identity ?? item.history?.identity;
+        return { ...item, history: { cursor: page.cursor, hasMore: page.hasMore, ...(historyIdentity ? { identity: historyIdentity } : {}) } };
+      }) };
     });
   }
   /** Store the rail as a position inside the room it shares with the conversation. */

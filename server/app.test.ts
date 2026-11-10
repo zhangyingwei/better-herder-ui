@@ -16,7 +16,8 @@ import { normalizeRelativePath } from './native-path.js';
 import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
 import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
-import type { AgentCapability, LocationsResponse, Message, SlashCommand, Snapshot } from '../shared/types.js';
+import type { Agent, AgentCapability, LocationsResponse, Message, Panel, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
+import { applyEvent } from '../src/state.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
 process.env.BETTER_HERDR_PUSH_HOSTS = 'push.example.com';
@@ -270,7 +271,7 @@ async function setup(t: TestContext, legacy = false, readTranscript: AppOptions[
   const transcriptCalls: unknown[] = [];
   const options: AppOptions = { dataDir, trustedRoots: [root], previewRoots: [root], token: 'fixture-access-token', capabilities: [capability, { ...capability, kind: 'codex', name: 'Codex' }, { ...capability, kind: 'pi', name: 'Pi' }],
     browserPaneDiscovery: async () => [],
-    readTranscript: async input => { transcriptCalls.push(input); return readTranscript!(input); } };
+    readTranscript: async (input, page) => { transcriptCalls.push(input); return readTranscript!(input, page); } };
   const peers = new Set<WebSocket>();
   let server: Awaited<ReturnType<typeof createApp>>;
   try { server = await createApp({ ...options, ...extra, herdr }); }
@@ -292,6 +293,24 @@ async function setup(t: TestContext, legacy = false, readTranscript: AppOptions[
 async function rejectedSocket(peer: WebSocket) {
   const [error] = await once(peer, 'error');
   assert.match(error.message, /401/);
+}
+
+/**
+ * Listen on a throwaway port and subscribe to /api/events. Without `since` the
+ * server sends the initial reset; a recent cursor replays only the missed frames.
+ */
+async function openEvents(f: Awaited<ReturnType<typeof setup>>, since?: number) {
+  if (!f.server.app.server.listening) await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object', 'the app must listen on a real port');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const ticket = await f.call('POST', '/api/events-ticket', {});
+  assert.equal(ticket.statusCode, 200, ticket.body);
+  const cursor = since === undefined ? '' : `&since=${since}`;
+  const peer = f.socket(`ws://127.0.0.1:${address.port}/api/events?ticket=${ticket.json().ticket as string}${cursor}`, origin);
+  const frames: StateEvent[] = [];
+  peer.on('message', data => frames.push(JSON.parse(String(data)) as StateEvent));
+  await once(peer, 'open');
+  return { peer, frames, origin };
 }
 
 /** Push owns its own two files in the data directory; these tests assert app persistence only. */
@@ -581,6 +600,117 @@ test('event sockets replay only what a client missed instead of resending the sn
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(quietFrames, [], 'a caught-up client receives no duplicate snapshot');
   peer.terminate(); quiet.terminate();
+});
+
+test('pane metadata changes arrive as a lightweight panes event, never a reset', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  // T2's label is not numeric, so the pane title changes terminal metadata only.
+  f.herdr.native.panes[1].terminal_title_stripped = '新的终端标题';
+  await f.server.source.refresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'panes'), 'the panes event');
+
+  const panes = frames.find(frame => frame.type === 'panes')!;
+  assert.deepEqual(panes.terminalPanes?.map(pane => pane.title), ['新的终端标题'], 'panes carries the changed terminal title');
+  assert.deepEqual(panes.browserPanes, [], 'panes carries the complete browser pane list');
+  assert.deepEqual(panes.paneOrder, [A1, 'herdr-pane-empty'], 'panes carries the complete pane order');
+  assert.equal((panes as { messages?: unknown }).messages, undefined, 'a panes event never carries messages');
+  assert.equal(frames.some(frame => frame.type === 'reset'), false, 'pane metadata must not reset the client');
+});
+
+test('metadata and entity changes in one publish both reach the client', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  f.herdr.native.tabs[0].label = 'Renamed tab';
+  f.herdr.native.panes[1].terminal_title_stripped = '重命名终端';
+  await f.server.source.refresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'panes')
+    && frames.some(frame => frame.type === 'upsert' && frame.entity === 'panels'), 'both the panes and panel events');
+
+  const panel = frames.find(frame => frame.type === 'upsert' && frame.entity === 'panels')!;
+  assert.equal((panel.record as Panel).title, 'Renamed tab', 'the panel title still ships as an incremental upsert');
+  assert.deepEqual(frames.find(frame => frame.type === 'panes')?.terminalPanes?.[0].title, '重命名终端');
+  assert.equal(frames.some(frame => frame.type === 'reset'), false, 'neither change needs a reset');
+});
+
+test('background task additions, updates and removals are incremental events', { timeout: 5000 }, async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  const block = (status: 'running' | 'done') => ({
+    id: 'call-bg', name: 'Bash', target: 'npm run dev', status,
+    background: { id: 'task-1', status },
+  });
+  transcript = [{ id: 'bg-message', panelId: T1, agentId: A1, role: 'assistant', createdAt: new Date().toISOString(), blocks: [{ type: 'tool', ...block('running') }] }];
+  await f.server.source.refreshFresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'backgroundTasks'), 'the background task upsert');
+  assert.equal((frames.find(frame => frame.type === 'upsert' && frame.entity === 'backgroundTasks')?.record as { status: string }).status, 'running', 'a new task ships as an upsert');
+
+  frames.length = 0;
+  transcript = [{ id: 'bg-message', panelId: T1, agentId: A1, role: 'assistant', createdAt: new Date().toISOString(), blocks: [{ type: 'tool', ...block('done') }] }];
+  await f.server.source.refreshFresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'backgroundTasks'), 'the background task update');
+  assert.equal((frames.find(frame => frame.type === 'upsert' && frame.entity === 'backgroundTasks')?.record as { status: string }).status, 'done', 'a changed task ships as an upsert');
+
+  frames.length = 0;
+  f.herdr.native.panes = f.herdr.native.panes.filter(pane => pane.pane_id !== A1);
+  await f.server.source.refreshFresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'remove' && frame.entity === 'backgroundTasks' && frame.id === 'task-1'), 'the background task removal');
+  assert.equal(frames.some(frame => frame.type === 'reset'), false, 'background task changes never need a reset');
+});
+
+test('every reset path carries the same pending queue as /api/state', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: '等待中的消息', requestId: 'reset-pending' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(queued.json().queued, true, 'a working Agent must queue instead of sending');
+  const state = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.deepEqual(state.pending.map(item => item.text), ['等待中的消息'], 'the HTTP snapshot carries the queued message');
+
+  const initial = await openEvents(f);
+  await waitUntil(() => initial.frames.length > 0, 'the initial reset');
+  assert.equal(initial.frames[0].type, 'reset', 'an initial connection starts from a reset');
+  assert.deepEqual(initial.frames[0].snapshot?.pending, state.pending, 'the initial reset carries the live queue');
+
+  const stale = await openEvents(f, 1);
+  await waitUntil(() => stale.frames.length > 0, 'the stale-cursor reset');
+  assert.equal(stale.frames[0].type, 'reset', 'a cursor outside the event log falls back to a reset');
+  assert.deepEqual(stale.frames[0].snapshot?.pending, state.pending, 'the reconnect reset carries the same live queue');
+});
+
+test('replaying logged events in order reproduces the direct snapshot', { timeout: 5000 }, async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const base = (await f.call('GET', '/api/state')).json<Snapshot>();
+
+  f.herdr.native.tabs[0].label = 'Replay tab';
+  f.herdr.native.panes[1].terminal_title_stripped = '重放终端';
+  await f.server.source.refresh();
+  transcript = [{
+    id: 'replay-message', panelId: T1, agentId: A1, role: 'assistant', createdAt: new Date().toISOString(),
+    blocks: [{ type: 'tool', id: 'call-replay', name: 'Bash', target: 'npm test', status: 'running', background: { id: 'task-replay', status: 'running' } }],
+  }];
+  await f.server.source.refreshFresh();
+  assert.equal((await f.call('PATCH', '/api/ui', { collapsed: [W1] })).statusCode, 200);
+
+  const final = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const { frames } = await openEvents(f, base.seq);
+  await waitUntil(() => frames.some(frame => frame.seq === final.seq), 'the last logged event');
+  const replayed = frames
+    .filter(frame => frame.seq > base.seq && frame.seq <= final.seq)
+    .reduce((state, frame) => applyEvent(state, frame), base);
+  assert.deepEqual(replayed, final, 'applying the event log in order must equal the direct snapshot');
 });
 
 test('browser live connection issues panel-bound one-time tickets and streams a real page', { timeout: 30_000 }, async t => {
@@ -2373,6 +2503,215 @@ test('a background task exposes the output file its transcript names', async t =
   assert.equal((await f.call('GET', `/api/agents/${A1}/tasks/task-missing/output`)).statusCode, 404);
 });
 
+/**
+ * A three-window transcript fixture: the initial read carries the newest two messages,
+ * and each `before` cursor walks two more messages backwards.
+ */
+function pagedTranscript() {
+  const all: Message[] = Array.from({ length: 6 }, (_, index) => ({
+    id: `history-${index}`, panelId: T1, agentId: A1, role: 'assistant' as const,
+    blocks: [{ type: 'text' as const, text: `消息 ${index}` }],
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+  }));
+  const reader: NonNullable<AppOptions['readTranscript']> = async (_input, page) => {
+    if (page?.before === undefined) return { messages: all.slice(4), cursor: 4, hasMore: true, source: 'native' };
+    const end = page.before, start = Math.max(0, end - 2);
+    return { messages: all.slice(start, end), cursor: start, hasMore: start > 0, source: 'native' };
+  };
+  return { all, reader };
+}
+
+/**
+ * A long Claude transcript with byte offsets: the native read holds every message and
+ * pages walk backwards five at a time. Exercises the transport window end to end.
+ */
+function windowedTranscript(count = 50, pageSize = 5) {
+  let all: Message[] = Array.from({ length: count }, (_, index) => ({
+    id: `window-${index}`, panelId: T1, agentId: A1, role: 'assistant' as const,
+    blocks: [{ type: 'text' as const, text: `窗口消息 ${index}` }],
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+  }));
+  const offsets = () => Object.fromEntries(all.map((message, index) => [message.id, index * 1000]));
+  const reader: NonNullable<AppOptions['readTranscript']> = async (_input, page) => {
+    const messageOffsets = offsets();
+    if (page?.before === undefined) return { messages: all, cursor: 0, hasMore: false, source: 'native', messageOffsets };
+    const older = all.filter(message => messageOffsets[message.id] < page.before!).slice(-pageSize);
+    const cursor = older.length ? messageOffsets[older[0].id] : 0;
+    return { messages: older, cursor, hasMore: cursor > 0, source: 'native', messageOffsets };
+  };
+  const add = (id: string) => {
+    all = [...all, { id, panelId: T1, agentId: A1, role: 'assistant' as const, blocks: [{ type: 'text' as const, text: id }], createdAt: new Date().toISOString() }];
+  };
+  return { reader, all: () => all, add };
+}
+
+test('history paging is independent per client and never touches the shared snapshot', { timeout: 5000 }, async t => {
+  const { reader } = pagedTranscript();
+  const f = await setup(t, false, reader);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  const before = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.deepEqual(before.messages.map(message => message.id), ['history-4', 'history-5'], 'the snapshot carries the newest window only');
+  const history = before.agents.find(agent => agent.id === A1)!.history!;
+  assert.equal(typeof history.identity, 'string', 'the snapshot exposes a stable transcript identity');
+
+  const url = `/api/agents/${A1}/history?before=${history.cursor}&identity=${encodeURIComponent(history.identity!)}`;
+  const first = await f.call('GET', url);
+  const second = await f.call('GET', url);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(second.statusCode, 200, second.body);
+  assert.deepEqual(first.json(), second.json(), 'two readers on the same cursor get the same page');
+  assert.deepEqual(first.json().messages.map((message: Message) => message.id), ['history-2', 'history-3']);
+
+  const after = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.deepEqual(after.messages, before.messages, 'paging never grows the shared snapshot');
+  assert.deepEqual(after.agents.find(agent => agent.id === A1)!.history, history, 'paging never moves the shared cursor');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(frames.some(frame => frame.type === 'reset' || (frame.type === 'upsert' && frame.entity === 'messages')), false, 'paging broadcasts no messages or resets');
+});
+
+test('history pages expose and enforce the transcript identity', async t => {
+  const { reader } = pagedTranscript();
+  const f = await setup(t, false, reader);
+  const history = (await f.call('GET', '/api/state')).json<Snapshot>().agents.find(agent => agent.id === A1)!.history!;
+
+  const withIdentity = await f.call('GET', `/api/agents/${A1}/history?before=${history.cursor}&identity=${encodeURIComponent(history.identity!)}`);
+  assert.equal(withIdentity.statusCode, 200, withIdentity.body);
+  assert.equal(withIdentity.json().identity, history.identity, 'the page echoes the advertised identity');
+
+  const legacy = await f.call('GET', `/api/agents/${A1}/history?before=${history.cursor}`);
+  assert.equal(legacy.statusCode, 200, 'a client that never learned identity keeps reading the current file');
+  assert.equal(legacy.json().identity, history.identity);
+
+  const stale = await f.call('GET', `/api/agents/${A1}/history?before=${history.cursor}&identity=stale-identity`);
+  assert.equal(stale.statusCode, 409);
+  assert.match(stale.json().error, /会话已变化/);
+});
+
+test('walking history cursors covers every message exactly once', async t => {
+  const { all, reader } = pagedTranscript();
+  const f = await setup(t, false, reader);
+  const state = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const pages: Message[][] = [state.messages];
+  let history = state.agents.find(agent => agent.id === A1)!.history!;
+  while (history.hasMore) {
+    const page = await f.call('GET', `/api/agents/${A1}/history?before=${history.cursor}&identity=${encodeURIComponent(history.identity!)}`);
+    assert.equal(page.statusCode, 200, page.body);
+    pages.push(page.json().messages);
+    history = { cursor: page.json().cursor, hasMore: page.json().hasMore, identity: page.json().identity };
+  }
+  assert.equal(history.cursor, 0, 'the last page starts at the beginning of the transcript');
+  const ids = pages.flat().map(message => message.id);
+  assert.equal(new Set(ids).size, ids.length, 'no message is returned twice');
+  assert.deepEqual([...ids].sort(), all.map(message => message.id).sort(), 'the pages cover the full transcript');
+});
+
+test('a session change rejects the old cursor and accepts the new identity', async t => {
+  const { reader } = pagedTranscript();
+  const f = await setup(t, false, reader);
+  const beforeChange = (await f.call('GET', '/api/state')).json<Snapshot>().agents.find(agent => agent.id === A1)!.history!;
+  f.herdr.native.panes[0].agent_session = { agent: 'claude', kind: 'id', source: 'fixture', value: 'fixture-new-session' };
+  await f.server.source.refreshFresh();
+  const afterChange = (await f.call('GET', '/api/state')).json<Snapshot>().agents.find(agent => agent.id === A1)!.history!;
+  assert.notEqual(afterChange.identity, beforeChange.identity, 'a new native session has a new identity');
+
+  const stale = await f.call('GET', `/api/agents/${A1}/history?before=${beforeChange.cursor}&identity=${encodeURIComponent(beforeChange.identity!)}`);
+  assert.equal(stale.statusCode, 409);
+  assert.match(stale.json().error, /会话已变化/);
+  const fresh = await f.call('GET', `/api/agents/${A1}/history?before=${afterChange.cursor}&identity=${encodeURIComponent(afterChange.identity!)}`);
+  assert.equal(fresh.statusCode, 200, fresh.body);
+  assert.equal(fresh.json().identity, afterChange.identity);
+});
+
+test('a transient transcript failure keeps history through an agent upsert and a reset', { timeout: 5000 }, async t => {
+  const { reader } = pagedTranscript();
+  let transient = false;
+  const switching: NonNullable<AppOptions['readTranscript']> = async (input, page) => {
+    if (transient && page?.before === undefined) return { source: 'unavailable', messages: [] };
+    return reader(input, page);
+  };
+  const f = await setup(t, false, switching);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  const state = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const history = state.agents.find(agent => agent.id === A1)!.history!;
+
+  transient = true;
+  await f.server.source.refreshFresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'agents'), 'the agent upsert');
+  const upsert = frames.find(frame => frame.type === 'upsert' && frame.entity === 'agents')!;
+  assert.deepEqual((upsert.record as Agent).history, history, 'the upsert keeps the last known history');
+  assert.equal((await f.call('GET', '/api/state')).json<Snapshot>().agents.find(agent => agent.id === A1)!.history?.identity, history.identity, 'the HTTP snapshot keeps the same identity');
+
+  // The client had already paged one page deeper than the server's native window.
+  const loaded = { id: 'history-loaded', panelId: T1, agentId: A1, role: 'user' as const, blocks: [{ type: 'text' as const, text: 'older' }], createdAt: '2025-12-31T00:00:00.000Z' };
+  const localHistory = { cursor: 2, hasMore: true, identity: history.identity };
+  let client = { ...state, messages: [loaded, ...state.messages], agents: state.agents.map(agent => agent.id === A1 ? { ...agent, history: localHistory } : agent) } as Snapshot;
+  client = applyEvent(client, upsert);
+  assert.deepEqual(client.agents.find(agent => agent.id === A1)!.history, localHistory, 'the upsert does not clear the client cursor');
+
+  const resetSnapshot = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const reset = { seq: Math.max(resetSnapshot.seq, client.seq + 1), type: 'reset' as const, snapshot: resetSnapshot } as StateEvent;
+  const afterReset = applyEvent(client, reset);
+  assert.deepEqual(afterReset.agents.find(agent => agent.id === A1)!.history, { ...localHistory, identity: history.identity }, 'a reset keeps the local cursor under the same identity');
+  assert.ok(afterReset.messages.some(message => message.id === 'history-loaded'), 'a reset keeps the locally loaded history');
+
+  transient = false;
+  await f.server.source.refreshFresh();
+  assert.equal(f.server.snapshot().agents.find(agent => agent.id === A1)!.history?.identity, history.identity, 'recovery keeps the same identity');
+});
+
+test('transport snapshots bound Claude windows and paging fills the gap', { timeout: 5000 }, async t => {
+  const fixture = windowedTranscript();
+  const f = await setup(t, false, fixture.reader);
+  assert.equal(f.server.snapshot().messages.length, 50, 'the internal snapshot stays complete');
+
+  const wire = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.equal(wire.messages.length, 40, 'the wire snapshot carries the bounded window');
+  assert.deepEqual(wire.messages.map(message => message.id), fixture.all().slice(10).map(message => message.id), 'the newest messages remain');
+  const history = wire.agents.find(agent => agent.id === A1)!.history!;
+  assert.equal(history.cursor, 10_000, 'the wire cursor points at the oldest kept message');
+  assert.equal(history.hasMore, true);
+
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  assert.equal(frames[0].type, 'reset', 'an initial connection starts from a reset');
+  assert.equal(frames[0].snapshot?.messages.length, 40, 'the reset frame carries the same bounded window');
+
+  const pages: Message[][] = [];
+  let cursor = history.cursor, hasMore = history.hasMore;
+  while (hasMore) {
+    const page = await f.call('GET', `/api/agents/${A1}/history?before=${cursor}&identity=${encodeURIComponent(history.identity!)}`);
+    assert.equal(page.statusCode, 200, page.body);
+    pages.push(page.json().messages);
+    cursor = page.json().cursor; hasMore = page.json().hasMore;
+  }
+  const ids = [...wire.messages, ...pages.flat()].map(message => message.id);
+  assert.equal(new Set(ids).size, ids.length, 'window and pages never overlap');
+  assert.deepEqual([...ids].sort(), fixture.all().map(message => message.id).sort(), 'window plus pages cover the full transcript');
+});
+
+test('new messages arrive as upserts and window eviction never removes', { timeout: 5000 }, async t => {
+  const fixture = windowedTranscript();
+  const f = await setup(t, false, fixture.reader);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  fixture.add('window-50');
+  await f.server.source.refreshFresh();
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'messages' && (frame.record as Message).id === 'window-50'), 'the new message upsert');
+  assert.equal(frames.some(frame => frame.type === 'remove' && frame.entity === 'messages'), false, 'window eviction never removes messages');
+
+  const wire = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.equal(wire.messages.length, 40, 'the wire window still stays bounded');
+  assert.equal(wire.messages.at(-1)?.id, 'window-50', 'the new message is inside the window');
+});
+
 test('busy Agents queue messages, send on idle, and can be steered or discarded', async t => {
   const f = await setup(t);
   f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
@@ -3237,4 +3576,49 @@ test('two concurrent restores of one stale archive create exactly one workspace'
   assert.equal(f.herdr.callsFor('workspace.create').length, 1, '并发恢复只创建一次 workspace');
   assert.equal(f.server.snapshot().projects.filter(project => project.path === join(f.root, 'three')).length, 1);
   assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+});
+
+test('the top-level transport window keeps a usable first screen', { timeout: 5000 }, async t => {
+  const messages: Message[] = Array.from({ length: 40 }, (_, index) => ({
+    id: `wide-${index}`, panelId: T1, agentId: A1, role: 'assistant' as const,
+    blocks: [{ type: 'text' as const, text: `宽消息 ${index} ${'大'.repeat(700)}` }],
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+  }));
+  const offsets = Object.fromEntries(messages.map((message, index) => [message.id, index * 1000]));
+  const reader: NonNullable<AppOptions['readTranscript']> = async () => ({ messages, cursor: 0, hasMore: false, source: 'native', messageOffsets: offsets });
+  const f = await setup(t, false, reader);
+
+  const wire = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const shipped = wire.messages.filter(message => message.agentId === A1);
+  const bytes = Buffer.byteLength(JSON.stringify(shipped));
+  assert.ok(bytes > 12 * 1024, 'the top-level window is not the narrow 12 KB fallback');
+  assert.ok(bytes <= 48 * 1024 + 4096, 'the top-level window stays within its byte budget');
+  assert.ok(shipped.length > 5, 'a long conversation still shows a usable first screen');
+  const history = wire.agents.find(agent => agent.id === A1)!.history!;
+  assert.equal(history.cursor, offsets[shipped[0].id], 'the cursor is the oldest kept message');
+});
+
+test('subagent messages are bounded without a history field', { timeout: 5000 }, async t => {
+  const childId = `${A1}:subagent:child-1`;
+  const childMessages: Message[] = Array.from({ length: 60 }, (_, index) => ({
+    id: `child-${index}`, panelId: T1, agentId: childId, role: 'assistant' as const,
+    blocks: [{ type: 'text' as const, text: `子代理 ${index} ${'内'.repeat(300)}` }],
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 1, index)).toISOString(),
+  }));
+  const offsets = Object.fromEntries(childMessages.map((message, index) => [message.id, index * 1000]));
+  const reader: NonNullable<AppOptions['readTranscript']> = async () => ({
+    messages: [], source: 'native', cursor: 0, hasMore: false,
+    children: [{
+      agent: { id: childId, panelId: T1, parentAgentId: A1, kind: 'claude', name: '子代理', status: 'running', model: '', reasoning: '', source: 'herdr', inputReady: false },
+      messages: childMessages, runs: [], window: { identity: `${childId}:stamp`, offsets },
+    }],
+  });
+  const f = await setup(t, false, reader);
+  assert.equal(f.server.snapshot().messages.filter(message => message.agentId === childId).length, 60, 'the internal view keeps every subagent message');
+
+  const wire = (await f.call('GET', '/api/state')).json<Snapshot>();
+  const shipped = wire.messages.filter(message => message.agentId === childId);
+  assert.ok(shipped.length > 0 && shipped.length < 60, 'the subagent window cuts the transcript');
+  assert.ok(Buffer.byteLength(JSON.stringify(shipped)) <= 32 * 1024 + 4096, 'the subagent window respects its byte budget');
+  assert.equal(wire.agents.find(agent => agent.id === childId)?.history, undefined, 'subagents never get a paging cursor');
 });

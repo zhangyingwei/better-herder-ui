@@ -1,21 +1,135 @@
-import type { Message, Snapshot, StateEvent } from '../shared/types';
+import type { Agent, Message, MessageBlock, Snapshot, StateEvent } from '../shared/types';
 function compareMessages(a: Message, b: Message) { return a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId); }
+/** Identity of one block inside a message, used to merge two parses of the same message. */
+function blockKey(block: MessageBlock): string {
+  switch (block.type) {
+    case 'tool': return block.id ? `tool:${block.id}` : `tool:${JSON.stringify(block)}`;
+    case 'file': return `file:${block.path}`;
+    case 'interaction': return `interaction:${block.id}`;
+    case 'command': return `command:${block.name}:${block.args ?? ''}`;
+    // Text and thinking only dedupe when their content is exactly the same.
+    case 'text': return `text:${block.text}`;
+    case 'thinking': return `thinking:${block.text}`;
+  }
+}
+/**
+ * The same native message can arrive twice with different completeness: a page can
+ * split a message across two JSONL records, and the live tail can be shorter than an
+ * older page. Merge keeps `newer`'s metadata, replaces matching blocks in place, and
+ * appends newer-only blocks, so no block is ever lost and none is duplicated.
+ */
+export function mergeMessage(older: Message, newer: Message): Message {
+  const newerByKey = new Map<string, MessageBlock>();
+  for (const block of newer.blocks) if (!newerByKey.has(blockKey(block))) newerByKey.set(blockKey(block), block);
+  const used = new Set<string>();
+  const blocks: MessageBlock[] = [];
+  for (const block of older.blocks) {
+    const key = blockKey(block);
+    const replacement = newerByKey.get(key);
+    if (replacement) { blocks.push(replacement); used.add(key); }
+    else blocks.push(block);
+  }
+  for (const block of newer.blocks) {
+    const key = blockKey(block);
+    if (used.has(key)) continue;
+    blocks.push(block); used.add(key);
+  }
+  return { ...newer, blocks };
+}
+/** True when `merged` added nothing over `newer`; lets callers keep the incoming object. */
+function sameBlocks(merged: Message, newer: Message): boolean {
+  return merged.blocks.length === newer.blocks.length && merged.blocks.every((block, index) => block === newer.blocks[index]);
+}
+/**
+ * A terminal fallback reprints the whole visible screen under a stable id, so each
+ * update replaces the previous text; merging would stack every old screen frame.
+ */
+const synthesized = (message: Message) => message.presentation === 'terminal';
+/**
+ * The server always reports its native-window cursor; a client that already paged
+ * deeper keeps its own cursor while the transcript identity is unchanged. A new
+ * session (or an Agent without an identity) takes the incoming record as-is.
+ */
+function mergeHistory(previous: Agent | undefined, next: Agent): Agent {
+  const identity = previous?.history?.identity;
+  return identity && next.history?.identity === identity ? { ...next, history: previous!.history } : next;
+}
+/**
+ * A reset replaces live data, but history the client already paged in is its own and
+ * must survive a reconnect. Keep older messages only while the Agent exists on both
+ * sides and its transcript identity is unchanged; keep the local cursor/hasMore under
+ * the same identity so an already-deep transcript does not jump back to the tail.
+ */
+export function rebaseSnapshot(previous: Snapshot, next: Snapshot): Snapshot {
+  const nextIds = new Set(next.messages.map(message => message.id));
+  const previousById = new Map(previous.messages.map(message => [message.id, message]));
+  const previousAgents = new Map(previous.agents.map(agent => [agent.id, agent]));
+  const nextAgents = new Map(next.agents.map(agent => [agent.id, agent]));
+  const kept = previous.messages.filter(message => {
+    if (nextIds.has(message.id)) return false;
+    const identity = previousAgents.get(message.agentId)?.history?.identity;
+    return Boolean(identity) && nextAgents.get(message.agentId)?.history?.identity === identity;
+  });
+  // The reset's copy of a message can be the short tail version while the client already
+  // holds a fuller parse; merge blocks instead of letting the shorter one win.
+  let addedBlocks = false;
+  const messages = next.messages.map(message => {
+    const before = previousById.get(message.id);
+    if (!before) return message;
+    if (synthesized(before) || synthesized(message)) return message;
+    const merged = mergeMessage(before, message);
+    if (sameBlocks(merged, message)) return message;
+    addedBlocks = true;
+    return merged;
+  });
+  const agents = next.agents.map(agent => mergeHistory(previousAgents.get(agent.id), agent));
+  if (!kept.length && !addedBlocks && agents.every((agent, index) => agent === next.agents[index])) return next;
+  return { ...next, messages: kept.length ? [...kept, ...messages].sort(compareMessages) : messages, agents };
+}
 /** History pages arrive after the live tail; keep the list chronological without re-sorting on every event. */
 function upsertMessage(records: Message[], record: Message): Message[] {
-  if (records.some(item => item.id === record.id)) return records.map(item => item.id === record.id ? record : item);
+  if (records.some(item => item.id === record.id)) return records.map(item => item.id === record.id
+    ? (synthesized(item) || synthesized(record) ? record : mergeMessage(item, record))
+    : item);
   let index = records.length;
   while (index > 0 && compareMessages(records[index - 1], record) > 0) index--;
   return index === records.length ? [...records, record] : [...records.slice(0, index), record, ...records.slice(index)];
 }
 export function applyEvent(state: Snapshot, event: StateEvent): Snapshot {
   if (event.seq <= state.seq) return state;
-  if (event.type === 'reset' && event.snapshot) return event.snapshot;
+  if (event.type === 'reset' && event.snapshot) return rebaseSnapshot(state, event.snapshot);
   if (event.type === 'pending' && event.pending) return { ...state, pending: event.pending, seq: event.seq };
+  if (event.type === 'panes') return {
+    ...state,
+    browserPanes: event.browserPanes ?? state.browserPanes,
+    terminalPanes: event.terminalPanes ?? state.terminalPanes,
+    paneOrder: event.paneOrder ?? state.paneOrder,
+    seq: event.seq,
+  };
+  if (event.type === 'runtime') return { ...state, runtime: event.runtime ?? state.runtime, capabilities: event.capabilities ?? state.capabilities, seq: event.seq };
   if (event.type === 'ui') return { ...state, ui: event.ui!, seq: event.seq };
   if (event.entity === 'messages' && event.type !== 'remove' && event.record) return { ...state, messages: upsertMessage(state.messages, event.record as Message), seq: event.seq };
   if (event.entity) {
     const records = state[event.entity] as { id: string }[];
-    const next = event.type === 'remove' ? records.filter(r => r.id !== event.id) : records.some(r => r.id === event.record!.id) ? records.map(r => r.id === event.record!.id ? event.record! : r) : [...records, event.record!];
+    if (event.type === 'remove') return { ...state, [event.entity]: records.filter(r => r.id !== event.id), seq: event.seq };
+    const record = event.record!;
+    if (event.entity === 'agents') {
+      // A status or model upsert ships the server's native-window cursor; keep the
+      // client's deeper cursor while the same transcript is still being read.
+      const previous = state.agents.find(item => item.id === record.id);
+      const incoming = record as Agent;
+      const merged = mergeHistory(previous, incoming);
+      // A session switch also arrives as a live upsert, not a reset. Every message the
+      // client holds for this Agent belongs to the old transcript (window or paged), so
+      // drop them now; this same publish's message upserts/removes refill the new window.
+      // A transient read failure (F1) keeps the identity, and subagents/terminal Agents
+      // carry none on either side, so neither clears anything.
+      const switched = previous?.history?.identity !== incoming.history?.identity;
+      const messages = switched ? state.messages.filter(message => message.agentId !== incoming.id) : state.messages;
+      const next = previous ? state.agents.map(item => item.id === merged.id ? merged : item) : [...state.agents, merged];
+      return { ...state, agents: next, messages, seq: event.seq };
+    }
+    const next = records.some(r => r.id === record.id) ? records.map(r => r.id === record.id ? record : r) : [...records, record];
     return { ...state, [event.entity]: next, seq: event.seq };
   }
   return { ...state, seq: event.seq };

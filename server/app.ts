@@ -402,7 +402,19 @@ export async function createApp(options: AppOptions) {
     reconcileProvisional(value);
     return applyProvisional(value);
   };
-  const snapshot = () => ({ ...visible(source.snapshot()), pending: allPending(), seq: eventSeq });
+  /**
+   * A reset replaces the client wholesale, so its pending queue must match every other
+   * full snapshot: `source.snapshot().pending` is only the service view and may lag the
+   * live queue built by pending admission and delivery.
+   */
+  const resetSnapshot = (value: Snapshot): Snapshot => ({ ...value, pending: allPending(), seq: eventSeq });
+  const snapshot = () => resetSnapshot(visible(source.snapshot()));
+  /**
+   * The wire snapshot adds the bounded Claude transcript windows on top of the live
+   * projection. Business logic keeps reading `snapshot()`; clients page the trimmed
+   * messages back through the history endpoint.
+   */
+  const transportSnapshot = () => resetSnapshot(source.projectForTransport(visible(source.snapshot())));
   const promptText = (item: PendingMessage) => item.text + (item.contexts.length ? `\n\n项目内参考文件：\n${item.contexts.map(path => `- ${path}`).join('\n')}` : '');
   const screenText = (read: any) => String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
   async function readAgentScreen(targetId: string, from: 'recent_unwrapped' | 'visible' = 'recent_unwrapped') {
@@ -1092,7 +1104,7 @@ export async function createApp(options: AppOptions) {
     if (tickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
-  app.get('/api/state', async () => { await source.refreshFresh(); return snapshot(); });
+  app.get('/api/state', async () => { await source.refreshFresh(); return transportSnapshot(); });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无会话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
@@ -1623,10 +1635,10 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { ok: true };
   });
-  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/agents/:id/history', async request => {
+  app.get<{ Params: { id: string }; Querystring: { before?: string; identity?: string } }>('/api/agents/:id/history', async request => {
     const before = Number(request.query.before);
     if (!Number.isSafeInteger(before) || before <= 0) fail('历史游标无效');
-    return source.historyPage(request.params.id, before);
+    return source.historyPage(request.params.id, before, request.query.identity);
   });
   /** The transcript names the file; the client only ever passes the task ID it was shown. */
   app.get<{ Params: { id: string; taskId: string } }>('/api/agents/:id/tasks/:taskId/output', async request => {
@@ -2423,7 +2435,7 @@ export async function createApp(options: AppOptions) {
           for (const entry of eventLog) if (entry.seq > since) peer.send(entry.data);
           return;
         }
-        const value = snapshot();
+        const value = transportSnapshot();
         peer.send(JSON.stringify({ type: 'reset', snapshot: value, seq: value.seq }));
       });
       return;
@@ -2517,26 +2529,31 @@ export async function createApp(options: AppOptions) {
     emit(JSON.stringify({ ...event, seq }), seq);
   }
   const publish = (value: Snapshot) => {
-    value = visible(value);
-    // Browser panes, terminal panes and pane order are not Entities; any change ships a full reset.
-    const panesChanged = JSON.stringify(value.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
-      || JSON.stringify(value.terminalPanes) !== JSON.stringify(previousSnapshot.terminalPanes)
-      || JSON.stringify(value.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
-    if (panesChanged || JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
-      const seq = ++eventSeq;
-      emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);
-    } else {
-      for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs'] as const) {
-        const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
-        const current = new Set(value[entity].map(record => record.id));
-        for (const record of value[entity]) if (JSON.stringify(record) !== JSON.stringify(previous.get(record.id))) broadcast({ type: 'upsert', entity, record });
-        for (const id of previous.keys()) if (!current.has(id)) broadcast({ type: 'remove', entity, id });
-      }
-      if (JSON.stringify(value.ui) !== JSON.stringify(previousSnapshot.ui)) broadcast({ type: 'ui', ui: value.ui });
+    // One projection per publish: reconciling provisional messages twice would mutate the
+    // ledger twice and could make the event diff disagree with `previousSnapshot`.
+    const current = visible(value);
+    // Pane metadata and runtime are not Entities, but they are also far smaller than the
+    // snapshot. Ship them as their own lightweight events instead of a multi-megabyte reset.
+    const panesChanged = JSON.stringify(current.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
+      || JSON.stringify(current.terminalPanes) !== JSON.stringify(previousSnapshot.terminalPanes)
+      || JSON.stringify(current.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
+    if (panesChanged) broadcast({ type: 'panes', browserPanes: current.browserPanes, terminalPanes: current.terminalPanes, paneOrder: current.paneOrder });
+    const runtimeChanged = JSON.stringify(current.runtime) !== JSON.stringify(previousSnapshot.runtime)
+      || JSON.stringify(current.capabilities) !== JSON.stringify(previousSnapshot.capabilities);
+    if (runtimeChanged) broadcast({ type: 'runtime', runtime: current.runtime, capabilities: current.capabilities });
+    // The entity diff always runs: a metadata change must not suppress messages or runs.
+    // Keep `agents` before `messages`: the client drops a switched session's messages on
+    // the Agent upsert and relies on the messages that follow to refill the new window.
+    for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs', 'backgroundTasks'] as const) {
+      const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
+      const currentRecords = new Set(current[entity].map(record => record.id));
+      for (const record of current[entity]) if (JSON.stringify(record) !== JSON.stringify(previous.get(record.id))) broadcast({ type: 'upsert', entity, record });
+      for (const id of previous.keys()) if (!currentRecords.has(id)) broadcast({ type: 'remove', entity, id });
     }
-    previousSnapshot = value;
+    if (JSON.stringify(current.ui) !== JSON.stringify(previousSnapshot.ui)) broadcast({ type: 'ui', ui: current.ui });
+    previousSnapshot = current;
     // Fire-and-forget: notifications must never delay or break the live broadcast.
-    try { push.observe(value); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
+    try { push.observe(current); } catch (error) { console.error('push-observe-failed', error instanceof Error ? error.message : error); }
   };
   source.on('change', publish);
   const keepalive = setInterval(() => {

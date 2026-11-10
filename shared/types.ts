@@ -50,7 +50,7 @@ export type CommandMatch = 'bare' | 'other' | { sub: string };
 export interface CommandForm { match: CommandMatch; interaction: CommandInteraction; dialog?: string }
 /** A slash command the composer may offer, or guard when it is typed by hand. */
 export interface SlashCommand { name: string; description: string; source: 'builtin' | 'command' | 'skill' | 'prompt'; origin?: 'user' | 'project' | 'plugin' | 'bundled'; trigger?: '/' | '$' | '@'; forms?: CommandForm[]; visibility?: 'offered' | 'terminal' | 'agent-hidden'; argumentHint?: string; danger?: boolean }
-export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
+export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean; /** Stable transcript identity; local history stays valid only while it matches. */ identity?: string }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
 export interface InteractionOption { label: string; description?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
@@ -106,7 +106,30 @@ export interface RuntimeInfo { name: string; version: string; status: string; de
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; createdAt: string }
 export interface Snapshot { projects: Project[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
-export interface StateEvent { seq: number; type: 'upsert' | 'remove' | 'ui' | 'reset' | 'pending'; entity?: Entity; record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo; id?: string; ui?: UiState; pending?: PendingMessage[]; snapshot?: Snapshot }
+/**
+ * Lightweight events keep the hot broadcast path off the multi-megabyte `reset`:
+ * `panes` carries non-Entity pane metadata, `runtime` carries the Herdr runtime
+ * and Agent capabilities. `reset` is reserved for reconnect, initial sync and a
+ * genuine full recovery.
+ */
+export type StateEventType = 'upsert' | 'remove' | 'ui' | 'reset' | 'pending' | 'panes' | 'runtime';
+export interface StateEvent {
+  seq: number;
+  type: StateEventType;
+  entity?: Entity;
+  record?: Project | Panel | Agent | Message | Run | BackgroundTaskInfo;
+  id?: string;
+  ui?: UiState;
+  pending?: PendingMessage[];
+  snapshot?: Snapshot;
+  /** `panes`: the complete pane metadata after the change, never a delta. */
+  browserPanes?: BrowserPane[];
+  terminalPanes?: TerminalPane[];
+  paneOrder?: string[];
+  /** `runtime`: the complete runtime and capability lists after the change. */
+  runtime?: RuntimeInfo;
+  capabilities?: AgentCapability[];
+}
 export interface FileEntry { name: string; path: string; type: 'directory' | 'file'; size: number }
 /** How far file previews may reach outside the current project. */
 export type PreviewScope = 'project' | 'roots' | 'any';

@@ -302,6 +302,9 @@ test('Claude subagent logs become child agents linked to their Agent tool call',
     [{ type: 'text', text: 'delegate' }], [{ type: 'text', text: 'SUBAGENT_UI_OK' }],
   ]);
   assert.deepEqual(child.runs, []);
+  assert.match(child.window!.identity, /^pane-agent:subagent:child123:.+/, 'the child window identity is scoped to the child and its file stamp');
+  assert.deepEqual(Object.keys(child.window!.offsets).sort(), ['child-message', 'child-user'], 'the child window covers its own messages only');
+  assert.ok(child.window!.offsets['child-user'] < child.window!.offsets['child-message'], 'child offsets are absolute record positions');
 });
 
 test('Claude subagent cache refreshes when only the child log grows', async t => {
@@ -319,6 +322,7 @@ test('Claude subagent cache refreshes when only the child log grows', async t =>
   const second = await f.read(f.input);
   assert.equal(second.children?.[0].messages.length, 3, 'a child append invalidates the parent transcript cache');
   assert.match(JSON.stringify(second.children), /STILL_WORKING/);
+  assert.notEqual(second.children?.[0].window?.identity, first.children?.[0].window?.identity, 'the child window identity changes with the file stamp');
   assert.deepEqual(second.messages, first.messages);
 });
 
@@ -740,4 +744,49 @@ test('native logs expose the latest model and effort, while user-facing commands
   assert.equal(pi.source, 'native');
   assert.equal(pi.model, 'magpie/codex/gpt-6.1-sol');
   assert.equal(pi.reasoning, 'medium');
+});
+
+/** Byte offset of every row as written by `jsonl`: JSON + a newline each. */
+function lineOffsets(rows: object[]): number[] {
+  let offset = 0;
+  return rows.map(row => { const at = offset; offset += Buffer.byteLength(`${JSON.stringify(row)}\n`, 'utf8'); return at; });
+}
+
+test('Claude messages carry the byte offset of their earliest record', async t => {
+  const f = await fixture(t);
+  const rows = [
+    f.claude('mode', { mode: 'normal' }),
+    f.claude('user', { uuid: 'user-1', message: { role: 'user', content: 'first question' } }),
+    f.claude('assistant', { uuid: 'part-1', message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'first answer' }] } }),
+    f.claude('assistant', { uuid: 'part-2', message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: ' same message continues' }] } }),
+    f.claude('user', { uuid: 'user-2', message: { role: 'user', content: 'second question' } }),
+  ];
+  await jsonl(f.claudePath(), rows);
+  const offsets = lineOffsets(rows);
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messageOffsets, {
+    'user-1': offsets[1],
+    'assistant-1': offsets[2],
+    'user-2': offsets[4],
+  }, 'each message points at its earliest record, even when it spans several rows');
+  assert.equal('offset' in result.messages[0], false, 'record offsets never leak into public messages');
+});
+
+test('paged Claude reads keep absolute offsets instead of page-relative ones', async t => {
+  const f = await fixture(t);
+  const rows = [
+    f.claude('mode', { mode: 'normal' }),
+    f.claude('user', { uuid: 'user-1', message: { role: 'user', content: 'older question' } }),
+    f.claude('assistant', { uuid: 'a1', message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'older answer' }] } }),
+    f.claude('user', { uuid: 'user-2', message: { role: 'user', content: 'newer question' } }),
+    f.claude('assistant', { uuid: 'a2', message: { id: 'assistant-2', role: 'assistant', content: [{ type: 'text', text: 'newer answer' }] } }),
+  ];
+  await jsonl(f.claudePath(), rows);
+  const offsets = lineOffsets(rows);
+  const page = await f.read(f.input, { before: offsets[3] });
+  assert.equal(page.source, 'native');
+  assert.deepEqual(page.messages.map(message => message.id), ['user-1', 'assistant-1'], 'the page ends before the requested cursor');
+  assert.deepEqual(page.messageOffsets, { 'user-1': offsets[1], 'assistant-1': offsets[2] }, 'paged offsets stay absolute file positions');
+  assert.equal(page.cursor, offsets[0], 'the page cursor is the oldest record in the page');
 });
