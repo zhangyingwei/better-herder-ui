@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
@@ -122,7 +122,7 @@ export class HerdrService extends EventEmitter {
   private completionBaseline = false;
   constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery()) {
     super();
-    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
+    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
@@ -456,6 +456,21 @@ export class HerdrService extends EventEmitter {
       // best-effort; an empty list leaves the rest of the snapshot untouched.
       const browserPanes = await this.discoverBrowserPanes(native.panes).catch(() => []);
       const paneOrder = native.panes.map(pane => pane.pane_id);
+      // Everything that is neither an Agent nor a terminal-browser is a plain
+      // terminal pane. It gets a real terminal view; Herdr already tells us its
+      // tab, title and working directory.
+      const agentPaneIds = new Set([...native.agents.map(agent => agent.pane_id), ...native.panes.filter(pane => pane.agent).map(pane => pane.pane_id)]);
+      const browserPaneIds = new Set(browserPanes.map(pane => pane.id));
+      const terminalPanes: TerminalPane[] = native.panes.flatMap((pane, order) => {
+        if (agentPaneIds.has(pane.pane_id) || browserPaneIds.has(pane.pane_id)) return [];
+        return [{
+          id: pane.pane_id,
+          panelId: pane.tab_id,
+          title: pane.terminal_title_stripped || pane.terminal_title || '终端',
+          cwd: pane.foreground_cwd || pane.cwd || '',
+          order,
+        }];
+      });
       const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
@@ -755,7 +770,7 @@ export class HerdrService extends EventEmitter {
       }
       // Fresh objects: the publish diff compares JSON, and the ledger itself is mutated in place.
       const backgroundTasks = [...this.background.values()].flatMap(ledger => [...ledger.tasks.values()]).map(task => ({ ...task }));
-      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
+      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, terminalPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
     } catch (error) {
       this.view = { ...this.view, runtime: { name: 'Herdr', version: this.view.runtime.version, status: 'offline', detail: `Herdr 连接中断：${error instanceof Error ? error.message : '请确认 Herdr 正在运行'}。当前显示最后一次读取的内容。` } };
     }

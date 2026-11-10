@@ -22,6 +22,8 @@
 .agent-card-dot.is-error{background:var(--color-error-dot)}
 /* A browser pane is always read-only, so it keeps the neutral state lane. */
 .agent-card-dot.is-browser{background:var(--color-muted-faint)}
+/* A plain terminal is interactive; the accent dot marks a live pane. */
+.agent-card-dot.is-terminal{background:var(--color-accent)}
 @keyframes agent-card-pulse{50%{opacity:.3}}
 .agent-card-name{
   min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;

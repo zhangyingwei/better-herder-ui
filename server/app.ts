@@ -14,6 +14,9 @@ import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
 import { BrowserPaneMirror } from './browser-pane-mirror.js';
+import { TerminalPaneSessions, type TerminalClient, type TerminalSession } from './terminal-sessions.js';
+import { parseTerminalClientFrame, type TerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
+import { resolveHerdrSocketPath } from './herdr-socket.js';
 import { compress, preferredEncoding } from './compression.js';
 import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
@@ -249,6 +252,12 @@ export async function createApp(options: AppOptions) {
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
   const browserTickets = new Map<string, { expires: number; panelId: string }>();
   const browserPaneTickets = new Map<string, { expires: number; paneId: string }>();
+  /** One shared Herdr terminal controller per plain terminal pane. */
+  const terminalTickets = new Map<string, { expires: number; paneId: string }>();
+  const terminalSessions = new TerminalPaneSessions({
+    socketPath: resolveHerdrSocketPath({ socketPath: options.herdrSocket }),
+    binary: process.env.BETTER_HERDR_BIN,
+  });
   /** One live mirror per connection; closing the socket stops its screencast. */
   const paneMirrors = new Set<BrowserPaneMirror>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number; pendingId?: string; state?: PendingMessage['state'] }>();
@@ -1553,7 +1562,8 @@ export async function createApp(options: AppOptions) {
           const paneId = value.activePaneId;
           const known = paneId === ''
             || snapshot().agents.some(a => a.id === paneId && a.panelId === id && !a.parentAgentId)
-            || snapshot().browserPanes.some(pane => pane.id === paneId && pane.panelId === id);
+            || snapshot().browserPanes.some(pane => pane.id === paneId && pane.panelId === id)
+            || snapshot().terminalPanes.some(pane => pane.id === paneId && pane.panelId === id);
           if (known) next.activePaneId = paneId;
         }
         if (typeof value.toolOpen === 'boolean') next.toolOpen = value.toolOpen;
@@ -2280,6 +2290,18 @@ export async function createApp(options: AppOptions) {
     browserPaneTickets.set(ticket, { expires: Date.now() + 30000, paneId: pane.id });
     return { ticket };
   });
+  // A terminal socket may reconnect after a network blip, so unlike the mirror
+  // ticket this one is reusable within its short lifetime. It is still bound to
+  // one pane and minted only for an authenticated, same-origin client.
+  app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-ticket', async request => {
+    const pane = snapshot().terminalPanes.find(item => item.id === request.params.paneId);
+    if (!pane) fail('终端分屏不存在或已关闭', 404);
+    for (const [key, entry] of terminalTickets) if (entry.expires <= Date.now()) terminalTickets.delete(key);
+    if (terminalTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
+    const ticket = randomBytes(24).toString('hex');
+    terminalTickets.set(ticket, { expires: Date.now() + 10 * 60_000, paneId: pane.id });
+    return { ticket };
+  });
   // The preview browser cannot read the viewer's disk. Files picked in the remote
   // page are uploaded here, staged in memory, and handed to Playwright's chooser.
   const maxBrowserFileBytes = 20 * 1024 * 1024;
@@ -2339,13 +2361,14 @@ export async function createApp(options: AppOptions) {
         if (request.url.startsWith('/assets/')) return reply.code(404).send({ error: '页面版本已更新，请刷新工作台' });
         file = join(root, 'index.html');
       }
-      reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+      reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob: ws: wss:; font-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+      const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
       // Hashed assets may cache forever. The HTML, manifest and service worker
       // must revalidate: caching either of the last two would pin an old shell.
       // Fonts live under a versioned directory (/fonts/<name>-<version>/), so
       // their immutable cache stays correct across releases.
-      const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest';
+      // The Ghostty WASM is un-hashed at the app root, so it must revalidate too.
+      const revalidate = extname(file) === '.html' || pathname === '/sw.js' || pathname === '/manifest.webmanifest' || pathname === '/ghostty-vt.wasm';
       reply.header('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=31536000, immutable');
       if (pathname === '/sw.js') reply.header('Service-Worker-Allowed', '/');
       try {
@@ -2373,6 +2396,8 @@ export async function createApp(options: AppOptions) {
   // maxPayload counts UTF-8 bytes. Input text is capped at 128K UTF-16 characters,
   // which can exceed 256K bytes once CJK characters are encoded (and JSON-escaped).
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  // Terminal input arrives as JSON; a large paste is still bounded well below this.
+  const terminalWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   // Mobile browsers often survive a network switch without a close frame; ping like the events channel.
   const browserAlive = new WeakMap<WebSocket, boolean>();
   // The event channel needs the same half-open detection: a frozen PWA can leave a socket that
@@ -2435,6 +2460,56 @@ export async function createApp(options: AppOptions) {
       });
       return;
     }
+    const terminalLive = /^\/api\/panes\/([^/]+)\/terminal$/.exec(url.pathname);
+    if (terminalLive) {
+      const entry = terminalTickets.get(ticket);
+      let paneId = '';
+      try { paneId = decodeURIComponent(terminalLive[1]); } catch { reject(); return; }
+      const pane = entry && entry.expires > Date.now() && entry.paneId === paneId
+        ? source.snapshot().terminalPanes.find(item => item.id === paneId)
+        : undefined;
+      if (!pane) { reject(); return; }
+      terminalWss.handleUpgrade(request, socket, head, peer => {
+        browserAlive.set(peer, true);
+        peer.on('pong', () => browserAlive.set(peer, true));
+        let session: TerminalSession | undefined;
+        let closed = false;
+        let attaching = false;
+        const pending: TerminalClientFrame[] = [];
+        const send = (frame: TerminalServerFrame) => {
+          if (peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(frame));
+        };
+        const client: TerminalClient = { send };
+        peer.on('message', raw => {
+          let value: unknown;
+          try { value = JSON.parse(String(raw)); } catch { return; }
+          const frame = parseTerminalClientFrame(value);
+          if (!frame) return;
+          if (frame.kind === 'attach') {
+            if (attaching || session || frame.sessionId !== paneId) return;
+            attaching = true;
+            void terminalSessions.attach(paneId, client, frame.viewport).then(attached => {
+              attaching = false;
+              if (closed) { terminalSessions.detach(paneId, client); return; }
+              session = attached;
+              for (const waiting of pending.splice(0)) attached.handle(client, waiting);
+            }).catch(error => {
+              attaching = false;
+              if (!closed) send({ kind: 'error', message: error instanceof Error ? error.message : '终端连接失败。' });
+            });
+            return;
+          }
+          if (session) session.handle(client, frame);
+          else if (pending.length < 64) pending.push(frame);
+        });
+        peer.on('close', () => {
+          closed = true;
+          pending.length = 0;
+          terminalSessions.detach(paneId, client);
+        });
+      });
+      return;
+    }
     reject();
   });
   function broadcast(event: Record<string, unknown>) {
@@ -2443,10 +2518,11 @@ export async function createApp(options: AppOptions) {
   }
   const publish = (value: Snapshot) => {
     value = visible(value);
-    // Browser panes and pane order are not Entities; any change ships a full reset.
-    const browserChanged = JSON.stringify(value.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
+    // Browser panes, terminal panes and pane order are not Entities; any change ships a full reset.
+    const panesChanged = JSON.stringify(value.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
+      || JSON.stringify(value.terminalPanes) !== JSON.stringify(previousSnapshot.terminalPanes)
       || JSON.stringify(value.paneOrder) !== JSON.stringify(previousSnapshot.paneOrder);
-    if (browserChanged || JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
+    if (panesChanged || JSON.stringify(value.runtime) !== JSON.stringify(previousSnapshot.runtime) || JSON.stringify(value.capabilities) !== JSON.stringify(previousSnapshot.capabilities)) {
       const seq = ++eventSeq;
       emit(JSON.stringify({ type: 'reset', snapshot: { ...value, seq }, seq }), seq);
     } else {
@@ -2474,7 +2550,7 @@ export async function createApp(options: AppOptions) {
   // status already changed); keep its receipt open and check it without ever resending.
   const reconcileTimer = setInterval(() => reconcileUnconfirmed(), 5000); reconcileTimer.unref();
   const browserKeepalive = setInterval(() => {
-    for (const peer of browserWss.clients) {
+    for (const clients of [browserWss.clients, terminalWss.clients]) for (const peer of clients) {
       if (browserAlive.get(peer) === false) { peer.terminate(); continue; }
       browserAlive.set(peer, false);
       try { peer.ping(); } catch { peer.terminate(); }
@@ -2486,8 +2562,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

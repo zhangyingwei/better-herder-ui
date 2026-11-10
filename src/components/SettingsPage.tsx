@@ -87,6 +87,13 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
             <ListRow as="div" className="settings-row is-static" title="MiSans VF" detail="Xiaomi · 可变字重 150–700" trailing={<a className="settings-inline-action" href="/licenses/MiSans.txt" target="_blank" rel="noreferrer">查看许可</a>} />
           </div>,
         },
+        {
+          id: 'terminal', title: '终端',
+          hint: '终端分屏由 Ghostty 的 libghostty-vt 在浏览器中直接渲染，输入会发回 Herdr 的原生终端。',
+          body: <div className="settings-card">
+            <ListRow as="div" className="settings-row is-static" title="Ghostty VT" detail="MIT · WebAssembly 终端渲染" trailing={<a className="settings-inline-action" href="/licenses/Ghostty-WASM.txt" target="_blank" rel="noreferrer">查看许可</a>} />
+          </div>,
+        },
         ...(mobile ? [{
           id: 'input', title: '输入',
           hint: '这个偏好只保存在当前设备，不会同步到桌面或其他手机。',

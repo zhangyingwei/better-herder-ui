@@ -45,6 +45,7 @@ import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { AgentSwitcher } from './components/AgentSwitcher';
 import { PaneTabs } from './components/PaneTabs';
 import { BrowserPaneView } from './components/BrowserPaneView';
+import { TerminalPaneView } from './components/TerminalPaneView';
 import { isStalePaneId, mergePaneEntries, paneTabsVisible, resolvePaneSelection } from './panes';
 import { AttentionBanner } from './components/AttentionBanner';
 import { EmptyState, PanelLoading } from './components/EmptyState';
@@ -706,23 +707,28 @@ export default function App() {
     return () => controls.stop();
   }, [mobile, panelUi.toolOpen, reducedMotion]);
   const peers = state?.agents.filter(a => a.panelId === panel?.id && !a.parentAgentId) ?? [];
-  // A tab's browser panes are siblings of its Agents; ordinary terminal panes
-  // have no entry here and stay invisible in the workbench.
+  // A tab's browser and terminal panes are siblings of its Agents; all three
+  // are interleaved in Herdr's pane order.
   const panelBrowsers = state?.browserPanes.filter(pane => pane.panelId === panel?.id) ?? [];
-  const panes = mergePaneEntries(peers, panelBrowsers, state?.paneOrder ?? []);
+  const panelTerminals = state?.terminalPanes.filter(pane => pane.panelId === panel?.id) ?? [];
+  const panes = mergePaneEntries(peers, panelBrowsers, panelTerminals, state?.paneOrder ?? []);
   // A panel visited here keeps its own Agent tab, seeded from the shared value once.
   useEffect(() => {
     if (!panel || !peers.length) return;
     setLocalAgents(previous => previous[panel.id] ? previous : { ...previous, [panel.id]: resolveAgentId(peers, undefined, panelUi.activeAgentId) });
   }, [panel?.id, peers.length, panelUi.activeAgentId]);
   const agent = peers.find(a => a.id === resolveAgentId(peers, localAgents[panel?.id ?? ''], panelUi.activeAgentId)) ?? peers[0];
-  // The tab selection is the remembered browser pane, then the Agent that was
-  // showing before it, then the first Agent (today's behaviour).
+  // The tab selection is the remembered non-Agent pane, then the Agent that was
+  // showing before it, then the first Agent.
   const selectedPane = resolvePaneSelection(panes, panelUi.activePaneId, agent?.id);
   const browserPane = selectedPane?.kind === 'browser' ? selectedPane.browser : undefined;
+  const terminalPane = selectedPane?.kind === 'terminal' ? selectedPane.terminal : undefined;
   const selectedPaneId = selectedPane?.id ?? '';
-  // A browser pane can disappear with its terminal. The stale selection must
-  // fall back to the Agent rather than leaving the conversation column blank.
+  // With no Agent and no explicit choice the launch screen offers both; the
+  // tab's own shell is the terminal branch of that choice.
+  const launchTerminal = selectedPane ? undefined : panes.find(entry => entry.kind === 'terminal');
+  // A browser or terminal pane can disappear with its pane. The stale selection
+  // must fall back to the Agent rather than leaving the conversation column blank.
   useEffect(() => {
     if (!panel) return;
     if (!isStalePaneId(panes, panelUi.activePaneId)) return;
@@ -808,11 +814,12 @@ export default function App() {
   // default. Both ids are written so a later browser selection knows where to
   // return when the mirror goes away.
   function chooseAgent(id: string) { if (!panel) return; setLocalAgents(previous => ({ ...previous, [panel.id]: id })); patchPanelUi({ activeAgentId: id, activePaneId: id }); }
-  // Browser panes are selected by pane id alone; `activeAgentId` stays put as
-  // the fallback the conversation returns to when this tab is left.
+  // Non-Agent panes (a browser mirror or a plain terminal) are selected by pane
+  // id alone; `activeAgentId` stays put as the fallback to return to.
   function choosePane(id: string) {
     if (!panel) return;
-    if (panes.some(entry => entry.kind === 'browser' && entry.id === id)) { patchPanelUi({ activePaneId: id }); return; }
+    const entry = panes.find(item => item.id === id);
+    if (entry && entry.kind !== 'agent') { patchPanelUi({ activePaneId: id }); return; }
     chooseAgent(id);
   }
   function closeTools() {
@@ -1740,9 +1747,9 @@ export default function App() {
         <section className="conversation-column" aria-label="Agent 对话" inert={(mobile || narrowTools) && panelUi.toolOpen}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
           {paneTabsVisible(panes) && (mobile
-            ? <AgentSwitcher key={panel?.id} agents={peers} browsers={panelBrowsers} paneOrder={state?.paneOrder ?? []} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} />
+            ? <AgentSwitcher key={panel?.id} agents={peers} browsers={panelBrowsers} terminals={panelTerminals} paneOrder={state?.paneOrder ?? []} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} />
             : <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} />)}
-          {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>启动一个 Agent。</h2><p>当前会话还没有 Agent。启动后，它的对话会显示在这里。</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前会话还没有 Agent。启动一个，或直接使用这个会话的终端。' : '当前会话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
@@ -1855,12 +1862,14 @@ function SessionRow({ panel, selected, activity, unread, attention, canClose, mo
   </div>;
 }
 
-function AgentChoices({ capabilities, busy, launching, error, onChoose, permissionMode, onPermissionMode, onDismiss, description }: {
+function AgentChoices({ capabilities, busy, launching, error, onChoose, permissionMode, onPermissionMode, onDismiss, description, terminal }: {
   capabilities: AgentCapability[]; busy: boolean; launching?: Agent['kind'] | null; error?: string;
   permissionMode: ClaudePermissionMode; onPermissionMode: (mode: ClaudePermissionMode) => void;
   onChoose: (kind: Agent['kind'], permissionMode?: ClaudePermissionMode) => void;
   onDismiss?: () => void;
   description?: string;
+  /** Empty-session launcher only: use the tab's shell instead of starting an Agent. */
+  terminal?: { onChoose: () => void };
 }) {
   // Claude Code's permission is launch-only and does not exist for Codex or Pi,
   // so only Claude takes the second step. Everything else launches in one tap.
@@ -1941,6 +1950,19 @@ function AgentChoices({ capabilities, busy, launching, error, onChoose, permissi
     {capabilities.map(cap => <div className="agent-choice-row" key={cap.kind}>
       {choice(cap, cap.kind === 'claude' && cap.available)}
     </div>)}
+    {terminal && <>
+      <div className="agent-choice-split" role="presentation"><span>或</span></div>
+      <div className="agent-choice-row">
+        <ListRow
+          data-agent-choice="terminal"
+          leading={<span className="agent-choice-mark"><Icon name="terminal" size={20} /></span>}
+          title={<strong>终端</strong>}
+          detail={<small>直接使用这个会话的 shell，不启动 Agent</small>}
+          trailing={<span>→</span>}
+          onClick={terminal.onChoose}
+        />
+      </div>
+    </>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {!capabilities.length && <p className="field-hint">没有可用的 Agent。可在「设置 → 连接状态」重新检测。</p>}
     {bypassConfirm}

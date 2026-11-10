@@ -8,9 +8,10 @@ import { AgentMark } from './AgentMark';
 import './pane-tabs.css';
 
 /**
- * The desktop tab bar for a tab's panes: Agents and read-only browser panes in
- * Herdr's pane order. It keeps the existing `agent-tabs` geometry; a browser
- * tab only adds the globe and the read-only chip, and never a close button.
+ * The desktop tab bar for a tab's panes: Agents, plain terminals and read-only
+ * browser panes in Herdr's pane order. It keeps the existing `agent-tabs`
+ * geometry; a browser tab adds the globe and the read-only chip, a terminal
+ * tab adds the prompt icon, and neither gets a close button.
  */
 export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, onSelect, onCloseAgent }: {
   panes: PaneEntry[];
@@ -30,6 +31,15 @@ export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, onSel
             <span className="agent-kind" aria-hidden="true"><Icon name="browser" size={14} /></span>
             <span className="agent-tab-name">{title}</span>
             <span className="readonly-chip">只读</span>
+          </button>
+        </div>;
+      }
+      if (entry.kind === 'terminal') {
+        const title = entry.terminal.title || '终端';
+        return <div key={entry.id} className={`agent-tab${current ? ' active' : ''}`} role="presentation">
+          <button type="button" role="tab" aria-selected={current} aria-label={`终端：${title}`} title={`终端 · ${title}`} className="agent-tab-switch" onClick={() => onSelect(entry.id)}>
+            <span className="agent-kind" aria-hidden="true"><Icon name="terminal" size={14} /></span>
+            <span className="agent-tab-name">{title}</span>
           </button>
         </div>;
       }

@@ -1,0 +1,51 @@
+Ghostty VT (WebAssembly) — third-party notices
+==============================================
+
+Better Herdr renders terminal panes with ghostty-vt.wasm, produced by
+@koreli/ghostty-vt-js from Ghostty's libghostty-vt. The following notices
+apply to that file and to the JavaScript that drives it.
+
+Ghostty
+-------
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+coder/ghostty-web (browser terminal portions)
+---------------------------------------------
+Copyright (c) 2025 Coder
+
+xterm.js (write-buffer portions)
+--------------------------------
+Copyright (c) 2019 The xterm.js authors
+
+@koreli/ghostty-vt-js
+---------------------
+Copyright (c) 2026 ghostty-vt-js contributors
+
+All of the above are licensed under the MIT License:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Nerd Fonts Symbols Only
+-----------------------
+The terminal also loads Symbols Nerd Font Mono for prompt icons and other
+private-use glyphs.
+
+Copyright (c) 2014 Ryan L McIntyre
+
+Licensed under the MIT License (the full text above applies).
