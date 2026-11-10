@@ -1,0 +1,63 @@
+/* Desktop / iPad landscape: two tab levels. The conversation row changes the
+   tab (dialogue) and the pane row changes the split inside it. Each level owns
+   its `+`; the row is the border owner so the fixed add button shares it. */
+.tab-row{
+  display:flex;align-items:stretch;flex:none;height:44px;flex-basis:44px;
+  padding:0 10px;border-bottom:1px solid #efefe9;background:var(--color-surface);
+  position:relative;
+}
+.tab-row.pane-row{height:38px;flex-basis:38px;background:#fbfaf5}
+.tab-level-label{
+  display:flex;align-items:center;padding-right:8px;flex:none;
+  font-family:var(--font-mono);font-size:9px;line-height:1;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--color-muted-faint);
+}
+.tab-scroll{
+  display:flex;align-items:stretch;gap:2px;min-width:0;flex:1;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;
+  scrollbar-width:none;touch-action:pan-x;
+}
+.tab-scroll::-webkit-scrollbar{display:none}
+.tab-add{
+  margin-left:auto;align-self:center;width:30px;height:30px;flex:none;
+  border-radius:7px;display:grid;place-items:center;
+  border:1px solid var(--color-line);background:#f0efe8;color:var(--color-ink-secondary);
+}
+.tab-add:hover:not(:disabled){background:var(--color-white);border-color:var(--color-accent);color:var(--color-accent-ink)}
+.tab-add:disabled{opacity:.55}
+.tab-add .notice-spinner{width:13px;height:13px;border-width:1.5px}
+
+.conversation-tab{display:flex;align-items:stretch;flex:none;border-bottom:2px solid transparent}
+.conversation-tab.is-active{border-bottom-color:var(--color-accent-ink);background:linear-gradient(180deg,rgba(95,133,108,.055),transparent)}
+.conversation-tab-switch{
+  display:flex;align-items:center;gap:6px;white-space:nowrap;padding:0 10px;
+  font-size:var(--text-md);color:var(--color-muted-mid);
+}
+.conversation-tab.is-active .conversation-tab-switch{color:var(--color-ink);font-weight:560}
+.conversation-tab-switch:hover{color:var(--color-ink-secondary)}
+.tab-mark{display:grid;place-items:center;width:14px;flex:none;color:var(--color-muted)}
+.conversation-tab.is-active .tab-mark{color:var(--color-accent-ink)}
+.tab-name{overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.tab-dot{width:5px;height:5px;border-radius:50%;background:#b0b0a6;flex:none}
+.tab-dot.is-running{background:#6f997b;animation:pulse 2s ease-in-out infinite}
+.tab-dot.is-attention{background:var(--color-warning-dot)}
+.tab-dot.is-unread{background:#75907a}
+.tab-dot.is-error{background:var(--color-error-dot)}
+.tab-creating{display:flex;align-items:center;padding:0 10px;color:var(--color-muted)}
+.tab-creating .notice-spinner{width:12px;height:12px;border-width:1.5px}
+
+/* The pane row already has its own tab geometry; the row now owns the border,
+   the label and the fixed `+`. */
+.tab-row .agent-tabs{height:auto;flex:1;flex-basis:auto;padding:0;gap:2px;border-bottom:0}
+.tab-row.pane-row .agent-tab-switch{padding:0 8px}
+.tab-row.pane-row .agent-tabs::-webkit-scrollbar{display:none}
+
+/* iPad landscape is >=960px and still touch: every target grows to 44pt. */
+@media (pointer: coarse) and (min-width:960px){
+  .tab-row{height:52px;flex-basis:52px;padding:0 14px}
+  .tab-row.pane-row{height:46px;flex-basis:46px}
+  .tab-add{width:44px;height:44px;border-radius:9px}
+  .conversation-tab-switch{min-height:44px;padding:0 12px;font-size:var(--text-lg)}
+  .tab-row.pane-row .agent-tab-switch{min-height:44px;font-size:var(--text-base)}
+  .tab-level-label{font-size:10px}
+}

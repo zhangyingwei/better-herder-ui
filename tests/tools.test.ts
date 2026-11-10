@@ -24,7 +24,7 @@ if (existsSync(filename)) {
 function props(patch: Partial<ToolsProps> = {}): ToolsProps {
   return {
     project: { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' },
-    panel: { id: 'panel', projectId: 'project', title: 'Session', branch: '', createdAt: '', updatedAt: '' },
+    panel: { id: 'panel', projectId: 'project', sessionId: 'project', title: 'Session', branch: '', createdAt: '', updatedAt: '' },
     agent: { id: 'parent', panelId: 'panel', parentAgentId: null, kind: 'claude', name: 'Claude Code', status: 'running', model: 'sonnet', reasoning: 'high' },
     agents: [
       { id: 'parent', panelId: 'panel', parentAgentId: null, kind: 'claude', name: 'Claude Code', status: 'running', model: 'sonnet', reasoning: 'high' },

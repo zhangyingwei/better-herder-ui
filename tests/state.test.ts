@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPanel, applyEvent, mergeMessage, rebaseSnapshot } from '../src/state.js';
+import { addAgent, addPanel, addSession, applyEvent, mergeMessage, rebaseSnapshot } from '../src/state.js';
 import type { Snapshot, StateEvent } from '../shared/types.js';
 test('replayed event is idempotent and independent messages retain ownership', () => {
   const state = { seq: 0, messages: [] } as unknown as Snapshot;
@@ -293,11 +293,52 @@ test('replaying the session-switch sequence is deterministic and idempotent', ()
 
 test('a locally created panel shows up before the snapshot confirms it', () => {
   const state = { seq: 4, panels: [{ id: 'p1' }] } as unknown as Snapshot;
-  const created = { id: 'p2', projectId: 'w1', title: '面板 2', branch: '', createdAt: '', updatedAt: '' };
+  const created = { id: 'p2', projectId: 'w1', sessionId: 'w1', title: '面板 2', branch: '', createdAt: '', updatedAt: '' };
   const next = addPanel(state, created);
   assert.deepEqual(next.panels.map(item => item.id), ['p1', 'p2']);
   assert.equal(next.seq, 4);
   assert.equal(addPanel(next, created), next, 'the same panel must not be duplicated by a later reset');
+});
+
+const sessionRecord = (id: string, projectId = 'p1') => ({ id, projectId, title: id, branch: 'main', createdAt: '', updatedAt: '' });
+
+test('sessions arrive through upserts, removals and resets', () => {
+  const base = { seq: 1, sessions: [sessionRecord('s1')], panels: [], messages: [], agents: [] } as unknown as Snapshot;
+  const added = applyEvent(base, { seq: 2, type: 'upsert', entity: 'sessions', record: sessionRecord('s2') } as StateEvent);
+  assert.deepEqual(added.sessions.map(session => session.id), ['s1', 's2'], 'a session upsert appends');
+  const renamed = applyEvent(added, { seq: 3, type: 'upsert', entity: 'sessions', record: { ...sessionRecord('s2'), title: '新名字' } } as StateEvent);
+  assert.equal(renamed.sessions.find(session => session.id === 's2')!.title, '新名字', 'a repeated id replaces in place');
+  const removed = applyEvent(renamed, { seq: 4, type: 'remove', entity: 'sessions', id: 's1' } as StateEvent);
+  assert.deepEqual(removed.sessions.map(session => session.id), ['s2'], 'a removed session leaves the snapshot');
+  assert.equal(applyEvent(removed, { seq: 4, type: 'upsert', entity: 'sessions', record: sessionRecord('s2') } as StateEvent), removed, 'a replayed event is ignored');
+});
+
+test('a reset keeps the sessions it carries and an older transport cannot erase them', () => {
+  const previous = { seq: 5, sessions: [sessionRecord('s1')], messages: [], agents: [] } as unknown as Snapshot;
+  const next = { ...previous, seq: 9, sessions: [sessionRecord('s1'), sessionRecord('s2')] } as unknown as Snapshot;
+  assert.deepEqual(rebaseSnapshot(previous, next).sessions.map(session => session.id), ['s1', 's2'], 'the reset copy replaces the list');
+
+  const older = { ...previous, seq: 9 } as Snapshot;
+  delete (older as { sessions?: unknown }).sessions;
+  const kept = rebaseSnapshot(previous, older);
+  assert.deepEqual(kept.sessions?.map(session => session.id), ['s1'], 'a reset without sessions keeps the known hierarchy');
+});
+
+test('a locally created session and its root panel join the snapshot once', () => {
+  const state = { seq: 4, sessions: [], panels: [], agents: [] } as unknown as Snapshot;
+  const session = sessionRecord('s1');
+  const once = addSession(state, session);
+  assert.deepEqual(once.sessions.map(item => item.id), ['s1']);
+  assert.equal(addSession(once, session), once, 'the same session must not be inserted twice');
+  assert.deepEqual(addPanel(once, { id: 't1', projectId: 'p1', sessionId: 's1', title: '对话', branch: '', createdAt: '', updatedAt: '' }).panels.map(item => item.id), ['t1']);
+});
+
+test('an optimistically created split Agent appears once', () => {
+  const state = { seq: 1, agents: [], messages: [] } as unknown as Snapshot;
+  const agent = historyAgent('a2', undefined);
+  const once = addAgent(state, agent);
+  assert.deepEqual(once.agents.map(item => item.id), ['a2']);
+  assert.equal(addAgent(once, agent), once, 'a later snapshot copy replaces, not duplicates');
 });
 
 test('rail anchors survive resets and same-identity upserts, and follow a new session', () => {

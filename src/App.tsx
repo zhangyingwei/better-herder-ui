@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
-import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
+import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Session, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
@@ -10,18 +10,20 @@ import { userErrorText } from './error-copy';
 import { createRequestId } from './id';
 import { isExternalFilePath } from './file-tree';
 import { samePath } from './path-utils';
-import { addPanel, applyEvent, mergeMessage, rebaseSnapshot } from './state';
-import { resolveAgentId, resolvePanelId, siblingPanelId } from './selection';
+import { addAgent as addAgentRecord, addPanel, addSession, applyEvent, mergeMessage, rebaseSnapshot } from './state';
+import { resolveAgentId, resolvePanelId, resolveSessionId, siblingPanelId, siblingSessionId } from './selection';
+import { conversationCards, panelsOfSession, sessionStats } from './conversations';
 import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView } from './tool-preference';
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { sessionActivity, type SessionActivity } from './session-activity';
+import { archiveMeta, restoreOutcomeNotice, type RestoreOutcomeNotice } from './archive';
 import { childrenOf } from './subagents';
-import { modalClassNames, useIsMobile } from './modal';
+import { modalClassNames, useIsMobile, useMediaQuery } from './modal';
 import { AlertDialog, Button, Icon, ListRow, Overlay, Popover, SegmentedControl, Sheet, StateView, useOverlayOpen, type IconName } from './ui';
 import { MOTION_DURATION, MOTION_EASE, PANE_SETTLE_MS, cssEase } from './ui/motion';
 import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
-import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
+import { initialMobilePane, projectCardExpanded, sessionCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
@@ -42,17 +44,20 @@ import {
 } from './panel-width';
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
-import { AgentSwitcher } from './components/AgentSwitcher';
+import { ConversationTabs } from './components/ConversationTabs';
+import { SessionRail } from './components/SessionRail';
+import { SplitMenu } from './components/SplitMenu';
 import { PaneTabs } from './components/PaneTabs';
 import { BrowserPaneView } from './components/BrowserPaneView';
 import { TerminalPaneView } from './components/TerminalPaneView';
-import { isStalePaneId, mergePaneEntries, neighbourPaneId, paneTabsVisible, resolvePaneSelection, type ClosablePaneEntry } from './panes';
+import { isStalePaneId, mergePaneEntries, neighbourPaneId, resolvePaneSelection, type ClosablePaneEntry } from './panes';
 import { AttentionBanner } from './components/AttentionBanner';
 import { EmptyState, PanelLoading } from './components/EmptyState';
 import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
 import { SettingsPage } from './components/SettingsPage';
 import { NoticeStack, useNotices } from './components/Notices';
+import { RestoreNotice } from './components/RestoreNotice';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
 import { Conversation } from './components/Conversation';
 const Tools = lazy(() => import('./components/Tools').then(module => ({ default: module.Tools })));
@@ -92,29 +97,6 @@ function timeAgo(timestamp: number) {
   if (hours < 24) return `${hours} 小时前`;
   const days = Math.floor(hours / 24);
   return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
-}
-/** Archive rows need a rough age only; the section title already says these are archived. */
-function archiveAgeLabel(archivedAt: string, now = Date.now()) {
-  const at = Date.parse(archivedAt);
-  if (!Number.isFinite(at)) return '';
-  const days = Math.max(0, Math.floor((now - at) / 86_400_000));
-  if (days < 1) return '今天';
-  if (days < 7) return `${days} 天前`;
-  // Weeks stop being readable once the count leaves the first month.
-  if (days < 35) return `${Math.floor(days / 7)} 周前`;
-  const date = new Date(at);
-  const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return `${sameYear ? '' : `${date.getFullYear()} 年 `}${date.getMonth() + 1} 月 ${date.getDate()} 日`;
-}
-
-/** One quiet metadata line: age, sessions, and the worktrees that will reopen with it. */
-function archiveMeta(item: ArchivedProject) {
-  return [
-    archiveAgeLabel(item.archivedAt),
-    `${item.sessions} 个会话`,
-    // Keep "1 个 Worktree" together: a wrapped line should never split a count from its noun.
-    item.worktrees.length > 0 ? `${item.worktrees.length} 个 Worktree` : '',
-  ].filter(Boolean).join(' · ');
 }
 const IOS_PAGE_PUSH = { duration: MOTION_DURATION.pane, ease: MOTION_EASE.pane };
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
@@ -173,13 +155,11 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
   >{children}</Overlay>;
 }
 
-/** The Herdr workspace label is the project's only name, so every client sees the same rename. */
-function RenameProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+function RenameSessionDialog({ session, onClose, onRenamed }: { session: Session; onClose: () => void; onRenamed: (session: Session) => void }) {
   const mobile = useIsMobile();
-  const [name, setName] = useState(project.name);
+  const [name, setName] = useState(session.title);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const folder = folderName(project.path);
   async function rename(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -187,9 +167,8 @@ function RenameProjectDialog({ project, onClose }: { project: Project; onClose: 
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ project: Project }>(`/api/projects/${project.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) });
-      // The recent list lives in this browser; keep it in step for when the project is closed.
-      rememberRecentProject(result.project.name, project.path);
+      const result = await api<{ session: Session }>(`/api/sessions/${session.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) });
+      onRenamed(result.session);
       onClose();
     } catch (caught) {
       setError(userErrorText(caught));
@@ -197,15 +176,12 @@ function RenameProjectDialog({ project, onClose }: { project: Project; onClose: 
       setBusy(false);
     }
   }
-  return <Modal title="重命名项目" onClose={onClose}>
+  return <Modal title="重命名会话" onClose={onClose}>
     <p className="form-description">会修改 Herdr 中的 Workspace 名称，Herdr 和其他客户端会同步显示。文件夹、路径和 Git 分支不会变动。</p>
     <form onSubmit={rename}>
-      <label htmlFor="project-display-name">Workspace 名称</label>
-      <div className="field-with-action">
-        <input id="project-display-name" value={name} maxLength={80} autoComplete="off" spellCheck={false} placeholder={folder} onChange={event => { setName(event.target.value); setError(''); }} />
-        <button type="button" className="field-action" title={`使用文件夹名「${folder}」`} aria-label={`使用文件夹名「${folder}」`} onClick={() => { setName(folder); setError(''); }}><Glyph name="folder" size={14} /></button>
-      </div>
-      <p className="field-hint">名称会直接写入 Herdr；右侧文件夹按钮可恢复为目录名。</p>
+      <label htmlFor="session-display-name">会话名称</label>
+      <input id="session-display-name" value={name} maxLength={80} autoComplete="off" spellCheck={false} placeholder={session.title} onChange={event => { setName(event.target.value); setError(''); }} />
+      <p className="field-hint">名称会直接写入 Herdr。</p>
       {error && <p className="inline-error" role="alert">{error}</p>}
       <div className="modal-actions">
         {!mobile && <button type="button" className="secondary-button" onClick={onClose}>取消</button>}
@@ -345,7 +321,6 @@ export default function App() {
     };
   }, []);
   const [createOpen, setCreateOpen] = useState(false);
-  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [agentLaunching, setAgentLaunching] = useState<Agent['kind'] | null>(null);
   const [agentError, setAgentError] = useState('');
   // Launch-only: the mode of the next Claude Code Agent, kept for this page session.
@@ -361,16 +336,22 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuProject, setMenuProject] = useState('');
-  /** The project whose new panel is being created; its row shows the wait instead of the menu. */
-  const [creatingPanelFor, setCreatingPanelFor] = useState('');
+  /** The project whose new session is being created; its row shows the wait instead of the menu. */
+  const [creatingSessionFor, setCreatingSessionFor] = useState('');
+  /** The session whose new conversation is being created; its `+` shows the wait. */
+  const [creatingConversationFor, setCreatingConversationFor] = useState('');
   // The sidebar has two views; archives live on the server, so the choice is this view's own.
   const [sidebarView, setSidebarView] = useState<SidebarView>('projects');
   const [archivingProject, setArchivingProject] = useState<Project>();
   /** Ids are server-generated UUIDs; the row under the pointer owns the spinner. */
   const [restoringArchiveId, setRestoringArchiveId] = useState('');
   const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
+  /** A restore that recreated sessions or lost checkouts keeps its result beside the project list. */
+  const [restoreNotice, setRestoreNotice] = useState<(RestoreOutcomeNotice & { projectId: string })>();
   // This view's own selection. It is sent to the server as the default for the next
-  // window, but a remote change never moves it (see selection.ts).
+  // window, but a remote change never moves it (see selection.ts). The session is
+  // the navigation level above the conversation.
+  const [localSessionId, setLocalSessionId] = useState('');
   const [localPanelId, setLocalPanelId] = useState('');
   const [localAgents, setLocalAgents] = useState<Record<string, string>>({});
   // The rail (open, tab, width, file) is per device and survives a reload.
@@ -382,12 +363,17 @@ export default function App() {
   // popover engine can own placement, the outside click and the focus trap.
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; bottom: number; left: number; right: number; width: number; height: number }>();
   const [closingProject, setClosingProject] = useState('');
-  const [renamingProject, setRenamingProject] = useState<Project>();
+  const [renamingSession, setRenamingSession] = useState<Session>();
   const [deleteWorktreeOnClose, setDeleteWorktreeOnClose] = useState(false);
   const [worktreeCreateFor, setWorktreeCreateFor] = useState<Project>();
   /** A worktree row follows the active project by default; tapping it records an explicit choice. */
   const [worktreeExpanded, setWorktreeExpanded] = useState<Record<string, boolean>>({});
   const [closingPanel, setClosingPanel] = useState<Panel>();
+  const [closingSession, setClosingSession] = useState<Session>();
+  /** A session row's action sheet (new conversation / close session). */
+  const [sessionMenu, setSessionMenu] = useState<{ id: string; anchor: HTMLElement }>();
+  /** The conversation whose split menu is open, plus the button it is anchored to. */
+  const [splitTarget, setSplitTarget] = useState<{ panelId: string; anchor?: HTMLElement }>();
   const [closingAgent, setClosingAgent] = useState<Agent>();
   const [closingPane, setClosingPane] = useState<ClosablePaneEntry>();
   // Stays set for the pane's whole close: the request, then the snapshot that
@@ -408,6 +394,9 @@ export default function App() {
   // Which project card is open on the phone list. `undefined` follows the
   // active project; `null` means every project is collapsed.
   const [mobileOpenProject, setMobileOpenProject] = useState<string | null | undefined>(undefined);
+  // Inside an open project card, which session shows its conversations.
+  const [mobileOpenSession, setMobileOpenSession] = useState<string | null | undefined>(undefined);
+  const tablet = useMediaQuery('(min-width: 600px)');
   const bootRetry = useRef(false);
   const stateRef = useRef(state); stateRef.current = state;
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -607,6 +596,7 @@ export default function App() {
   // Archiving is logical: Herdr does not know about it, so hide archived project
   // groups here and keep their still-running conversations out of selection.
   const archivedProjects = state?.ui.archivedProjects ?? [];
+  const collapsedSessions = state?.ui.collapsedSessions ?? [];
   const hiddenProjectIds = useMemo(() => {
     const records = state?.ui.archivedProjects ?? [];
     const projects = state?.projects ?? [];
@@ -622,11 +612,23 @@ export default function App() {
     ).map(item => item.id));
   }, [state?.projects, state?.ui.archivedProjects]);
   const visibleProjects = useMemo(() => (state?.projects ?? []).filter(item => !hiddenProjectIds.has(item.id)), [state?.projects, hiddenProjectIds]);
+  const sessions = useMemo(() => state?.sessions ?? [], [state?.sessions]);
+  const visibleSessions = useMemo(() => sessions.filter(item => !hiddenProjectIds.has(item.projectId)), [sessions, hiddenProjectIds]);
   const visiblePanels = useMemo(() => (state?.panels ?? []).filter(item => !hiddenProjectIds.has(item.projectId)), [state?.panels, hiddenProjectIds]);
   const visiblePanelIds = useMemo(() => new Set(visiblePanels.map(item => item.id)), [visiblePanels]);
-  const panelId = state ? resolvePanelId(visiblePanels, localPanelId, state.ui.activePanelId) : '';
-  const panel = visiblePanels.find(p => p.id === panelId) ?? visiblePanels[0];
-  const project = state?.projects.find(p => p.id === panel?.projectId);
+  // A conversation always belongs to a session; the session is the navigation
+  // level. The shared active panel only seeds a session this view has never
+  // chosen, so another device cannot drag this window to another conversation.
+  const seedPanel = state ? (visiblePanels.find(p => p.id === localPanelId) ?? visiblePanels.find(p => p.id === state.ui.activePanelId)) : undefined;
+  const sessionId = state ? resolveSessionId(visibleSessions, localSessionId, seedPanel?.sessionId, state.ui.activeSessionId) : '';
+  const session = visibleSessions.find(item => item.id === sessionId);
+  const sessionPanels = useMemo(() => panelsOfSession(visiblePanels, sessionId), [visiblePanels, sessionId]);
+  const lastSessionPanel = sessionId && state ? state.ui.lastPanels[sessionId] : undefined;
+  const panelId = state && sessionId
+    ? resolvePanelId(sessionPanels, localPanelId, lastSessionPanel)
+    : '';
+  const panel = visiblePanels.find(p => p.id === panelId);
+  const project = state?.projects.find(p => p.id === (panel?.projectId ?? session?.projectId));
   // The repo display name follows the main project's workbench name, so a rename
   // is reflected on every worktree of that repo.
   const projectRepo = project?.worktree ? state?.projects.find(item => item.worktree?.repoKey === project.worktree!.repoKey && !item.worktree.isLinked) : undefined;
@@ -646,6 +648,7 @@ export default function App() {
     : [];
   // The panel/agent confirmations keep their subject while animating out.
   const shownClosingPanel = useRetained(closingPanel);
+  const shownClosingSession = useRetained(closingSession);
   const shownClosingAgent = useRetained(closingAgent);
   const closingPaneTitle = closingPane
     ? closingPane.kind === 'terminal' ? closingPane.terminal.title || '终端' : closingPane.browser.title || '浏览器分屏'
@@ -658,6 +661,12 @@ export default function App() {
     ...(state?.browserPanes ?? []).filter(item => item.panelId === closingPanelId),
     ...(state?.terminalPanes ?? []).filter(item => item.panelId === closingPanelId),
   ].length <= 1 : false;
+  // An external close removes the subject of an open menu; drop the menu
+  // instead of leaving an invisible overlay owning focus and back.
+  useEffect(() => {
+    if (splitTarget && !visiblePanels.some(item => item.id === splitTarget.panelId)) setSplitTarget(undefined);
+    if (sessionMenu && !visibleSessions.some(item => item.id === sessionMenu.id)) setSessionMenu(undefined);
+  }, [splitTarget, sessionMenu, visiblePanels, visibleSessions]);
   // The pane leaves the snapshot a moment after the request returns; keep its
   // tab marked as closing until the server agrees it is gone.
   useEffect(() => {
@@ -723,13 +732,15 @@ export default function App() {
   // The first snapshot seeds this view; after that its selection is its own.
   const seededPanel = useRef(false);
   useEffect(() => {
-    if (!state || seededPanel.current) return;
-    // Herdr may still be loading: wait for a snapshot that actually has a panel.
-    const seed = resolvePanelId(visiblePanels, '', state.ui.activePanelId);
-    if (!seed) return;
+    if (!state || seededPanel.current || !visibleSessions.length) return;
+    const sharedPanel = visiblePanels.find(item => item.id === state.ui.activePanelId);
+    const seedSession = resolveSessionId(visibleSessions, '', sharedPanel?.sessionId, state.ui.activeSessionId);
+    if (!seedSession) return;
+    const seed = resolvePanelId(panelsOfSession(visiblePanels, seedSession), '', sharedPanel?.sessionId === seedSession ? sharedPanel.id : undefined);
     seededPanel.current = true;
-    setLocalPanelId(seed);
-  }, [state, visiblePanels]);
+    setLocalSessionId(seedSession);
+    if (seed) setLocalPanelId(seed);
+  }, [state, visibleSessions, visiblePanels]);
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen) return;
     const width = window.innerWidth;
@@ -771,6 +782,35 @@ export default function App() {
   const attentionSeen = state?.ui.attentionSeen ?? {};
   const waiting = attentionAgents(state?.agents ?? [], attentionSeen).filter(item => visiblePanelIds.has(item.panelId));
   const unreadCount = (state?.agents ?? []).filter(item => !item.parentAgentId && visiblePanelIds.has(item.panelId) && isUnread(item, completionSeen)).length;
+  const currentStats = sessionStats(
+    sessionPanels,
+    state?.agents ?? [],
+    state?.browserPanes ?? [],
+    state?.terminalPanes ?? [],
+    state?.runs ?? [],
+    completionSeen,
+    attentionSeen,
+  );
+  const railCards = session && state ? conversationCards({
+    panels: sessionPanels,
+    agents: state.agents,
+    browsers: state.browserPanes,
+    terminals: state.terminalPanes,
+    paneOrder: state.paneOrder,
+    runs: state.runs,
+    ui: state.ui,
+    activePanelId: panel?.id,
+    activePaneOverride: selectedPaneId,
+    completionSeen,
+    attentionSeen,
+  }) : [];
+  const splitPanel = splitTarget ? visiblePanels.find(item => item.id === splitTarget.panelId) : undefined;
+  const splitPaneCount = splitPanel && state ? mergePaneEntries(
+    state.agents.filter(item => item.panelId === splitPanel.id && !item.parentAgentId),
+    state.browserPanes.filter(item => item.panelId === splitPanel.id),
+    state.terminalPanes.filter(item => item.panelId === splitPanel.id),
+    state.paneOrder,
+  ).length : 0;
   // The badge is a per-device convenience; unsupported browsers reject silently.
   useEffect(() => {
     void setAppBadge(authenticated ? badgeCount(waiting.length, unreadCount) : 0);
@@ -834,12 +874,16 @@ export default function App() {
     setState(s => s ? { ...s, ui: { ...s.ui, ...patch, panels: { ...s.ui.panels, ...patch.panels }, drafts: { ...s.ui.drafts, ...patch.drafts }, lastPanels: { ...s.ui.lastPanels, ...patch.lastPanels }, completionSeen: { ...s.ui.completionSeen, ...patch.completionSeen }, attentionSeen: { ...s.ui.attentionSeen, ...patch.attentionSeen } } } : s);
     try { await api('/api/ui', { method: 'PATCH', body: JSON.stringify(patch) }); } catch { /* Local state already shows the change; the next edit retries the save. */ }
   }
-  function patchPanelUi(patch: ToolUiInput) {
-    if (!panel) return;
+  function patchPanelUiFor(targetId: string, patch: ToolUiInput) {
     // The rail moves here first. The shared copy of these fields is kept in step for
     // older tabs still running the previous build, but this view never reads it back.
-    setLocalToolUi(previous => ({ ...previous, [panel.id]: toolUiView({ ...panelUi, ...patch }) }));
-    void updateUi({ panels: { [panel.id]: { ...sharedPanelUi, ...patch } } });
+    const shared = { ...DEFAULT_PANEL_UI, ...stateRef.current?.ui.panels[targetId] };
+    const current = localToolUi[targetId] ?? toolUiView(shared);
+    setLocalToolUi(previous => ({ ...previous, [targetId]: toolUiView({ ...current, ...patch }) }));
+    void updateUi({ panels: { [targetId]: { ...shared, ...patch } } });
+  }
+  function patchPanelUi(patch: ToolUiInput) {
+    if (panel) patchPanelUiFor(panel.id, patch);
   }
   // The Agent tab switch is this view's own move before it reaches the shared
   // default. Both ids are written so a later browser selection knows where to
@@ -863,8 +907,29 @@ export default function App() {
       closingTools.current = false;
     }).catch(() => { closingTools.current = false; });
   }
+  /** Local navigation into a conversation; the server copy is written separately. */
+  function showPanel(next: Panel) {
+    setSwipedPanel('');
+    setLocalSessionId(next.sessionId);
+    setLocalPanelId(next.id);
+    if (mobile) {
+      clearPaneDrag();
+      setMobileOpenProject(undefined);
+      setMobileOpenSession(next.sessionId);
+      setMobilePane('conversation');
+    }
+  }
   // The view moves first; the server copy only matters to the next window that opens.
-  async function selectPanel(next: Panel) { setSwipedPanel(''); if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); } setLocalPanelId(next.id); await updateUi({ activePanelId: next.id, lastPanels: { [next.projectId]: next.id } }); }
+  async function selectPanel(next: Panel) {
+    showPanel(next);
+    await updateUi({ activePanelId: next.id, activeSessionId: next.sessionId, lastPanels: { [next.sessionId]: next.id } });
+  }
+  /** Pick the conversation a session should show, preferring its last one this view read. */
+  function panelForSession(targetSession: Session): Panel | undefined {
+    const candidates = panelsOfSession(visiblePanels, targetSession.id);
+    const remembered = state ? state.ui.lastPanels[targetSession.id] : undefined;
+    return candidates.find(item => item.id === remembered) ?? candidates[0];
+  }
   // One patch moves the workspace, selects the Agent and clears its wait mark together.
   function jumpToAgent(target: Agent): boolean {
     const current = stateRef.current;
@@ -873,22 +938,26 @@ export default function App() {
     if (!targetPanel) return false;
     // A notification is an explicit request to look at this conversation, so
     // remove anything that would otherwise cover it.
-    if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
+    if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobileOpenSession(targetPanel.sessionId); setMobilePane('conversation'); }
     setSwipedPanel('');
     setCreateOpen(false);
-    setAgentPickerOpen(false);
     setPreview(undefined);
     setMenuProject('');
+    setSessionMenu(undefined);
+    setSplitTarget(undefined);
     setClosingProject('');
     setDeleteWorktreeOnClose(false);
     setClosingPanel(undefined);
+    setClosingSession(undefined);
     setClosingAgent(undefined);
     setSettingsOpen(false);
+    setLocalSessionId(targetPanel.sessionId);
     setLocalPanelId(targetPanel.id);
     setLocalAgents(previous => ({ ...previous, [targetPanel.id]: target.id }));
     void updateUi({
       activePanelId: targetPanel.id,
-      lastPanels: { [targetPanel.projectId]: targetPanel.id },
+      activeSessionId: targetPanel.sessionId,
+      lastPanels: { [targetPanel.sessionId]: targetPanel.id },
       panels: {
         [targetPanel.id]: { ...DEFAULT_PANEL_UI, ...current.ui.panels[targetPanel.id], activeAgentId: target.id, toolOpen: false },
       },
@@ -1064,14 +1133,26 @@ export default function App() {
     const result = await api<{ path: string; relativePath: string }>(`/api/agents/${target}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, content_type: file.type, data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }) });
     return result.relativePath;
   }
+  /** A create route may answer with the Panel itself or wrap it; both are the same record. */
+  function normalizePanel(value: Panel | { panel?: Panel } | undefined, sessionId: string): Panel | undefined {
+    if (!value) return undefined;
+    const raw = ('panel' in value ? value.panel : value) as Panel | undefined;
+    if (!raw?.id) return undefined;
+    return { ...raw, sessionId: raw.sessionId || sessionId };
+  }
   async function createProject(path: string) {
     setBusy(true); setError('');
     try {
-      const opened = await api<{ project: Project; panel?: Panel }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
-      // Landing in the project is the point of the action, so this view follows the new panel.
-      if (opened.panel) {
-        setLocalPanelId(opened.panel.id);
-        if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
+      const opened = await api<{ project: Project; panel?: Panel; session?: Session }>('/api/projects', { method: 'POST', body: JSON.stringify({ path }) });
+      if (opened.session) setState(previous => previous ? addSession(previous, opened.session!) : previous);
+      const created = normalizePanel(opened.panel, opened.session?.id ?? opened.panel?.sessionId ?? '');
+      if (created) {
+        setState(previous => previous ? addPanel(previous, created) : previous);
+        // Landing in the project is the point of the action, so this view follows the new conversation.
+        showPanel(created);
+      } else if (opened.session) {
+        setLocalSessionId(opened.session.id);
+        if (mobile) { setMobileOpenProject(opened.project.id); setMobileOpenSession(opened.session.id); }
       }
       rememberRecentProject(opened.project.name, opened.project.path);
       setCreateOpen(false);
@@ -1082,10 +1163,14 @@ export default function App() {
       setError(userErrorText(e));
     } finally { setBusy(false); }
   }
-  async function enterWorktree(result: { project: Project; panel?: Panel }) {
-    if (result.panel) {
-      setLocalPanelId(result.panel.id);
-      if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
+  async function enterWorktree(result: { project: Project; panel?: Panel; session?: Session }) {
+    if (result.session) setState(previous => previous ? addSession(previous, result.session!) : previous);
+    const created = normalizePanel(result.panel, result.session?.id ?? result.panel?.sessionId ?? '');
+    if (created) {
+      setState(previous => previous ? addPanel(previous, created) : previous);
+      showPanel(created);
+    } else if (result.session) {
+      setLocalSessionId(result.session.id);
     }
     rememberRecentProject(result.project.name, result.project.path);
     // A new checkout inside a collapsed repository must reveal its group.
@@ -1097,34 +1182,77 @@ export default function App() {
     }
     setWorktreeCreateFor(undefined);
   }
-  async function addAgent(kind: Agent['kind'], config: { model?: string; reasoning?: string; permissionMode?: ClaudePermissionMode } = {}) {
-    if (!panel) return;
+  /**
+   * Start an Agent in an existing conversation. This is the split path: the
+   * server splits the tab right; the returned Agent is inserted here so the
+   * pane row / facepile show it before the next snapshot.
+   */
+  async function addAgent(kind: Agent['kind'], config: { model?: string; reasoning?: string; permissionMode?: ClaudePermissionMode } = {}, targetPanelId = panel?.id, split = false) {
+    if (!targetPanelId) return;
+    const targetId = targetPanelId;
+    const target = stateRef.current?.panels.find(item => item.id === targetId);
     setBusy(true);
     setAgentError('');
     setAgentLaunching(kind);
     try {
-      // The new tab appears selected as soon as the server answers; that is the confirmation.
-      const created = await api<Agent>(`/api/panels/${panel.id}/agents`, { method: 'POST', body: JSON.stringify({ kind, ...config }) });
-      setLocalAgents(previous => ({ ...previous, [panel.id]: created.id }));
-      setAgentPickerOpen(false);
+      const created = await api<Agent>(`/api/panels/${targetId}/agents`, { method: 'POST', body: JSON.stringify({ kind, ...config, ...(split ? { split: true } : {}) }) });
+      setState(previous => previous ? addAgentRecord(previous, created) : previous);
+      setLocalAgents(previous => ({ ...previous, [targetId]: created.id }));
+      patchPanelUiFor(targetId, { activeAgentId: created.id, activePaneId: created.id });
+      if (target) showPanel(target);
+      setSplitTarget(undefined);
     } catch (e) {
-      // The picker is still on screen, so the failure belongs beside the option that caused it.
+      // The picker/menu is still on screen, so the failure belongs beside the option that caused it.
       setAgentError(userErrorText(e));
     } finally { setAgentLaunching(null); setBusy(false); }
   }
-  async function newPanel(projectId: string) {
-    if (creatingPanelFor) return;
+  /** New session = Herdr workspace; the server also returns its root conversation. */
+  async function newSession(target: Project) {
+    if (creatingSessionFor) return;
     setMenuProject('');
-    setCreatingPanelFor(projectId);
+    setSessionMenu(undefined);
+    setCreatingSessionFor(target.id);
     try {
-      const created = await api<Panel>(`/api/projects/${projectId}/panels`, { method: 'POST', body: '{}' });
-      // Open the new conversation now. The panel is already in the server's view; waiting for the
-      // next snapshot put a 7.5 MB reset in front of this page on phones.
+      const created = await api<{ session: Session; panel?: Panel }>('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: target.id, path: target.path }),
+      });
+      const createdPanel = normalizePanel(created.panel, created.session.id);
+      setState(previous => {
+        if (!previous) return previous;
+        const next = addSession(previous, created.session);
+        return createdPanel ? addPanel(next, createdPanel) : next;
+      });
+      setLocalSessionId(created.session.id);
+      if (createdPanel) {
+        setLocalPanelId(createdPanel.id);
+        setSwipedPanel('');
+        if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobileOpenSession(created.session.id); setMobilePane('conversation'); }
+      }
+      await updateUi({
+        activeSessionId: created.session.id,
+        ...(createdPanel ? { activePanelId: createdPanel.id, lastPanels: { [created.session.id]: createdPanel.id } } : {}),
+      });
+    } catch (e) { reportError(userErrorText(e)); } finally { setCreatingSessionFor(''); }
+  }
+  /** New conversation = Herdr tab; it never splits. */
+  async function newConversation(targetSessionId: string) {
+    if (creatingConversationFor) return;
+    setCreatingConversationFor(targetSessionId);
+    try {
+      const raw = await api<Panel | { panel?: Panel }>(`/api/sessions/${targetSessionId}/panels`, { method: 'POST', body: '{}' });
+      const created = normalizePanel(raw, targetSessionId);
+      if (!created) throw new Error('服务端没有返回新对话');
+      // Open the new conversation now. Waiting for the next snapshot put a 7.5 MB
+      // reset in front of this page on phones.
       setState(previous => previous ? addPanel(previous, created) : previous);
-      setLocalPanelId(created.id);
-      setSwipedPanel('');
-      if (mobile) { clearPaneDrag(); setMobileOpenProject(undefined); setMobilePane('conversation'); }
-    } catch (e) { reportError(userErrorText(e)); } finally { setCreatingPanelFor(''); }
+      showPanel(created);
+      await updateUi({
+        activeSessionId: targetSessionId,
+        activePanelId: created.id,
+        lastPanels: { [targetSessionId]: created.id },
+      });
+    } catch (e) { reportError(userErrorText(e)); } finally { setCreatingConversationFor(''); }
   }
   async function copyProjectPath(target: Project) {
     try {
@@ -1159,18 +1287,27 @@ export default function App() {
   }
   /**
    * A failed restore stays on its own row: the record is still there, and the
-   * same button is the retry. A partial restore enters the project first, then
-   * reports the worktrees that could not reopen.
+   * same button is the retry. A successful restore enters the project; a
+   * zero-create restore says nothing extra, while recreated sessions or failed
+   * checkouts keep their caveat beside the project list and in the phone view.
    */
   async function restoreArchive(record: ArchivedProject) {
     if (restoringArchiveId) return;
     setRestoringArchiveId(record.id);
+    setRestoreNotice(undefined);
     setArchiveErrors(previous => { const next = { ...previous }; delete next[record.id]; return next; });
     try {
       const restored = await api<RestoredArchive>(`/api/archive/${encodeURIComponent(record.id)}/restore`, { method: 'POST', body: '{}' });
       rememberRecentProject(restored.project.name, restored.project.path);
       setSidebarView('projects');
       if (restored.panel) await selectPanel(restored.panel);
+      // Recreated empty sessions are not the old Agent conversations; say so
+      // in place, and keep checkout failures visible next to the new project.
+      const notice = restoreOutcomeNotice({
+        createdSessions: restored.sessions?.length ?? 0,
+        failedCheckouts: restored.failedCheckouts ?? [],
+      });
+      setRestoreNotice(notice ? { ...notice, projectId: restored.project.id } : undefined);
       if (restored.failedWorktrees?.length) {
         reportError(`Worktree 未能全部恢复：${restored.failedWorktrees.map(item => item.name).join('、')}`);
       }
@@ -1188,21 +1325,61 @@ export default function App() {
   async function closePanel(force: boolean) {
     if (!closingPanel) return;
     const closed = closingPanel;
-    // The phone's open project card follows the active panel. Choosing the
-    // sibling before the request means the snapshot that removes the panel
-    // already sees a selection inside the same project, so the card never
-    // collapses while the server reassigns its shared active panel.
-    const sibling = mobile && state && panel?.id === closed.id ? siblingPanelId(visiblePanels, closed.id) : '';
-    if (sibling) setLocalPanelId(sibling);
+    // Closing the conversation being read keeps the view in the same session:
+    // choose the sibling before the request so the snapshot that removes the
+    // panel already sees a selection in the same neighbourhood.
+    const sibling = state && panel?.id === closed.id ? siblingPanelId(visiblePanels, closed.id) : '';
+    const siblingPanel = visiblePanels.find(item => item.id === sibling);
+    if (siblingPanel) { setLocalPanelId(siblingPanel.id); setLocalSessionId(siblingPanel.sessionId); }
     setBusy(true);
     try {
       await api(`/api/panels/${closed.id}`, { method: 'DELETE', body: JSON.stringify({ force }) });
       setClosingPanel(undefined);
     } catch (e) {
       // The panel still exists when the delete failed; put the view back on it.
-      if (sibling) setLocalPanelId(closed.id);
+      if (siblingPanel) { setLocalPanelId(closed.id); setLocalSessionId(closed.sessionId); }
       reportError(userErrorText(e));
     } finally { setBusy(false); }
+  }
+  /** Closing a session = closing its Herdr workspace, all its conversations included. */
+  async function closeSession(force: boolean) {
+    if (!closingSession) return;
+    const closed = closingSession;
+    const sibling = state ? siblingSessionId(visibleSessions, closed.id) : '';
+    const siblingSession = visibleSessions.find(item => item.id === sibling);
+    const siblingPanel = siblingSession ? panelForSession(siblingSession) : undefined;
+    const moving = panel?.sessionId === closed.id || sessionId === closed.id;
+    if (moving && siblingSession) {
+      setLocalSessionId(siblingSession.id);
+      setLocalPanelId(siblingPanel?.id ?? '');
+    }
+    setBusy(true);
+    try {
+      await api(`/api/sessions/${closed.id}`, { method: 'DELETE', body: JSON.stringify({ force }) });
+      setClosingSession(undefined);
+      if (mobile && (mobileOpenSession === closed.id || mobileOpenSession === undefined)) {
+        setMobileOpenSession(siblingSession && siblingPanel ? siblingSession.id : undefined);
+        if (!siblingPanel) setMobilePane('list');
+      }
+    } catch (e) {
+      if (moving && siblingSession) {
+        setLocalSessionId(closed.id);
+        if (panel) setLocalPanelId(panel.id);
+      }
+      reportError(userErrorText(e));
+    } finally { setBusy(false); }
+  }
+  /** The conversation-level menu on a phone rail card (long press / context menu). */
+  function requestClosePanel(target: Panel) {
+    setClosingPanel(target);
+  }
+  function openSessionMenu(id: string, trigger: HTMLElement) {
+    if (sessionMenu?.id === id) { setSessionMenu(undefined); return; }
+    setSessionMenu({ id, anchor: trigger });
+  }
+  function openSplitMenu(panelId: string, trigger?: HTMLElement) {
+    setAgentError('');
+    setSplitTarget({ panelId, ...(trigger ? { anchor: trigger } : {}) });
   }
   async function closeAgent() {
     if (!closingAgent) return;
@@ -1370,7 +1547,7 @@ export default function App() {
   // tools rail must hand focus and Tab back to the stack while one is open.
   // The overlay stack also sees portals outside this component's tree (for
   // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
-  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || renamingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || agentPickerOpen || preview || menuProject);
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || preview || menuProject || sessionMenu || splitTarget || closingSession || renamingSession);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
@@ -1607,10 +1784,9 @@ export default function App() {
     // sheet header carries the title and the leading Cancel on phones.
     const items = <div className="action-sheet-group">
       <span className="action-sheet-title">{menuTitle}</span>
-      <button role="menuitem" onClick={() => void newPanel(target.id)}>新建会话</button>
+      <button role="menuitem" disabled={Boolean(creatingSessionFor)} onClick={() => void newSession(target)}>{creatingSessionFor === target.id ? '正在新建会话…' : '新建会话'}</button>
       {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
       <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
-      <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>
       {!linked && <button role="menuitem" onClick={() => { setMenuProject(''); setArchivingProject(target); }}>归档项目</button>}
       <div className="action-sheet-divider" role="separator" />
       <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
@@ -1621,6 +1797,18 @@ export default function App() {
     return mobile
       ? <Sheet open onClose={close} title={menuTitle} role="menu" mobile navAction="cancel"><div className="project-menu is-overlay">{items}</div></Sheet>
       : <Popover open onClose={close} title={`${menuTitle} 项目操作`} role="menu" header={false} anchor={menuAnchor ?? null} align="end" width={216} gap={4} minSpace={180} className="project-menu is-overlay">{items}</Popover>;
+  }
+  function renderSessionMenu(target: Session) {
+    const close = () => setSessionMenu(undefined);
+    const items = <div className="action-sheet-group">
+      <span className="action-sheet-title">{target.title}</span>
+      <button role="menuitem" onClick={() => { close(); void newConversation(target.id); }}>新建对话</button>
+      <button role="menuitem" onClick={() => { close(); setRenamingSession(target); }}>重命名会话</button>
+      <div className="action-sheet-divider" role="separator" />
+      <button role="menuitem" className="danger-text" onClick={() => { close(); setClosingSession(target); }}>关闭会话</button>
+    </div>;
+    if (mobile && !tablet) return <Sheet open onClose={close} title={target.title} role="menu" mobile navAction="cancel"><div className="project-menu is-overlay">{items}</div></Sheet>;
+    return <Popover open onClose={close} title={`${target.title} 会话操作`} role="menu" header={false} anchor={sessionMenu?.anchor ?? null} align="end" width={216} gap={4} minSpace={180} {...(mobile ? { mobile: false } : {})} className="project-menu is-overlay">{items}</Popover>;
   }
   function openArchiveMenu(id: string, trigger: HTMLElement) {
     if (menuProject === id) { setMenuProject(''); return; }
@@ -1656,9 +1844,67 @@ export default function App() {
       {error && <p className="archive-error" role="alert">{error}</p>}
     </div>;
   }
-  function renderSessionRow(item: Panel) {
+  function renderConversationRow(item: Panel) {
     if (!state) return null;
-    return <SessionRow key={item.id} panel={item} selected={sessionRowIsCurrent(mobile, panel?.id === item.id)} activity={sessionActivity(state.runs, state.agents, item.id)} unread={countUnread(state.agents, item.id, completionSeen)} attention={state.agents.some(agentItem => agentItem.panelId === item.id && !agentItem.parentAgentId && needsAttention(agentItem, attentionSeen))} canClose={state.panels.filter(panelItem => panelItem.projectId === item.projectId).length > 1} mobile={mobile} open={swipedPanel === item.id} onOpenChange={open => setSwipedPanel(open ? item.id : '')} onSelect={() => void selectPanel(item)} onClose={() => setClosingPanel(item)} />;
+    const sessionPanelCount = panelsOfSession(visiblePanels, item.sessionId).length;
+    return <ConversationRow key={item.id} panel={item} selected={sessionRowIsCurrent(mobile, panel?.id === item.id)} activity={sessionActivity(state.runs, state.agents, item.id)} unread={countUnread(state.agents, item.id, completionSeen)} attention={state.agents.some(agentItem => agentItem.panelId === item.id && !agentItem.parentAgentId && needsAttention(agentItem, attentionSeen))} canClose={sessionPanelCount > 1} mobile={mobile} open={swipedPanel === item.id} onOpenChange={open => setSwipedPanel(open ? item.id : '')} onSelect={() => void selectPanel(item)} onClose={() => setClosingPanel(item)} />;
+  }
+  function renderSessionGroup(item: Session) {
+    if (!state) return null;
+    const ownPanels = panelsOfSession(visiblePanels, item.id);
+    const stats = sessionStats(ownPanels, state.agents, state.browserPanes, state.terminalPanes, state.runs, completionSeen, attentionSeen);
+    const collapsed = collapsedSessions.includes(item.id);
+    const projectSessions = visibleSessions.filter(candidate => candidate.projectId === item.projectId);
+    const expanded = mobile
+      ? sessionCardExpanded(mobileOpenSession, projectSessions.map(candidate => candidate.id), sessionId)
+      : !collapsed;
+    const current = item.id === sessionId;
+    const creating = creatingConversationFor === item.id;
+    const toggle = () => {
+      if (mobile) { setMobileOpenSession(expanded ? null : item.id); return; }
+      const next = collapsed
+        ? collapsedSessions.filter(id => id !== item.id)
+        : [...collapsedSessions, item.id];
+      void updateUi({ collapsedSessions: next });
+    };
+    return <section className={`session-group${current ? ' is-current' : ''}`} key={item.id}>
+      <div className={`session-heading${current ? ' is-current' : ''}`}>
+        <button type="button" className="session-toggle" aria-expanded={expanded} onClick={toggle}>
+          <span className="session-title-line">
+            <span className="session-tile" aria-hidden="true"><Glyph name="branch" size={12} /></span>
+            <span className="session-name" title={item.title}>{item.title}</span>
+            {stats.unread === 1 && <i className="unread-dot" role="img" aria-label="有已完成未读" />}
+            {stats.unread > 1 && <span className="unread-count" role="img" aria-label={`${stats.unread} 个已完成未读`}>{stats.unread}</span>}
+          </span>
+          <span className="session-meta">
+            {item.branch && <span className="session-branch" title={`Git 分支：${item.branch}`}><Glyph name="branch" size={10} /><span className="session-branch-name">{item.branch}</span></span>}
+            <span>{stats.conversations} 个对话</span>
+            {stats.waiting > 0
+              ? <span className="session-state is-waiting"><i aria-hidden="true" />等待 {stats.waiting}</span>
+              : stats.running > 0 ? <span className="session-state"><i aria-hidden="true" />{stats.running} 进行中</span> : null}
+            <span className="session-time">{timeAgo(Date.parse(item.updatedAt))}</span>
+          </span>
+        </button>
+        <span className="session-actions">
+          <button type="button" className="session-add" aria-label={`给 ${item.title} 新建对话`} title="新建对话" disabled={creating} onClick={() => void newConversation(item.id)}>{creating ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="plus" size={14} />}</button>
+          <button type="button" className="session-more" aria-label={`${item.title} 会话操作`} title="会话操作" aria-expanded={sessionMenu?.id === item.id} onClick={event => openSessionMenu(item.id, event.currentTarget)}><Glyph name="more" size={15} /></button>
+        </span>
+      </div>
+      <AnimatePresence initial={false}>{expanded && <motion.div className="session-conversations" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
+        {ownPanels.map(renderConversationRow)}
+        {!ownPanels.length && !mobile && <p className="session-empty">还没有对话</p>}
+        {mobile && <button type="button" className="session-add-new" disabled={creating} onClick={() => void newConversation(item.id)}>{creating ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建对话…</> : <><Glyph name="plus" size={14} />新建对话</>}</button>}
+      </motion.div>}</AnimatePresence>
+      {sessionMenu?.id === item.id && renderSessionMenu(item)}
+    </section>;
+  }
+  function renderSessionList(target: Project) {
+    if (!state) return null;
+    const projectSessions = visibleSessions.filter(item => item.projectId === target.id);
+    return <div className="session-list">
+      {projectSessions.map(renderSessionGroup)}
+      {!projectSessions.length && <p className="session-empty">还没有会话</p>}
+    </div>;
   }
   const connectionStatus = (
     <button className={`connection-status ${herdrConnected ? '' : 'offline'}`} onClick={() => setSettingsOpen(true)} title="设置" aria-label={`设置，Herdr ${herdrConnected ? '已连接' : '未连接'}`}><i /><span>{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span><Glyph name="gear" size={13} /></button>
@@ -1702,7 +1948,7 @@ export default function App() {
             </div>
             <p>{sidebarView === 'archive'
               ? `${archivedProjects.length} 个已归档项目`
-              : <>{projectGroups.length} 个项目 · {visiblePanels.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
+              : <>{projectGroups.length} 个项目 · {visibleSessions.length} 个会话{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
             <div className="list-view-switch">{viewSwitch}</div>
           </div>
         : <div className="brand-line"><Wordmark /></div>}
@@ -1712,6 +1958,9 @@ export default function App() {
         ? <div className="threads-heading"><span>已归档项目</span><span className="archive-heading-note">最近归档在前</span></div>
         : <div className="threads-heading"><span>会话</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>)}
       <nav ref={projectListRef} className="project-list" aria-label={sidebarView === 'archive' ? '归档项目列表' : '项目列表'}>
+        {sidebarView === 'projects' && restoreNotice && (
+          <RestoreNotice notice={restoreNotice} onDismiss={() => setRestoreNotice(undefined)} />
+        )}
         {sidebarView === 'archive' && (archivedProjects.length > 0
           ? <div className="archive-list">{archivedProjects.map(renderArchiveRow)}</div>
           : mobile
@@ -1720,8 +1969,8 @@ export default function App() {
         {sidebarView === 'projects' && projectGroups.map((group, groupIndex) => {
           const p = group.main;
           const projectsInGroup = [p, ...group.worktrees];
-          const panels = visiblePanels.filter(t => t.projectId === p.id);
           const groupPanels = visiblePanels.filter(t => projectsInGroup.some(item => item.id === t.projectId));
+          const groupSessions = visibleSessions.filter(item => projectsInGroup.some(groupItem => groupItem.id === item.projectId));
           const collapsed = state.ui.collapsed.includes(p.id);
           // Phones show one project at a time: the active one opens by default,
           // and tapping another project closes the previous card. A worktree of
@@ -1732,7 +1981,7 @@ export default function App() {
           const projectRunningCount = running.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
           const projectWaitingCount = waitingRuns.filter(r => groupPanels.some(t => t.id === r.panelId)).length;
           const projectUnread = projectsInGroup.reduce((total, item) => total + countProjectUnread(state.agents, visiblePanels, item.id, completionSeen), 0);
-          const projectUpdatedAt = groupPanels.reduce((latest, item) => Math.max(latest, Date.parse(item.updatedAt) || 0), 0);
+          const projectUpdatedAt = groupSessions.reduce((latest, item) => Math.max(latest, Date.parse(item.updatedAt) || 0), groupPanels.reduce((latest, item) => Math.max(latest, Date.parse(item.updatedAt) || 0), 0));
           return <section className="project-group" key={group.key}>
             <div className={`project-heading${projectWaitingCount === 0 && projectRunningCount === 0 ? ' is-idle' : ''}`}>
               <button className="project-toggle" aria-expanded={expanded} onClick={() => {
@@ -1754,25 +2003,25 @@ export default function App() {
                   <span className="project-status">
                     {projectWaitingCount > 0 && <><span className="project-status-item"><i className="project-waiting" aria-hidden="true" />{projectWaitingCount} 等待回答</span><span className="project-sep">·</span></>}
                     {projectRunningCount > 0 && <><span className="project-status-item"><i className="project-running" aria-hidden="true" />{projectRunningCount} 进行中</span><span className="project-sep">·</span></>}
-                    <span className="project-count">{groupPanels.length} 个会话</span>
+                    <span className="project-count">{groupSessions.length} 个会话</span>
                     {projectWaitingCount === 0 && projectRunningCount === 0 && projectUpdatedAt > 0 && <><span className="project-sep">·</span><span className="project-time">{timeAgo(projectUpdatedAt)}</span></>}
                   </span>
                   {mobile && <span className="project-path">{displayProjectPath(p.path)}</span>}
                 </span>
               </button>
               {!mobile && <span className="project-row-actions">
-                {creatingPanelFor === p.id
+                {creatingSessionFor === p.id
                   ? <span className="project-creating" role="status" aria-label="正在新建会话"><span className="panel-loading-spinner" aria-hidden="true" /></span>
                   : <button className="project-action project-more" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={16} /></button>}
               </span>}
-              {mobile && (creatingPanelFor === p.id
+              {mobile && (creatingSessionFor === p.id
                 ? <span className="project-creating project-creating-mobile" role="status" aria-label="正在新建会话"><span className="panel-loading-spinner" aria-hidden="true" /></span>
                 : <button className="project-more-mobile" title="项目操作" aria-label={`${p.name} 项目操作`} aria-expanded={menuProject === p.id} onClick={event => openProjectMenu(p.id, event.currentTarget)}><Glyph name="more" size={17} /></button>)}
             </div>
             {menuProject === p.id && renderProjectMenu(p)}
             <AnimatePresence initial={false}>{expanded && <motion.div className="panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
-              <div className="panel-sessions">{panels.map(renderSessionRow)}</div>
-              {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingPanelFor === p.id} onClick={() => void newPanel(p.id)}>{creatingPanelFor === p.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
+              {renderSessionList(p)}
+              {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingSessionFor === p.id} onClick={() => void newSession(p)}>{creatingSessionFor === p.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
               {(p.supportsWorktree || p.worktree) && !p.worktree?.isLinked && (mobile || group.worktrees.length > 0) && <div className="worktree-section">
                 <div className="worktree-section-head">
                   <span>WORKTREES</span>
@@ -1781,6 +2030,7 @@ export default function App() {
                 <div className="worktree-list">
                   {group.worktrees.map(wt => {
                     const worktreePanels = visiblePanels.filter(t => t.projectId === wt.id);
+                    const worktreeSessions = visibleSessions.filter(t => t.projectId === wt.id);
                     const worktreeBranch = projectBranch(wt, visiblePanels) || wt.name;
                     const worktreeRunningCount = running.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
                     const worktreeWaitingCount = waitingRuns.filter(r => worktreePanels.some(t => t.id === r.panelId)).length;
@@ -1791,14 +2041,14 @@ export default function App() {
                         <button type="button" className="worktree-toggle" aria-expanded={open} onClick={() => setWorktreeExpanded(previous => ({ ...previous, [wt.id]: !open }))}>
                           <span className={`chevron ${open ? 'expanded' : ''}`}><Glyph name="chevron" size={11} /></span>
                           <span className="worktree-icon" aria-hidden="true"><Glyph name="branch" size={14} /></span>
-                          <span className="worktree-text"><span className="worktree-branch">{worktreeBranch}</span><span className="worktree-sub">{worktreeWaitingCount > 0 ? `${worktreeWaitingCount} 等待回答 · ` : ''}{worktreeRunningCount > 0 ? `${worktreeRunningCount} 进行中 · ` : ''}{worktreePanels.length} 个会话</span></span>
+                          <span className="worktree-text"><span className="worktree-branch">{worktreeBranch}</span><span className="worktree-sub">{worktreeWaitingCount > 0 ? `${worktreeWaitingCount} 等待回答 · ` : ''}{worktreeRunningCount > 0 ? `${worktreeRunningCount} 进行中 · ` : ''}{worktreeSessions.length} 个会话</span></span>
                         </button>
-                        <button className="project-action worktree-more" title="Worktree 操作" aria-label={creatingPanelFor === wt.id ? '正在新建会话' : `${worktreeBranch} 操作`} aria-expanded={menuProject === wt.id} disabled={creatingPanelFor === wt.id} onClick={event => openProjectMenu(wt.id, event.currentTarget)}>{creatingPanelFor === wt.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="more" size={16} />}</button>
+                        <button className="project-action worktree-more" title="Worktree 操作" aria-label={creatingSessionFor === wt.id ? '正在新建会话' : `${worktreeBranch} 操作`} aria-expanded={menuProject === wt.id} disabled={creatingSessionFor === wt.id} onClick={event => openProjectMenu(wt.id, event.currentTarget)}>{creatingSessionFor === wt.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="more" size={16} />}</button>
                       </div>
                       {menuProject === wt.id && renderProjectMenu(wt)}
                       <AnimatePresence initial={false}>{open && <motion.div className="panel-list worktree-panel-list" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: 'hidden' }}>
-                        {worktreePanels.map(renderSessionRow)}
-                        {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingPanelFor === wt.id} onClick={() => void newPanel(wt.id)}>{creatingPanelFor === wt.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
+                        {renderSessionList(wt)}
+                        {mobile && <div className="project-actions"><button type="button" className="project-add" disabled={creatingSessionFor === wt.id} onClick={() => void newSession(wt)}>{creatingSessionFor === wt.id ? <><span className="panel-loading-spinner" aria-hidden="true" />正在新建…</> : <><Glyph name="plus" size={15} />新建会话</>}</button></div>}
                       </motion.div>}</AnimatePresence>
                     </div>;
                   })}
@@ -1824,16 +2074,55 @@ export default function App() {
       {mobile && <div ref={listDimRef} className="mobile-list-dim" aria-hidden="true" />}
     </aside>
     <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
-      <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{panel?.title ?? '你的 Agent 工作台'}</h1>{panel && <TitleMeta panel={panel} project={project} projectRepo={projectRepo} mobile={mobile} />}</div>{panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}:${mobile}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} panelOpen={panelUi.toolOpen && panelUi.toolTab === 'subagents'} onOpenPanel={mobile ? undefined : () => { setSubagentListRequest(request => request + 1); patchPanelUi({ toolOpen: true, toolTab: 'subagents' }); }} />}{panel && <button className="icon-button" title="添加 Agent" aria-label="添加 Agent" onClick={() => { setAgentError(''); setAgentPickerOpen(true); }}><Glyph name="plus" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      <header className="topbar" inert={(mobile || narrowTools) && panelUi.toolOpen}><button className="icon-button mobile-only" aria-label="返回项目列表" onClick={leaveConversation}><Glyph name="back" /></button><div className="title-group"><h1>{session?.title ?? panel?.title ?? '你的 Agent 工作台'}</h1>{session ? <span className="title-meta">
+        <span className={`branch-label ${session.branch ? (isWorkBranch(session.branch) ? 'is-work' : '') : 'is-empty'}`} title={session.branch ? `Git 分支：${session.branch}` : '这个目录没有关联 Git 仓库'}>
+          <Glyph name="branch" size={11} /><span className="branch-name">{session.branch || '未关联 Git 分支'}</span>
+        </span>
+        <span className="title-meta-sep" aria-hidden="true">·</span>
+        <span className="title-counts">{currentStats.conversations} 个对话 · {currentStats.panes} 个分屏{currentStats.waiting > 0 && <> · <span className="title-waiting">{currentStats.waiting} 个等待</span></>}</span>
+      </span> : panel && <TitleMeta panel={panel} project={project} projectRepo={projectRepo} mobile={mobile} />}</div>{panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}:${mobile}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} panelOpen={panelUi.toolOpen && panelUi.toolTab === 'subagents'} onOpenPanel={mobile ? undefined : () => { setSubagentListRequest(request => request + 1); patchPanelUi({ toolOpen: true, toolTab: 'subagents' }); }} />}{session && <button className="icon-button" title="新建对话" aria-label="新建对话" disabled={creatingConversationFor === session.id} onClick={() => void newConversation(session.id)}>{creatingConversationFor === session.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="plus" />}</button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={visibleProjects} panels={visiblePanels} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
         <section className="conversation-column" aria-label="Agent 对话" inert={(mobile || narrowTools) && panelUi.toolOpen}>
           {connected && state?.runtime.status !== 'ready' && <div className="herdr-notice is-offline" role="status">Herdr 连接已断开，正在重连…</div>}
-          {paneTabsVisible(panes) && (mobile
-            ? <AgentSwitcher key={panel?.id} agents={peers} browsers={panelBrowsers} terminals={panelTerminals} paneOrder={state?.paneOrder ?? []} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />
-            : <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}
-          {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前会话还没有 Agent。启动一个，或直接使用这个会话的终端。' : '当前会话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {/* Phones leave the project list after a restore; keep the caveat in the conversation too. */}
+          {mobile && restoreNotice && project?.id === restoreNotice.projectId && <RestoreNotice notice={restoreNotice} onDismiss={() => setRestoreNotice(undefined)} />}
+          {session && (mobile ? <SessionRail
+            cards={railCards}
+            activePanelId={panel?.id ?? ''}
+            closingId={closingPanel?.id}
+            creating={creatingConversationFor === session.id}
+            canClose={sessionPanels.length > 1}
+            completionSeen={completionSeen}
+            attentionSeen={attentionSeen}
+            tablet={tablet}
+            onSelectPanel={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
+            onSelectPane={(targetId, paneId) => {
+              const target = visiblePanels.find(item => item.id === targetId);
+              if (!target) return;
+              const paneAgent = state?.agents.some(item => item.id === paneId && !item.parentAgentId);
+              showPanel(target);
+              patchPanelUiFor(targetId, paneAgent ? { activeAgentId: paneId, activePaneId: paneId } : { activePaneId: paneId });
+            }}
+            onCreateConversation={() => void newConversation(session.id)}
+            onCreateSplit={openSplitMenu}
+            onRequestClosePanel={requestClosePanel}
+          /> : <>
+            <ConversationTabs
+              panels={sessionPanels}
+              agents={state?.agents ?? []}
+              runs={state?.runs ?? []}
+              activeId={panel?.id ?? ''}
+              completionSeen={completionSeen}
+              attentionSeen={attentionSeen}
+              creating={creatingConversationFor === session.id}
+              onSelect={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
+              onCreate={() => void newConversation(session.id)}
+            />
+            {panel && panes.length > 0 && <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} onCreate={trigger => openSplitMenu(panel.id, trigger)} />}
+          </>)}
+          {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
         <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
@@ -1841,10 +2130,20 @@ export default function App() {
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && !narrowTools && toolsVisible && panel ? panelWidthFromRatio(panelRatio, workspaceWidthRef.current || panelWorkspaceWidth) : 0} onDismiss={dismiss} />
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
-    {renamingProject && <RenameProjectDialog key={`rename-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} />}
-    {agentPickerOpen && <Modal key="agents" title="添加 Agent" onClose={() => setAgentPickerOpen(false)}><AgentChoices description="在当前会话中添加一个 Agent，已有 Agent 不受影响。" capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onDismiss={() => setAgentPickerOpen(false)} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} /></Modal>}
+    {renamingSession && <RenameSessionDialog key={`rename-session-${renamingSession.id}`} session={renamingSession} onClose={() => setRenamingSession(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, sessions: previous.sessions.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
+    {splitTarget && splitPanel && <SplitMenu
+      popover={!mobile || tablet}
+      anchor={splitTarget.anchor}
+      title={splitPanel.title}
+      paneCount={splitPaneCount}
+      capabilities={state!.capabilities}
+      busyKind={agentLaunching}
+      error={agentError}
+      onChoose={kind => void addAgent(kind, {}, splitPanel.id, true)}
+      onClose={() => { setSplitTarget(undefined); setAgentError(''); }}
+    />}
     <AlertDialog
       open={Boolean(closingProject)}
       title={closingTarget?.worktree?.isLinked ? '关闭 Worktree 工作区' : '关闭项目'}
@@ -1878,15 +2177,28 @@ export default function App() {
     />
     <AlertDialog
       open={Boolean(closingPanel)}
-      title="关闭会话"
+      title="关闭对话"
       onClose={() => setClosingPanel(undefined)}
       message={<div className="alert-confirm-copy">
-        <p>将关闭会话「{shownClosingPanel?.title}」，其中的终端和 Agent 也会一并关闭。</p>
-        {shownClosingPanel && state?.agents.some(a => a.panelId === shownClosingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭会话会立即终止仍在运行的 Agent。</p>}
+        <p>将关闭对话「{shownClosingPanel?.title}」，其中的终端和 Agent 也会一并关闭。</p>
+        {shownClosingPanel && state?.agents.some(a => a.panelId === shownClosingPanel.id && ['running', 'queued'].includes(a.status)) && <p className="inline-warning">关闭对话会立即终止仍在运行的 Agent。</p>}
       </div>}
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingPanel(undefined) },
-        { label: busy ? '关闭中…' : '关闭会话', tone: 'destructive' as const, busy, onSelect: () => void closePanel(true) },
+        { label: busy ? '关闭中…' : '关闭对话', tone: 'destructive' as const, busy, onSelect: () => void closePanel(true) },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(closingSession)}
+      title="关闭会话"
+      onClose={() => setClosingSession(undefined)}
+      message={<div className="alert-confirm-copy">
+        <p>将关闭会话「{shownClosingSession?.title}」及其全部对话，Herdr workspace 和其中的终端进程会一并关闭。</p>
+        {shownClosingSession && panelsOfSession(state?.panels ?? [], shownClosingSession.id).some(panelItem => state?.agents.some(agentItem => agentItem.panelId === panelItem.id && ['running', 'queued'].includes(agentItem.status))) && <p className="inline-warning">这个会话里有正在运行的 Agent，关闭会立即终止它们。</p>}
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => setClosingSession(undefined) },
+        { label: busy ? '关闭中…' : '关闭会话', tone: 'destructive' as const, busy, onSelect: () => void closeSession(true) },
       ]}
     />
     <AlertDialog
@@ -1922,7 +2234,7 @@ export default function App() {
   </div></MotionConfig>;
 }
 
-function SessionRow({ panel, selected, activity, unread, attention, canClose, mobile, open, onOpenChange, onSelect, onClose }: {
+function ConversationRow({ panel, selected, activity, unread, attention, canClose, mobile, open, onOpenChange, onSelect, onClose }: {
   panel: Panel; selected: boolean; activity: SessionActivity; unread: number; attention: boolean; canClose: boolean; mobile: boolean; open: boolean;
   onOpenChange: (open: boolean) => void; onSelect: () => void; onClose: () => void;
 }) {
@@ -1956,7 +2268,7 @@ function SessionRow({ panel, selected, activity, unread, attention, canClose, mo
         </span>}
         onClick={() => { if (Date.now() - draggedAt.current < 220) return; if (mobile && open) { onOpenChange(false); return; } onSelect(); }}
       />
-      {canClose && <button type="button" className="panel-close" aria-label={`关闭 ${panel.title}`} title="关闭会话" onClick={onClose}><Glyph name="close" size={12} /></button>}
+      {canClose && <button type="button" className="panel-close" aria-label={`关闭 ${panel.title}`} title="关闭对话" onClick={onClose}><Glyph name="close" size={12} /></button>}
     </motion.div>
   </div>;
 }
@@ -2056,7 +2368,7 @@ function AgentChoices({ capabilities, busy, launching, error, onChoose, permissi
           data-agent-choice="terminal"
           leading={<span className="agent-choice-mark"><Icon name="terminal" size={20} /></span>}
           title={<strong>终端</strong>}
-          detail={<small>直接使用这个会话的 shell，不启动 Agent</small>}
+          detail={<small>直接使用当前对话的 shell，不启动 Agent</small>}
           trailing={<span>→</span>}
           onClick={terminal.onChoose}
         />

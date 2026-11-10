@@ -15,8 +15,9 @@ import { HerdrClientError } from './herdr-client.js';
 import { normalizeRelativePath } from './native-path.js';
 import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
-import type { HerdrPane, HerdrTransport, NativeSnapshot } from './herdr-service.js';
-import type { Agent, AgentCapability, LocationsResponse, Message, Panel, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
+import { projectIdForPath, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
+import type { Agent, AgentCapability, ArchivedProject, LocationsResponse, Message, Panel, Project, Session, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
+import { TerminalPaneSessions } from './terminal-sessions.js';
 import { applyEvent } from '../src/state.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
@@ -67,6 +68,8 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   dirtyWorktrees = new Set<string>();
   /** Herdr keeps git worktree metadata across a workspace close; reopening the checkout gets it back. */
   closedWorktrees = new Map<string, NonNullable<NativeSnapshot['workspaces'][number]['worktree']>>();
+  /** Branch reported by worktree.list for a checkout whose anchor was closed. */
+  closedWorktreeBranches = new Map<string, string>();
   private serial = 0;
   constructor(readonly native: NativeSnapshot) { super(); }
   callsFor(method: string) { return this.calls.filter(call => call.method === method); }
@@ -127,6 +130,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         const pane = this.native.panes.find(pane => pane.pane_id === params.target);
         assert.ok(pane); pane.agent_status = 'idle'; pane.interactive_ready = true; result = { ok: true }; break;
       }
+      case 'workspace.focus': {
+        const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id);
+        if (!workspace) throw new HerdrClientError('workspace_not_found', 'workspace not found');
+        result = { ok: true }; break;
+      }
       case 'workspace.rename': {
         const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id);
         if (!workspace) throw new HerdrClientError('workspace_not_found', 'workspace not found');
@@ -142,7 +150,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         const tabs = new Set(this.native.tabs.filter(tab => workspaceIds.has(tab.workspace_id)).map(tab => tab.tab_id));
         // Native Herdr reattaches worktree metadata to a checkout reopened by path.
         for (const workspace of this.native.workspaces) {
-          if (workspaceIds.has(workspace.workspace_id) && workspace.worktree?.checkout_path) this.closedWorktrees.set(workspace.worktree.checkout_path, structuredClone(workspace.worktree));
+          if (!workspaceIds.has(workspace.workspace_id) || !workspace.worktree?.checkout_path) continue;
+          this.closedWorktrees.set(workspace.worktree.checkout_path, structuredClone(workspace.worktree));
+          const branch = this.worktreeBranches.get(workspace.workspace_id);
+          if (branch) this.closedWorktreeBranches.set(workspace.worktree.checkout_path, branch);
+          this.worktreeBranches.delete(workspace.workspace_id);
         }
         this.native.workspaces = this.native.workspaces.filter(workspace => !workspaceIds.has(workspace.workspace_id));
         this.native.tabs = this.native.tabs.filter(tab => !tabs.has(tab.tab_id));
@@ -186,15 +198,29 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         this.native.focused_tab_id = String(params.tab_id);
         result = { ok: true }; break;
       }
+      case 'tab.rename': {
+        const tab = this.native.tabs.find(item => item.tab_id === params.tab_id);
+        if (!tab) throw new HerdrClientError('workspace_not_found', 'tab not found');
+        tab.label = String(params.label);
+        result = { ok: true }; break;
+      }
       default: throw new Error(`Unexpected native RPC: ${method}`);
     }
     return result as T;
   }
   private repoSource(params: Record<string, unknown>) {
+    const cwd = typeof params.cwd === 'string' ? params.cwd : '';
     const workspace = this.native.workspaces.find(item => item.workspace_id === params.workspace_id)
-      ?? this.native.workspaces.find(item => item.worktree?.checkout_path === params.cwd);
-    if (!workspace?.worktree) throw new HerdrClientError('worktree_list_failed', 'not a git repository');
-    return workspace;
+      ?? this.native.workspaces.find(item => item.worktree?.checkout_path === cwd)
+      // Real Herdr discovers the repository from any path inside it.
+      ?? this.native.workspaces.find(item => {
+        const root = item.worktree?.repo_root;
+        return Boolean(root) && (cwd === root || cwd.startsWith(`${root}${sep}`));
+      });
+    if (workspace?.worktree) return workspace;
+    const closed = cwd ? this.closedWorktrees.get(cwd) : undefined;
+    if (closed) return { workspace_id: 'closed-worktree', worktree: closed };
+    throw new HerdrClientError('worktree_list_failed', 'not a git repository');
   }
   private worktreeResult(workspace: NativeSnapshot['workspaces'][number], type: 'worktree_created' | 'worktree_opened', alreadyOpen: boolean) {
     const tab = this.native.tabs.find(item => item.workspace_id === workspace.workspace_id)!;
@@ -230,15 +256,25 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   private listWorktrees(params: Record<string, unknown>) {
     const source = this.repoSource(params);
     const repo = source.worktree!;
+    const worktrees: Record<string, unknown>[] = this.native.workspaces.filter(workspace => workspace.worktree?.repo_key === repo.repo_key).map(workspace => ({
+      path: workspace.worktree!.checkout_path,
+      branch: this.worktreeBranches.get(workspace.workspace_id) ?? (workspace.worktree!.is_linked_worktree ? 'feature' : 'main'),
+      label: workspace.label, is_linked_worktree: workspace.worktree!.is_linked_worktree,
+      is_detached: false, is_prunable: false, open_workspace_id: workspace.workspace_id,
+    }));
+    // A closed anchor leaves the checkout on disk and in worktree.list, without an open workspace.
+    for (const [path, meta] of this.closedWorktrees) {
+      if (meta.repo_key !== repo.repo_key) continue;
+      if (this.native.workspaces.some(workspace => workspace.worktree?.checkout_path === path)) continue;
+      worktrees.push({
+        path, branch: this.closedWorktreeBranches.get(path) ?? 'feature', label: basename(path),
+        is_linked_worktree: true, is_detached: false, is_prunable: false,
+      });
+    }
     return {
       type: 'worktree_list',
       source: { repo_key: repo.repo_key, repo_name: repo.repo_name, repo_root: repo.repo_root, source_checkout_path: repo.checkout_path, source_workspace_id: source.workspace_id },
-      worktrees: this.native.workspaces.filter(workspace => workspace.worktree?.repo_key === repo.repo_key).map(workspace => ({
-        path: workspace.worktree!.checkout_path,
-        branch: this.worktreeBranches.get(workspace.workspace_id) ?? (workspace.worktree!.is_linked_worktree ? 'feature' : 'main'),
-        label: workspace.label, is_linked_worktree: workspace.worktree!.is_linked_worktree,
-        is_detached: false, is_prunable: false, open_workspace_id: workspace.workspace_id,
-      })),
+      worktrees,
     };
   }
 }
@@ -284,7 +320,8 @@ async function setup(t: TestContext, legacy = false, readTranscript: AppOptions[
     try { await server.app.close(); } finally { await rm(root, { recursive: true, force: true }); }
   });
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: Record<string, unknown>, headers: Record<string, string> = {}) => server.app.inject({ method, url, payload, headers: { authorization: `Bearer ${server.token}`, 'x-csrf-token': server.csrf, ...headers } });
-  return { root, dataDir, peers, call, transcriptCalls, get server() { return server; }, get herdr() { return herdr; },
+  const pid = (name: string) => projectIdForPath(join(root, name));
+  return { root, dataDir, peers, call, transcriptCalls, pid, get server() { return server; }, get herdr() { return herdr; },
     restart: async () => {
       const state = structuredClone(herdr.native);
       await server.app.close(); herdr = new FakeHerdr(state); server = await createApp({ ...options, ...extra, herdr });
@@ -367,27 +404,33 @@ test('a missing root certificate is a 404 instead of an empty download', async t
   assert.match(response.json().error, /没有可下载的根证书/);
 });
 
-test('renaming a project updates the Herdr workspace label', async t => {
+test('renaming a session updates the Herdr workspace label, and a panel keeps its own tab label', async t => {
   const f = await setup(t);
-  const before = (await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)!;
-  const renamed = await f.call('PATCH', `/api/projects/${W1}`, { name: '  我的工作台  ' });
+  const before = f.server.snapshot().sessions.find(item => item.id === W1)!;
+  const renamed = await f.call('PATCH', `/api/sessions/${W1}`, { name: '  我的工作台  ' });
   assert.equal(renamed.statusCode, 200, renamed.body);
-  assert.equal(renamed.json().project.name, '我的工作台');
+  assert.equal(renamed.json().session.title, '我的工作台');
   assert.deepEqual(f.herdr.callsFor('workspace.rename').map(call => call.params), [{ workspace_id: W1, label: '我的工作台' }]);
   assert.equal(f.herdr.native.workspaces.find(workspace => workspace.workspace_id === W1)?.label, '我的工作台', 'Herdr workspace 的 label 真的变了');
-  const after = (await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)!;
-  assert.equal(after.name, '我的工作台');
-  assert.equal(after.path, before.path, '改名不能改变项目路径');
-  assert.equal((await f.call('GET', `/api/project-info?path=${encodeURIComponent(before.path)}`)).json().name, '我的工作台');
+  const after = f.server.snapshot().sessions.find(item => item.id === W1)!;
+  assert.equal(after.title, '我的工作台');
+  assert.equal(after.projectId, before.projectId, '改名不改变会话所属项目');
+  assert.equal(f.server.snapshot().projects.find(item => item.id === f.pid('one'))?.name, 'one', '项目名由路径派生，不随会话改名');
 
-  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: '   ' })).statusCode, 400, '空名称不能保存');
-  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: 'x'.repeat(81) })).statusCode, 400);
-  assert.equal((await f.call('PATCH', `/api/projects/${W1}`, { name: 'bad\u0007name' })).statusCode, 400);
-  assert.equal((await f.call('PATCH', '/api/projects/missing', { name: 'x' })).statusCode, 404);
+  assert.equal((await f.call('PATCH', `/api/sessions/${W1}`, { name: '   ' })).statusCode, 400, '空名称不能保存');
+  assert.equal((await f.call('PATCH', `/api/sessions/${W1}`, { name: 'x'.repeat(81) })).statusCode, 400);
+  assert.equal((await f.call('PATCH', `/api/sessions/${W1}`, { name: 'bad\u0007name' })).statusCode, 400);
+  assert.equal((await f.call('PATCH', '/api/sessions/missing', { name: 'x' })).statusCode, 404);
   assert.equal(f.herdr.callsFor('workspace.rename').length, 1, '被拒绝的输入不能触发 Herdr 改名');
 
+  const tabRenamed = await f.call('PATCH', `/api/panels/${T1}`, { name: '新的对话名' });
+  assert.equal(tabRenamed.statusCode, 200, tabRenamed.body);
+  assert.equal(tabRenamed.json().panel.title, '新的对话名');
+  assert.deepEqual(f.herdr.callsFor('tab.rename').map(call => call.params), [{ tab_id: T1, label: '新的对话名' }]);
+  assert.equal((await f.call('PATCH', `/api/panels/${T1}`, { name: '' })).statusCode, 400);
+
   await f.restart();
-  assert.equal((await f.call('GET', '/api/state')).json<Snapshot>().projects.find(project => project.id === W1)?.name, '我的工作台', '重启后仍以 Herdr label 为准');
+  assert.equal(f.server.snapshot().sessions.find(item => item.id === W1)?.title, '我的工作台', '重启后仍以 Herdr label 为准');
 });
 
 test('browser preview settings validate, persist and survive restart', async t => {
@@ -484,7 +527,7 @@ test('WebSocket requires an authorized origin and single-use ticket; shutdown ne
   const message = once(peer, 'message');
   await once(peer, 'open');
   const [frame] = await message, reset = JSON.parse(String(frame));
-  assert.equal(reset.type, 'reset'); assert.equal(reset.snapshot.projects[0].id, W1);
+  assert.equal(reset.type, 'reset'); assert.equal(reset.snapshot.projects[0].id, f.pid('one'));
   await rejectedSocket(f.socket(url, origin));
   const closed = once(peer, 'close');
   await f.server.app.close(); await closed;
@@ -512,7 +555,7 @@ test('large JSON and static assets compress when the client accepts it', async t
   assert.match(String(brotli.headers.vary), /Accept-Encoding/i);
   assert.ok(brotli.rawPayload.length < plain.rawPayload.length, 'brotli must shrink the snapshot');
   const decoded = JSON.parse(brotliDecompressSync(brotli.rawPayload).toString('utf8')) as Snapshot;
-  assert.deepEqual(decoded.projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(decoded.projects.map(project => project.id), [f.pid('one'), f.pid('two')]);
   assert.deepEqual(decoded.messages, plain.json<Snapshot>().messages);
   const gzip = await f.call('GET', '/api/state', undefined, { 'accept-encoding': 'gzip' });
   assert.equal(gzip.headers['content-encoding'], 'gzip');
@@ -762,7 +805,7 @@ test('browser live connection issues panel-bound one-time tickets and streams a 
 
   await rejectedSocket(f.socket(liveUrl, appOrigin));
   const closed = once(peer, 'close');
-  const deleted = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  const deleted = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true });
   assert.equal(deleted.statusCode, 200, deleted.body);
   const [code] = await closed;
   assert.equal(code, 4000, 'deleting a project closes its browser sessions');
@@ -856,7 +899,7 @@ test('state uses original Herdr IDs, ignores old SQLite and refreshes only injec
   const f = await setup(t, true), legacy = await readFile(join(f.dataDir, 'state.sqlite'));
   const response = await f.call('GET', '/api/state'); assert.equal(response.statusCode, 200, response.body);
   const state = response.json<Snapshot>();
-  assert.deepEqual(state.projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(state.projects.map(project => project.id), [f.pid('one'), f.pid('two')]);
   assert.deepEqual(state.panels.map(panel => panel.id), [T1, T2]);
   assert.deepEqual(state.agents.map(agent => agent.id), [A1]);
   assert.equal(state.agents[0].sessionId, 'fixture-original-session');
@@ -869,7 +912,7 @@ test('state uses original Herdr IDs, ignores old SQLite and refreshes only injec
   assert.deepEqual(f.herdr.callsFor('agent.read').at(-1)?.params, { target: A1, source: 'recent_unwrapped', lines: 1000, format: 'text', strip_ansi: true });
   assert.doesNotMatch(JSON.stringify(f.server.snapshot()), /LOCAL-LEGACY-/);
   await f.restart();
-  assert.deepEqual(f.server.snapshot().projects.map(project => project.id), [W1, W2]);
+  assert.deepEqual(f.server.snapshot().projects.map(project => project.id), [f.pid('one'), f.pid('two')]);
   assert.deepEqual(await readFile(join(f.dataDir, 'state.sqlite')), legacy);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'state.sqlite', 'ui-preferences.json']);
 });
@@ -995,12 +1038,12 @@ test('existing paths activate the original workspace; new paths create an unfocu
   const f = await setup(t);
   const existing = await f.call('POST', '/api/projects', { path: join(f.root, 'two') });
   assert.equal(existing.statusCode, 200, existing.body);
-  assert.equal(existing.json().project.id, W2); assert.equal(existing.json().panel.id, T2);
+  assert.equal(existing.json().project.id, f.pid('two')); assert.equal(existing.json().panel.id, T2);
   assert.equal(f.server.snapshot().ui.activePanelId, T2);
   assert.equal(f.herdr.callsFor('workspace.create').length, 0);
   const created = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
   assert.equal(created.statusCode, 200, created.body);
-  assert.match(created.json().project.id, /^herdr-workspace-created-/);
+  assert.equal(created.json().project.id, f.pid('three'));
   assert.equal(created.json().panel.projectId, created.json().project.id);
   assert.deepEqual(f.herdr.callsFor('workspace.create')[0].params, { cwd: join(f.root, 'three'), label: 'three', focus: false });
   assert.equal(f.herdr.native.focused_tab_id, T1, 'Native focus must remain unchanged');
@@ -1022,18 +1065,18 @@ test('worktrees are exposed, created, opened and removed through Herdr without l
   await f.server.source.refresh();
 
   const state = (await f.call('GET', '/api/state')).json<Snapshot>();
-  assert.deepEqual(state.projects.find(project => project.id === W1)?.worktree, {
+  assert.deepEqual(state.projects.find(project => project.id === f.pid('one'))?.worktree, {
     repoKey: metadata.repo_key, repoName: 'one', repoRoot: repo, checkoutPath: repo, isLinked: false,
   });
 
-  const listing = await f.call('GET', `/api/projects/${W1}/worktrees`);
+  const listing = await f.call('GET', `/api/projects/${f.pid('one')}/worktrees`);
   assert.equal(listing.statusCode, 200, listing.body);
   assert.deepEqual(listing.json().worktrees.map((item: { branch: string }) => item.branch), ['main']);
   assert.equal(listing.json().currentBranch, 'main');
   assert.ok(listing.json().branches.includes('main'));
   assert.equal(listing.json().repoName, 'one');
 
-  const created = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/login', base: 'main' });
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/login', base: 'main' });
   assert.equal(created.statusCode, 200, created.body);
   assert.deepEqual(f.herdr.callsFor('worktree.create').at(-1)?.params, {
     workspace_id: W1, branch: 'feature/login', base: 'main', path: null, label: null, focus: false,
@@ -1043,45 +1086,45 @@ test('worktrees are exposed, created, opened and removed through Herdr without l
   assert.equal(created.json().panel.projectId, created.json().project.id);
   assert.equal(f.server.snapshot().ui.activePanelId, created.json().panel.id);
 
-  const opened = await f.call('POST', `/api/projects/${W1}/worktrees/open`, { path: join(f.root, 'opened-checkout'), branch: 'feature/opened' });
+  const opened = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees/open`, { path: join(f.root, 'opened-checkout'), branch: 'feature/opened' });
   assert.equal(opened.statusCode, 200, opened.body);
   assert.deepEqual(f.herdr.callsFor('worktree.open').at(-1)?.params, {
     workspace_id: W1, path: join(f.root, 'opened-checkout'), branch: 'feature/opened', focus: false,
   });
   assert.equal(opened.json().project.worktree.isLinked, true);
 
-  const outsideOpen = await f.call('POST', `/api/projects/${W1}/worktrees/open`, { path: '/outside-the-roots/checkout' });
+  const outsideOpen = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees/open`, { path: '/outside-the-roots/checkout' });
   assert.equal(outsideOpen.statusCode, 409, outsideOpen.body);
   assert.equal(outsideOpen.json().code, 'trust_required', '未信任的 Worktree 打开目标必须带上 trust_required');
   assert.equal(f.herdr.callsFor('worktree.open').length, 1, '未信任的目标不能交给 Herdr 打开');
 
-  const outside = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/outside', path: '/outside-the-roots/worktree' });
+  const outside = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/outside', path: '/outside-the-roots/worktree' });
   assert.equal(outside.statusCode, 409, outside.body);
   assert.equal(outside.json().code, 'trust_required', '未信任的 Worktree 目标必须带上 trust_required');
   assert.equal(f.herdr.callsFor('worktree.create').length, 1, '未信任的目标不能交给 Herdr 创建');
-  assert.equal((await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: '../bad' })).statusCode, 400);
+  assert.equal((await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: '../bad' })).statusCode, 400);
 
-  const linkedId = created.json().project.id;
-  f.herdr.dirtyWorktrees.add(linkedId);
-  const dirty = await f.call('DELETE', `/api/projects/${linkedId}/worktree`, {});
+  const linkedProjectId = created.json().project.id, linkedSessionId = created.json().session.id;
+  f.herdr.dirtyWorktrees.add(linkedSessionId);
+  const dirty = await f.call('DELETE', `/api/projects/${linkedProjectId}/worktree`, {});
   assert.equal(dirty.statusCode, 409, dirty.body);
   assert.match(dirty.json().error, /未提交/);
-  const removed = await f.call('DELETE', `/api/projects/${linkedId}/worktree`, { force: true });
+  const removed = await f.call('DELETE', `/api/projects/${linkedProjectId}/worktree`, { force: true });
   assert.equal(removed.statusCode, 200, removed.body);
-  assert.deepEqual(f.herdr.callsFor('worktree.remove').at(-1)?.params, { workspace_id: linkedId, force: true });
-  assert.equal(f.server.snapshot().projects.some(project => project.id === linkedId), false);
+  assert.deepEqual(f.herdr.callsFor('worktree.remove').at(-1)?.params, { workspace_id: linkedSessionId, force: true });
+  assert.equal(f.server.snapshot().projects.some(project => project.id === linkedProjectId), false);
 
-  const another = await f.call('POST', `/api/projects/${W1}/worktrees`, { branch: 'feature/group' });
+  const another = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/group' });
   assert.equal(another.statusCode, 200, another.body);
-  const needsGroup = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  const needsGroup = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true });
   assert.equal(needsGroup.statusCode, 409, needsGroup.body);
   assert.match(needsGroup.json().error, /一起关闭/);
-  const closed = await f.call('DELETE', `/api/projects/${W1}`, { force: true, group: true });
+  const closed = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true, group: true });
   assert.equal(closed.statusCode, 200, closed.body);
   assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: true });
   assert.equal(f.server.snapshot().projects.some(project => project.id === another.json().project.id), false, 'group close removes the linked workspace too');
   assert.equal((await f.call('DELETE', '/api/projects/missing/worktree', {})).statusCode, 404);
-  assert.equal((await f.call('POST', `/api/projects/${W2}/worktrees`, { branch: 'feature/x' })).statusCode, 409);
+  assert.equal((await f.call('POST', `/api/projects/${f.pid('two')}/worktrees`, { branch: 'feature/x' })).statusCode, 409);
 });
 
 test('creates folders only inside trusted roots and surfaces safe errors', async t => {
@@ -1127,8 +1170,8 @@ test('a worktree destination through a symlink out of a trusted root is refused'
   await mkdir(join(outside, 'existing'));
   await symlink(outside, join(f.root, 'linked'), 'dir');
   const attempts = [
-    { url: `/api/projects/${W1}/worktrees`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
-    { url: `/api/projects/${W1}/worktrees/open`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
+    { url: `/api/projects/${f.pid('one')}/worktrees`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
+    { url: `/api/projects/${f.pid('one')}/worktrees/open`, targets: [join(f.root, 'linked'), join(f.root, 'linked', 'dest'), join(f.root, 'linked', 'existing')] },
   ];
   for (const { url, targets } of attempts) {
     for (const target of targets) {
@@ -1187,12 +1230,12 @@ test('the legacy BETTER_HERDR_ROOTS list migrates once into both fields', async 
 
 test('existing Herdr projects stay readable with no trusted roots, while new workspaces need trust', async t => {
   const f = await setup(t, false, undefined, { trustedRoots: [] });
-  const files = await f.call('GET', `/api/projects/${W1}/files`);
+  const files = await f.call('GET', `/api/projects/${f.pid('one')}/files`);
   assert.equal(files.statusCode, 200, files.body);
   assert.ok(files.json<{ name: string }[]>().some(entry => entry.name === 'hello.txt'));
   const existing = await f.call('POST', '/api/projects', { path: join(f.root, 'one') });
   assert.equal(existing.statusCode, 200, '已有项目直接返回，不做信任检查');
-  assert.equal(existing.json().project.id, W1);
+  assert.equal(existing.json().project.id, f.pid('one'));
   assert.equal(f.herdr.callsFor('workspace.create').length, 0);
 
   const listing = await f.call('GET', `/api/directories?path=${encodeURIComponent(join(f.root, 'two'))}`);
@@ -1213,7 +1256,7 @@ test('existing Herdr projects stay readable with no trusted roots, while new wor
   assert.deepEqual(regrouped.locations.filter(entry => entry.group === 'trusted').map(entry => entry.path), [join(f.root, 'three')], '新增信任后位置重新分组');
   const retried = await f.call('POST', '/api/projects', { path: join(f.root, 'three') });
   assert.equal(retried.statusCode, 200, retried.body);
-  assert.match(retried.json().project.id, /^herdr-workspace-created-/);
+  assert.equal(retried.json().project.id, f.pid('three'));
   assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).trustedRoots, [join(f.root, 'three')], '新增信任会持久化');
 });
 
@@ -1264,23 +1307,23 @@ test('previewScope roots uses previewRoots independently of creation trust', asy
   assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')).previewRoots, [one]);
 
   // Preview roots now admit only `one`.
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 200);
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'preview 不使用 trustedRoots');
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 200);
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'preview 不使用 trustedRoots');
 
   // Trusting `two` for creation must not widen previews.
   await f.call('POST', '/api/trusted-roots', { path: two });
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'trustedRoots 不参与 previewScope=roots');
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).statusCode, 403, 'trustedRoots 不参与 previewScope=roots');
 
   // Adding it to previewRoots is what widens previews.
   assert.equal((await f.call('PATCH', '/api/settings', { previewRoots: [two] })).statusCode, 200);
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).json().content, 'hello two');
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 403, '旧预览根已被整表替换');
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent(join(two, 'hello.txt'))}`)).json().content, 'hello two');
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent(join(one, 'hello.txt'))}`)).statusCode, 403, '旧预览根已被整表替换');
 });
 
 test('parent-relative previews follow the saved preview scope', async t => {
   const f = await setup(t);
   const two = join(f.root, 'two');
-  const request = () => f.call('GET', `/api/projects/${W1}/preview?path=${encodeURIComponent('../two/hello.txt')}`);
+  const request = () => f.call('GET', `/api/projects/${f.pid('one')}/preview?path=${encodeURIComponent('../two/hello.txt')}`);
 
   assert.equal((await request()).statusCode, 403, 'project scope keeps ../ outside the project');
   await f.call('PATCH', '/api/settings', { previewScope: 'roots', previewRoots: [] });
@@ -1303,10 +1346,10 @@ test('a restarted server reads the saved lists instead of reseeding', async t =>
 test('new panels call tab.create; every Agent selection starts a new tab in the current panel', async t => {
   const f = await setup(t);
   assert.equal(f.herdr.callsFor('agent.start').length, 0);
-  const created = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/panels`, {});
   assert.equal(created.statusCode, 200, created.body);
   const panelId = created.json().id as string;
-  assert.deepEqual(f.herdr.callsFor('tab.create')[0].params, { workspace_id: W1, cwd: join(f.root, 'one'), focus: false });
+  assert.deepEqual(f.herdr.callsFor('tab.create')[0].params, { workspace_id: W1, cwd: join(f.root, 'one'), label: null, focus: false });
   assert.equal(f.herdr.callsFor('agent.start').length, 0);
   const selected = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude' });
   assert.equal(selected.statusCode, 200, selected.body);
@@ -1314,11 +1357,11 @@ test('new panels call tab.create; every Agent selection starts a new tab in the 
   assert.equal(first.id, start.params.pane_id); assert.equal(first.panelId, panelId);
   assert.equal(start.params.kind, 'claude'); assert.equal(start.params.timeout_ms, 30000); assert.equal(start.timeoutMs, 35000);
   assert.equal(f.herdr.callsFor('pane.split').length, 0);
-  const again = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude' });
+  const again = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'claude', split: true });
   assert.equal(again.statusCode, 200, again.body); assert.notEqual(again.json().id, first.id);
   assert.deepEqual(f.herdr.callsFor('pane.split')[0].params, { target_pane_id: first.id, direction: 'right', cwd: join(f.root, 'one'), focus: false });
   assert.equal(f.herdr.callsFor('agent.start').length, 2);
-  const second = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'codex' });
+  const second = await f.call('POST', `/api/panels/${panelId}/agents`, { kind: 'codex', split: true });
   assert.equal(second.statusCode, 200, second.body); assert.notEqual(second.json().id, again.json().id);
   assert.deepEqual(f.herdr.callsFor('pane.split')[1].params, { target_pane_id: again.json().id, direction: 'right', cwd: join(f.root, 'one'), focus: false });
   assert.equal(f.herdr.callsFor('agent.start').length, 3);
@@ -1330,7 +1373,7 @@ test('new panels call tab.create; every Agent selection starts a new tab in the 
 test('adding an Agent splits beside a browser pane instead of starting on it', async t => {
   const browserPane = { id: 'herdr-pane-empty', panelId: T2, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 };
   const f = await setup(t, false, undefined, { browserPaneDiscovery: async () => [browserPane] });
-  const added = await f.call('POST', `/api/panels/${T2}/agents`, { kind: 'codex' });
+  const added = await f.call('POST', `/api/panels/${T2}/agents`, { kind: 'codex', split: true });
   assert.equal(added.statusCode, 200, added.body);
   const split = f.herdr.callsFor('pane.split');
   assert.equal(split.length, 1, 'a browser pane is not an available shell, so a new pane is split');
@@ -1344,7 +1387,7 @@ test('adding an Agent splits beside a browser pane instead of starting on it', a
 
 test('a new shell pre-spawn rejection refreshes its empty pane and retries with the identical Agent start name', async t => {
   const f = await setup(t);
-  const created = await f.call('POST', `/api/projects/${W2}/panels`, {});
+  const created = await f.call('POST', `/api/projects/${f.pid('two')}/panels`, {});
   assert.equal(created.statusCode, 200, created.body);
   const panelId = created.json().id as string;
   f.herdr.onStart = params => {
@@ -1378,7 +1421,7 @@ test('Agent start timeouts and disconnects are uncertain results and are never r
 
 test('successful Agent start waits for its delayed snapshot projection without sending start again', async t => {
   const f = await setup(t);
-  const created = await f.call('POST', `/api/projects/${W2}/panels`, {});
+  const created = await f.call('POST', `/api/projects/${f.pid('two')}/panels`, {});
   assert.equal(created.statusCode, 200, created.body);
   const panelId = created.json().id as string;
   const call = f.herdr.call.bind(f.herdr);
@@ -2766,17 +2809,17 @@ test('running workspace close needs confirmation, stop sends native ctrl+c and a
   f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
   const busy = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'must not send', requestId: 'busy' });
   assert.equal(busy.statusCode, 200, busy.body); assert.equal(busy.json().queued, true); assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
-  assert.equal((await f.call('DELETE', `/api/projects/${W1}`, {})).statusCode, 409);
+  assert.equal((await f.call('DELETE', `/api/projects/${f.pid('one')}`, {})).statusCode, 409);
   assert.equal(f.herdr.callsFor('workspace.close').length, 0);
   const run = f.server.snapshot().runs.find(run => run.agentId === A1); assert.ok(run);
   const stop = await f.call('POST', `/api/runs/${encodeURIComponent(run.id)}/stop`, {});
   assert.equal(stop.statusCode, 200, stop.body);
   assert.deepEqual(f.herdr.callsFor('agent.send_keys')[0].params, { target: A1, keys: ['ctrl+c'] });
   f.herdr.native.panes[0].agent_status = 'working'; await f.server.source.refresh();
-  const closed = await f.call('DELETE', `/api/projects/${W1}`, { force: true });
+  const closed = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true });
   assert.equal(closed.statusCode, 200, closed.body);
   assert.deepEqual(f.herdr.callsFor('workspace.close')[0].params, { workspace_id: W1, close_group: false });
-  assert.equal((await f.call('DELETE', `/api/projects/${W2}`, { force: true })).statusCode, 400);
+  assert.equal((await f.call('DELETE', `/api/projects/${f.pid('two')}`, { force: true })).statusCode, 400);
   assert.equal(await readFile(join(f.root, 'one', 'hello.txt'), 'utf8'), 'hello one');
   const before = f.herdr.calls.length; await f.server.app.close();
   assert.deepEqual(f.herdr.calls.slice(before), []); assert.ok(f.herdr.closeCalls >= 1);
@@ -2784,15 +2827,15 @@ test('running workspace close needs confirmation, stop sends native ctrl+c and a
 
 test('panels close through Herdr without emptying a project or silently killing a running Agent', async t => {
   const f = await setup(t);
-  const created = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/panels`, {});
   assert.equal(created.statusCode, 200, created.body);
   const tabId = created.json().id;
   const closed = await f.call('DELETE', `/api/panels/${tabId}`, {});
   assert.equal(closed.statusCode, 200, closed.body);
   assert.deepEqual(f.herdr.callsFor('tab.close')[0].params, { tab_id: tabId });
-  assert.equal((await f.call('DELETE', `/api/panels/${T1}`, {})).statusCode, 400, 'the last Panel of a project stays open');
+  assert.equal((await f.call('DELETE', `/api/panels/${T1}`, {})).statusCode, 409, 'the last panel of a session stays open');
 
-  const second = await f.call('POST', `/api/projects/${W1}/panels`, {});
+  const second = await f.call('POST', `/api/projects/${f.pid('one')}/panels`, {});
   const secondId = second.json().id;
   const pane = f.herdr.native.panes.find(pane => pane.tab_id === secondId)!;
   Object.assign(pane, { agent: 'claude', agent_status: 'working', interactive_ready: true, agent_session: { agent: 'claude', kind: 'id', source: 'fixture', value: 'running-panel-session' } });
@@ -2806,7 +2849,7 @@ test('panels close through Herdr without emptying a project or silently killing 
 
 test('agents close through Herdr without emptying a panel or silently killing a running Agent', async t => {
   const f = await setup(t);
-  const added = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex' });
+  const added = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex', split: true });
   assert.equal(added.statusCode, 200, added.body);
   const agentId = added.json().id;
   assert.equal(f.server.snapshot().ui.panels[T1]?.activeAgentId, agentId, 'the new Agent becomes active');
@@ -2817,9 +2860,13 @@ test('agents close through Herdr without emptying a panel or silently killing a 
   assert.equal(f.server.snapshot().agents.some(agent => agent.id === agentId), false);
   assert.equal(f.server.snapshot().ui.panels[T1]?.activeAgentId, A1, 'closing the active Agent hands the tab back to a sibling');
 
-  assert.equal((await f.call('DELETE', `/api/agents/${A1}`, {})).statusCode, 400, 'the last Agent of a panel stays open');
+  // Verified natively: closing the only pane deletes the whole workspace, so the route refuses.
+  const lastAgent = await f.call('DELETE', `/api/agents/${A1}`, {});
+  assert.equal(lastAgent.statusCode, 409, lastAgent.body);
+  assert.match(lastAgent.json<{ error: string }>().error, /最后一个 Agent/);
+  assert.equal(f.herdr.callsFor('pane.close').length, 1, 'the native close never runs for the last Agent');
 
-  const again = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi' });
+  const again = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi', split: true });
   assert.equal(again.statusCode, 200, again.body);
   const runningId = again.json().id;
   Object.assign(f.herdr.native.panes.find(pane => pane.pane_id === runningId)!, { agent_status: 'working' });
@@ -2861,8 +2908,8 @@ test('a browser pane closes by its pane id like a terminal pane', async t => {
 
 test('closing an Agent tab selects its right neighbor, the left one at the end, and leaves an inactive tab alone', async t => {
   const f = await setup(t);
-  const second = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex' });
-  const third = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi' });
+  const second = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex', split: true });
+  const third = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'pi', split: true });
   assert.equal(second.statusCode, 200, second.body); assert.equal(third.statusCode, 200, third.body);
   const secondId = second.json().id, thirdId = third.json().id;
   const active = () => f.server.snapshot().ui.panels[T1]?.activeAgentId;
@@ -2871,7 +2918,7 @@ test('closing an Agent tab selects its right neighbor, the left one at the end, 
   assert.equal((await f.call('DELETE', `/api/agents/${secondId}`, {})).statusCode, 200);
   assert.equal(active(), thirdId, 'the tab to the right becomes active');
 
-  const fourth = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude' });
+  const fourth = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', split: true });
   const fourthId = fourth.json().id;
   assert.equal((await f.call('PATCH', '/api/ui', { panels: { [T1]: { activeAgentId: fourthId } } })).statusCode, 200);
   assert.equal((await f.call('DELETE', `/api/agents/${thirdId}`, {})).statusCode, 200);
@@ -2924,31 +2971,31 @@ test('native project preview and binary assets retain authentication, size and p
   await writeFile(join(folder, 'huge.txt'), Buffer.alloc(2 * 1024 * 1024 + 1, 65));
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=', 'base64');
   await writeFile(join(folder, 'pixel.png'), png);
-  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/preview?path=hello.txt` })).statusCode, 401);
-  const preview = await f.call('GET', `/api/projects/${W1}/preview?path=hello.txt`);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/preview?path=hello.txt` })).statusCode, 401);
+  const preview = await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=hello.txt`);
   assert.equal(preview.statusCode, 200, preview.body); assert.equal(preview.json().content, 'hello one');
-  const asset = await f.call('GET', `/api/projects/${W1}/asset?path=pixel.png`);
+  const asset = await f.call('GET', `/api/projects/${f.pid('one')}/asset?path=pixel.png`);
   assert.equal(asset.statusCode, 200, asset.body); assert.deepEqual(asset.rawPayload, png);
   assert.match(String(asset.headers['content-type']), /^image\/png/);
   assert.match(String(asset.headers['content-security-policy']), /sandbox/);
   for (const path of ['../two/hello.txt', join(f.root, 'two', 'hello.txt'), 'outside.txt']) {
     for (const route of ['preview', 'asset']) {
-      const denied = await f.call('GET', `/api/projects/${W1}/${route}?path=${encodeURIComponent(path)}`);
+      const denied = await f.call('GET', `/api/projects/${f.pid('one')}/${route}?path=${encodeURIComponent(path)}`);
       assert.equal(denied.statusCode, 403, denied.body); assert.doesNotMatch(denied.body, /hello two|PRIVATE FIXTURE/);
     }
   }
-  const privatePreview = await f.call('GET', `/api/projects/${W1}/preview?path=.private.txt`);
+  const privatePreview = await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=.private.txt`);
   assert.equal(privatePreview.statusCode, 200, privatePreview.body);
   assert.equal(privatePreview.json().content, 'PRIVATE FIXTURE');
-  const privateAsset = await f.call('GET', `/api/projects/${W1}/asset?path=.private.txt`);
+  const privateAsset = await f.call('GET', `/api/projects/${f.pid('one')}/asset?path=.private.txt`);
   assert.equal(privateAsset.statusCode, 200, privateAsset.body);
   assert.deepEqual(privateAsset.rawPayload, Buffer.from('PRIVATE FIXTURE'));
-  const huge = await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt`);
+  const huge = await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=huge.txt`);
   assert.equal(huge.statusCode, 200, huge.body);
   assert.equal(huge.json().paged, true);
   assert.equal(huge.json().size, 2 * 1024 * 1024 + 1);
   assert.equal(Buffer.byteLength(huge.json().content), 256 * 1024);
-  assert.equal((await f.call('GET', `/api/projects/${W1}/preview?path=huge.txt&offset=${huge.json().nextOffset}`)).statusCode, 200);
+  assert.equal((await f.call('GET', `/api/projects/${f.pid('one')}/preview?path=huge.txt&offset=${huge.json().nextOffset}`)).statusCode, 200);
   assert.equal((await f.call('GET', '/api/projects/not-native/preview?path=hello.txt')).statusCode, 404);
   noNativeMutation(f.herdr);
 });
@@ -2960,26 +3007,26 @@ test('HTML site preview uses a path ticket so scripts and relative resources loa
   await writeFile(join(folder, 'docs', 'page.html'), page);
   await writeFile(join(folder, 'docs', 'app.js'), 'window.site = true;');
   await writeFile(join(folder, 'docs', 'app.css'), 'body { color: red }');
-  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${W1}/site-ticket` })).statusCode, 401);
-  const ticket = (await f.call('POST', `/api/projects/${W1}/site-ticket`, {})).json().ticket as string;
+  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${f.pid('one')}/site-ticket` })).statusCode, 401);
+  const ticket = (await f.call('POST', `/api/projects/${f.pid('one')}/site-ticket`, {})).json().ticket as string;
   assert.match(ticket, /^[a-f0-9]{48}$/);
-  const html = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/page.html` });
+  const html = await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/${ticket}/docs/page.html` });
   assert.equal(html.statusCode, 200, html.body);
   assert.equal(html.body, page);
   assert.match(String(html.headers['content-type']), /^text\/html/);
   assert.match(String(html.headers['content-security-policy']), /sandbox allow-scripts/);
   assert.equal(html.headers['x-frame-options'], 'SAMEORIGIN');
-  const script = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/app.js` });
+  const script = await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/${ticket}/docs/app.js` });
   assert.equal(script.statusCode, 200, script.body);
   assert.match(String(script.headers['content-type']), /^text\/javascript/);
-  const css = await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/docs/app.css` });
+  const css = await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/${ticket}/docs/app.css` });
   assert.equal(css.statusCode, 200, css.body);
   assert.match(String(css.headers['content-type']), /^text\/css/);
   // The ticket is bound to its own project and the file path stays inside that project.
-  const other = (await f.call('POST', `/api/projects/${W2}/site-ticket`, {})).json().ticket as string;
-  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/${other}/docs/page.html` })).statusCode, 403);
-  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/${ticket}/../two/hello.txt` })).statusCode, 403);
-  assert.equal((await f.server.app.inject({ url: `/api/projects/${W1}/site/forged/docs/page.html` })).statusCode, 403);
+  const other = (await f.call('POST', `/api/projects/${f.pid('two')}/site-ticket`, {})).json().ticket as string;
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/${other}/docs/page.html` })).statusCode, 403);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/${ticket}/../two/hello.txt` })).statusCode, 403);
+  assert.equal((await f.server.app.inject({ url: `/api/projects/${f.pid('one')}/site/forged/docs/page.html` })).statusCode, 403);
   assert.equal((await f.call('POST', '/api/projects/missing/site-ticket', {})).statusCode, 404);
   noNativeMutation(f.herdr);
 });
@@ -2992,8 +3039,8 @@ test('download tickets stream files and folder archives, but stay bound to one p
   await writeFile(join(folder, 'nested', 'inner.txt'), 'inside');
   await writeFile(join(folder, 'huge.bin'), Buffer.alloc(3 * 1024 * 1024, 5));
 
-  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${W1}/download-ticket`, payload: { path: 'note.txt' } })).statusCode, 401);
-  const ticket = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'note.txt' });
+  assert.equal((await f.server.app.inject({ method: 'POST', url: `/api/projects/${f.pid('one')}/download-ticket`, payload: { path: 'note.txt' } })).statusCode, 401);
+  const ticket = await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: 'note.txt' });
   assert.equal(ticket.statusCode, 200, ticket.body);
   assert.equal(ticket.json().name, 'note.txt');
   const file = await f.server.app.inject({ url: ticket.json().url });
@@ -3001,16 +3048,16 @@ test('download tickets stream files and folder archives, but stay bound to one p
   assert.equal(file.rawPayload.toString(), 'download me');
   assert.match(String(file.headers['content-disposition']), /^attachment; filename="note\.txt"; filename\*=UTF-8''note\.txt/);
 
-  const chinese = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: '中文.txt' });
+  const chinese = await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: '中文.txt' });
   const chineseFile = await f.server.app.inject({ url: chinese.json().url });
   assert.equal(chineseFile.rawPayload.toString(), '中文内容');
   assert.match(String(chineseFile.headers['content-disposition']), /filename\*=UTF-8''%E4%B8%AD%E6%96%87\.txt/);
 
   // Downloads bypass the 2 MiB preview limit.
-  const huge = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'huge.bin' });
+  const huge = await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: 'huge.bin' });
   assert.equal((await f.server.app.inject({ url: huge.json().url })).rawPayload.length, 3 * 1024 * 1024);
 
-  const archive = await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'nested' });
+  const archive = await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: 'nested' });
   assert.equal(archive.statusCode, 200, archive.body);
   assert.equal(archive.json().name, 'nested.zip');
   const zip = await f.server.app.inject({ url: archive.json().url });
@@ -3019,12 +3066,12 @@ test('download tickets stream files and folder archives, but stay bound to one p
   assert.equal(zip.rawPayload.subarray(0, 2).toString(), 'PK');
 
   // A ticket only unlocks its own project and was validated before it was issued.
-  const foreign = String(archive.json().url).replace(`/api/projects/${W1}/`, `/api/projects/${W2}/`);
+  const foreign = String(archive.json().url).replace(encodeURIComponent(f.pid('one')), encodeURIComponent(f.pid('two')));
   assert.equal((await f.server.app.inject({ url: foreign })).statusCode, 410);
-  assert.equal((await f.server.app.inject({ url: '/api/projects/' + W1 + '/download/forged' })).statusCode, 410);
-  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: '../two/hello.txt' })).statusCode, 403);
-  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, { path: 'missing.txt' })).statusCode, 404);
-  assert.equal((await f.call('POST', `/api/projects/${W1}/download-ticket`, {})).statusCode, 200, 'the project root archives as a folder');
+  assert.equal((await f.server.app.inject({ url: '/api/projects/' + f.pid('one') + '/download/forged' })).statusCode, 410);
+  assert.equal((await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: '../two/hello.txt' })).statusCode, 403);
+  assert.equal((await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, { path: 'missing.txt' })).statusCode, 404);
+  assert.equal((await f.call('POST', `/api/projects/${f.pid('one')}/download-ticket`, {})).statusCode, 200, 'the project root archives as a folder');
   noNativeMutation(f.herdr);
 });
 
@@ -3040,7 +3087,7 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(f.server.snapshot().ui.drafts[A1].text, 'DRAFT-ONLY-IN-MEMORY');
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'), saved = JSON.parse(disk);
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
-  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'archivedProjects', 'attentionSeen', 'collapsed', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'activeSessionId', 'archivedProjects', 'attentionSeen', 'collapsed', 'collapsedSessions', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
   await f.restart();
@@ -3221,7 +3268,7 @@ test('a message caught mid-send by a restart becomes unconfirmed and is never re
 test('new Agents start with the chosen model and effort as native CLI arguments', async t => {
   const f = await setup(t);
   await f.call('GET', '/api/state');
-  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', model: 'sonnet', reasoning: 'high' });
+  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', model: 'sonnet', reasoning: 'high', split: true });
   assert.equal(response.statusCode, 200, response.body);
   const started = f.herdr.callsFor('agent.start').at(-1)!;
   assert.deepEqual(started.params.args, ['--model', 'sonnet', '--effort', 'high']);
@@ -3230,7 +3277,7 @@ test('new Agents start with the chosen model and effort as native CLI arguments'
 test('new Claude Agents start with the chosen permission mode before model and effort', async t => {
   const f = await setup(t);
   await f.call('GET', '/api/state');
-  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', permissionMode: 'plan', model: 'sonnet', reasoning: 'high' });
+  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'claude', permissionMode: 'plan', model: 'sonnet', reasoning: 'high', split: true });
   assert.equal(response.statusCode, 200, response.body);
   const started = f.herdr.callsFor('agent.start').at(-1)!;
   assert.deepEqual(started.params.args, ['--permission-mode', 'plan', '--model', 'sonnet', '--effort', 'high']);
@@ -3390,7 +3437,7 @@ function addWorkspace(f: Awaited<ReturnType<typeof setup>>, id: string, label: s
 test('archiving a main project keeps its workspace running, records what was open and survives a restart', async t => {
   const f = await setup(t);
   const path = join(f.root, 'one');
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
   const record = archived.json().archived;
   assert.equal(record.name, 'one');
@@ -3400,7 +3447,7 @@ test('archiving a main project keeps its workspace running, records what was ope
   assert.deepEqual(record.worktrees, []);
   assert.deepEqual(f.herdr.callsFor('workspace.close'), [], '归档不关闭 workspace');
   assert.deepEqual(f.herdr.callsFor('tab.close'), [], '归档不关闭会话');
-  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), true, '归档后工作区仍在 Herdr 中运行');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true, '归档后工作区仍在 Herdr 中运行');
   assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [path]);
 
   const saved = JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'));
@@ -3408,22 +3455,22 @@ test('archiving a main project keeps its workspace running, records what was ope
 
   await f.restart();
   assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [path], '重启后归档记录仍在');
-  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), true, '重启后工作区仍在');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true, '重启后工作区仍在');
 });
 
 test('archiving keeps a running Agent alive, and the last project can be archived', async t => {
   const f = await setup(t);
   f.herdr.native.panes[0].agent_status = 'working';
   await f.server.source.refresh();
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
   assert.deepEqual(f.herdr.callsFor('workspace.close'), [], '运行中的 Agent 不会被归档终止');
   assert.deepEqual(f.herdr.callsFor('tab.close'), []);
   assert.equal(f.server.snapshot().agents.find(agent => agent.id === A1)?.status, 'running', 'Agent 仍在运行');
-  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), true);
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true);
 
   // Unlike delete, archiving the final project is allowed: it only hides the sidebar entry.
-  const last = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  const last = await f.call('POST', `/api/projects/${f.pid('two')}/archive`, {});
   assert.equal(last.statusCode, 200, last.body);
   assert.equal(f.server.snapshot().projects.length, 2, '两个工作区都仍在运行');
   assert.equal(f.server.snapshot().ui.archivedProjects.length, 2);
@@ -3438,13 +3485,18 @@ test('archiving a main project records its linked Worktrees without closing the 
   await f.server.source.refresh();
   assert.equal(f.server.snapshot().projects.length, 3);
 
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
   assert.deepEqual(f.herdr.callsFor('workspace.close'), [], '归档不关闭主项目或 Worktree 工作区');
-  assert.deepEqual(archived.json().archived.worktrees, [{ path: checkout, name: 'feature' }]);
-  assert.equal(archived.json().archived.sessions, 2);
-  assert.equal(f.server.snapshot().projects.some(project => project.id === 'linked-wt'), true, 'Worktree 工作区继续运行');
-  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), true);
+  assert.deepEqual(archived.json().archived.worktrees, [{ path: checkout, name: 'wt-feature', sessions: ['feature'] }]);
+  assert.equal(archived.json().archived.sessions, 2, 'the legacy field still counts tabs');
+  assert.equal(archived.json().archived.sessionCount, 2, 'two workspaces are two sessions');
+  assert.deepEqual(archived.json().archived.checkouts, [
+    { path: repo, sessions: ['one'] },
+    { path: checkout, sessions: ['feature'] },
+  ]);
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('wt-feature')), true, 'Worktree 工作区继续运行');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true);
 });
 
 test('restoring an archive drops the record and selects the still-running project', async t => {
@@ -3454,19 +3506,19 @@ test('restoring an archive drops the record and selects the still-running projec
   f.herdr.native.workspaces[0].worktree = { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
   addWorkspace(f, 'linked-wt', 'feature', checkout, { repo_key: 'repo-one', repo_name: 'one', repo_root: repo, checkout_path: checkout, is_linked_worktree: true });
   await f.server.source.refresh();
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
 
   const restored = await f.call('POST', `/api/archive/${archived.json().archived.id}/restore`, {});
   assert.equal(restored.statusCode, 200, restored.body);
   const body = restored.json();
-  assert.equal(body.project.id, W1);
+  assert.equal(body.project.id, f.pid('one'));
   assert.equal(body.project.path, repo);
   assert.deepEqual(body.failedWorktrees, []);
   assert.equal(body.panel.id, T1);
   assert.deepEqual(f.herdr.callsFor('workspace.create'), [], '工作区仍在运行，恢复不重建');
   assert.deepEqual(f.herdr.callsFor('worktree.open'), [], 'Worktree 仍在运行，恢复不重开');
-  assert.equal(f.server.snapshot().projects.some(project => project.id === 'linked-wt'), true);
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('wt-feature')), true);
   assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
   assert.equal(f.server.snapshot().ui.activePanelId, T1);
   assert.equal(f.server.snapshot().ui.lastPanels[W1], T1);
@@ -3505,7 +3557,7 @@ test('restoring a record whose project is already open reuses it without creatin
   });
   const restored = await f.call('POST', '/api/archive/already-open/restore', {});
   assert.equal(restored.statusCode, 200, restored.body);
-  assert.equal(restored.json().project.id, W1);
+  assert.equal(restored.json().project.id, f.pid('one'));
   assert.equal(restored.json().panel.id, T1);
   assert.deepEqual(f.herdr.callsFor('workspace.create'), [], '已有活跃项目时不再创建 workspace');
   assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
@@ -3514,7 +3566,7 @@ test('restoring a record whose project is already open reuses it without creatin
 
 test('removing an archive record only touches preferences and never Herdr', async t => {
   const f = await setup(t);
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
   const before = f.herdr.calls.length;
   const removed = await f.call('DELETE', `/api/archive/${archived.json().archived.id}`, {});
@@ -3522,14 +3574,14 @@ test('removing an archive record only touches preferences and never Herdr', asyn
   assert.deepEqual(removed.json(), { ok: true });
   assert.deepEqual(f.herdr.calls.slice(before), [], '移除记录不调用任何 Herdr 方法');
   assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
-  assert.equal(f.server.snapshot().projects.some(project => project.id === W1), true, '移除记录只是让项目重新显示');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true, '移除记录只是让项目重新显示');
   assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8')).archivedProjects, []);
   assert.equal((await f.call('DELETE', `/api/archive/${archived.json().archived.id}`, {})).statusCode, 404);
 });
 
 test('a live project stays archived across snapshots and refreshes', async t => {
   const f = await setup(t);
-  const archived = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(archived.statusCode, 200, archived.body);
   await f.server.source.refresh();
   assert.deepEqual(f.server.snapshot().ui.archivedProjects.map(item => item.path), [join(f.root, 'one')], '活跃的 workspace 不能自动抹掉归档记录');
@@ -3538,11 +3590,11 @@ test('a live project stays archived across snapshots and refreshes', async t => 
 
 test('archiving the same path twice keeps one record and puts the newest first', async t => {
   const f = await setup(t);
-  const first = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const first = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(first.statusCode, 200, first.body);
-  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  const second = await f.call('POST', `/api/projects/${f.pid('two')}/archive`, {});
   assert.equal(second.statusCode, 200, second.body);
-  const again = await f.call('POST', `/api/projects/${W1}/archive`, {});
+  const again = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
   assert.equal(again.statusCode, 200, again.body);
   const records = f.server.snapshot().ui.archivedProjects;
   assert.deepEqual(records.map(item => item.path), [join(f.root, 'one'), join(f.root, 'two')], '新记录排最前，同一路径只保留一条');
@@ -3578,7 +3630,7 @@ test('a restore mid-flight keeps archives written by another client', async t =>
   const restoring = f.call('POST', '/api/archive/stale-three/restore', {});
   await withTimeout(entered.promise, 'workspace.create was not called');
   // Another client archives its own project while the restore waits inside workspace.create.
-  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  const second = await f.call('POST', `/api/projects/${f.pid('two')}/archive`, {});
   assert.equal(second.statusCode, 200, second.body);
   release.resolve();
   const restored = await restoring;
@@ -3592,7 +3644,7 @@ test('a restore mid-flight never revives an archive record removed meanwhile', a
   await f.server.source.updateUi({
     archivedProjects: [{ id: 'stale-three', name: 'three', path: join(f.root, 'three'), archivedAt: new Date().toISOString(), sessions: 0, worktrees: [] }],
   });
-  const second = await f.call('POST', `/api/projects/${W2}/archive`, {});
+  const second = await f.call('POST', `/api/projects/${f.pid('two')}/archive`, {});
   assert.equal(second.statusCode, 200, second.body);
   const entered = deferred(), release = deferred();
   f.herdr.onCreate = async () => { entered.resolve(); await release.promise; };
@@ -3671,4 +3723,439 @@ test('subagent messages are bounded without a history field', { timeout: 5000 },
   assert.ok(shipped.length > 0 && shipped.length < 60, 'the subagent window cuts the transcript');
   assert.ok(Buffer.byteLength(JSON.stringify(shipped)) <= 32 * 1024 + 4096, 'the subagent window respects its byte budget');
   assert.equal(wire.agents.find(agent => agent.id === childId)?.history, undefined, 'subagents never get a paging cursor');
+});
+
+test('a new session creates one workspace and a new conversation only creates a tab', async t => {
+  const f = await setup(t);
+  const mismatch = await f.call('POST', '/api/sessions', { projectId: f.pid('one'), path: join(f.root, 'two') });
+  assert.equal(mismatch.statusCode, 409, 'a projectId and path naming different checkouts must not create a session');
+  const created = await f.call('POST', '/api/sessions', { projectId: f.pid('one') });
+  assert.equal(created.statusCode, 200, created.body);
+  const body = created.json() as { project: { id: string }; session: Session; panel: Panel };
+  assert.equal(body.project.id, f.pid('one'));
+  assert.equal(body.session.projectId, f.pid('one'));
+  assert.equal(body.panel.sessionId, body.session.id);
+  assert.deepEqual(f.herdr.callsFor('workspace.create').map(call => call.params), [{ cwd: join(f.root, 'one'), label: 'one', focus: false }]);
+  assert.equal(f.herdr.callsFor('tab.create').length, 0, 'a session already starts with one conversation');
+  assert.deepEqual(f.server.snapshot().sessions.filter(item => item.projectId === f.pid('one')).map(item => item.id).sort(), [W1, body.session.id].sort(), 'one project now holds two sessions');
+  assert.equal(f.server.snapshot().ui.activeSessionId, body.session.id);
+  assert.equal(f.server.snapshot().ui.lastPanels[body.session.id], body.panel.id);
+  const focused = await f.call('POST', `/api/sessions/${body.session.id}/focus`, {});
+  assert.equal(focused.statusCode, 200, focused.body);
+  assert.deepEqual(f.herdr.callsFor('workspace.focus').at(-1)?.params, { workspace_id: body.session.id });
+
+  const conversation = await f.call('POST', `/api/sessions/${body.session.id}/panels`, {});
+  assert.equal(conversation.statusCode, 200, conversation.body);
+  const panel = conversation.json() as Panel;
+  assert.equal(panel.sessionId, body.session.id);
+  assert.equal(panel.projectId, f.pid('one'));
+  assert.equal(f.herdr.callsFor('tab.create')[0].params.workspace_id, body.session.id);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0);
+
+  const started = await f.call('POST', `/api/panels/${panel.id}/agents`, { kind: 'claude' });
+  assert.equal(started.statusCode, 200, started.body);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0, 'a new conversation starts in the tab root, never splits');
+  const rootPane = f.herdr.native.panes.find(item => item.tab_id === panel.id);
+  assert.equal(f.herdr.callsFor('agent.start')[0].params.pane_id, rootPane?.pane_id);
+  assert.equal(f.server.snapshot().agents.find(item => item.panelId === panel.id)?.sessionId ?? '', `fixture-session-${rootPane?.pane_id}`);
+  assert.equal(f.server.snapshot().sessions.find(item => item.id === body.session.id)?.updatedAt !== undefined, true);
+});
+
+test('a conversation whose root pane is occupied refuses to start even with an empty sibling', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes.push({ pane_id: 'herdr-pane-sibling', workspace_id: W1, tab_id: T1, cwd: join(f.root, 'one'), agent_status: 'idle' });
+  await f.server.source.refresh();
+  const response = await f.call('POST', `/api/panels/${T1}/agents`, { kind: 'codex' });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.match(response.json<{ error: string }>().error, /已被占用，请新建对话/);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0, 'a new conversation never splits into a sibling');
+  assert.equal(f.herdr.callsFor('agent.start').length, 0);
+});
+
+test('closing the last conversation is refused while closing the session works', async t => {
+  const f = await setup(t);
+  const refused = await f.call('DELETE', `/api/panels/${T1}`, {});
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.match(refused.json<{ error: string }>().error, /最后一个对话/);
+  assert.equal(f.herdr.callsFor('tab.close').length, 0, 'the native last-tab call must never run');
+  assert.equal(f.server.snapshot().sessions.some(item => item.id === W1), true);
+
+  const closed = await f.call('DELETE', `/api/sessions/${W1}`, {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(f.herdr.callsFor('workspace.close')[0].params, { workspace_id: W1, close_group: false });
+  assert.deepEqual(f.server.snapshot().sessions.map(item => item.id), [W2]);
+  assert.equal(f.server.snapshot().panels.some(item => item.id === T1), false);
+  assert.equal(f.server.snapshot().agents.some(item => item.id === A1), false);
+  assert.equal((await f.call('DELETE', `/api/sessions/${W1}`, {})).statusCode, 404);
+});
+
+test('session changes reach other clients as sessions upserts and removes', { timeout: 8000 }, async t => {
+  const f = await setup(t);
+  const { frames } = await openEvents(f);
+  await waitUntil(() => frames.length > 0, 'the initial reset');
+  frames.length = 0;
+
+  const created = await f.call('POST', '/api/sessions', { projectId: f.pid('one') });
+  assert.equal(created.statusCode, 200, created.body);
+  const sessionId = (created.json() as { session: Session }).session.id;
+  await waitUntil(() => frames.some(frame => frame.type === 'upsert' && frame.entity === 'sessions' && (frame.record as Session).id === sessionId), 'the new session upsert');
+  const closed = await f.call('DELETE', `/api/sessions/${sessionId}`, {});
+  assert.equal(closed.statusCode, 200, closed.body);
+  await waitUntil(() => frames.some(frame => frame.type === 'remove' && frame.entity === 'sessions' && frame.id === sessionId), 'the session remove');
+  const state = (await f.call('GET', '/api/state')).json<Snapshot>();
+  assert.deepEqual(state.sessions.map(item => item.id).sort(), [W1, W2].sort(), 'a reset-style snapshot keeps the same sessions');
+  assert.equal(frames.some(frame => frame.type === 'reset'), false, 'incremental changes never need a reset');
+});
+
+test('queued text never reaches a replaced native conversation, and external closes drop the queue', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'queued for the old conversation', requestId: 'identity-check' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(f.server.snapshot().pending.length, 1);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'a busy Agent keeps the message queued');
+
+  // The pane id survives, but the CLI starts a different native conversation behind it.
+  f.herdr.native.panes[0].agent_status = 'idle';
+  f.herdr.native.panes[0].agent_session = { agent: 'claude', kind: 'id', source: 'fixture', value: 'a-brand-new-native-session' };
+  await f.server.source.refresh();
+  await waitUntil(() => f.server.snapshot().pending.every(item => item.state !== 'queued'), 'the stale queue to settle');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'the old text must not reach the new native conversation');
+  assert.equal(f.server.snapshot().pending[0].state, 'error');
+
+  // An Agent that disappears externally takes its queue with it.
+  const pendingId = f.server.snapshot().pending[0].id;
+  f.herdr.native.panes = [];
+  await f.server.source.refresh();
+  assert.deepEqual(f.server.snapshot().pending, []);
+  assert.equal(f.server.snapshot().pending.some(item => item.id === pendingId), false);
+});
+
+test('removing a Worktree closes sibling sessions before the anchor', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'one');
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'add', 'hello.txt']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init']);
+  f.herdr.native.workspaces[0].worktree = { repo_key: join(repo, '.git'), repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  f.herdr.worktreeBranches.set(W1, 'main');
+  await f.server.source.refresh();
+
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/sibling' });
+  assert.equal(created.statusCode, 200, created.body);
+  const linked = created.json() as { project: { id: string }; session: Session };
+  const sibling = await f.call('POST', '/api/sessions', { projectId: linked.project.id });
+  assert.equal(sibling.statusCode, 200, sibling.body);
+  const siblingSession = (sibling.json() as { session: Session }).session;
+  assert.equal(siblingSession.projectId, linked.project.id, 'a second session shares the worktree checkout project');
+
+  // Closing the source session alone must surface the native group requirement.
+  const sourceClose = await f.call('DELETE', `/api/sessions/${W1}`, {});
+  assert.equal(sourceClose.statusCode, 409, sourceClose.body);
+  assert.match(sourceClose.json<{ error: string }>().error, /一起关闭/);
+  assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: false });
+  const removed = await f.call('DELETE', `/api/projects/${linked.project.id}/worktree`, { force: true });
+  assert.equal(removed.statusCode, 200, removed.body);
+  const closes = f.herdr.callsFor('workspace.close').map(call => call.params.workspace_id);
+  assert.ok(closes.includes(siblingSession.id), 'the sibling session is closed');
+  assert.ok(!closes.includes(linked.session.id), 'the anchor stays alive for removal');
+  assert.deepEqual(f.herdr.callsFor('worktree.remove').at(-1)?.params, { workspace_id: linked.session.id, force: true });
+  const closeIndex = f.herdr.calls.findIndex(call => call.method === 'workspace.close' && call.params.workspace_id === siblingSession.id);
+  const removeIndex = f.herdr.calls.findIndex(call => call.method === 'worktree.remove');
+  assert.ok(closeIndex >= 0 && closeIndex < removeIndex, 'siblings close before worktree.remove');
+});
+
+test('session and tab creation accept both pane and root_pane response shapes', async t => {
+  const f = await setup(t);
+  const call = f.herdr.call.bind(f.herdr);
+  t.mock.method(f.herdr, 'call', async <T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T> => {
+    const result = await call<T>(method, params, timeoutMs);
+    const value = result as Record<string, unknown>;
+    if ((method === 'workspace.create' || method === 'tab.create') && value.pane) {
+      value.root_pane = value.pane; delete value.pane;
+    }
+    return result;
+  });
+  const created = await f.call('POST', '/api/sessions', { projectId: f.pid('one') });
+  assert.equal(created.statusCode, 200, created.body);
+  const session = (created.json() as { session: Session }).session;
+  const conversation = await f.call('POST', `/api/sessions/${session.id}/panels`, {});
+  assert.equal(conversation.statusCode, 200, conversation.body);
+  const panel = conversation.json() as Panel;
+  const started = await f.call('POST', `/api/panels/${panel.id}/agents`, { kind: 'codex' });
+  assert.equal(started.statusCode, 200, started.body);
+  assert.equal(f.herdr.callsFor('pane.split').length, 0);
+  assert.equal(f.herdr.callsFor('agent.start')[0].params.pane_id, f.herdr.native.panes.find(item => item.tab_id === panel.id)?.pane_id);
+});
+
+test('PATCH /api/ui keeps lastPanels keyed by the panel session and accepts collapse lists', async t => {
+  const f = await setup(t);
+  const ui = () => f.server.snapshot().ui;
+  assert.equal((await f.call('PATCH', '/api/ui', { lastPanels: { [W1]: T1 } })).statusCode, 200);
+  assert.equal(ui().lastPanels[W1], T1);
+  // A panel never becomes "last" for a session it does not belong to.
+  await f.call('PATCH', '/api/ui', { lastPanels: { [W2]: T1 } });
+  assert.equal(ui().lastPanels[W2], undefined);
+  // An old project-keyed write is folded onto the panel's real session.
+  await f.call('PATCH', '/api/ui', { lastPanels: { 'old-project-id': T2 } });
+  assert.equal(ui().lastPanels[W2], T2);
+  const collapsed = await f.call('PATCH', '/api/ui', { collapsed: [f.pid('one')], collapsedSessions: [W2], activeSessionId: W1 });
+  assert.equal(collapsed.statusCode, 200, collapsed.body);
+  assert.deepEqual(ui().collapsedSessions, [W2]);
+  assert.deepEqual(ui().collapsed, [f.pid('one')]);
+  assert.equal(ui().activeSessionId, W1);
+  assert.equal((await f.call('PATCH', '/api/ui', { activeSessionId: 'missing' })).statusCode, 404);
+});
+
+async function lostAnchorFixture(t: TestContext) {
+  const f = await setup(t);
+  const repo = join(f.root, 'one');
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'add', 'hello.txt']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init']);
+  f.herdr.native.workspaces[0].worktree = { repo_key: join(repo, '.git'), repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  f.herdr.worktreeBranches.set(W1, 'main');
+  await f.server.source.refresh();
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/lost' });
+  assert.equal(created.statusCode, 200, created.body);
+  const linked = created.json() as { project: { id: string }; session: Session };
+  const sibling = await f.call('POST', '/api/sessions', { projectId: linked.project.id });
+  assert.equal(sibling.statusCode, 200, sibling.body);
+  const siblingSession = (sibling.json() as { session: Session }).session;
+  const anchor = f.herdr.native.workspaces.find(workspace => workspace.workspace_id === linked.session.id)!;
+  const checkout = anchor.worktree!.checkout_path!;
+  return { f, linked, siblingSession, anchor, checkout };
+}
+
+test('a lost Worktree anchor is reopened from worktree list before removal', async t => {
+  const { f, linked, siblingSession, anchor, checkout } = await lostAnchorFixture(t);
+  // Herdr closed the anchor externally; the checkout and a sibling session remain.
+  f.herdr.closedWorktrees.set(checkout, structuredClone(anchor.worktree!));
+  f.herdr.closedWorktreeBranches.set(checkout, 'feature/lost');
+  const tabs = new Set(f.herdr.native.tabs.filter(tab => tab.workspace_id === linked.session.id).map(tab => tab.tab_id));
+  f.herdr.native.workspaces = f.herdr.native.workspaces.filter(workspace => workspace.workspace_id !== linked.session.id);
+  f.herdr.native.tabs = f.herdr.native.tabs.filter(tab => !tabs.has(tab.tab_id));
+  f.herdr.native.panes = f.herdr.native.panes.filter(pane => !tabs.has(pane.tab_id));
+  await f.server.source.refresh();
+  assert.equal(f.server.snapshot().sessions.some(item => item.id === linked.session.id), false);
+  assert.equal(f.server.snapshot().sessions.some(item => item.id === siblingSession.id), true, 'the sibling session keeps the project visible');
+
+  const removed = await f.call('DELETE', `/api/projects/${linked.project.id}/worktree`, { force: true });
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(f.herdr.callsFor('worktree.list').at(-1)?.params, { cwd: checkout }, 'the checkout is located by path');
+  const opened = f.herdr.callsFor('worktree.open').at(-1)?.params;
+  assert.equal(opened?.path, checkout);
+  assert.equal(opened?.branch, 'feature/lost');
+  assert.equal(opened?.workspace_id, W1, 'the source workspace is reused instead of creating one implicitly');
+  assert.equal(opened?.label, undefined, 'an existing session is never renamed');
+  const reopenedId = f.herdr.callsFor('worktree.remove').at(-1)?.params.workspace_id;
+  assert.match(String(reopenedId), /^herdr-workspace-worktree-/);
+  assert.notEqual(reopenedId, linked.session.id, 'remove targets the rebuilt anchor');
+  assert.ok(f.herdr.callsFor('workspace.close').map(call => call.params.workspace_id).includes(siblingSession.id), 'siblings close before removal');
+  assert.equal(f.server.snapshot().projects.some(item => item.id === linked.project.id), false);
+});
+
+test('a failed anchor rebuild leaves sibling sessions open', async t => {
+  const { f, linked, siblingSession, anchor } = await lostAnchorFixture(t);
+  // The anchor is gone and worktree.list does not report this checkout anymore.
+  const tabs = new Set(f.herdr.native.tabs.filter(tab => tab.workspace_id === linked.session.id).map(tab => tab.tab_id));
+  f.herdr.native.workspaces = f.herdr.native.workspaces.filter(workspace => workspace.workspace_id !== linked.session.id);
+  f.herdr.native.tabs = f.herdr.native.tabs.filter(tab => !tabs.has(tab.tab_id));
+  f.herdr.native.panes = f.herdr.native.panes.filter(pane => !tabs.has(pane.tab_id));
+  f.herdr.closedWorktrees.delete(anchor.worktree!.checkout_path!);
+  await f.server.source.refresh();
+  const closesBefore = f.herdr.callsFor('workspace.close').length;
+
+  const removed = await f.call('DELETE', `/api/projects/${linked.project.id}/worktree`, { force: true });
+  assert.equal(removed.statusCode, 409, removed.body);
+  assert.match(removed.json<{ error: string }>().error, /Worktree/);
+  assert.equal(f.herdr.callsFor('workspace.close').length, closesBefore, 'a failed rebuild must not close siblings');
+  assert.equal(f.herdr.callsFor('worktree.remove').length, 0);
+  assert.equal(f.server.snapshot().sessions.some(item => item.id === siblingSession.id), true);
+});
+
+test('a native identity that appears after admission is not a replaced Agent', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_session = undefined;
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.server.source.refresh();
+  const queued = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'identity appears later', requestId: 'unknown-then-known' });
+  assert.equal(queued.statusCode, 200, queued.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+
+  // Herdr publishes the CLI session while the message waits; that is the same Agent.
+  f.herdr.native.panes[0].agent_status = 'idle';
+  f.herdr.native.panes[0].agent_session = { agent: 'claude', kind: 'id', source: 'fixture', value: 'appeared-later' };
+  await f.server.source.refresh();
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').length === 1, 'the queued message to be delivered');
+  assert.equal(f.herdr.callsFor('agent.prompt')[0].params.text, 'identity appears later');
+  await waitUntil(() => f.server.snapshot().pending.every(item => !['queued', 'sending'].includes(item.state)), 'the delivery to settle');
+  assert.notEqual(f.server.snapshot().pending[0]?.state, 'error');
+});
+
+test('a failed browser discovery never tears down a pane that still exists', async t => {
+  const browserPane = { id: 'herdr-pane-browser-live', panelId: T1, title: '团队空间', url: 'http://127.0.0.1:5175/', cdpPort: 61058, order: 1 };
+  let discoveryFails = false;
+  const f = await setup(t, false, undefined, {
+    browserPaneDiscovery: async panes => {
+      if (discoveryFails) throw new Error('terminal-browser unavailable');
+      return panes.some(pane => pane.pane_id === browserPane.id) ? [browserPane] : [];
+    },
+  });
+  f.herdr.native.panes.push({ pane_id: browserPane.id, workspace_id: W1, tab_id: T1, cwd: '/tmp', agent_status: 'idle' } as any);
+  await f.server.source.refresh();
+  assert.equal(f.server.snapshot().browserPanes.some(pane => pane.id === browserPane.id), true);
+  const close = t.mock.method(TerminalPaneSessions.prototype, 'close');
+
+  discoveryFails = true;
+  await f.server.source.refresh();
+  assert.equal(f.server.snapshot().browserPanes.length, 0, 'the projection loses the pane while discovery is down');
+  assert.equal(close.mock.calls.length, 0, 'the native pane still exists, so mirrors, tickets and terminals stay');
+
+  f.herdr.native.panes = f.herdr.native.panes.filter(pane => pane.pane_id !== browserPane.id);
+  await f.server.source.refresh();
+  assert.ok(close.mock.calls.some(call => call.arguments[0] === browserPane.id), 'a real native pane removal still cleans up');
+});
+
+test('archiving records every session on its checkout while the legacy field stays the tab count', async t => {
+  const f = await setup(t);
+  const second = await f.call('POST', '/api/sessions', { projectId: f.pid('one'), label: 'second-session' });
+  assert.equal(second.statusCode, 200, second.body);
+  const secondSession = (second.json() as { session: Session }).session;
+  const extraTab = await f.call('POST', `/api/sessions/${W1}/panels`, {});
+  assert.equal(extraTab.statusCode, 200, extraTab.body);
+
+  const archived = await f.call('POST', `/api/projects/${f.pid('one')}/archive`, {});
+  assert.equal(archived.statusCode, 200, archived.body);
+  const record = archived.json().archived as ArchivedProject;
+  assert.equal(record.sessions, 3, 'legacy `sessions` stays the number of tabs');
+  assert.equal(record.sessionCount, 2);
+  assert.equal(record.checkouts?.length, 1);
+  assert.equal(record.checkouts?.[0].path, join(f.root, 'one'));
+  assert.deepEqual(record.checkouts?.[0].sessions.slice().sort(), ['one', 'second-session'].sort());
+  assert.deepEqual(record.worktrees, []);
+  assert.equal(record.checkouts?.[0].sessions.length, f.server.snapshot().sessions.filter(item => item.id === W1 || item.id === secondSession.id).length);
+});
+
+test('a stale archive recreates every recorded session on one checkout', async t => {
+  const f = await setup(t);
+  const path = join(f.root, 'three');
+  await f.server.source.updateUi({
+    archivedProjects: [{
+      id: 'stale-multi', name: 'three', path, archivedAt: new Date().toISOString(),
+      sessions: 2, sessionCount: 2, checkouts: [{ path, sessions: ['alpha', 'beta'] }], worktrees: [],
+    }],
+  });
+  const restored = await f.call('POST', '/api/archive/stale-multi/restore', {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  const body = restored.json() as { project: Project; sessions?: Session[]; failedCheckouts?: { path: string; error: string }[]; failedWorktrees: unknown[] };
+  assert.deepEqual(f.herdr.callsFor('workspace.create').map(call => call.params), [
+    { cwd: path, label: 'alpha', focus: false },
+    { cwd: path, label: 'beta', focus: false },
+  ]);
+  assert.equal(body.sessions?.length, 2, 'both empty sessions are reported as created');
+  assert.deepEqual(body.sessions?.map(item => item.title).sort(), ['alpha', 'beta']);
+  assert.deepEqual(body.failedCheckouts, []);
+  assert.deepEqual(body.failedWorktrees, []);
+  assert.equal(body.project.path, path);
+  assert.equal(f.server.snapshot().sessions.filter(item => item.projectId === body.project.id).length, 2);
+  assert.deepEqual(f.server.snapshot().ui.archivedProjects, []);
+});
+
+test('a failed checkout is reported while other checkouts still restore', async t => {
+  const f = await setup(t);
+  const path = join(f.root, 'three'), missing = join(f.root, 'missing-checkout');
+  await f.server.source.updateUi({
+    archivedProjects: [{
+      id: 'partial', name: 'three', path, archivedAt: new Date().toISOString(),
+      sessions: 2, sessionCount: 2,
+      checkouts: [{ path, sessions: ['main-alpha'] }, { path: missing, sessions: ['lost-beta'] }],
+      worktrees: [{ path: missing, name: 'lost', sessions: ['lost-beta'] }],
+    }],
+  });
+  const restored = await f.call('POST', '/api/archive/partial/restore', {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  const body = restored.json() as { project: Project; sessions?: Session[]; failedCheckouts?: { path: string; error: string }[]; failedWorktrees: { path: string }[] };
+  assert.deepEqual(f.herdr.callsFor('workspace.create').map(call => call.params), [{ cwd: path, label: 'main-alpha', focus: false }]);
+  assert.equal(f.herdr.callsFor('worktree.open').length, 0, 'a missing checkout never reaches worktree.open');
+  assert.equal(body.sessions?.length, 1);
+  assert.equal(body.sessions?.[0].title, 'main-alpha');
+  assert.equal(body.failedCheckouts?.length, 1);
+  assert.equal(body.failedCheckouts?.[0].path, missing);
+  assert.match(body.failedCheckouts?.[0].error ?? '', /不存在|无法访问/);
+  assert.equal(body.failedWorktrees.length, 1, 'the legacy failure list stays populated');
+  assert.equal(f.server.snapshot().sessions.some(item => item.title === 'lost-beta'), false);
+});
+
+test('a legacy archive without checkouts still creates one workspace and its Worktrees', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'three'), checkout = join(f.root, 'three-wt');
+  await mkdir(checkout, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init', '--allow-empty']);
+  f.herdr.closedWorktrees.set(repo, { repo_key: join(repo, '.git'), repo_name: 'three', repo_root: repo, checkout_path: repo, is_linked_worktree: false });
+  await f.server.source.updateUi({
+    archivedProjects: [{
+      id: 'legacy-wt', name: 'three', path: repo, archivedAt: new Date().toISOString(),
+      sessions: 1, worktrees: [{ path: checkout, name: 'wt' }],
+    }],
+  });
+  const restored = await f.call('POST', '/api/archive/legacy-wt/restore', {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(f.herdr.callsFor('workspace.create').length, 1, 'a legacy record still creates exactly one workspace');
+  const opened = f.herdr.callsFor('worktree.open');
+  assert.equal(opened.length, 1);
+  const anchor = f.herdr.native.workspaces.find(workspace => workspace.workspace_id.startsWith('herdr-workspace-created-') && workspace.worktree?.checkout_path === repo);
+  assert.ok(anchor, 'the recreated main workspace owns the Worktree');
+  assert.deepEqual(opened[0].params, { workspace_id: anchor!.workspace_id, path: checkout, focus: false });
+  const body = restored.json() as { project: Project; sessions?: Session[]; failedWorktrees: unknown[] };
+  assert.equal(body.sessions, undefined, 'legacy restore keeps the old response shape');
+  assert.deepEqual(body.failedWorktrees, []);
+});
+
+test('a stale archive reopens a linked checkout and adds its extra sessions', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'three'), checkout = join(f.root, 'three-wt');
+  await mkdir(checkout, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init', '--allow-empty']);
+  f.herdr.closedWorktrees.set(repo, { repo_key: join(repo, '.git'), repo_name: 'three', repo_root: repo, checkout_path: repo, is_linked_worktree: false });
+  await f.server.source.updateUi({
+    archivedProjects: [{
+      id: 'stale-linked', name: 'three', path: repo, archivedAt: new Date().toISOString(),
+      sessions: 3, sessionCount: 3,
+      checkouts: [{ path: repo, sessions: ['main'] }, { path: checkout, sessions: ['linked-a', 'linked-b'] }],
+      worktrees: [{ path: checkout, name: 'wt', sessions: ['linked-a', 'linked-b'] }],
+    }],
+  });
+  const restored = await f.call('POST', '/api/archive/stale-linked/restore', {});
+  assert.equal(restored.statusCode, 200, restored.body);
+  const body = restored.json() as { project: Project; sessions?: Session[]; failedCheckouts?: unknown[] };
+  const created = f.herdr.callsFor('workspace.create').map(call => call.params);
+  assert.deepEqual(created, [
+    { cwd: repo, label: 'main', focus: false },
+    { cwd: checkout, label: 'linked-b', focus: false },
+  ], 'the linked anchor accounts for the first recorded session, the rest are created');
+  const opened = f.herdr.callsFor('worktree.open');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].params.path, checkout);
+  assert.equal(opened[0].params.label, undefined, 'worktree.open never renames an existing session');
+  assert.equal(body.sessions?.length, 3, 'main, linked anchor and the extra linked session');
+  const titles = body.sessions?.map(item => item.title) ?? [];
+  assert.ok(titles.includes('main') && titles.includes('linked-b'), 'the recorded titles are recreated');
+  // The reopened anchor deliberately receives no label, so its title stays checkout-derived.
+  assert.equal(titles.filter(title => title === 'main' || title === 'linked-b').length, 2);
+  assert.deepEqual(body.failedCheckouts, []);
+  const linkedSession = body.sessions?.find(item => item.title === 'linked-b');
+  assert.ok(linkedSession);
+  assert.equal(f.server.snapshot().projects.find(item => item.id === linkedSession!.projectId)?.path, checkout);
 });

@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
+import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Session, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
@@ -51,10 +52,10 @@ function agentName(pane: HerdrPane, labels: Map<string, string>, kind: string) {
 /** Sessions that share a topic still need distinct entries in the sidebar and switcher. */
 function dedupeTitles(panels: Panel[]) {
   const counts = new Map<string, number>();
-  for (const panel of panels) { const key = `${panel.projectId}\0${panel.title}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+  for (const panel of panels) { const key = `${panel.sessionId}\0${panel.title}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
   const seen = new Map<string, number>();
   for (const panel of panels) {
-    const key = `${panel.projectId}\0${panel.title}`;
+    const key = `${panel.sessionId}\0${panel.title}`;
     if ((counts.get(key) ?? 0) < 2) continue;
     const index = (seen.get(key) ?? 0) + 1; seen.set(key, index);
     panel.title = `${panel.title} · ${index}`;
@@ -62,7 +63,19 @@ function dedupeTitles(panels: Panel[]) {
   return panels;
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+/** A project is one canonical checkout; the hash keeps the id stable across workspace ids. */
+export function projectIdForPath(path: string) {
+  return `p:${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
+}
+/** A checkout path that cannot be resolved still needs a visible, read-only project. */
+export function unknownProjectId(workspaceId: string) {
+  return `u:${workspaceId}`;
+}
 const absolutePath = (value: string | undefined) => value && isAbsolute(value) ? resolve(value) : '';
+async function canonicalPath(value: string) {
+  if (!value) return '';
+  try { return await realpath(value); } catch { return resolve(value); }
+}
 /** The pane's start directory; stable while its foreground process works elsewhere. */
 const paneRootPath = (pane: HerdrPane) => absolutePath(pane.cwd) || absolutePath(pane.foreground_cwd);
 /** Where the pane's foreground process works; an Agent may have moved into another checkout. */
@@ -120,6 +133,12 @@ export class HerdrService extends EventEmitter {
    */
   private background = new Map<string, { identity: string; tasks: Map<string, BackgroundTaskInfo> }>();
   private view: Snapshot;
+  /** First path observed for a workspace; only replaced by stronger worktree metadata. */
+  private workspacePaths = new Map<string, string>();
+  /** Native worktree facts per workspace, used to pick a delete anchor without caching create responses. */
+  private workspaceMeta = new Map<string, { path: string; projectId: string; isLinked: boolean; checkoutPath: string; repoKey: string; repoRoot: string; repoName: string }>();
+  /** The pane a tab started with; Agent starts for new conversations may use only this pane. */
+  private rootPanes = new Map<string, string>();
   private fingerprint = '';
   private seq = Date.now();
   /** Last status and allocated events per pane, so polls do not mint duplicate sequences. */
@@ -128,7 +147,7 @@ export class HerdrService extends EventEmitter {
   private completionBaseline = false;
   constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery()) {
     super();
-    this.view = { projects: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
+    this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
   }
   snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
@@ -328,15 +347,33 @@ export class HerdrService extends EventEmitter {
       return false;
     }
   }
-  /** Herdr records a workspace's checkout; pane cwds are not a stable substitute. */
+  /**
+   * Herdr records a workspace's checkout; pane cwds are not a stable substitute.
+   * A fallback path is pinned on first observation so closing the first tab cannot
+   * move the workspace into another project; real checkout metadata may still replace it.
+   */
   private workspacePath(workspace: NativeSnapshot['workspaces'][number], panes: HerdrPane[], tabs: NativeSnapshot['tabs']) {
     const checkout = absolutePath(workspace.worktree?.checkout_path);
-    if (checkout) return checkout;
+    const cached = this.workspacePaths.get(workspace.workspace_id);
+    if (checkout) {
+      if (cached !== checkout) this.workspacePaths.set(workspace.workspace_id, checkout);
+      return checkout;
+    }
+    if (cached) return cached;
     // Fall back to the first tab's root pane. Focus and secondary panes must not move the project root.
     const tab = [...tabs].sort((a, b) => a.number - b.number)[0];
     const root = tab && panes.find(pane => pane.tab_id === tab.tab_id);
-    return (root && paneRootPath(root)) || panes.map(paneRootPath).find(Boolean) || '';
+    const path = (root && paneRootPath(root)) || panes.map(paneRootPath).find(Boolean) || '';
+    if (path) this.workspacePaths.set(workspace.workspace_id, path);
+    return path;
   }
+  /** Path of the workspace behind a session, for file roots and worktree operations. */
+  sessionPath(sessionId: string) { return this.workspaceMeta.get(sessionId)?.path || ''; }
+  /** Native worktree facts for a session; absent for a checkout Herdr has not described. */
+  sessionWorktree(sessionId: string) { return this.workspaceMeta.get(sessionId); }
+  /** The pane a tab was created with; never a split sibling. */
+  rootPane(tabId: string) { return this.rootPanes.get(tabId); }
+  rememberRootPane(tabId: string, paneId: string | undefined) { if (paneId) this.rootPanes.set(tabId, paneId); }
   /** A panel follows the checkout its own Agent works in; a workspace-wide value would leak one panel's worktree switch into every tab. */
   private async branchFor(panes: HerdrPane[], fallback: string, activeAgentId?: string) {
     const active = activeAgentId ? panes.find(pane => pane.pane_id === activeAgentId) : undefined;
@@ -468,6 +505,18 @@ export class HerdrService extends EventEmitter {
       for (const [key, entry] of this.answeredInputs) if (Date.now() - entry.at > 10 * 60_000 || !native.panes.some(p => p.pane_id === key.split('\u0000')[0])) this.answeredInputs.delete(key);
       for (const key of this.askings.keys()) if (!native.panes.some(p => p.pane_id === key)) this.askings.delete(key);
       for (const key of this.promptReads.keys()) if (!native.panes.some(p => p.pane_id === key)) this.promptReads.delete(key);
+      // A closed workspace must not keep pinning a path or a project id; a reused id starts over.
+      for (const key of this.workspacePaths.keys()) if (!native.workspaces.some(w => w.workspace_id === key)) this.workspacePaths.delete(key);
+      for (const key of this.workspaceMeta.keys()) if (!native.workspaces.some(w => w.workspace_id === key)) this.workspaceMeta.delete(key);
+      // Root panes belong to their tab; a tab created before this cache existed uses its first pane.
+      const tabIds = new Set(native.tabs.map(tab => tab.tab_id));
+      for (const key of this.rootPanes.keys()) if (!tabIds.has(key)) this.rootPanes.delete(key);
+      for (const tab of native.tabs) {
+        const current = this.rootPanes.get(tab.tab_id);
+        if (current && native.panes.some(pane => pane.pane_id === current && pane.tab_id === tab.tab_id)) continue;
+        const first = native.panes.find(pane => pane.tab_id === tab.tab_id);
+        if (first) this.rootPanes.set(tab.tab_id, first.pane_id); else this.rootPanes.delete(tab.tab_id);
+      }
       // terminal-browser panes are siblings of Agent panes in the same tabs. Discovery is
       // best-effort; an empty list leaves the rest of the snapshot untouched.
       const browserPanes = await this.discoverBrowserPanes(native.panes).catch(() => []);
@@ -487,29 +536,72 @@ export class HerdrService extends EventEmitter {
           order,
         }];
       });
-      const projects: Project[] = await Promise.all(native.workspaces.map(async w => {
+      const labels = await this.paneLabels();
+      // One Project per canonical checkout. Workspaces in the same checkout (for
+      // example two sessions of one repository) share a `p:<hash>` project id.
+      const workspaceProjects = new Map<string, string>();
+      const workspaceCanonical = new Map<string, string>();
+      await Promise.all(native.workspaces.map(async w => {
         const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
         const path = this.workspacePath(w, panes, native.tabs.filter(t => t.workspace_id === w.workspace_id));
-        // Herdr already groups a linked checkout with its repository; keep that
-        // identity so the workbench can show the repo instead of a stray project.
-        const worktree = w.worktree?.repo_key && w.worktree.checkout_path ? {
-          repoKey: w.worktree.repo_key,
-          repoName: w.worktree.repo_name || '',
-          repoRoot: w.worktree.repo_root || '',
-          checkoutPath: absolutePath(w.worktree.checkout_path) || w.worktree.checkout_path,
-          isLinked: Boolean(w.worktree.is_linked_worktree),
+        const canonical = await canonicalPath(path);
+        const id = canonical ? projectIdForPath(canonical) : unknownProjectId(w.workspace_id);
+        workspaceProjects.set(w.workspace_id, id);
+        workspaceCanonical.set(w.workspace_id, canonical);
+        this.workspaceMeta.set(w.workspace_id, {
+          path: canonical || path,
+          projectId: id,
+          isLinked: Boolean(w.worktree?.is_linked_worktree),
+          checkoutPath: absolutePath(w.worktree?.checkout_path),
+          repoKey: w.worktree?.repo_key || '',
+          repoRoot: w.worktree?.repo_root || '',
+          repoName: w.worktree?.repo_name || '',
+        });
+      }));
+      const projectGroups = new Map<string, NativeSnapshot['workspaces']>();
+      for (const w of native.workspaces) {
+        const id = workspaceProjects.get(w.workspace_id)!;
+        const group = projectGroups.get(id);
+        if (group) group.push(w); else projectGroups.set(id, [w]);
+      }
+      const projects: Project[] = await Promise.all([...projectGroups].map(async ([id, members]) => {
+        // A member with worktree metadata describes the checkout best; otherwise the first
+        // workspace keeps the name it was created with.
+        const described = members.find(w => w.worktree?.repo_key && w.worktree.checkout_path);
+        const primary = described ?? members[0];
+        const path = this.workspaceMeta.get(primary.workspace_id)?.path || this.workspacePaths.get(primary.workspace_id) || '';
+        const worktree = described?.worktree?.repo_key && described.worktree.checkout_path ? {
+          repoKey: described.worktree.repo_key,
+          repoName: described.worktree.repo_name || '',
+          repoRoot: described.worktree.repo_root || '',
+          checkoutPath: absolutePath(described.worktree.checkout_path) || described.worktree.checkout_path,
+          isLinked: Boolean(described.worktree.is_linked_worktree),
         } : undefined;
         // Herdr attaches worktree metadata lazily, only after the first Worktree
         // action. Probe Git directly so an ordinary checkout still offers it;
         // metadata already proves the capability, so skip the probe in that case.
         const supportsWorktree = worktree ? true : await this.worktreeCapable(path);
-        return { id: w.workspace_id, name: w.label?.trim() || basename(path) || w.workspace_id, path, createdAt: this.seen(w.workspace_id), browserUrl: 'http://127.0.0.1:3000', supportsWorktree, ...(worktree ? { worktree } : {}) };
+        const createdAt = members.map(w => this.seen(w.workspace_id)).sort()[0] ?? new Date().toISOString();
+        return { id, name: basename(workspaceCanonical.get(primary.workspace_id) || path) || primary.label?.trim() || id, path, createdAt, browserUrl: 'http://127.0.0.1:3000', supportsWorktree, ...(worktree ? { worktree } : {}) };
       }));
-      const labels = await this.paneLabels();
+      const sessions: Session[] = await Promise.all(native.workspaces.map(async w => {
+        const projectId = workspaceProjects.get(w.workspace_id)!;
+        const project = projects.find(item => item.id === projectId);
+        const panes = native.panes.filter(p => p.workspace_id === w.workspace_id);
+        const path = this.workspaceMeta.get(w.workspace_id)?.path || this.workspacePaths.get(w.workspace_id) || '';
+        return {
+          id: w.workspace_id, projectId,
+          title: w.label?.trim() || project?.name || '新会话',
+          branch: await this.branch(path) || await this.branchFor(panes, path),
+          createdAt: this.seen(w.workspace_id), updatedAt: this.seen(w.workspace_id),
+        };
+      }));
       const panels: Panel[] = dedupeTitles(await Promise.all(native.tabs.map(async tab => {
         const panes = native.panes.filter(pane => pane.tab_id === tab.tab_id);
-        const project = projects.find(p => p.id === tab.workspace_id);
-        return { id: tab.tab_id, projectId: tab.workspace_id, title: panelTitle(tab, panes, labels), branch: await this.branchFor(panes, project?.path ?? '', this.preferences.ui.panels[tab.tab_id]?.activeAgentId), createdAt: this.seen(tab.tab_id), updatedAt: this.seen(tab.tab_id) };
+        const sessionId = tab.workspace_id;
+        const projectId = workspaceProjects.get(sessionId)!;
+        const path = this.workspaceMeta.get(sessionId)?.path || this.workspacePaths.get(sessionId) || '';
+        return { id: tab.tab_id, projectId, sessionId, title: panelTitle(tab, panes, labels), branch: await this.branchFor(panes, path, this.preferences.ui.panels[tab.tab_id]?.activeAgentId), createdAt: this.seen(tab.tab_id), updatedAt: this.seen(tab.tab_id) };
       })));
       const agents: Agent[] = [], messages: Message[] = [], runs: Run[] = [];
       // Top-level Agents that still own a usable native transcript this round. Anything else
@@ -804,18 +896,40 @@ export class HerdrService extends EventEmitter {
         await this.preferences.update({ completionSeen });
       }
       const ids = new Set(panels.map(p => p.id));
-      const ui = this.preferences.ui;
+      const sessionIds = new Set(sessions.map(s => s.id));
+      const panelSession = new Map(panels.map(panel => [panel.id, panel.sessionId]));
+      // Repair the active selection; the session follows its panel instead of being a second truth.
+      let ui = this.preferences.ui;
       if (!ui.activePanelId || !ids.has(ui.activePanelId)) {
         const active = native.focused_tab_id && ids.has(native.focused_tab_id) ? native.focused_tab_id : panels[0]?.id;
-        if (active) await this.preferences.update({ activePanelId: active });
+        if (active) { await this.preferences.update({ activePanelId: active }); ui = this.preferences.ui; }
       }
+      if (!ui.activeSessionId || !sessionIds.has(ui.activeSessionId)) {
+        const derived = ui.activePanelId ? panelSession.get(ui.activePanelId) : undefined;
+        if (derived) { await this.preferences.update({ activeSessionId: derived }); ui = this.preferences.ui; }
+      }
+      // Old `collapsed` keys were workspace ids; rewrite them to synthetic project ids once.
+      const projectOfWorkspace = new Map(native.workspaces.map(w => [w.workspace_id, workspaceProjects.get(w.workspace_id)!]));
+      const collapsed: string[] = [];
+      let migrated = false;
+      for (const key of ui.collapsed) {
+        const next = projectOfWorkspace.get(key) ?? key;
+        if (next !== key) migrated = true;
+        if (!collapsed.includes(next)) collapsed.push(next);
+      }
+      if (migrated) { await this.preferences.update({ collapsed }); ui = this.preferences.ui; }
       for (const panel of panels) {
         const latest = messages.filter(m => m.panelId === panel.id).at(-1);
         if (latest) panel.updatedAt = latest.createdAt;
       }
+      for (const session of sessions) {
+        const panelIds = new Set(panels.filter(panel => panel.sessionId === session.id).map(panel => panel.id));
+        const latest = messages.filter(message => panelIds.has(message.panelId)).at(-1);
+        if (latest) session.updatedAt = latest.createdAt;
+      }
       // Fresh objects: the publish diff compares JSON, and the ledger itself is mutated in place.
       const backgroundTasks = [...this.background.values()].flatMap(ledger => [...ledger.tasks.values()]).map(task => ({ ...task }));
-      this.view = { projects, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, terminalPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
+      this.view = { projects, sessions, panels, agents, messages, runs, backgroundTasks, pending: this.view.pending, browserPanes, terminalPanes, paneOrder, ui: this.preferences.ui, capabilities: this.capabilities, runtime: { name: 'Herdr', version: native.version, status: 'ready', detail: 'Workspace、Tab、Agent 与运行状态实时取自 Herdr。消息仅读对应的原生会话记录，不在工作台另存；无法读取时显示实时终端。' }, seq: this.seq };
     } catch (error) {
       this.view = { ...this.view, runtime: { name: 'Herdr', version: this.view.runtime.version, status: 'offline', detail: `Herdr 连接中断：${error instanceof Error ? error.message : '请确认 Herdr 正在运行'}。当前显示最后一次读取的内容。` } };
     }
@@ -823,15 +937,16 @@ export class HerdrService extends EventEmitter {
     if (next !== this.fingerprint) { this.fingerprint = next; this.seq++; this.view.seq = this.seq; this.emit('change', this.snapshot()); }
   }
   async updateUi(patch: Parameters<Preferences['update']>[0]) { await this.preferences.update(patch); this.view.ui = this.preferences.ui; this.seq++; this.emit('change', this.snapshot()); return this.preferences.ui; }
-  /** Rename the workspace in Herdr so every client shows the same label; the checkout path is untouched. */
-  async renameProject(id: string, name: string) {
+  /** Rename the session's Herdr workspace so every client shows the same label; the checkout path is untouched. */
+  async renameSession(id: string, name: string) {
     const clean = name.trim();
     await this.api.call('workspace.rename', { workspace_id: id, label: clean });
-    const project = this.view.projects.find(p => p.id === id);
+    const session = this.view.sessions.find(item => item.id === id);
     // Show the confirmed label immediately, then let the next snapshot reconcile.
-    if (project) project.name = clean;
+    if (session) session.title = clean;
     await this.refreshFresh();
   }
-  workspaces(): WorkspaceInfo[] { return this.view.projects.map(p => ({ id: p.id, name: p.name, path: p.path, agents: this.view.agents.filter(a => this.view.panels.some(t => t.id === a.panelId && t.projectId === p.id) && !a.parentAgentId).map(a => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, tabId: a.panelId })) })); }
+  /** `/api/workspaces` keeps native workspaces; a workspace is one session, not a project. */
+  workspaces(): WorkspaceInfo[] { return this.view.sessions.map(session => ({ id: session.id, name: session.title, path: this.sessionPath(session.id), agents: this.view.agents.filter(a => !a.parentAgentId && this.view.panels.some(t => t.id === a.panelId && t.sessionId === session.id)).map(a => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, tabId: a.panelId })) })); }
   close() { this.closed = true; clearInterval(this.timer); clearTimeout(this.refreshTimer); this.api.off('change', this.schedule); this.api.off('disconnected', this.schedule); this.api.close(); }
 }

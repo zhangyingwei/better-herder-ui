@@ -7,7 +7,7 @@ function agent(overrides: Partial<Agent> = {}): Agent {
   return { id: 'a1', panelId: 'p1', parentAgentId: null, kind: 'claude', name: 'Claude', status: 'done', model: '', reasoning: '', ...overrides };
 }
 function panel(id: string, projectId = 'proj1'): Panel {
-  return { id, projectId, title: id, branch: '', createdAt: '2026-10-29T00:00:00.000Z', updatedAt: '2026-10-29T00:00:00.000Z' };
+  return { id, projectId, sessionId: projectId, title: id, branch: '', createdAt: '2026-10-29T00:00:00.000Z', updatedAt: '2026-10-29T00:00:00.000Z' };
 }
 
 test('isUnread compares the seen watermark with the completion sequence', () => {

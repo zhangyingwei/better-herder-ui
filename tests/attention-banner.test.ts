@@ -6,7 +6,7 @@ import type { Agent, Panel, Project } from '../shared/types';
 import { AttentionBanner } from '../src/components/AttentionBanner';
 
 const projects: Project[] = [{ id: 'proj1', name: '项目一', path: '/tmp/one', createdAt: '2026-10-29T00:00:00.000Z', browserUrl: '' }];
-const panels: Panel[] = [{ id: 'p1', projectId: 'proj1', title: '会话一', branch: '', createdAt: '2026-10-29T00:00:00.000Z', updatedAt: '2026-10-29T00:00:00.000Z' }];
+const panels: Panel[] = [{ id: 'p1', projectId: 'proj1', sessionId: 'proj1', title: '会话一', branch: '', createdAt: '2026-10-29T00:00:00.000Z', updatedAt: '2026-10-29T00:00:00.000Z' }];
 
 function waiting(id: string, seq: number, text: string): Agent {
   return { id, panelId: 'p1', parentAgentId: null, kind: 'claude', name: 'Claude', status: 'queued', model: '', reasoning: '', attentionSeq: seq, pendingInput: { text } };

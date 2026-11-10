@@ -13,7 +13,7 @@ import './pane-tabs.css';
  * geometry; a browser tab adds the globe and the read-only chip, a terminal
  * tab adds the prompt icon, and every tab can be closed.
  */
-export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, closingId, onSelect, onCloseAgent, onClosePane }: {
+export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, closingId, onSelect, onCloseAgent, onClosePane, onCreate }: {
   panes: PaneEntry[];
   activeId: string;
   completionSeen: Record<string, number>;
@@ -23,14 +23,18 @@ export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, closi
   onSelect: (id: string) => void;
   onCloseAgent: (agent: Agent) => void;
   onClosePane: (entry: ClosablePaneEntry) => void;
+  /** Opens the split menu; the row keeps this `+` fixed while the tabs scroll. */
+  onCreate?: (trigger: HTMLElement) => void;
 }) {
   /** The × slot becomes a spinner once the pane is on its way out. */
   function closeControl(entry: PaneEntry, title: string, closing: boolean) {
     if (closing) return <span className="agent-tab-close is-closing" role="status" aria-label="正在关闭"><span className="notice-spinner" /></span>;
     return <button type="button" className="agent-tab-close" aria-label={`关闭 ${title} 标签页`} title="关闭标签页" onClick={() => entry.kind === 'agent' ? onCloseAgent(entry.agent) : onClosePane(entry)}><Icon name="close" size={11} /></button>;
   }
-  return <div className="agent-tabs" role="tablist" aria-label="分屏" data-edge-swipe="ignore">
-    {panes.map(entry => {
+  return <div className="tab-row pane-row">
+    <span className="tab-level-label" aria-hidden="true">分屏</span>
+    <div className="agent-tabs" role="tablist" aria-label="分屏" data-edge-swipe="ignore">
+      {panes.map(entry => {
       const current = entry.id === activeId;
       const closing = entry.id === closingId;
       if (entry.kind === 'browser') {
@@ -70,5 +74,7 @@ export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, closi
         {closeControl(entry, agent.name, closing)}
       </div>;
     })}
+    </div>
+    {onCreate && <button type="button" className="tab-add" aria-label="新建分屏" title="新建分屏" onClick={event => onCreate(event.currentTarget)}><Icon name="plus" size={15} /></button>}
   </div>;
 }

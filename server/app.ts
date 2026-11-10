@@ -2,14 +2,14 @@ import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HerdrClient, HerdrClientError } from './herdr-client.js';
 import { expandHomePath, normalizeRelativePath, samePath } from './native-path.js';
-import { HerdrService, type HerdrTransport } from './herdr-service.js';
+import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
@@ -31,7 +31,7 @@ import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushServi
 import { parseQuestionMenu, promptShape, reviewing, type Menu, type PromptShape } from './question-menu.js';
 import { parseClaudeInput, previewClaudeInput, sameClaudeInput, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
-import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
 function fail(message: string, statusCode = 400, code?: string): never { throw Object.assign(new Error(message), { statusCode, expose: true, ...(code ? { code } : {}) }); }
@@ -59,6 +59,7 @@ const worktreeErrors: Record<string, string> = {
   not_linked_worktree: '这个项目不是 Worktree 工作区。',
   worktree_operation_in_progress: '另一个 Worktree 操作正在进行，请稍后重试。',
   worktree_busy: '另一个 Worktree 操作正在进行，请稍后重试。',
+  not_git_worktree: '这个项目不是 Git 仓库，没有可删除的 Worktree。',
   stale_worktree_operation: 'Worktree 状态已经变化，请刷新后重试。',
   workspace_trust_blocked: 'Herdr 需要先信任这个 Git 仓库，请在 Herdr 中确认后再试。',
   worktree_create_failed: 'Herdr 无法创建这个 Worktree，请检查分支和目录后重试。',
@@ -280,6 +281,8 @@ export async function createApp(options: AppOptions) {
   const restoringArchives = new Set<string>();
   // Messages typed while an Agent is busy wait here; the next idle turn sends the head.
   const pending = new Map<string, PendingMessage[]>();
+  /** Native CLI identity each admitted message was queued for; pane ids can be reused. */
+  const admittedIdentities = new Map<string, string>();
   /**
    * A prompt typed in the workbench is shown as a user message as soon as it is handed
    * to the Agent, not when its native transcript copy appears. Once that row lands it is
@@ -380,7 +383,7 @@ export async function createApp(options: AppOptions) {
     const list = pending.get(agentId); if (!list) return;
     list.splice(0, list.length, ...list.filter(entry => entry.id !== id));
     if (list.length) pending.set(agentId, list); else pending.delete(agentId);
-    sentAt.delete(id); publishPending();
+    sentAt.delete(id); admittedIdentities.delete(id); publishPending();
   }
   let eventSeq = Date.now();
   let previousSnapshot = source.snapshot();
@@ -770,6 +773,17 @@ export async function createApp(options: AppOptions) {
   }
   type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue' | 'typed';
   async function deliver(target: { id: string; kind?: string }, item: PendingMessage): Promise<DeliveryOutcome> {
+    // The pane id survived, but the native conversation behind it did not: never deliver
+    // text admitted for the previous Agent into a freshly started one.
+    // Only a known, different native conversation is a replacement. An identity that was
+    // unknown at admission may appear later on the same Agent; that is not a switch.
+    const admitted = admittedIdentities.get(item.id);
+    const liveAgent = snapshot().agents.find(agent => agent.id === target.id);
+    if (admitted && liveAgent?.sessionId && liveAgent.sessionId !== admitted) {
+      item.state = 'error'; item.error = '这个对话已经更换了底层 Agent，消息未发送；请重新发送。';
+      publishPending(); markProvisionalError(item, new Error(item.error));
+      return 'error';
+    }
     const blockedByConfig = configBlocking(target.id);
     if (blockedByConfig) {
       // A queued message stays queued behind the model change; it is not a failed send.
@@ -1030,6 +1044,10 @@ export async function createApp(options: AppOptions) {
       if (kept.length !== list.length) changed = true;
       if (kept.length) pending.set(agentId, kept); else pending.delete(agentId);
     }
+    if (admittedIdentities.size) {
+      const live = new Set(allPending().map(item => item.id));
+      for (const id of admittedIdentities.keys()) if (!live.has(id)) admittedIdentities.delete(id);
+    }
     if (changed) publishPending();
   }
   source.on('change', () => { reconcileUnconfirmed(); prunePending(); void drainPending(); });
@@ -1231,8 +1249,75 @@ export async function createApp(options: AppOptions) {
     return { path, name };
   });
   function project(id: string) { const value = snapshot().projects.find(p => p.id === id); if (!value) fail('项目不存在或已关闭', 404); return value; }
-  function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('会话不存在或已关闭', 404); return value; }
+  function session(id: string) { const value = snapshot().sessions.find(s => s.id === id); if (!value) fail('会话不存在或已关闭', 404); return value; }
+  function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('对话不存在或已关闭', 404); return value; }
   function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
+  /** A project groups every session on one canonical checkout. */
+  function sessionsOf(projectId: string) { return snapshot().sessions.filter(item => item.projectId === projectId); }
+  /** The session an old project-scoped call should target: the active one, then the last used, then the newest. */
+  function recentSession(projectId: string, preferred?: string): Session | undefined {
+    const list = sessionsOf(projectId);
+    if (!list.length) return undefined;
+    if (preferred) { const match = list.find(item => item.id === preferred); if (match) return match; }
+    const ui = preferences.ui;
+    const active = ui.activePanelId ? snapshot().panels.find(item => item.id === ui.activePanelId && item.projectId === projectId) : undefined;
+    if (active) { const match = list.find(item => item.id === active.sessionId); if (match) return match; }
+    for (const panelId of Object.values(ui.lastPanels)) {
+      const value = snapshot().panels.find(item => item.id === panelId);
+      if (!value || value.projectId !== projectId) continue;
+      const match = list.find(item => item.id === value.sessionId);
+      if (match) return match;
+    }
+    return [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))[0];
+  }
+  /** Herdr's delete anchor must be a live linked worktree workspace, never a project id. */
+  function worktreeAnchor(projectId: string, preference: 'linked' | 'source' = 'source') {
+    const list = sessionsOf(projectId);
+    if (!list.length) return undefined;
+    const linked = list.find(item => source.sessionWorktree(item.id)?.isLinked);
+    if (preference === 'linked') return linked ?? list[0];
+    return list.find(item => !source.sessionWorktree(item.id)?.isLinked) ?? list[0];
+  }
+  /** A checkout path may be a symlink spelling; compare real paths, not strings. */
+  async function canonicalOrSelf(value: string) {
+    try { return await realpath(value); } catch { return resolve(value); }
+  }
+  /**
+   * A linked anchor can disappear externally while a sibling session keeps the project
+   * on screen. Find the checkout in `worktree list` and reopen its anchor before the
+   * sibling → remove sequence; a failed reopen must leave every session untouched.
+   * Reopening never passes a label, so an already-open workspace keeps its name.
+   */
+  async function rebuildWorktreeAnchor(owner: Project): Promise<Session> {
+    const listing = await transport.call<any>('worktree.list', { cwd: owner.path }).catch(worktreeFailure);
+    const wanted = await canonicalOrSelf(owner.path);
+    let entry: Record<string, unknown> | undefined;
+    for (const raw of Array.isArray(listing?.worktrees) ? listing.worktrees : []) {
+      const item = plainObject(raw);
+      const path = cleanText(item.path);
+      if (!path || item.is_linked_worktree !== true) continue;
+      if (await canonicalOrSelf(path) === wanted) { entry = item; break; }
+    }
+    if (!entry) fail('这个项目不是 Worktree 工作区', 409);
+    // Reuse the source checkout's workspace so worktree.open cannot create one implicitly.
+    const repoKey = cleanText(plainObject(listing?.source).repo_key) || owner.worktree?.repoKey || '';
+    const sourceProject = snapshot().projects.find(item => repoKey && item.worktree?.repoKey === repoKey && !item.worktree.isLinked);
+    const sourceSession = sourceProject ? worktreeAnchor(sourceProject.id, 'source') : undefined;
+    const opened = await transport.call<any>('worktree.open', {
+      ...(sourceSession ? { workspace_id: sourceSession.id } : { cwd: owner.path }),
+      path: cleanText(entry.path),
+      ...(cleanText(entry.branch) ? { branch: cleanText(entry.branch) } : {}),
+      focus: false,
+    }).catch(worktreeFailure);
+    await source.refreshFresh();
+    const id = opened?.workspace?.workspace_id;
+    if (typeof id !== 'string' || !source.sessionWorktree(id)?.isLinked) fail('Herdr 无法重新打开这个 Worktree，请稍后重试', 409);
+    return session(id);
+  }
+  /** Path lookup for POST /api/projects: the id is derived from the canonical checkout. */
+  function projectForPath(path: string) {
+    return snapshot().projects.find(item => samePath(item.path, path)) ?? snapshot().projects.find(item => item.id === projectIdForPath(path));
+  }
   /**
    * Herdr removes a closed workspace and its panes without per-pane close events, so the
    * workbench has to drop everything it kept for those panels itself. Closing a project,
@@ -1240,11 +1325,19 @@ export async function createApp(options: AppOptions) {
    */
   async function closePanels(tabIds: Set<string>) {
     let dropped = false;
+    const current = snapshot();
     for (const id of tabIds) {
       await browsers.closeSession(id);
       for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
     }
-    for (const item of snapshot().agents.filter(entry => tabIds.has(entry.panelId))) {
+    // A closed tab takes its browser-pane mirrors and plain terminals with it.
+    for (const pane of [...current.browserPanes, ...current.terminalPanes].filter(item => tabIds.has(item.panelId))) {
+      terminalSessions.close(pane.id);
+      for (const mirror of [...paneMirrors]) if (mirror.paneId === pane.id) mirror.stop();
+      for (const [key, entry] of browserPaneTickets) if (entry.paneId === pane.id) browserPaneTickets.delete(key);
+      for (const [key, entry] of terminalTickets) if (entry.paneId === pane.id) terminalTickets.delete(key);
+    }
+    for (const item of current.agents.filter(entry => tabIds.has(entry.panelId))) {
       source.clearAgentConfig(item.id);
       for (const message of pending.get(item.id) ?? []) sentAt.delete(message.id);
       if (pending.delete(item.id)) dropped = true;
@@ -1277,29 +1370,32 @@ export async function createApp(options: AppOptions) {
     // Resolve the path first: an existing Herdr project is readable regardless
     // of trust, and only a new workspace needs a trusted root.
     const path = await resolveProjectPath(text(object(request.body).path, 4096).trim()); await ready();
-    const existing = snapshot().projects.find(p => samePath(p.path, path));
+    const existing = projectForPath(path);
     if (existing) {
-      const tab = snapshot().panels.find(p => p.id === preferences.ui.lastPanels[existing.id]) ?? snapshot().panels.find(p => p.projectId === existing.id);
-      if (tab) await source.updateUi({ activePanelId: tab.id, lastPanels: { [existing.id]: tab.id } });
-      return { project: existing, panel: tab };
+      const target = recentSession(existing.id);
+      const tab = target ? (snapshot().panels.find(p => p.id === preferences.ui.lastPanels[target.id]) ?? snapshot().panels.find(p => p.sessionId === target.id)) : undefined;
+      if (target) await source.updateUi({ ...(tab ? { activePanelId: tab.id, lastPanels: { [target.id]: tab.id } } : {}), activeSessionId: target.id });
+      return { project: existing, session: target, panel: tab };
     }
     if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     const created = await transport.call<any>('workspace.create', { cwd: path, label: basename(path), focus: false });
+    source.rememberRootPane(created?.tab?.tab_id, created?.root_pane?.pane_id ?? created?.pane?.pane_id);
     await source.refreshFresh();
-    const value = project(created.workspace.workspace_id), tab = panel(created.tab.tab_id);
-    await source.updateUi({ activePanelId: tab.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== value.id) });
-    return { project: value, panel: tab };
+    const createdSession = session(created.workspace.workspace_id), value = project(createdSession.projectId), tab = panel(created.tab.tab_id);
+    await source.updateUi({ activePanelId: tab.id, activeSessionId: createdSession.id, lastPanels: { [createdSession.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== value.id) });
+    return { project: value, session: createdSession, panel: tab };
   });
   /** A newly created or opened worktree always becomes the active panel. */
   async function enterWorktree(created: any) {
     await source.refreshFresh();
-    const value = project(created?.workspace?.workspace_id), tab = panel(created?.tab?.tab_id);
-    await source.updateUi({ activePanelId: tab.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== value.id) });
-    return { project: value, panel: tab };
+    const value = session(created?.workspace?.workspace_id), owner = project(value.projectId), tab = panel(created?.tab?.tab_id ?? created?.root_pane?.tab_id);
+    await source.updateUi({ activePanelId: tab.id, activeSessionId: value.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) });
+    return { project: owner, session: value, panel: tab };
   }
   app.get<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
     await ready(); const owner = project(request.params.id);
-    const result = await transport.call<any>('worktree.list', { workspace_id: owner.id }).catch(worktreeFailure);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
+    const result = await transport.call<any>('worktree.list', { workspace_id: anchor.id }).catch(worktreeFailure);
     const worktrees = (Array.isArray(result?.worktrees) ? result.worktrees : []).map((item: unknown) => worktreeSummary(item)).filter((item: WorktreeSummary | null): item is WorktreeSummary => Boolean(item));
     const { branches, current } = await gitBranches(owner.path);
     return {
@@ -1310,6 +1406,7 @@ export async function createApp(options: AppOptions) {
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees', async request => {
     await ready(); const owner = project(request.params.id), body = object(request.body);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
     const branch = optionalText(body.branch, 200), base = optionalText(body.base, 200);
     const label = optionalText(body.label, 120), destination = expandHome(optionalText(body.path, 4096));
     if (branch && !(await validBranchName(owner.path, branch))) fail('分支名称无效');
@@ -1319,14 +1416,17 @@ export async function createApp(options: AppOptions) {
       // the trusted roots are already canonical.
       if (!(await isTrusted(destination, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     }
+    // pass the source workspace explicitly, otherwise Herdr creates an extra
+    // source-checkout workspace just because `--cwd` has none.
     const created = await transport.call<any>('worktree.create', {
-      workspace_id: owner.id, branch: branch || null, base: base || null,
+      workspace_id: anchor.id, branch: branch || null, base: base || null,
       path: destination || null, label: label || null, focus: false,
     }).catch(worktreeFailure);
     return enterWorktree(created);
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/worktrees/open', async request => {
     await ready(); const owner = project(request.params.id), body = object(request.body);
+    const anchor = worktreeAnchor(owner.id); if (!anchor) fail('项目下没有可用的会话', 409);
     const destination = expandHome(optionalText(body.path, 4096)), branch = optionalText(body.branch, 200);
     if (!destination && !branch) fail('请选择一个 Worktree');
     if (destination) {
@@ -1334,48 +1434,142 @@ export async function createApp(options: AppOptions) {
       if (!(await isTrusted(destination, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
     }
     const opened = await transport.call<any>('worktree.open', {
-      workspace_id: owner.id, path: destination || null, branch: branch || null, focus: false,
+      workspace_id: anchor.id, path: destination || null, branch: branch || null, focus: false,
     }).catch(worktreeFailure);
     return enterWorktree(opened);
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id/worktree', async request => {
-    await ready(); const owner = project(request.params.id), body = object(request.body);
-    if (!owner.worktree?.isLinked) fail('这个项目不是 Worktree 工作区');
+    await ready(); const owner = project(request.params.id), body = plainObject(request.body);
     if (snapshot().projects.length <= 1) fail('至少保留一个项目');
-    const removed = await transport.call<any>('worktree.remove', { workspace_id: owner.id, force: body.force === true }).catch(worktreeFailure);
+    let anchor = worktreeAnchor(owner.id, 'linked');
+    // The linked anchor can be closed externally while a sibling session keeps the
+    // project visible. Rebuild it first; a failed rebuild must not close any sibling.
+    if (!anchor || !source.sessionWorktree(anchor.id)?.isLinked) {
+      if (owner.worktree && !owner.worktree.isLinked) fail('这个项目不是 Worktree 工作区');
+      anchor = await rebuildWorktreeAnchor(owner);
+    }
+    // The sibling sessions on this checkout must be closed first: Herdr removes only the
+    // anchor workspace and leaves those pointing at a deleted directory.
+    for (const sibling of sessionsOf(owner.id)) {
+      if (sibling.id === anchor.id) continue;
+      await transport.call('workspace.close', { workspace_id: sibling.id });
+    }
+    const removed = await transport.call<any>('worktree.remove', { workspace_id: anchor.id, force: body.force === true }).catch(worktreeFailure);
     // The same cleanup a closed tab/project performs, because Herdr removes the
     // workspace and its panes without individual close events.
     await closePanels(new Set(snapshot().panels.filter(item => item.projectId === owner.id).map(item => item.id)));
     await source.refreshFresh();
     return { ok: true, path: cleanText(removed?.path) || owner.path };
   });
-  app.patch<{ Params: { id: string } }>('/api/projects/:id', async request => {
+  /** The workspace label is the session name; a project name follows its checkout path. */
+  app.patch<{ Params: { id: string } }>('/api/sessions/:id', async request => {
     await ready();
-    const owner = project(request.params.id);
+    const owner = session(request.params.id);
     const raw = object(request.body).name;
-    if (typeof raw !== 'string') fail('项目名称无效', 400);
+    if (typeof raw !== 'string') fail('会话名称无效', 400);
     const name = raw.trim();
-    if (!name) fail('项目名称不能为空', 400);
-    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('项目名称最多 80 个字符，且不能包含控制字符', 400);
+    if (!name) fail('会话名称不能为空', 400);
+    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('会话名称最多 80 个字符，且不能包含控制字符', 400);
     try {
-      await source.renameProject(owner.id, name);
+      await source.renameSession(owner.id, name);
     } catch (error) {
       if (error instanceof HerdrClientError) {
-        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('项目不存在或已关闭', 404);
+        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('会话不存在或已关闭', 404);
         if (error.code === 'timeout' || error.code === 'closed' || error.code === 'protocol_error') {
           fail('Herdr 连接已中断，改名结果未确认；请刷新后检查名称。', 503);
         }
-        fail('Herdr 无法重命名这个项目，请稍后重试。', 409);
+        fail('Herdr 无法重命名这个会话，请稍后重试。', 409);
       }
       throw error;
     }
-    return { project: project(owner.id) };
+    return { session: session(owner.id) };
   });
+  app.patch<{ Params: { id: string } }>('/api/panels/:id', async request => {
+    await ready();
+    const owner = panel(request.params.id);
+    const raw = object(request.body).name;
+    if (typeof raw !== 'string') fail('对话名称无效', 400);
+    const name = raw.trim();
+    if (!name) fail('对话名称不能为空', 400);
+    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('对话名称最多 80 个字符，且不能包含控制字符', 400);
+    try {
+      await transport.call('tab.rename', { tab_id: owner.id, label: name });
+    } catch (error) {
+      if (error instanceof HerdrClientError) {
+        if (error.code === 'workspace_not_found' || error.code === 'tab_not_found' || error.code === 'not_found') fail('对话不存在或已关闭', 404);
+        fail('Herdr 无法重命名这个对话，请稍后重试。', 409);
+      }
+      throw error;
+    }
+    await source.refreshFresh();
+    return { panel: panel(owner.id) };
+  });
+  app.post('/api/sessions', async request => {
+    const body = object(request.body); await ready();
+    // A new session is a new workspace on the same checkout; the path form also
+    // covers "open this folder" without a project row.
+    const rawPath = optionalText(body.path, 4096);
+    const requested = typeof body.projectId === 'string' ? project(body.projectId) : undefined;
+    let path = rawPath ? await resolveProjectPath(expandHome(rawPath)) : requested?.path;
+    // Both forms may arrive together; they must name the same checkout, never two.
+    if (rawPath && requested && !samePath(requested.path, path!) && projectIdForPath(path!) !== requested.id) fail('项目与会话路径不一致', 409);
+    if (!path) fail(requested ? '项目没有可用目录，无法新建会话' : '缺少项目路径或项目', requested ? 409 : 400);
+    const owner = requested ?? projectForPath(path);
+    if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
+    const created = await transport.call<any>('workspace.create', { cwd: path, label: optionalText(body.label, 120) || owner?.name || basename(path), focus: false });
+    source.rememberRootPane(created?.tab?.tab_id, created?.root_pane?.pane_id ?? created?.pane?.pane_id);
+    await source.refreshFresh();
+    const value = session(created.workspace.workspace_id), parent = project(value.projectId), tab = panel(created.tab.tab_id);
+    await source.updateUi({ activePanelId: tab.id, activeSessionId: value.id, lastPanels: { [value.id]: tab.id }, collapsed: preferences.ui.collapsed.filter(id => id !== parent.id) });
+    return { project: parent, session: value, panel: tab };
+  });
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/focus', async request => {
+    await ready(); const owner = session(request.params.id);
+    await transport.call('workspace.focus', { workspace_id: owner.id });
+    const tab = snapshot().panels.find(item => item.sessionId === owner.id);
+    if (tab) await source.updateUi({ activePanelId: tab.id, activeSessionId: owner.id, lastPanels: { [owner.id]: tab.id } });
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: string } }>('/api/sessions/:id', async request => {
+    await ready(); const owner = session(request.params.id), body = plainObject(request.body);
+    const tabIds = new Set(snapshot().panels.filter(item => item.sessionId === owner.id).map(item => item.id));
+    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) fail('这个会话中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    try {
+      await closeWorkspaceGroup(owner.id, false);
+    } catch (error) {
+      // A session close never silently widens into a repository-group close.
+      if (error instanceof HerdrClientError) {
+        if (error.code === 'workspace_not_found' || error.code === 'not_found') fail('会话不存在或已关闭', 404);
+        if (error.code === 'confirmation_required') fail('这个会话关联着 Worktree 工作区，请先关闭整组或删除 Worktree。', 409);
+      }
+      throw error;
+    }
+    await closePanels(tabIds);
+    await source.refreshFresh();
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/panels', async request => {
+    await ready(); const owner = session(request.params.id), body = plainObject(request.body);
+    const label = optionalText(body.label, 120);
+    const created = await transport.call<any>('tab.create', { workspace_id: owner.id, cwd: source.sessionPath(owner.id) || null, label: label || null, focus: false });
+    source.rememberRootPane(created?.tab?.tab_id, created?.root_pane?.pane_id ?? created?.pane?.pane_id);
+    await source.refreshFresh();
+    const value = panel(created.tab.tab_id);
+    await source.updateUi({ activePanelId: value.id, activeSessionId: owner.id, lastPanels: { [owner.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.projectId) });
+    return value;
+  });
+  /**
+   * Compatibility route while the client moves to `/api/sessions/:id/panels`:
+   * it only creates a tab in one of the project's sessions, never a split.
+   */
   app.post<{ Params: { id: string } }>('/api/projects/:id/panels', async request => {
     await ready(); const owner = project(request.params.id);
-    const created = await transport.call<any>('tab.create', { workspace_id: owner.id, cwd: owner.path || null, focus: false });
+    const ownerSession = recentSession(owner.id, typeof object(request.body).sessionId === 'string' ? String(object(request.body).sessionId) : undefined);
+    if (!ownerSession) fail('项目下没有可用的会话', 409);
+    const created = await transport.call<any>('tab.create', { workspace_id: ownerSession.id, cwd: source.sessionPath(ownerSession.id) || null, label: optionalText(object(request.body).label, 120) || null, focus: false });
+    source.rememberRootPane(created?.tab?.tab_id, created?.root_pane?.pane_id ?? created?.pane?.pane_id);
     await source.refreshFresh(); const value = panel(created.tab.tab_id);
-    await source.updateUi({ activePanelId: value.id, lastPanels: { [owner.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) }); return value;
+    await source.updateUi({ activePanelId: value.id, activeSessionId: ownerSession.id, lastPanels: { [ownerSession.id]: value.id }, collapsed: preferences.ui.collapsed.filter(id => id !== owner.id) }); return value;
   });
   // The mirror is read-only; "view in terminal" asks Herdr to focus the owning tab.
   app.post<{ Params: { id: string } }>('/api/panels/:id/focus', async request => {
@@ -1384,33 +1578,38 @@ export async function createApp(options: AppOptions) {
     return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/panels/:id', async request => {
-    await ready(); const tab = panel(request.params.id);
-    if (snapshot().panels.filter(item => item.projectId === tab.projectId).length <= 1) fail('每个项目至少保留一个 Panel');
+    await ready(); const tab = panel(request.params.id), body = plainObject(request.body);
+    // Contract: closing the last tab deletes the whole workspace and kills its
+    // processes, while `tab.close` still answers ok. Refuse before calling it.
+    if (snapshot().panels.filter(item => item.sessionId === tab.sessionId).length <= 1) fail('这是会话的最后一个对话，请关闭会话', 409);
     const agents = snapshot().agents.filter(agent => agent.panelId === tab.id);
-    if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && object(request.body).force !== true) fail('这个 Panel 中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    if (agents.some(agent => ['running', 'queued'].includes(agent.status)) && body.force !== true) fail('这个对话中的 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
     await transport.call('tab.close', { tab_id: tab.id });
-    await browsers.closeSession(tab.id);
-    for (const [key, entry] of browserTickets) if (entry.panelId === tab.id) browserTickets.delete(key);
-    let dropped = false;
-    for (const agent of agents) {
-      source.clearAgentConfig(agent.id);
-      for (const item of pending.get(agent.id) ?? []) sentAt.delete(item.id);
-      if (pending.delete(agent.id)) dropped = true;
-    }
-    if (dropped) publishPending();
+    await closePanels(new Set([tab.id]));
     await source.refreshFresh();
     return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
-    await ready(); const owner = project(request.params.id), group = object(request.body).group === true;
+    await ready(); const owner = project(request.params.id); const body = plainObject(request.body), group = body.group === true;
     if (snapshot().projects.length <= 1) fail('至少保留一个项目');
     const repoKey = owner.worktree?.repoKey;
     const targets = group && repoKey
       ? new Set(snapshot().projects.filter(item => item.worktree?.repoKey === repoKey).map(item => item.id))
       : new Set([owner.id]);
     const tabIds = new Set(snapshot().panels.filter(p => targets.has(p.projectId)).map(p => p.id));
-    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && object(request.body).force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
-    await closeWorkspaceGroup(owner.id, group);
+    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    if (group) {
+      // Only an explicit group close uses close_group; it closes the worktree group but
+      // never deletes a checkout. Anchor on the source checkout when the group has one.
+      const members = snapshot().projects.filter(item => targets.has(item.id));
+      const source = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
+      const anchor = worktreeAnchor(source.id, 'source');
+      if (!anchor) fail('项目下没有可用的会话', 409);
+      await closeWorkspaceGroup(anchor.id, true);
+    } else {
+      // A session close must not silently widen to the repository group.
+      for (const item of snapshot().sessions.filter(s => targets.has(s.projectId))) await closeWorkspaceGroup(item.id, false);
+    }
     await closePanels(tabIds);
     await source.refreshFresh(); return { ok: true };
   });
@@ -1424,13 +1623,25 @@ export async function createApp(options: AppOptions) {
     if (owner.worktree?.isLinked) fail('请归档主项目', 409);
     if (!owner.path) fail('项目没有可用目录，无法归档', 409);
     const members = projectGroup(owner);
-    const linked = members.filter(item => item.id !== owner.id);
     const targets = new Set(members.map(item => item.id));
     const tabIds = new Set(snapshot().panels.filter(item => targets.has(item.projectId)).map(item => item.id));
+    // Sessions are recorded per checkout: the main checkout plus every linked Worktree.
+    // Titles are ordered by creation (then id) so a stale restore recreates them in a
+    // stable order even when several sessions share a title.
+    const titlesFor = (projectId: string) => snapshot().sessions
+      .filter(item => item.projectId === projectId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map(item => item.title);
+    const checkoutGroups = members.map(item => ({ project: item, sessions: titlesFor(item.id) }));
     const record: ArchivedProject = {
       id: randomUUID(), name: owner.name, path: owner.path, archivedAt: new Date().toISOString(),
+      // Legacy `sessions` stays the tab count; new clients read `sessionCount`.
       sessions: tabIds.size,
-      worktrees: linked.map(item => ({ path: item.path, name: item.name })),
+      sessionCount: checkoutGroups.reduce((count, group) => count + group.sessions.length, 0),
+      checkouts: checkoutGroups.map(group => ({ path: group.project.path, sessions: group.sessions })),
+      worktrees: checkoutGroups.filter(group => group.project.id !== owner.id).map(group => ({
+        path: group.project.path, name: group.project.name, sessions: group.sessions,
+      })),
     };
     // The newest record goes first; one path can only be archived once. Nothing in
     // Herdr changes, so a failed preference write leaves the project fully usable.
@@ -1448,51 +1659,120 @@ export async function createApp(options: AppOptions) {
     try {
       await ready();
       // The normal case: the workspace was never closed. Unhide it without touching Herdr.
-      const existing = snapshot().projects.find(item => samePath(item.path, record.path));
+      const existing = projectForPath(record.path);
       if (existing) {
-        const tab = snapshot().panels.find(item => item.id === preferences.ui.lastPanels[existing.id]) ?? snapshot().panels.find(item => item.projectId === existing.id);
+        const ownerSession = recentSession(existing.id);
+        const tab = ownerSession ? (snapshot().panels.find(item => item.id === preferences.ui.lastPanels[ownerSession.id]) ?? snapshot().panels.find(item => item.sessionId === ownerSession.id)) : undefined;
         await source.updateUi({
           // Read the list at the write point: another client may have archived or
           // removed records while this restore was awaiting.
           archivedProjects: preferences.ui.archivedProjects.filter(item => item.id !== record.id),
-          ...(tab ? { activePanelId: tab.id, lastPanels: { [existing.id]: tab.id } } : {}),
+          ...(ownerSession ? { activeSessionId: ownerSession.id } : {}),
+          ...(tab && ownerSession ? { activePanelId: tab.id, lastPanels: { [ownerSession.id]: tab.id } } : {}),
           collapsed: preferences.ui.collapsed.filter(id => id !== existing.id),
         });
-        return { project: existing, panel: tab, failedWorktrees: [] };
+        return { project: existing, session: ownerSession, panel: tab, failedWorktrees: [] };
       }
       const path = await resolveProjectPath(record.path).catch(() => fail('项目目录不存在或无法访问，请检查路径后重试', 409));
       if (!(await isTrusted(path, trustedRoots))) fail(TRUST_REQUIRED, 409, 'trust_required');
-      let created: any;
-      try {
-        created = await transport.call<any>('workspace.create', { cwd: path, label: record.name || basename(path), focus: false });
-      } catch {
-        fail('无法恢复这个项目，请检查 Herdr 连接后重试', 503);
-      }
-      // A Worktree that cannot reopen is reported, not fatal: the main project is the restore.
       const failedWorktrees: { name: string; path: string; error: string }[] = [];
-      for (const worktree of record.worktrees) {
-        try {
-          const worktreePath = await resolveProjectPath(worktree.path).catch(() => { throw new Error('目录不存在或无法访问'); });
-          if (!(await isTrusted(worktreePath, trustedRoots))) throw new Error(TRUST_REQUIRED);
-          await transport.call('worktree.open', { workspace_id: created.workspace.workspace_id, path: worktreePath, focus: false });
-        } catch (error) {
-          failedWorktrees.push({
-            name: worktree.name, path: worktree.path,
-            error: error instanceof HerdrClientError
-              ? worktreeErrors[error.code] ?? 'Herdr 无法打开这个 Worktree，请检查目录后重试。'
-              : error instanceof Error ? error.message : '无法打开这个 Worktree',
-          });
+      const failedCheckouts: { path: string; error: string }[] = [];
+      const createdIds: string[] = [];
+      const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+      const createError = (error: unknown) => messageOf(error, '无法创建会话');
+      const worktreeError = (error: unknown) => error instanceof HerdrClientError
+        ? worktreeErrors[error.code] ?? 'Herdr 无法打开这个 Worktree，请检查目录后重试。'
+        : messageOf(error, '无法打开这个 Worktree');
+      const createSession = async (cwd: string, title: string) => {
+        const label = title.trim() || basename(cwd) || '新会话';
+        const created = await transport.call<any>('workspace.create', { cwd, label, focus: false });
+        createdIds.push(String(created.workspace.workspace_id));
+        return String(created.workspace.workspace_id);
+      };
+
+      let restoredSession: Session;
+      if (record.checkouts?.length) {
+        // New record: recreate the recorded sessions per checkout. The first main session
+        // is the project anchor; a linked checkout reopens one anchor and adds the rest.
+        const main = record.checkouts.find(item => samePath(item.path, record.path) || samePath(item.path, path)) ?? { path: record.path, sessions: [] };
+        const mainTitles = main.sessions.length ? main.sessions : [record.name || basename(path)];
+        let anchorId = '';
+        try { anchorId = await createSession(path, mainTitles[0]); }
+        catch { fail('无法恢复这个项目，请检查 Herdr 连接后重试', 503); }
+        let mainFailure = '';
+        for (const title of mainTitles.slice(1)) {
+          try { await createSession(path, title); }
+          catch (error) { mainFailure ||= createError(error); }
         }
+        if (mainFailure) failedCheckouts.push({ path: main.path, error: mainFailure });
+        for (const checkout of record.checkouts) {
+          if (checkout === main || samePath(checkout.path, main.path)) continue;
+          let worktreePath: string;
+          try {
+            worktreePath = await resolveProjectPath(checkout.path);
+            if (!(await isTrusted(worktreePath, trustedRoots))) throw new Error(TRUST_REQUIRED);
+          } catch (error) {
+            const message = createError(error);
+            failedCheckouts.push({ path: checkout.path, error: message });
+            failedWorktrees.push({ name: basename(checkout.path), path: checkout.path, error: message });
+            continue;
+          }
+          const titles = checkout.sessions.length ? checkout.sessions : [basename(worktreePath) || '新会话'];
+          let failure = '';
+          try {
+            // The anchor accounts for the checkout's first session. No label is passed, so an
+            // already-open workspace keeps its name.
+            const opened = await transport.call<any>('worktree.open', { workspace_id: anchorId, path: worktreePath, focus: false });
+            if (typeof opened?.workspace?.workspace_id === 'string') createdIds.push(opened.workspace.workspace_id);
+            for (const title of titles.slice(1)) await createSession(worktreePath, title);
+          } catch (error) {
+            failure = worktreeError(error);
+          }
+          if (failure) {
+            failedCheckouts.push({ path: checkout.path, error: failure });
+            failedWorktrees.push({ name: basename(checkout.path), path: checkout.path, error: failure });
+          }
+        }
+        await source.refreshFresh();
+        restoredSession = session(anchorId);
+      } else {
+        // Legacy record: one workspace plus the recorded Worktrees, exactly as before.
+        let created: any;
+        try {
+          created = await transport.call<any>('workspace.create', { cwd: path, label: record.name || basename(path), focus: false });
+        } catch {
+          fail('无法恢复这个项目，请检查 Herdr 连接后重试', 503);
+        }
+        createdIds.push(created.workspace.workspace_id);
+        for (const worktree of record.worktrees) {
+          try {
+            const worktreePath = await resolveProjectPath(worktree.path).catch(() => { throw new Error('目录不存在或无法访问'); });
+            if (!(await isTrusted(worktreePath, trustedRoots))) throw new Error(TRUST_REQUIRED);
+            await transport.call('worktree.open', { workspace_id: created.workspace.workspace_id, path: worktreePath, focus: false });
+          } catch (error) {
+            failedWorktrees.push({ name: worktree.name, path: worktree.path, error: worktreeError(error) });
+          }
+        }
+        await source.refreshFresh();
+        restoredSession = session(created.workspace.workspace_id);
       }
-      await source.refreshFresh();
-      const restored = project(created.workspace.workspace_id), tab = panel(created.tab.tab_id);
+      const restored = project(restoredSession.projectId);
+      const tab = snapshot().panels.find(item => item.sessionId === restoredSession.id);
+      const restoredSessions = createdIds.flatMap(id => {
+        const value = snapshot().sessions.find(item => item.id === id);
+        return value ? [value] : [];
+      });
       // Same write-point read: a record archived or removed during the awaits above must survive.
       await source.updateUi({
         archivedProjects: preferences.ui.archivedProjects.filter(item => item.id !== record.id),
-        activePanelId: tab.id, lastPanels: { [restored.id]: tab.id },
+        ...(tab ? { activePanelId: tab.id } : {}), activeSessionId: restoredSession.id,
+        ...(tab ? { lastPanels: { [restoredSession.id]: tab.id } } : {}),
         collapsed: preferences.ui.collapsed.filter(id => id !== restored.id),
       });
-      return { project: restored, panel: tab, failedWorktrees };
+      return {
+        project: restored, session: restoredSession, panel: tab, failedWorktrees,
+        ...(record.checkouts?.length ? { sessions: restoredSessions, failedCheckouts } : {}),
+      };
     } finally {
       restoringArchives.delete(record.id);
     }
@@ -1527,16 +1807,22 @@ export async function createApp(options: AppOptions) {
     if (startingAgents.has(tab.id)) fail('正在当前会话启动 Agent，请稍候', 409);
     startingAgents.add(tab.id);
     try {
-      // Every selection opens a new Agent tab; existing Agents stay untouched and switchable.
-      // A terminal-browser pane has no Agent either, but it is not an available shell: splitting
-      // beside it is the only way to start an Agent in that tab.
+      // A new conversation starts its Agent in the tab's root pane only; `split: true`
+      // is the explicit split path and is never used by the new-conversation flow.
       const browserPaneIds = new Set(snapshot().browserPanes.map(item => item.id));
-      let pane = source.raw?.panes.find(p => p.tab_id === tab.id && !p.agent && !browserPaneIds.has(p.pane_id));
-      if (!pane) {
+      const tabPanes = source.raw?.panes.filter(item => item.tab_id === tab.id) ?? [];
+      const rootId = source.rootPane(tab.id) ?? tabPanes[0]?.pane_id;
+      const root = tabPanes.find(item => item.pane_id === rootId);
+      let pane: HerdrPane | undefined;
+      if (body.split === true) {
         const activeId = preferences.ui.panels[tab.id]?.activeAgentId;
-        const target = source.raw?.panes.find(p => p.pane_id === activeId && p.tab_id === tab.id) ?? source.raw?.panes.find(p => p.tab_id === tab.id);
-        if (!target) fail('当前标签页没有可用的终端面板');
+        const target = tabPanes.find(item => item.pane_id === activeId) ?? root ?? tabPanes[0];
+        if (!target) fail('当前对话没有可用的终端面板');
         const split = await transport.call<any>('pane.split', { target_pane_id: target.pane_id, direction: 'right', cwd: owner.path || null, focus: false }); pane = split.pane;
+      } else {
+        if (!root) fail('当前对话没有可用的终端面板');
+        if (root.agent || browserPaneIds.has(root.pane_id)) fail('当前对话的终端已被占用，请新建对话', 409);
+        pane = root;
       }
       const params = { name: `web-${kind}-${randomUUID().slice(0, 8)}`, kind, pane_id: pane!.pane_id, timeout_ms: 30000, ...(args.length ? { args } : {}) };
       const shellDeadline = Date.now() + 3500;
@@ -1565,8 +1851,23 @@ export async function createApp(options: AppOptions) {
   });
   app.patch('/api/ui', async request => {
     const input = object(request.body), patch: Partial<UiState> = {};
-    if (typeof input.activePanelId === 'string') { const value = panel(input.activePanelId); patch.activePanelId = value.id; patch.lastPanels = { [value.projectId]: value.id }; }
+    if (typeof input.activePanelId === 'string') { const value = panel(input.activePanelId); patch.activePanelId = value.id; patch.activeSessionId = value.sessionId; patch.lastPanels = { [value.sessionId]: value.id }; }
+    if (typeof input.activeSessionId === 'string') patch.activeSessionId = session(input.activeSessionId).id;
     if (Array.isArray(input.collapsed) && input.collapsed.every(v => typeof v === 'string')) patch.collapsed = input.collapsed;
+    if (Array.isArray(input.collapsedSessions) && input.collapsedSessions.every(v => typeof v === 'string')) patch.collapsedSessions = input.collapsedSessions;
+    // `lastPanels` is keyed by session id; an old project-keyed write is folded onto
+    // the panel's real session so the two shapes cannot disagree.
+    if (input.lastPanels) {
+      patch.lastPanels = {};
+      for (const [key, raw] of Object.entries(object(input.lastPanels))) {
+        if (typeof raw !== 'string' || !raw) continue;
+        const target = snapshot().panels.find(item => item.id === raw);
+        if (!target) continue;
+        const sessionId = snapshot().sessions.some(item => item.id === key) ? key : target.sessionId;
+        if (target.sessionId !== sessionId) continue;
+        patch.lastPanels[sessionId] = target.id;
+      }
+    }
     if (input.panels) {
       patch.panels = {};
       for (const [id, raw] of Object.entries(object(input.panels))) {
@@ -1624,8 +1925,10 @@ export async function createApp(options: AppOptions) {
   app.delete<{ Params: { id: string } }>('/api/agents/:id', async request => {
     await ready(); const target = agent(request.params.id);
     const peers = snapshot().agents.filter(item => item.panelId === target.panelId && !item.parentAgentId);
-    // Closing the last pane would take its tab down with it; the Panel keeps one Agent.
-    if (peers.length <= 1) fail('每个 Panel 至少保留一个 Agent');
+    // Native behavior (verified 2026-11-10, herdr 0.9.3): closing a tab's only pane
+    // deletes the whole workspace, exactly like closing the last tab. Keep the guard
+    // until Herdr offers a way to close just the Agent and leave a shell behind.
+    if (peers.length <= 1) fail('这是对话的最后一个 Agent，关闭会删除整个会话，请改为关闭对话', 409);
     if (['running', 'queued'].includes(target.status) && object(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
     await transport.call('pane.close', { pane_id: target.id });
     source.clearAgentConfig(target.id);
@@ -1655,9 +1958,10 @@ export async function createApp(options: AppOptions) {
       ...current.terminalPanes.filter(item => item.panelId === pane.panelId),
     ];
     const tab = current.panels.find(item => item.id === pane.panelId);
-    // The last pane closes its tab with it, so the project needs another panel.
-    if (siblings.length <= 1 && tab && current.panels.filter(item => item.projectId === tab.projectId).length <= 1) {
-      fail('每个项目至少保留一个会话');
+    // The last pane closes its tab with it; closing the session's last tab would
+    // delete the whole workspace and every Agent in it.
+    if (siblings.length <= 1 && tab && current.panels.filter(item => item.sessionId === tab.sessionId).length <= 1) {
+      fail('这是会话的最后一个对话，请关闭会话');
     }
     await transport.call('pane.close', { pane_id: pane.id });
     terminalSessions.close(pane.id);
@@ -1723,6 +2027,9 @@ export async function createApp(options: AppOptions) {
         }
       }
       const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
+      // Pane ids are reused: remember which native CLI conversation admitted this text so a
+      // recycled pane cannot receive a message meant for the previous conversation.
+      admittedIdentities.set(item.id, target.sessionId ?? '');
       const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
       publishPending();
       // The admission receipt is written whenever the accepted message changes state, so a
@@ -2568,10 +2875,46 @@ export async function createApp(options: AppOptions) {
     const seq = ++eventSeq;
     emit(JSON.stringify({ ...event, seq }), seq);
   }
+  /**
+   * Herdr can close tabs/workspaces without a workbench request (native UI, crashed Agent).
+   * Every successful snapshot read reconciles the kept state against what still exists;
+   * the same sweep also covers workbench-initiated closes, so the two paths cannot drift.
+   */
+  function sweepExternalChanges(current: Snapshot) {
+    let dropped = false;
+    const liveAgents = new Set(current.agents.map(item => item.id));
+    for (const agent of previousSnapshot.agents) {
+      if (liveAgents.has(agent.id)) continue;
+      source.clearAgentConfig(agent.id);
+      for (const item of pending.get(agent.id) ?? []) { sentAt.delete(item.id); admittedIdentities.delete(item.id); }
+      if (pending.delete(agent.id)) dropped = true;
+    }
+    const livePanels = new Set(current.panels.map(item => item.id));
+    for (const panel of previousSnapshot.panels) {
+      if (livePanels.has(panel.id)) continue;
+      void browsers.closeSession(panel.id).catch(() => undefined);
+      for (const [key, entry] of browserTickets) if (entry.panelId === panel.id) browserTickets.delete(key);
+    }
+    const livePanes = new Set([...current.browserPanes, ...current.terminalPanes].map(item => item.id));
+    // Browser-pane discovery is best effort: a failed discovery removes them from the
+    // projection while the native pane is still alive. Only the native pane list may
+    // prove a pane is gone; without a successful read, keep the mirrors and tickets.
+    const nativePanes = source.raw?.panes;
+    for (const pane of [...previousSnapshot.browserPanes, ...previousSnapshot.terminalPanes]) {
+      if (livePanes.has(pane.id)) continue;
+      if (!nativePanes || nativePanes.some(item => item.pane_id === pane.id)) continue;
+      terminalSessions.close(pane.id);
+      for (const mirror of [...paneMirrors]) if (mirror.paneId === pane.id) mirror.stop();
+      for (const [key, entry] of browserPaneTickets) if (entry.paneId === pane.id) browserPaneTickets.delete(key);
+      for (const [key, entry] of terminalTickets) if (entry.paneId === pane.id) terminalTickets.delete(key);
+    }
+    if (dropped) publishPending();
+  }
   const publish = (value: Snapshot) => {
     // One projection per publish: reconciling provisional messages twice would mutate the
     // ledger twice and could make the event diff disagree with `previousSnapshot`.
     const current = visible(value);
+    sweepExternalChanges(current);
     // Pane metadata and runtime are not Entities, but they are also far smaller than the
     // snapshot. Ship them as their own lightweight events instead of a multi-megabyte reset.
     const panesChanged = JSON.stringify(current.browserPanes) !== JSON.stringify(previousSnapshot.browserPanes)
@@ -2584,7 +2927,7 @@ export async function createApp(options: AppOptions) {
     // The entity diff always runs: a metadata change must not suppress messages or runs.
     // Keep `agents` before `messages`: the client drops a switched session's messages on
     // the Agent upsert and relies on the messages that follow to refill the new window.
-    for (const entity of ['projects', 'panels', 'agents', 'messages', 'runs', 'backgroundTasks'] as const) {
+    for (const entity of ['projects', 'sessions', 'panels', 'agents', 'messages', 'runs', 'backgroundTasks'] as const) {
       const previous = new Map(previousSnapshot[entity].map(record => [record.id, record]));
       const currentRecords = new Set(current[entity].map(record => record.id));
       for (const record of current[entity]) if (JSON.stringify(record) !== JSON.stringify(previous.get(record.id))) broadcast({ type: 'upsert', entity, record });

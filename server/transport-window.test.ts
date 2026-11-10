@@ -12,7 +12,7 @@ const agent = (id: string, identity: string | undefined, kind: Agent['kind'] = '
 });
 
 const snapshot = (agents: Agent[], messages: Message[]): Snapshot => ({
-  projects: [], panels: [], agents, messages, runs: [], pending: [], backgroundTasks: [],
+  projects: [], sessions: [], panels: [], agents, messages, runs: [], pending: [], backgroundTasks: [],
   browserPanes: [], terminalPanes: [], paneOrder: [], ui: {} as Snapshot['ui'], capabilities: [],
   runtime: { name: 'Herdr', version: '1', status: 'ready', detail: '' }, seq: 1,
 });

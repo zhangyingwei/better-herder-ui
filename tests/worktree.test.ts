@@ -7,7 +7,7 @@ function project(id: string, name: string, worktree?: Project['worktree']): Proj
   return { id, name, path: `/tmp/${id}`, createdAt: '', browserUrl: '', ...(worktree ? { worktree } : {}) };
 }
 function panel(id: string, projectId: string, branch: string): Panel {
-  return { id, projectId, title: id, branch, createdAt: '', updatedAt: '' };
+  return { id, projectId, sessionId: projectId, title: id, branch, createdAt: '', updatedAt: '' };
 }
 const repo = { repoKey: '/tmp/repo/.git', repoName: 'repo', repoRoot: '/tmp/repo' };
 const main = project('m', 'repo', { ...repo, checkoutPath: '/tmp/repo', isLinked: false });

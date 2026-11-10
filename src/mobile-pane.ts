@@ -21,11 +21,6 @@ export function usesEdgeBackGesture(): boolean {
 }
 
 /**
- * One project card is open at a time on phones. `undefined` follows the active
- * project (default), `null` means every card is collapsed, and an id pins that
- * project open after the user taps another card.
- */
-/**
  * The phone list shows one project card at a time: an explicit choice pins a
  * card, `null` collapses every card, and the default follows the active
  * project. Keeping this rule in one place is what lets closing a session fall
@@ -39,6 +34,22 @@ export function projectCardExpanded(
   if (openProject === null) return false;
   if (openProject === undefined) return Boolean(activeProjectId && groupProjectIds.includes(activeProjectId));
   return groupProjectIds.includes(openProject);
+}
+
+/**
+ * Inside an open project card only one session shows its conversations: an
+ * explicit choice pins that session, `null` collapses all of them, and the
+ * default follows the active session. The conversation page pushes over this
+ * list, so returning from it keeps the session that was being read open.
+ */
+export function sessionCardExpanded(
+  openSession: string | null | undefined,
+  sessionIds: string[],
+  activeSessionId: string | undefined,
+): boolean {
+  if (openSession === null) return false;
+  if (openSession === undefined) return Boolean(activeSessionId && sessionIds.includes(activeSessionId));
+  return sessionIds.includes(openSession);
 }
 
 /**

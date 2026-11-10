@@ -25,7 +25,7 @@ if (existsSync(filename)) {
 function props(patch: Partial<LiveBrowserProps> = {}): LiveBrowserProps {
   return {
     project: { id: 'p', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' },
-    panel: { id: 'panel', projectId: 'p', title: 'Panel', branch: '', createdAt: '', updatedAt: '' },
+    panel: { id: 'panel', projectId: 'p', sessionId: 'p', title: 'Panel', branch: '', createdAt: '', updatedAt: '' },
     ui: { toolOpen: true, toolTab: 'browser', toolWidth: 420, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 50 },
     onUi: () => {}, mobile: false, ...patch,
   };
@@ -108,7 +108,7 @@ test('the live browser opens a socket, forwards input and follows server navigat
         import { createRoot } from 'react-dom/client';
         import { LiveBrowser } from './src/components/LiveBrowser';
         const project = { id: 'p', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' };
-        const panel = { id: 'panel', projectId: 'p', title: 'Panel', branch: '', createdAt: '', updatedAt: '' };
+        const panel = { id: 'panel', projectId: 'p', sessionId: 'p', title: 'Panel', branch: '', createdAt: '', updatedAt: '' };
         window.__sent = [];
         window.__sockets = [];
         window.fetch = async () => new Response(JSON.stringify({ ticket: 'ticket-1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DEFAULT_PANEL_UI, type Agent, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
-import { HerdrService, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
+import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
 
@@ -79,6 +79,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
+  const canonicalCwd = await realpath(cwd);
   const uiPath = join(root, 'preferences', 'ui.json');
   const preferences = new Preferences(uiPath);
   await preferences.load();
@@ -111,7 +112,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
   }, browserPaneDiscovery);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, transcriptCalls, readGates, unavailable, transient, missing };
+  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, transcriptCalls, readGates, unavailable, transient, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -496,8 +497,11 @@ test('snapshot maps every workspace and tab using native pane/session/message ID
   f.api.native.agents[0] = { ...first, agent_status: 'working', name: 'Name reported by Herdr', agent_session: { ...first.agent_session!, value: 'actual-native-session-id' } };
   await f.service.refresh();
   const snapshot = f.service.snapshot();
-  assert.deepEqual(snapshot.projects.map(project => project.id).sort(), f.api.native.workspaces.map(item => item.workspace_id).sort());
-  assert.deepEqual(snapshot.panels.map(panel => [panel.id, panel.projectId]).sort(), f.api.native.tabs.map(item => [item.tab_id, item.workspace_id]).sort());
+  const sharedProject = projectIdForPath(f.canonicalCwd);
+  assert.deepEqual(snapshot.projects.map(project => project.id).sort(), [sharedProject, unknownProjectId('empty-workspace')].sort(), 'workspaces on one checkout share a project; a pathless workspace stays separate');
+  assert.deepEqual(snapshot.sessions.map(item => item.id).sort(), f.api.native.workspaces.map(item => item.workspace_id).sort(), 'every native workspace is one session');
+  assert.deepEqual(snapshot.panels.map(panel => [panel.id, panel.sessionId]).sort(), f.api.native.tabs.map(item => [item.tab_id, item.workspace_id]).sort(), 'a panel belongs to its native tab and workspace');
+  for (const panel of snapshot.panels) assert.equal(panel.projectId, panel.sessionId === 'empty-workspace' ? unknownProjectId(panel.sessionId) : sharedProject);
   assert.deepEqual(snapshot.agents.map(agent => [agent.id, agent.panelId]).sort(), f.api.native.panes.map(item => [item.pane_id, item.tab_id]).sort());
   assert.equal(snapshot.agents.length, 4);
   assert.equal(snapshot.agents.find(agent => agent.id === fourth.pane_id)?.kind, 'gemini');
@@ -530,7 +534,9 @@ test('refresh replaces externally added, moved, updated and deleted workspaces/t
   f.history.set(first.pane_id, transcript(first.pane_id, moved.tab_id, ':new-native-turn'));
   await f.service.refresh();
   let snapshot = f.service.snapshot();
-  assert.equal(snapshot.projects.length, 2);
+  const sharedProject = projectIdForPath(f.canonicalCwd);
+  assert.equal(snapshot.projects.length, 1, 'two workspaces in the same checkout make one project');
+  assert.equal(snapshot.sessions.length, 2, 'but each workspace remains its own session');
   assert.equal(snapshot.panels.length, 2);
   assert.equal(snapshot.agents.length, 2);
   assert.equal(snapshot.agents.find(agent => agent.id === first.pane_id)?.panelId, moved.tab_id);
@@ -541,7 +547,7 @@ test('refresh replaces externally added, moved, updated and deleted workspaces/t
   f.api.native = nativeSnapshot([added]);
   await f.service.refresh();
   snapshot = f.service.snapshot();
-  assert.deepEqual(domainIds(snapshot), { projects: [added.workspace_id], panels: [added.tab_id], agents: [added.pane_id], messages: transcript(added.pane_id, added.tab_id).map(message => message.id).sort() });
+  assert.deepEqual(domainIds(snapshot), { projects: [sharedProject], panels: [added.tab_id], agents: [added.pane_id], messages: transcript(added.pane_id, added.tab_id).map(message => message.id).sort() });
   assert.ok(snapshot.runs.every(run => run.agentId === added.pane_id));
   f.api.native = nativeSnapshot();
   await f.service.refresh();
@@ -612,7 +618,7 @@ test('refreshFresh waits for a pre-mutation read and then reads the newly create
   assert.equal(f.api.snapshotCalls, 2);
   assert.equal(f.service.snapshot().runtime.status, 'ready');
   assert.deepEqual(domainIds(f.service.snapshot()), {
-    projects: [created.workspace_id], panels: [created.tab_id], agents: [created.pane_id],
+    projects: [projectIdForPath(f.canonicalCwd)], panels: [created.tab_id], agents: [created.pane_id],
     messages: transcript(created.pane_id, created.tab_id).map(message => message.id).sort(),
   });
 });
@@ -1116,7 +1122,7 @@ test('each panel follows its own checkout branch while the project root stays pu
     worktree: { checkout_path: f.cwd, is_linked_worktree: false, repo_key: join(f.cwd, '.git'), repo_name: 'repo', repo_root: f.cwd } }));
   await f.service.refresh();
   const snapshot = f.service.snapshot();
-  assert.equal(snapshot.projects[0].path, f.cwd, 'the workspace checkout pins the project root');
+  assert.equal(snapshot.projects[0].path, f.canonicalCwd, 'the workspace checkout pins the project root');
   assert.deepEqual(snapshot.panels.map(panel => [panel.id, panel.branch]), [['repo:t1', 'main'], ['repo:t2', 'feature']],
     'each panel reads the branch of its own pane');
 });
@@ -1152,7 +1158,7 @@ test('a panel prefers the selected Agent checkout over its pane start directory'
   const snapshot = f.service.snapshot();
   assert.equal(snapshot.panels.length, 1, 'both panes stay in one panel');
   assert.equal(snapshot.panels[0].branch, 'feature', 'the selected Agent checkout owns the branch');
-  assert.equal(snapshot.projects[0].path, f.cwd, 'an Agent moving checkouts does not move the project root');
+  assert.equal(snapshot.projects[0].path, f.canonicalCwd, 'an Agent moving checkouts does not move the project root');
 });
 
 test('a secondary pane in a shorter directory does not move the project root', async t => {
@@ -1164,7 +1170,7 @@ test('a secondary pane in a shorter directory does not move the project root', a
   f.api.native = nativeSnapshot([first, second]);
   f.api.native.workspaces = f.api.native.workspaces.map(workspace => ({ ...workspace, label: 'repo' }));
   await f.service.refresh();
-  assert.equal(f.service.snapshot().projects[0].path, f.cwd, 'the first tab keeps the workspace root');
+  assert.equal(f.service.snapshot().projects[0].path, f.canonicalCwd, 'the first tab keeps the workspace root');
 });
 
 test('a background task survives the transcript window that started it', async t => {
@@ -1404,4 +1410,57 @@ test('a reset during refresh still sees subagent windows', async t => {
   assert.equal(during!.messages.filter(message => message.agentId === childId).length, 4, 'pane cleanup no longer removes subagent offsets mid-refresh');
   const after = f.service.projectForTransport(f.service.snapshot(), limits, childLimits);
   assert.equal(after.messages.filter(message => message.agentId === childId).length, 4, 'the subagent window is still written after refresh');
+});
+
+test('a workspace keeps its first observed checkout when its first tab closes', async t => {
+  const f = await fixture(t);
+  const other = join(f.root, 'other');
+  await mkdir(other);
+  const first = { ...pane(f.cwd, 'stable-ws:t1:p1'), workspace_id: 'stable-ws', tab_id: 'stable-ws:t1' };
+  const second = { ...pane(other, 'stable-ws:t2:p1'), workspace_id: 'stable-ws', tab_id: 'stable-ws:t2' };
+  f.api.native = nativeSnapshot([first, second]);
+  await f.service.refresh();
+  const projectId = projectIdForPath(f.canonicalCwd);
+  assert.deepEqual(f.service.snapshot().projects.map(project => project.id), [projectId]);
+  assert.equal(f.service.snapshot().projects[0].path, f.canonicalCwd);
+
+  // The first tab disappears; the remaining tab lives in another directory. The pinned
+  // first observation keeps the workspace in its original project.
+  f.api.native = nativeSnapshot([{ ...second }]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.projects.map(project => project.id), [projectId]);
+  assert.equal(snapshot.projects[0].path, f.canonicalCwd);
+  assert.equal(snapshot.sessions[0].id, 'stable-ws', 'one workspace stays one session');
+});
+
+test('same-checkout workspaces aggregate into one project while each remains a session', async t => {
+  const f = await fixture(t);
+  const first = { ...pane(f.cwd, 'shared-a:t1:p1'), workspace_id: 'shared-a', tab_id: 'shared-a:t1' };
+  const second = { ...pane(f.cwd, 'shared-b:t1:p1'), workspace_id: 'shared-b', tab_id: 'shared-b:t1' };
+  f.api.native = nativeSnapshot([first, second]);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.projects.map(project => project.id), [projectIdForPath(f.canonicalCwd)]);
+  assert.deepEqual(snapshot.sessions.map(session => session.id).sort(), ['shared-a', 'shared-b']);
+  assert.equal(snapshot.panels.every(panel => panel.projectId === snapshot.projects[0].id), true);
+  assert.deepEqual(f.service.workspaces().map(item => item.id).sort(), ['shared-a', 'shared-b'], 'the native workspace list stays per workspace');
+});
+
+test('a tab root pane is remembered and survives pane reordering until the tab closes', async t => {
+  const f = await fixture(t);
+  const root = { ...pane(f.cwd, 'root-ws:t1:p1'), workspace_id: 'root-ws', tab_id: 'root-ws:t1' };
+  const sibling = { ...pane(f.cwd, 'root-ws:t1:p2'), workspace_id: 'root-ws', tab_id: 'root-ws:t1' };
+  f.api.native = nativeSnapshot([root, sibling]);
+  await f.service.refresh();
+  assert.equal(f.service.rootPane(root.tab_id), root.pane_id, 'the first pane is the root of a tab seen for the first time');
+
+  f.service.rememberRootPane(root.tab_id, root.pane_id);
+  f.api.native.panes.reverse();
+  await f.service.refresh();
+  assert.equal(f.service.rootPane(root.tab_id), root.pane_id, 'a split sibling never becomes the root');
+
+  f.api.native = nativeSnapshot([]);
+  await f.service.refresh();
+  assert.equal(f.service.rootPane(root.tab_id), undefined, 'closing the tab drops its root');
 });

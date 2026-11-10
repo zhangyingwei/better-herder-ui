@@ -1,4 +1,4 @@
-import type { Agent, HistoryAnchor, Message, MessageBlock, Panel, Snapshot, StateEvent } from '../shared/types';
+import type { Agent, HistoryAnchor, Message, MessageBlock, Panel, Session, Snapshot, StateEvent } from '../shared/types';
 function compareMessages(a: Message, b: Message) { return a.createdAt.localeCompare(b.createdAt) || a.agentId.localeCompare(b.agentId); }
 /** Identity of one block inside a message, used to merge two parses of the same message. */
 function blockKey(block: MessageBlock): string {
@@ -98,8 +98,11 @@ export function rebaseSnapshot(previous: Snapshot, next: Snapshot): Snapshot {
     return merged;
   });
   const agents = next.agents.map(agent => mergeHistory(previousAgents.get(agent.id), agent));
-  if (!kept.length && !addedBlocks && agents.every((agent, index) => agent === next.agents[index])) return next;
-  return { ...next, messages: kept.length ? [...kept, ...messages].sort(compareMessages) : messages, agents };
+  // An older transport may omit `sessions` entirely. Keep the ones this view
+  // already knows rather than dropping the whole hierarchy on a reconnect.
+  const normalized = next.sessions ? next : { ...next, sessions: previous.sessions ?? [] };
+  if (!kept.length && !addedBlocks && agents.every((agent, index) => agent === next.agents[index])) return normalized;
+  return { ...normalized, messages: kept.length ? [...kept, ...messages].sort(compareMessages) : messages, agents };
 }
 /** History pages arrive after the live tail; keep the list chronological without re-sorting on every event. */
 function upsertMessage(records: Message[], record: Message): Message[] {
@@ -117,6 +120,20 @@ function upsertMessage(records: Message[], record: Message): Message[] {
 export function addPanel(state: Snapshot, panel: Panel): Snapshot {
   if (state.panels.some(item => item.id === panel.id)) return state;
   return { ...state, panels: [...state.panels, panel] };
+}
+/**
+ * A session created locally joins the snapshot with its root conversation, so the
+ * sidebar shows the new workspace before the server broadcasts it.
+ */
+export function addSession(state: Snapshot, session: Session): Snapshot {
+  const sessions = state.sessions ?? [];
+  if (sessions.some(item => item.id === session.id)) return state;
+  return { ...state, sessions: [...sessions, session] };
+}
+/** A split's Agent arrives in the create response; show its pane before the next snapshot. */
+export function addAgent(state: Snapshot, agent: Agent): Snapshot {
+  if (state.agents.some(item => item.id === agent.id)) return state;
+  return { ...state, agents: [...state.agents, agent] };
 }
 export function applyEvent(state: Snapshot, event: StateEvent): Snapshot {
   if (event.seq <= state.seq) return state;

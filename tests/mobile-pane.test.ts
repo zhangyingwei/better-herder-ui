@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialMobilePane, projectCardExpanded, sessionRowIsCurrent, shouldPopPane } from '../src/mobile-pane.js';
+import { initialMobilePane, projectCardExpanded, sessionCardExpanded, sessionRowIsCurrent, shouldPopPane } from '../src/mobile-pane.js';
 
 test('the phone starts on the list unless a notification names an agent', () => {
   assert.equal(initialMobilePane(''), 'list');
@@ -30,6 +30,15 @@ test('only the desktop sidebar marks the session it is showing', () => {
   assert.equal(sessionRowIsCurrent(false, true), true, 'the desktop sidebar highlights the open session');
   assert.equal(sessionRowIsCurrent(false, false), false, 'other desktop rows stay plain');
   assert.equal(sessionRowIsCurrent(true, true), false, 'the phone list is an index page with no current row');
+});
+
+test('one session per project card shows its conversations by default', () => {
+  assert.equal(sessionCardExpanded(undefined, ['s1'], 's1'), true, 'the active session opens by default');
+  assert.equal(sessionCardExpanded(undefined, ['s2'], 's1'), false, 'other sessions stay collapsed');
+  assert.equal(sessionCardExpanded(undefined, ['s1'], undefined), false, 'no active session opens nothing');
+  assert.equal(sessionCardExpanded(null, ['s1'], 's1'), false, 'null collapses every session');
+  assert.equal(sessionCardExpanded('s2', ['s1', 's2'], 's1'), true, 'an explicit session opens');
+  assert.equal(sessionCardExpanded('s2', ['s1'], 's1'), false, 'an explicit session closes the others');
 });
 
 test('shouldPopPane pops on rightward distance or rightward velocity', () => {
