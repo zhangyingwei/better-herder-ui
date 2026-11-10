@@ -1,0 +1,78 @@
+/* The phone topbar's split indicator: overlapping avatars, one per pane, and
+   the pane sheet it opens. Kept out of the conversation strip so the tabs keep
+   their width. */
+.split-stack{
+  flex:none;display:flex;align-items:center;justify-content:flex-end;height:44px;min-width:44px;padding:0 2px;
+  -webkit-tap-highlight-color:transparent;
+}
+.split-avatar{
+  position:relative;width:26px;height:26px;border-radius:50%;flex:none;
+  display:grid;place-items:center;background:var(--color-white);
+  border:1px solid #e2e1d7;color:var(--color-muted-mid);
+  box-shadow:0 1px 2px #2b2b220f;
+}
+.split-avatar + .split-avatar{margin-left:-9px}
+.split-avatar.is-active{
+  z-index:3;box-shadow:0 0 0 2px var(--color-white),0 0 0 3.5px var(--color-accent);
+}
+.split-avatar.is-add{
+  background:#f4f3ec;border:1px dashed #d4d3c7;color:var(--color-muted);box-shadow:none;
+}
+/* The exposed sliver of a stacked avatar is its left edge, so the tone dot
+   sits bottom-left where the next avatar cannot cover it. */
+.split-avatar-status{
+  position:absolute;left:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;
+  background:#c4c3b9;box-shadow:0 0 0 1.5px var(--color-white);
+}
+.split-avatar.is-running .split-avatar-status{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
+.split-avatar.is-attention .split-avatar-status{background:var(--color-warning-dot)}
+.split-avatar.is-unread .split-avatar-status{background:var(--color-accent)}
+.split-avatar.is-error .split-avatar-status{background:var(--color-danger)}
+.split-avatar-more{
+  position:relative;flex:none;margin-left:-7px;min-width:22px;height:22px;padding:0 5px;
+  border-radius:11px;background:#ecebe3;color:var(--color-muted);
+  display:grid;place-items:center;font-size:10px;font-weight:600;
+  box-shadow:0 0 0 1.5px var(--color-white);
+}
+
+/* Pane sheet: switching and creating share one entry. Bottom sheet on phones,
+   anchored popover on iPad portrait (the same content). */
+.pane-sheet{display:flex;flex-direction:column;padding-bottom:6px}
+.pane-sheet-sub{
+  margin:0;padding:9px 16px 10px;font-family:var(--font-mono);font-size:10.5px;
+  color:var(--color-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.pane-sheet-add{
+  display:flex;align-items:center;gap:10px;width:calc(100% - 24px);margin:0 12px;
+  min-height:60px;padding:8px 12px;border-radius:12px;background:var(--color-accent-soft);
+  text-align:left;
+}
+.pane-sheet-plus{
+  width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;
+  background:var(--color-white);border:1px solid var(--color-accent-line);color:var(--color-accent-ink);
+}
+.pane-sheet-add-copy{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.pane-sheet-add-copy b{font-size:15px;font-weight:600;line-height:1.25;color:var(--color-accent-ink)}
+.pane-sheet-add-copy small{
+  font-size:10.5px;color:#7d8f7f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.pane-sheet-chev{flex:none;font-size:14px;color:#8aa892}
+.pane-sheet-label{
+  padding:15px 18px 5px;font-size:10px;font-weight:650;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--color-muted-faint);
+}
+.pane-sheet-empty{
+  margin:0;padding:8px 18px 12px;font-size:12.5px;line-height:1.55;color:var(--color-muted);
+}
+.pane-list{display:flex;flex-direction:column;padding:0 0 4px}
+.pane-list-row .ui-row-leading{width:20px}
+.pane-list-status{display:flex;align-items:center;gap:8px;color:var(--color-accent-ink)}
+.pane-dot{width:6px;height:6px;border-radius:50%;background:#b9b8ac;display:block;flex:none}
+.pane-dot.is-attention{background:var(--color-warning-dot)}
+.pane-dot.is-running{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
+.pane-dot.is-unread{background:var(--color-accent)}
+.pane-dot.is-error{background:var(--color-danger)}
+
+@media (min-width:600px) and (max-width:959px){
+  .pane-list-row{min-height:44px}
+}

@@ -19,13 +19,25 @@ function block(css: string, selector: string): string {
  * These are the targets the verifier measured below 44pt. Their visual size
  * stays small; the boxes around them grow so a finger can hit them.
  */
-test('phone conversation tabs and fixed strip actions are 44pt or taller', () => {
+test('phone conversation tabs overlap and stay 44pt tall', () => {
   const rail = read('../src/components/session-rail.css');
-  assert.match(block(rail, '.conv-tab{'), /height:\s*48px/, 'each conversation tab is 48 high');
-  assert.match(block(rail, '.conv-pane-btn,.conv-new'), /height:\s*48px/, 'the fixed strip actions fill the 48px strip');
-  assert.match(block(rail, '.conv-pane-btn{'), /width:\s*46px/, 'the split button is 46 wide');
-  assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation button is 44 wide');
-  assert.doesNotMatch(rail, /\.rail-card-title|\.pane-stack|\.pane-add/, 'the card rail targets are gone');
+  const tab = block(rail, '.conv-tab{');
+  assert.match(tab, /height:\s*48px/, 'each conversation tab is 48 high');
+  assert.match(tab, /width:\s*54px/, 'a collapsed tab is 54 wide');
+  assert.match(tab, /margin-left:\s*-10px/, 'adjacent tabs overlap by 10, leaving 44px exposed');
+  assert.match(rail, /\.conv-tab\.is-active\{[^}]*width:168px/s, 'only the current tab expands');
+  assert.match(rail, /\.conv-tab:not\(\.is-active\) \.conv-tab-name,[\s\S]*?\{display:none\}/, 'collapsed tabs show their mark and dot only');
+  assert.match(block(rail, '.conv-new{'), /height:\s*48px/, 'the fixed new-conversation action fills the strip');
+  assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation action is 44 wide');
+  assert.doesNotMatch(rail, /conv-pane-btn|pane-sheet/, 'the split entry moved to the topbar avatar stack');
+});
+
+test('the topbar split stack is a 44pt target with overlapping avatars', () => {
+  const stack = read('../src/components/split-stack.css');
+  assert.match(block(stack, '.split-stack{'), /height:\s*44px/, 'the stack fills the topbar control height');
+  assert.match(block(stack, '.split-stack{'), /min-width:\s*44px/, 'even one avatar keeps a 44pt target');
+  assert.match(block(stack, '.split-avatar{'), /width:\s*26px/, 'avatars are 26pt circles');
+  assert.match(block(stack, '.split-avatar + .split-avatar{'), /margin-left:\s*-9px/, 'avatars overlap like a facepile');
 });
 
 test('session actions and topbar buttons are 44pt on touch layouts', () => {

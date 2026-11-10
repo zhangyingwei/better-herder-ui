@@ -45,6 +45,7 @@ import {
 import { AgentMark } from './components/AgentMark';
 import { SubagentSwitcher } from './components/SubagentSwitcher';
 import { SessionRail } from './components/SessionRail';
+import { SplitStack } from './components/SplitStack';
 import { SplitMenu } from './components/SplitMenu';
 import { PaneTabs } from './components/PaneTabs';
 import { BrowserPaneView } from './components/BrowserPaneView';
@@ -851,6 +852,7 @@ export default function App() {
     completionSeen,
     attentionSeen,
   }) : [];
+  const activeRailCard = panel ? railCards.find(card => card.panel.id === panel.id) : undefined;
   const splitPanel = splitTarget ? visiblePanels.find(item => item.id === splitTarget.panelId) : undefined;
   const panelMenuTarget = panelMenu ? visiblePanels.find(item => item.id === panelMenu.panelId) : undefined;
   const splitPaneCount = splitPanel && state ? mergePaneEntries(
@@ -935,8 +937,13 @@ export default function App() {
   }
   // The Agent tab switch is this view's own move before it reaches the shared
   // default. Both ids are written so a later browser selection knows where to
-  // return when the mirror goes away.
-  function chooseAgent(id: string) { if (!panel) return; setLocalAgents(previous => ({ ...previous, [panel.id]: id })); patchPanelUi({ activeAgentId: id, activePaneId: id }); }
+  // return when the mirror goes away. `chooseAgentIn` lets the phone split
+  // stack pick an Agent without the transcript staying on the previous one.
+  function chooseAgentIn(targetPanelId: string, id: string) {
+    setLocalAgents(previous => ({ ...previous, [targetPanelId]: id }));
+    patchPanelUiFor(targetPanelId, { activeAgentId: id, activePaneId: id });
+  }
+  function chooseAgent(id: string) { if (panel) chooseAgentIn(panel.id, id); }
   // Non-Agent panes (a browser mirror or a plain terminal) are selected by pane
   // id alone; `activeAgentId` stays put as the fallback to return to.
   function choosePane(id: string) {
@@ -2154,7 +2161,22 @@ export default function App() {
         </span>
         <span className="title-meta-sep" aria-hidden="true">·</span>
         <span className="title-counts">{currentStats.conversations} 个对话 · {currentStats.panes} 个分屏{currentStats.waiting > 0 && <> · <span className="title-waiting">{currentStats.waiting} 个等待</span></>}</span>
-      </span> : panel && <TitleMeta panel={panel} project={project} projectRepo={projectRepo} mobile={mobile} />}</div>{panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}:${mobile}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} panelOpen={panelUi.toolOpen && panelUi.toolTab === 'subagents'} onOpenPanel={mobile ? undefined : () => { setSubagentListRequest(request => request + 1); patchPanelUi({ toolOpen: true, toolTab: 'subagents' }); }} />}{session && !mobile && <button className="icon-button" title={topbarAddsSplit ? '新建分屏' : '新建对话'} aria-label={topbarAddsSplit ? '新建分屏' : '新建对话'} disabled={!topbarAddsSplit && creatingConversationFor === session.id} onClick={event => { if (topbarAddsSplit && panel) openSplitMenu(panel.id, event.currentTarget, true); else void newConversation(session.id); }}>{!topbarAddsSplit && creatingConversationFor === session.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="plus" />}</button>}{mobile && panel && <button className="icon-button" title="对话操作" aria-label="对话操作" aria-haspopup="menu" aria-expanded={panelMenu?.panelId === panel.id} onClick={event => openPanelMenu(panel, event.currentTarget)}><Glyph name="more" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
+      </span> : panel && <TitleMeta panel={panel} project={project} projectRepo={projectRepo} mobile={mobile} />}</div>{panel && project && subagents.length > 0 && <SubagentSwitcher key={`${panel.id}:${agent?.id ?? ''}:${mobile}`} subagents={subagents} messages={state?.messages ?? []} runs={state?.runs ?? []} project={project} onOpenFile={openFile} panelOpen={panelUi.toolOpen && panelUi.toolTab === 'subagents'} onOpenPanel={mobile ? undefined : () => { setSubagentListRequest(request => request + 1); patchPanelUi({ toolOpen: true, toolTab: 'subagents' }); }} />}{session && !mobile && <button className="icon-button" title={topbarAddsSplit ? '新建分屏' : '新建对话'} aria-label={topbarAddsSplit ? '新建分屏' : '新建对话'} disabled={!topbarAddsSplit && creatingConversationFor === session.id} onClick={event => { if (topbarAddsSplit && panel) openSplitMenu(panel.id, event.currentTarget, true); else void newConversation(session.id); }}>{!topbarAddsSplit && creatingConversationFor === session.id ? <span className="panel-loading-spinner" aria-hidden="true" /> : <Glyph name="plus" />}</button>}{mobile && activeRailCard && <SplitStack
+        card={activeRailCard}
+        tablet={tablet}
+        completionSeen={completionSeen}
+        attentionSeen={attentionSeen}
+        onSelectPane={paneId => {
+          if (!panel) return;
+          // The transcript renders from the panel's remembered Agent, so an
+          // Agent pick has to move both selections or the topbar and the
+          // conversation disagree.
+          const paneAgent = state?.agents.some(item => item.id === paneId && !item.parentAgentId);
+          if (paneAgent) chooseAgentIn(panel.id, paneId);
+          else patchPanelUiFor(panel.id, { activePaneId: paneId });
+        }}
+        onCreateSplit={anchor => { if (panel) openSplitMenu(panel.id, anchor); }}
+      />}{mobile && panel && <button className="icon-button" title="对话操作" aria-label="对话操作" aria-haspopup="menu" aria-expanded={panelMenu?.panelId === panel.id} onClick={event => openPanelMenu(panel, event.currentTarget)}><Glyph name="more" /></button>}{panel && <button className={`icon-button ${panelUi.toolOpen ? 'active' : ''}`} title={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-label={panelUi.toolOpen ? '关闭工具面板' : '打开工具面板'} aria-expanded={panelUi.toolOpen} onClick={() => { if (panelUi.toolOpen) closeTools(); else patchPanelUi({ toolOpen: true }); }}><Glyph name="panel" /></button>}</header>
       <AttentionBanner agents={waiting} projects={visibleProjects} panels={visiblePanels} onJump={jumpToAgent} />
       {offlineVisible && <div className="offline-notice" role="status"><i aria-hidden="true" /><span>离线，正在重连…</span><span className="offline-notice-hint">草稿会保留</span></div>}
       <div className="workspace-body">
@@ -2167,19 +2189,8 @@ export default function App() {
             activePanelId={panel?.id ?? ''}
             closingId={closingPanel?.id}
             creating={creatingConversationFor === session.id}
-            completionSeen={completionSeen}
-            attentionSeen={attentionSeen}
-            tablet={tablet}
             onSelectPanel={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
-            onSelectPane={(targetId, paneId) => {
-              const target = visiblePanels.find(item => item.id === targetId);
-              if (!target) return;
-              const paneAgent = state?.agents.some(item => item.id === paneId && !item.parentAgentId);
-              showPanel(target);
-              patchPanelUiFor(targetId, paneAgent ? { activeAgentId: paneId, activePaneId: paneId } : { activePaneId: paneId });
-            }}
             onCreateConversation={() => void newConversation(session.id)}
-            onCreateSplit={openSplitMenu}
           /> : panel && paneTabsVisible(panes) && <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}
           {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </section>
