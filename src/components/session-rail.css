@@ -1,9 +1,10 @@
-/* B: the phone / iPad-portrait conversation strip. Tabs overlap like a deck:
-   only the current conversation expands with its title; the others show their
-   Agent mark and tone dot. The right end is fixed to the new-conversation
-   button; the split indicator moved to the topbar avatar stack. */
+/* B: the phone / iPad-portrait conversation strip. When every tab fits, they
+   sit side by side at full width. When they do not, the non-current tabs fold
+   into narrow mark + tone dot cards that overlap like a deck, while the current
+   tab keeps its title. The split indicator lives in the topbar avatar stack;
+   the right end is fixed to the new-conversation button. */
 .conversation-tabs{
-  flex:none;display:flex;align-items:stretch;height:48px;
+  flex:none;display:flex;align-items:stretch;height:44px;
   background:#fbfaf5;border-bottom:1px solid var(--color-line);
   position:relative;z-index:6;
 }
@@ -15,29 +16,28 @@
   background:linear-gradient(to right,rgba(251,250,245,0),#fbfaf5);
 }
 .conv-tabs-scroll{
-  position:relative;display:flex;align-items:stretch;height:48px;
-  flex:1;min-width:0;padding-left:18px;
+  position:relative;display:flex;align-items:stretch;height:44px;
+  flex:1;min-width:0;padding-left:8px;
   overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;
   scrollbar-width:none;touch-action:pan-x;
 }
 .conv-tabs-scroll::-webkit-scrollbar{display:none}
-/* 44px stays exposed after the 10px overlap with the next tab. */
 .conv-tab{
-  position:relative;display:flex;align-items:center;justify-content:center;gap:4px;flex:none;
-  width:54px;height:48px;padding:0;margin-left:-10px;overflow:hidden;
+  position:relative;display:flex;align-items:center;gap:6px;flex:none;
+  width:100px;height:44px;padding:0 10px;overflow:hidden;
   color:var(--color-muted);text-align:left;
-  border:1px solid #e5e4da;border-bottom:0;border-radius:10px 10px 0 0;
-  background:#f1f0e9;
+  border:1px solid #e5e4da;border-bottom:0;border-left:0;border-radius:0;
+  background:#f4f3ec;
   transition:width var(--dur-base) ease,background-color var(--dur-base) ease,border-color var(--dur-base) ease;
 }
-.conv-tab:first-child{margin-left:0}
+.conv-tab:first-child{border-left:1px solid #e5e4da}
 .conv-tab.is-active{
-  width:168px;padding:0 10px;justify-content:flex-start;gap:6px;z-index:2;
+  width:168px;z-index:2;
   background:var(--color-white);border-color:#e0dfd4;color:var(--color-ink);
 }
 .conv-tab.is-active::after{
   content:'';position:absolute;left:10px;right:10px;bottom:0;height:2px;
-  border-radius:2px 2px 0 0;background:var(--color-accent);
+  background:var(--color-accent);
 }
 .conv-tab:disabled{opacity:.55}
 .conv-tab-mark{width:12px;height:12px;display:grid;place-items:center;flex:none;color:var(--color-muted)}
@@ -47,11 +47,6 @@
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
 }
 .conv-tab.is-active .conv-tab-name{color:var(--color-accent-ink);font-weight:600}
-/* A collapsed tab has room for the mark and its tone dot only. */
-.conv-tab:not(.is-active) .conv-tab-name,
-.conv-tab:not(.is-active) .unread-count,
-.conv-tab:not(.is-active) .attention-dot,
-.conv-tab:not(.is-active) .unread-dot{display:none}
 .conv-tab-dot{width:5px;height:5px;border-radius:50%;background:#c4c3b9;flex:none}
 .conv-tab-dot.is-running{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
 .conv-tab-dot.is-attention{background:var(--color-warning-dot)}
@@ -59,20 +54,35 @@
 .conv-tab-dot.is-error{background:var(--color-danger)}
 .conv-tab .unread-count{margin-left:-2px}
 
+/* Overflow only: fold the non-current tabs into mark + tone dot cards. The
+   expanded tab never overlaps a neighbour, so its title and both edge cards
+   stay fully readable. */
+.conversation-tabs.is-compact .conv-tab:not(.is-active){
+  width:54px;padding:0;gap:4px;justify-content:center;
+  border-left:0;box-shadow:-3px 0 6px #2b2b220f;
+}
+.conversation-tabs.is-compact .conv-tab:not(.is-active) .conv-tab-name,
+.conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-count,
+.conversation-tabs.is-compact .conv-tab:not(.is-active) .attention-dot,
+.conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-dot{display:none}
+.conversation-tabs.is-compact .conv-tab:not(.is-active) + .conv-tab:not(.is-active){margin-left:-10px}
+
 /* Fixed right end: only the always-visible new conversation remains. */
 .conversation-tabs-actions{
-  display:flex;flex:none;align-items:stretch;height:48px;
+  display:flex;flex:none;align-items:stretch;height:44px;
   position:relative;z-index:2;background:#fbfaf5;
 }
 .conv-new{
-  width:44px;flex:none;height:48px;position:relative;display:flex;align-items:center;justify-content:center;
+  width:44px;flex:none;height:44px;position:relative;display:flex;align-items:center;justify-content:center;
   border-left:1px solid rgba(85,85,75,.1);background:transparent;color:var(--color-accent-ink);
 }
 .conv-new:disabled{opacity:1}
 .conv-new .notice-spinner{color:var(--color-accent-ink)}
 
-/* iPad portrait is touch and wider: one more word fits the expanded tab. */
+/* iPad portrait is touch and wider: the plain layout holds more tabs and the
+   expanded title gets one more word. */
 @media (min-width:600px) and (max-width:959px){
   .conv-tab.is-active{width:190px}
-  .conv-tab:not(.is-active){width:58px}
+  .conv-tab:not(.is-active){width:128px}
+  .conversation-tabs.is-compact .conv-tab:not(.is-active){width:58px}
 }

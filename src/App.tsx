@@ -2189,6 +2189,7 @@ export default function App() {
             activePanelId={panel?.id ?? ''}
             closingId={closingPanel?.id}
             creating={creatingConversationFor === session.id}
+            tablet={tablet}
             onSelectPanel={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
             onCreateConversation={() => void newConversation(session.id)}
           /> : panel && paneTabsVisible(panes) && <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}

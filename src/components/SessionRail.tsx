@@ -1,26 +1,51 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ConversationCard } from '../conversations';
 import { AgentMark } from './AgentMark';
 import { Icon } from '../ui';
+import { RAIL_TAB_PADDING, railTabsCompact } from '../session-rail-layout';
 import './session-rail.css';
 
 /**
- * B: the phone / iPad-portrait conversation strip. Each conversation is an
- * overlapping tab: only the current one is expanded with its title, the rest
- * show their Agent mark and tone dot. The right end pins the always-visible
- * new-conversation button; the split indicator lives in the topbar's avatar
- * stack instead of competing with the tabs for width.
+ * B: the phone / iPad-portrait conversation strip. The current conversation is
+ * wider and shows its title. If every tab fits, the rest show their titles
+ * too; only when the row overflows do they fold into overlapping mark + tone
+ * dot cards. The right end pins the always-visible new-conversation button;
+ * the split indicator lives in the topbar's avatar stack instead of competing
+ * with the tabs for width.
  */
-export function SessionRail({ cards, activePanelId, closingId, creating, onSelectPanel, onCreateConversation }: {
+export function SessionRail({ cards, activePanelId, closingId, creating, tablet, onSelectPanel, onCreateConversation }: {
   cards: ConversationCard[];
   activePanelId: string;
   closingId?: string;
   creating?: boolean;
+  /** iPad portrait: wider tabs before the row has to collapse. */
+  tablet: boolean;
   onSelectPanel: (panelId: string) => void;
   onCreateConversation: () => void;
 }) {
   const tabsRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  // Start from the viewport so a narrow row does not paint full-width tabs for
+  // one frame before the measurement lands. The Scroll row is the page width
+  // minus the fixed new-conversation action; the row's own padding is
+  // subtracted below.
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && railTabsCompact({
+    count: cards.length,
+    available: window.innerWidth - 44 - RAIL_TAB_PADDING,
+    tablet,
+  }));
+
+  // Collapse only when the row cannot hold the normal widths; a resize (or a
+  // rotation) brings the plain tabs back as soon as they fit again.
+  useLayoutEffect(() => {
+    const node = tabsRef.current;
+    if (!node) return;
+    const sync = () => setCompact(railTabsCompact({ count: cards.length, available: node.clientWidth - RAIL_TAB_PADDING, tablet }));
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [cards.length, tablet]);
 
   // Keep the current tab in sight without scrolling the page under the strip.
   // A width transition is still running when this effect fires, so measure
@@ -35,10 +60,10 @@ export function SessionRail({ cards, activePanelId, closingId, creating, onSelec
     };
     const timer = window.setTimeout(scroll, 220);
     return () => window.clearTimeout(timer);
-  }, [activePanelId, cards.length]);
+  }, [activePanelId, cards.length, compact]);
 
   return <>
-    <div className="conversation-tabs" role="tablist" aria-label="对话" data-edge-swipe="ignore">
+    <div className={`conversation-tabs${compact ? ' is-compact' : ''}`} role="tablist" aria-label="对话" data-edge-swipe="ignore">
       <div ref={tabsRef} className="conv-tabs-scroll">
         {cards.map(card => {
           const current = card.panel.id === activePanelId;

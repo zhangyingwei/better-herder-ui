@@ -49,12 +49,12 @@ function card(id: string, title: string, agents: Agent[], activePaneId: string):
 function render(cards: ConversationCard[], activePanelId: string, creating = false) {
   assert.equal(typeof compiled.exports.SessionRail, 'function', 'SessionRail must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.SessionRail, {
-    cards, activePanelId, creating,
+    cards, activePanelId, creating, tablet: false,
     onSelectPanel: () => {}, onCreateConversation: () => {},
   }));
 }
 
-test('each conversation is a tab in a 48px strip, current one selected', () => {
+test('each conversation is a tab in the 44px strip, current one selected', () => {
   const html = render([
     card('t1', '重构登录', ['a1', 'a2'].map(id => agent(id, 't1')), 'a2'),
     card('t2', '修 CI', [agent('b1', 't2', { status: 'queued', attentionSeq: 2 })], 'b1'),

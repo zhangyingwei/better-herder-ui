@@ -19,15 +19,17 @@ function block(css: string, selector: string): string {
  * These are the targets the verifier measured below 44pt. Their visual size
  * stays small; the boxes around them grow so a finger can hit them.
  */
-test('phone conversation tabs overlap and stay 44pt tall', () => {
+test('phone conversation tabs stay 44pt tall and square, and only collapse when they overflow', () => {
   const rail = read('../src/components/session-rail.css');
   const tab = block(rail, '.conv-tab{');
-  assert.match(tab, /height:\s*48px/, 'each conversation tab is 48 high');
-  assert.match(tab, /width:\s*54px/, 'a collapsed tab is 54 wide');
-  assert.match(tab, /margin-left:\s*-10px/, 'adjacent tabs overlap by 10, leaving 44px exposed');
-  assert.match(rail, /\.conv-tab\.is-active\{[^}]*width:168px/s, 'only the current tab expands');
-  assert.match(rail, /\.conv-tab:not\(\.is-active\) \.conv-tab-name,[\s\S]*?\{display:none\}/, 'collapsed tabs show their mark and dot only');
-  assert.match(block(rail, '.conv-new{'), /height:\s*48px/, 'the fixed new-conversation action fills the strip');
+  assert.match(tab, /height:\s*44px/, 'each conversation tab is 44 high');
+  assert.match(tab, /width:\s*100px/, 'the plain layout gives every tab its title width');
+  assert.match(tab, /border-radius:\s*0/, 'tabs keep square corners');
+  assert.match(rail, /\.conv-tab\.is-active\{[^}]*width:168px/s, 'the current tab is wider');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\)\{[^}]*width:54px/s, 'only the overflow layout narrows the other tabs');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \+ \.conv-tab:not\(\.is-active\)\{margin-left:-10px\}/, 'collapsed neighbours overlap by 10');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name,[\s\S]*?\{display:none\}/, 'collapsed tabs show their mark and dot only');
+  assert.match(block(rail, '.conv-new{'), /height:\s*44px/, 'the fixed new-conversation action fills the strip');
   assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation action is 44 wide');
   assert.doesNotMatch(rail, /conv-pane-btn|pane-sheet/, 'the split entry moved to the topbar avatar stack');
 });
