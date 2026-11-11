@@ -29,9 +29,11 @@ test('phone conversation tabs stay 44pt tall and square, and only collapse when 
   assert.match(rail, /\.conv-tab\.is-active\{[^}]*border-bottom-color:transparent/s, 'the current tab opens into the conversation instead of sitting on the baseline');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\)\{[^}]*width:54px/s, 'only the overflow layout narrows the other tabs');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \+ \.conv-tab:not\(\.is-active\)\{margin-left:-10px\}/, 'collapsed neighbours overlap by 10');
-  assert.match(rail, /\.conv-tab-underline\{[^}]*transform-origin:left bottom/s, 'the active edge slides with a transform instead of resizing the tab');
+  assert.match(rail, /\.conv-tab\.is-active\{[^}]*inset 0 -2px 0 var\(--color-accent\)/s, 'the accent edge belongs to the active tab and grows with it');
+  assert.match(rail, /\.conv-tab\{[^}]*transition:width 220ms/s, 'the active tab expands on a width transition instead of snapping');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab\.is-active \.conv-tab-name\{[^}]*transition:opacity 90ms[^}]*130ms/s, 'the expanding title waits until the box can hold it');
   assert.match(rail, /\.conv-tab-name\{[^}]*white-space:nowrap/s, 'the title stays on one line so the width transition cannot reflow it');
-  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name\{[^}]*opacity:0/s, 'collapsed tabs fade the title out instead of popping the layout');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name\{[^}]*opacity:0/s, 'collapsed tabs hide the title at once instead of leaving clipped glyphs');
   assert.match(block(rail, '.conv-new{'), /height:\s*44px/, 'the fixed new-conversation action fills the strip');
   assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation action is 44 wide');
   assert.doesNotMatch(rail, /conv-pane-btn|pane-sheet/, 'the split entry moved to the topbar avatar stack');

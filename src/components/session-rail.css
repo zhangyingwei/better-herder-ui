@@ -30,12 +30,17 @@
   color:var(--color-muted);text-align:left;
   border:1px solid #e5e4da;border-left:0;border-radius:0;
   background:#f4f3ec;
-  transition:background-color var(--dur-base) ease,border-color var(--dur-base) ease,color var(--dur-base) ease;
+  /* The active tab expands in place: width, padding and the collapsed-neighbour
+     overlap animate together, so the deck slides open instead of snapping. */
+  transition:width 220ms var(--ease-out),padding 220ms var(--ease-out),margin-left 220ms var(--ease-out),
+    background-color var(--dur-base) ease,border-color var(--dur-base) ease,color var(--dur-base) ease;
 }
 .conv-tab:first-child{border-left:1px solid #e5e4da}
 .conv-tab.is-active{
   width:168px;z-index:2;
   background:var(--color-white);border-color:#e0dfd4;border-bottom-color:transparent;color:var(--color-ink);
+  /* The accent edge belongs to the tab, so it grows with the card. */
+  box-shadow:inset 0 -2px 0 var(--color-accent);
 }
 /* The current tab opens into the conversation: its accent edge replaces the
    row's baseline instead of sitting on top of a second line. */
@@ -62,24 +67,21 @@
   width:54px;padding:0 16px;gap:4px;
   border-left:0;box-shadow:-3px 0 6px #2b2b220f;
 }
-/* Out of flow while collapsed: the mark and dot stay centred, and the title
-   fades in as the tab expands instead of popping and reflowing the label. */
+/* Out of flow while collapsed: the mark and dot stay centred. A collapsing
+   tab drops its title at once (fading it while the width shrinks would leave
+   clipped glyphs behind); the expanding tab gets the title only once the box
+   is wide enough to hold it. */
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .conv-tab-name{
   position:absolute;left:0;right:0;opacity:0;visibility:hidden;
+  transition:none;
+}
+.conversation-tabs.is-compact .conv-tab.is-active .conv-tab-name{
+  transition:opacity 90ms var(--ease-out) 130ms;
 }
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-count,
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .attention-dot,
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-dot{display:none}
 .conversation-tabs.is-compact .conv-tab:not(.is-active) + .conv-tab:not(.is-active){margin-left:-10px}
-
-/* The active edge is its own layer: sliding it with a transform keeps the
-   switch off the layout path, so changing tab widths never animates reflow. */
-.conv-tab-underline{
-  position:absolute;left:0;bottom:0;width:1px;height:2px;z-index:3;
-  pointer-events:none;background:var(--color-accent);
-  transform-origin:left bottom;
-  transition:transform 180ms var(--ease-out);
-}
 
 /* Fixed right end: only the always-visible new conversation remains. */
 .conversation-tabs-actions{
