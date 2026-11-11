@@ -29,7 +29,8 @@ test('phone conversation tabs stay 44pt tall and square, and only collapse when 
   assert.match(rail, /\.conv-tab\.is-active\{[^}]*border-bottom-color:transparent/s, 'the current tab opens into the conversation instead of sitting on the baseline');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\)\{[^}]*width:54px/s, 'only the overflow layout narrows the other tabs');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \+ \.conv-tab:not\(\.is-active\)\{margin-left:-10px\}/, 'collapsed neighbours overlap by 10');
-  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name,[\s\S]*?\{display:none\}/, 'collapsed tabs show their mark and dot only');
+  assert.match(rail, /\.conv-tab-name\{[^}]*white-space:nowrap/s, 'the title stays on one line so the width transition cannot reflow it');
+  assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name\{[^}]*opacity:0/s, 'collapsed tabs fade the title out instead of popping the layout');
   assert.match(block(rail, '.conv-new{'), /height:\s*44px/, 'the fixed new-conversation action fills the strip');
   assert.match(block(rail, '.conv-new{'), /width:\s*44px/, 'the new-conversation action is 44 wide');
   assert.doesNotMatch(rail, /conv-pane-btn|pane-sheet/, 'the split entry moved to the topbar avatar stack');

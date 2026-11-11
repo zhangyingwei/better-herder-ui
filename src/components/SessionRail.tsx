@@ -58,7 +58,7 @@ export function SessionRail({ cards, activePanelId, closingId, creating, tablet,
       if (left >= strip.scrollLeft && right <= strip.scrollLeft + strip.clientWidth) return;
       strip.scrollTo({ left: Math.max(0, left - (strip.clientWidth - tab.offsetWidth) / 2), behavior: 'smooth' });
     };
-    const timer = window.setTimeout(scroll, 220);
+    const timer = window.setTimeout(scroll, 240);
     return () => window.clearTimeout(timer);
   }, [activePanelId, cards.length, compact]);
 

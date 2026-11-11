@@ -702,3 +702,18 @@
   .cv-config-sheet-retry { flex: none; min-height: 30px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-white); font-size: var(--text-base); font-weight: 600; }
 }
 @keyframes cv-sheet-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Phone tab switch: the entering conversation follows the tab order. The
+   outgoing view is replaced at once; the short fade keeps the handoff from
+   flashing, and the 16px slide gives the tab direction without flying. */
+.conversation-switch { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.conversation-switch.is-forward { animation: cv-switch-forward 200ms var(--ease-out); }
+.conversation-switch.is-backward { animation: cv-switch-backward 200ms var(--ease-out); }
+@keyframes cv-switch-forward {
+  from { opacity: 0; transform: translate3d(16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes cv-switch-backward {
+  from { opacity: 0; transform: translate3d(-16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
