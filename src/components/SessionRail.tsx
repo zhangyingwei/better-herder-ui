@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ConversationCard } from '../conversations';
 import { AgentMark } from './AgentMark';
+import { StatusMark } from './StatusMark';
 import { Icon } from '../ui';
 import { RAIL_TAB_PADDING, railTabsCompact } from '../session-rail-layout';
 import './session-rail.css';
@@ -80,10 +81,8 @@ export function SessionRail({ cards, activePanelId, closingId, creating, tablet,
               {card.primaryAgent ? <AgentMark kind={card.primaryAgent.kind} size={12} /> : <Icon name="terminal" size={12} />}
             </span>
             <span className="conv-tab-name">{card.panel.title}</span>
-            {card.attention && <i className="attention-dot" aria-hidden="true" />}
             {card.unread > 1 && <span className="unread-count" role="img" aria-label={`${card.unread} 个已完成未读`}>{card.unread}</span>}
-            {!card.attention && card.unread === 1 && <i className="unread-dot" aria-hidden="true" />}
-            <i className={`conv-tab-dot is-${card.tone}`} aria-hidden="true" />
+            <StatusMark tone={card.tone} size={compact && !current ? 'sm' : 'md'} />
           </button>;
         })}
       </div>

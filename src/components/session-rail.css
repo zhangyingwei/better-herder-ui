@@ -53,18 +53,14 @@
   opacity:1;transition:opacity 160ms var(--ease-out);
 }
 .conv-tab.is-active .conv-tab-name{color:var(--color-accent-ink);font-weight:600}
-.conv-tab-dot{width:5px;height:5px;border-radius:50%;background:#c4c3b9;flex:none}
-.conv-tab-dot.is-running{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
-.conv-tab-dot.is-attention{background:var(--color-warning-dot)}
-.conv-tab-dot.is-unread{background:var(--color-accent)}
-.conv-tab-dot.is-error{background:var(--color-danger)}
+.conv-tab .status-mark{margin-left:1px}
 .conv-tab .unread-count{margin-left:-2px}
 
 /* Overflow only: fold the non-current tabs into mark + tone dot cards. The
    expanded tab never overlaps a neighbour, so its title and both edge cards
    stay fully readable. */
 .conversation-tabs.is-compact .conv-tab:not(.is-active){
-  width:54px;padding:0 16px;gap:4px;
+  width:54px;padding:0 14px;gap:4px;
   border-left:0;box-shadow:-3px 0 6px #2b2b220f;
 }
 /* Out of flow while collapsed: the mark and dot stay centred. A collapsing
@@ -78,9 +74,7 @@
 .conversation-tabs.is-compact .conv-tab.is-active .conv-tab-name{
   transition:opacity 90ms var(--ease-out) 130ms;
 }
-.conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-count,
-.conversation-tabs.is-compact .conv-tab:not(.is-active) .attention-dot,
-.conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-dot{display:none}
+.conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-count{display:none}
 .conversation-tabs.is-compact .conv-tab:not(.is-active) + .conv-tab:not(.is-active){margin-left:-10px}
 
 /* Fixed right end: only the always-visible new conversation remains. */

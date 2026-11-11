@@ -47,40 +47,46 @@ function render(target: ConversationCard) {
   assert.equal(typeof compiled.exports.SplitStack, 'function', 'SplitStack must be exported');
   return renderToStaticMarkup(createElement(compiled.exports.SplitStack, {
     card: target, tablet: false, completionSeen: {}, attentionSeen: {},
-    onSelectPane: () => {}, onCreateSplit: () => {},
+    onSelectPane: () => {}, onCreateSplit: () => {}, onCloseAgent: () => {}, onClosePane: () => {},
   }));
 }
 
-test('the topbar stack leads with the current pane and shows a tone dot per avatar', () => {
+test('the floating switcher keeps every pane in Herdr order and marks the current one', () => {
   const html = render(card('t1', '重构登录', [
     agent('p1', 't1'),
     agent('p2', 't1', { status: 'running' }),
   ], 'p2'));
-  assert.match(html, /class="split-stack" aria-label="分屏：2 个，切换或新建"/);
+  assert.match(html, /class="split-stack" role="toolbar" aria-label="分屏"/);
   assert.equal((html.match(/class="split-avatar /g) ?? []).length, 2, 'one avatar per pane');
   const active = html.indexOf('split-avatar is-running is-active');
   const idle = html.indexOf('split-avatar is-idle');
   assert.ok(active >= 0, 'the current pane avatar is marked active and keeps its running tone');
-  assert.ok(idle >= 0, 'an idle pane gets the idle tone');
-  assert.ok(active < idle, 'the current pane leads the stack');
+  assert.ok(idle >= 0, 'an idle pane keeps its idle tone');
+  assert.ok(idle < active, 'avatars keep Herdr order instead of moving the active pane first');
+  assert.match(html, /aria-label="p2，运行中，当前分屏"/);
+  assert.match(html, /aria-current="true"/);
   assert.match(html, /title="p2 · 运行中"/);
+  assert.match(html, /class="split-add"/, 'the trailing + is the add/manage entry');
+  assert.match(html, /aria-label="新建或管理分屏"/);
 });
 
-test('panes beyond the third fold into +N', () => {
+test('every pane gets its own avatar; nothing folds into a count', () => {
   const html = render(card('t1', '多分屏', ['p1', 'p2', 'p3', 'p4', 'p5'].map(id => agent(id, 't1')), 'p1'));
-  assert.equal((html.match(/class="split-avatar /g) ?? []).length, 3, 'at most three avatars stay legible');
-  assert.match(html, /class="split-avatar-more" aria-hidden="true">\+2</);
+  assert.equal((html.match(/class="split-avatar /g) ?? []).length, 5, 'all five panes stay visible');
+  assert.doesNotMatch(html, /split-avatar-more/, 'there is no +N overflow badge any more');
 });
 
-test('an empty conversation offers the split placeholder as the entry', () => {
+test('an empty conversation offers only the add/manage entry', () => {
   const html = render(card('t1', '空白', [], ''));
-  assert.match(html, /class="split-stack" aria-label="新建分屏"/);
-  assert.match(html, /class="split-avatar is-add"/);
+  assert.match(html, /class="split-stack" role="toolbar" aria-label="分屏"/);
+  assert.equal((html.match(/class="split-avatar /g) ?? []).length, 0, 'there is no pane avatar to show');
+  assert.match(html, /class="split-add"/);
   assert.doesNotMatch(html, /pane-sheet/, 'the sheet opens on tap, not on the first render');
 });
 
-test('one pane shows one avatar and no overflow badge', () => {
+test('one pane shows one avatar and the add entry', () => {
   const html = render(card('t1', '唯一', [agent('p1', 't1')], 'p1'));
   assert.equal((html.match(/class="split-avatar /g) ?? []).length, 1, 'one pane means one avatar');
+  assert.match(html, /class="split-add"/);
   assert.doesNotMatch(html, /split-avatar-more/, 'nothing is hidden');
 });

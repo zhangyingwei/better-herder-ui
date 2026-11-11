@@ -1,0 +1,63 @@
+/* Status marks: the shape says the state, the animation only reinforces it.
+   Running is three staggered ticks (still readable frozen), a filled check is a
+   completion waiting to be read, and a quiet check is one already read. */
+.status-mark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: var(--radius-circle);
+}
+.status-mark--sm { width: 10px; height: 10px; }
+
+/* Running: bars rise and fall out of phase. */
+.status-mark.is-running { align-items: flex-end; gap: 1.5px; }
+.status-mark--sm.is-running { gap: 1px; }
+.status-mark.is-running i {
+  width: 2.5px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  transform-origin: bottom;
+  animation: status-bars .9s ease-in-out infinite;
+}
+.status-mark--sm.is-running i { width: 2px; height: 8px; }
+.status-mark.is-running i:nth-child(1) { animation-delay: -.3s; }
+.status-mark.is-running i:nth-child(2) { animation-delay: -.15s; }
+.status-mark.is-running i:nth-child(3) { animation-delay: -.45s; }
+@keyframes status-bars {
+  0%, 100% { transform: scaleY(.35); }
+  50% { transform: scaleY(1); }
+}
+
+/* Unread completion: a filled check, the strongest end-of-run signal. */
+.status-mark.is-unread {
+  background: var(--color-accent);
+  color: var(--color-white);
+  box-shadow: 0 0 0 3px #3f725414;
+  animation: status-stamp .35s cubic-bezier(.2, .9, .3, 1.25);
+}
+.status-mark.is-unread svg { width: 8px; height: 8px; }
+.status-mark--sm.is-unread { box-shadow: 0 0 0 2px #3f725414; }
+.status-mark--sm.is-unread svg { width: 6px; height: 6px; }
+
+/* Read completion: it happened, there is nothing left to do. */
+.status-mark.is-done { background: #e4e4dd; color: #8b9489; }
+.status-mark.is-done svg { width: 8px; height: 8px; }
+.status-mark--sm.is-done svg { width: 6px; height: 6px; }
+
+/* Waiting and failure keep the dot vocabulary; the colour already carries it. */
+.status-mark > i { display: block; border-radius: var(--radius-circle); }
+.status-mark.is-attention > i { width: 6px; height: 6px; background: var(--color-warning-dot); }
+.status-mark.is-error > i { width: 6px; height: 6px; background: var(--color-danger); }
+.status-mark.is-idle > i { width: 5px; height: 5px; background: #c4c3b9; }
+.status-mark--sm.is-attention > i,
+.status-mark--sm.is-error > i { width: 5px; height: 5px; }
+
+@keyframes status-stamp {
+  from { transform: scale(.55); opacity: .25; }
+  to { transform: scale(1); opacity: 1; }
+}

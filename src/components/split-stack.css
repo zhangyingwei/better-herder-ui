@@ -1,39 +1,45 @@
-/* The phone topbar's split indicator: overlapping avatars, one per pane, and
-   the pane sheet it opens. Kept out of the conversation strip so the tabs keep
-   their width. */
+/* The phone split switcher floats at the top-right of the conversation: one
+   avatar per pane in Herdr order, no overlap. Tapping switches panes; the
+   trailing + opens the sheet that adds and closes them. */
 .split-stack{
-  flex:none;display:flex;align-items:center;justify-content:flex-end;height:44px;min-width:44px;padding:0 2px;
+  position:absolute;top:10px;right:12px;z-index:4;
+  display:flex;align-items:center;height:46px;max-width:calc(100% - 24px);padding:0 4px;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;touch-action:pan-x;scrollbar-width:none;
+  border:1px solid rgba(85,85,75,.12);border-radius:999px;
+  background:rgba(252,252,248,.9);
+  -webkit-backdrop-filter:blur(16px) saturate(160%);backdrop-filter:blur(16px) saturate(160%);
+  box-shadow:0 8px 24px -16px rgba(40,45,35,.5),inset 0 1px 0 #fff;
   -webkit-tap-highlight-color:transparent;
 }
-.split-avatar{
-  position:relative;width:26px;height:26px;border-radius:50%;flex:none;
+.split-stack::-webkit-scrollbar{display:none}
+.split-avatar,.split-add{
+  flex:none;width:40px;height:44px;padding:0;
+  display:grid;place-items:center;
+  -webkit-tap-highlight-color:transparent;
+}
+.split-avatar-face,.split-add-face{
+  position:relative;width:26px;height:26px;border-radius:50%;
   display:grid;place-items:center;background:var(--color-white);
   border:1px solid #e2e1d7;color:var(--color-muted-mid);
   box-shadow:0 1px 2px #2b2b220f;
+  transition:transform .14s ease,box-shadow .14s ease;
 }
-.split-avatar + .split-avatar{margin-left:-9px}
-.split-avatar.is-active{
-  z-index:3;box-shadow:0 0 0 2px var(--color-white),0 0 0 3.5px var(--color-accent);
+.split-avatar:active .split-avatar-face{transform:scale(.94)}
+.split-avatar.is-active .split-avatar-face{
+  box-shadow:0 0 0 2px var(--color-white),0 0 0 3.5px var(--color-accent);
 }
-.split-avatar.is-add{
+.split-add-face{
   background:#f4f3ec;border:1px dashed #d4d3c7;color:var(--color-muted);box-shadow:none;
 }
-/* The exposed sliver of a stacked avatar is its left edge, so the tone dot
-   sits bottom-left where the next avatar cannot cover it. */
+/* No overlap now, so the tone dot sits in the usual bottom-right corner. */
 .split-avatar-status{
-  position:absolute;left:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;
+  position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;
   background:#c4c3b9;box-shadow:0 0 0 1.5px var(--color-white);
 }
 .split-avatar.is-running .split-avatar-status{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
 .split-avatar.is-attention .split-avatar-status{background:var(--color-warning-dot)}
 .split-avatar.is-unread .split-avatar-status{background:var(--color-accent)}
 .split-avatar.is-error .split-avatar-status{background:var(--color-danger)}
-.split-avatar-more{
-  position:relative;flex:none;margin-left:-7px;min-width:22px;height:22px;padding:0 5px;
-  border-radius:11px;background:#ecebe3;color:var(--color-muted);
-  display:grid;place-items:center;font-size:10px;font-weight:600;
-  box-shadow:0 0 0 1.5px var(--color-white);
-}
 
 /* Pane sheet: switching and creating share one entry. Bottom sheet on phones,
    anchored popover on iPad portrait (the same content). */
@@ -65,13 +71,15 @@
   margin:0;padding:8px 18px 12px;font-size:12.5px;line-height:1.55;color:var(--color-muted);
 }
 .pane-list{display:flex;flex-direction:column;padding:0 0 4px}
+.pane-list-row-shell{display:flex;align-items:center;gap:2px}
+.pane-list-row-shell .ui-row{flex:1;min-width:0}
 .pane-list-row .ui-row-leading{width:20px}
 .pane-list-status{display:flex;align-items:center;gap:8px;color:var(--color-accent-ink)}
-.pane-dot{width:6px;height:6px;border-radius:50%;background:#b9b8ac;display:block;flex:none}
-.pane-dot.is-attention{background:var(--color-warning-dot)}
-.pane-dot.is-running{background:var(--color-accent);animation:pulse 2s ease-in-out infinite}
-.pane-dot.is-unread{background:var(--color-accent)}
-.pane-dot.is-error{background:var(--color-danger)}
+.pane-row-close{
+  flex:none;width:44px;height:44px;display:grid;place-items:center;
+  border-radius:var(--radius-md);color:var(--color-muted-faint);
+}
+.pane-row-close:hover,.pane-row-close:active{background:var(--color-fill-strong);color:var(--color-danger)}
 
 @media (min-width:600px) and (max-width:959px){
   .pane-list-row{min-height:44px}

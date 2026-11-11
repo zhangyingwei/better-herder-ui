@@ -1,0 +1,1096 @@
+<title>运行状态指示器</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* ── Tokens ───────────────────────────────────────────────────────
+     Warm paper + moss, taken from the workbench's own tokens.css so the
+     prototype reads as the same product, not a generic concept page.
+     Layout: phone stage left, option chooser right, notes below. */
+  :root {
+    --paper: #f4f3ed;
+    --surface: #ffffff;
+    --surface-2: #faf9f4;
+    --ink: #262622;
+    --ink-2: #55554c;
+    --muted: #8c8c83;
+    --muted-2: #a3a398;
+    --line: #e6e5db;
+    --line-strong: #d8d7cc;
+    --moss: #3f7254;
+    --moss-ink: #3c6849;
+    --moss-soft: #edf2ee;
+    --moss-line: #d5e3d6;
+    --amber: #9a7228;
+    --danger: #a64f44;
+
+    --font-ui: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft Yahei", sans-serif;
+    --font-ios: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding-block: 0 72px;
+    padding-left: max(18px, env(safe-area-inset-left, 0px));
+    padding-right: max(18px, env(safe-area-inset-right, 0px));
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { width: min(1060px, 100%); margin: 0 auto; }
+
+  /* ── Header ─────────────────────────────────────────────────────── */
+  .eyebrow {
+    margin: 40px 0 12px;
+    font: 600 10.5px/1 var(--font-mono);
+    letter-spacing: .14em;
+    color: var(--moss-ink);
+    text-transform: uppercase;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(27px, 4vw, 34px);
+    line-height: 1.25;
+    font-weight: 620;
+    letter-spacing: -.025em;
+    text-wrap: balance;
+  }
+  .lede {
+    max-width: 62ch;
+    margin: 14px 0 0;
+    color: var(--ink-2);
+    font-size: 14.5px;
+    line-height: 1.75;
+  }
+  .lede strong { font-weight: 600; color: var(--ink); }
+
+  /* ── Stage ──────────────────────────────────────────────────────── */
+  .stage {
+    display: grid;
+    grid-template-columns: minmax(0, 392px) minmax(0, 1fr);
+    gap: clamp(26px, 4vw, 48px);
+    align-items: start;
+    margin-top: 34px;
+  }
+  @media (max-width: 820px) {
+    .stage { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .phone-shell, .panel, .option, .agent-card, .p-tool { min-width: 0; }
+
+  .phone {
+    width: 100%;
+    max-width: min(392px, 100%);
+    margin: 0 auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 26px;
+    background: var(--surface);
+    box-shadow: 0 1px 0 #fff inset, 0 26px 60px -34px rgba(38, 42, 30, .45);
+    overflow: hidden;
+    font-family: var(--font-ios);
+    color: var(--ink);
+  }
+  .phone-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 60px;
+    padding: 0 13px;
+    border-bottom: 1px solid #efefe9;
+  }
+  .p-ico { display: grid; place-items: center; width: 34px; height: 34px; color: var(--ink-2); flex: none; }
+  .p-title { flex: 1; min-width: 0; }
+  .p-title strong { display: block; font-size: 15px; font-weight: 620; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p-title span { display: flex; align-items: center; gap: 4px; margin-top: 1px; font-size: 10px; color: var(--muted-2); }
+  .p-title svg { width: 9px; height: 9px; }
+
+  /* The real phone strip: active tab grows, the rest fold to mark + dot. */
+  .conv-tabs {
+    display: flex;
+    align-items: stretch;
+    height: 44px;
+    padding-left: 8px;
+    background: linear-gradient(to top, #e5e4da 0 1px, var(--surface) 1px);
+    overflow: hidden;
+  }
+  .conv-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    width: 54px;
+    height: 44px;
+    padding: 0 16px;
+    overflow: hidden;
+    border: 0;
+    border-left: 0;
+    background: #f4f3ec;
+    color: var(--muted);
+    font-family: inherit;
+    text-align: left;
+  }
+  .conv-tab:first-child { border-left: 1px solid #e5e4da; border-radius: 0; }
+  .conv-tab.is-active {
+    width: 168px;
+    padding: 0 10px;
+    background: var(--surface);
+    box-shadow: inset 0 -2px 0 var(--moss);
+    color: var(--ink);
+    z-index: 2;
+  }
+  .conv-tab + .conv-tab:not(.is-active) { margin-left: -10px; }
+  .tab-mark { display: grid; place-items: center; width: 12px; height: 12px; flex: none; color: var(--muted); }
+  .conv-tab.is-active .tab-mark { color: #d97757; }
+  .tab-name {
+    flex: 1; min-width: 0;
+    font-size: 12.5px; font-weight: 600; letter-spacing: -.1px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--moss-ink);
+  }
+  .tab-new { display: grid; place-items: center; width: 44px; flex: none; color: var(--moss-ink); border-left: 1px solid rgba(85,85,75,.1); }
+  .tab-new svg { width: 18px; height: 18px; }
+
+  /* Agent card rail */
+  .agent-rail {
+    display: flex;
+    gap: 8px;
+    padding: 8px 14px 8px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .agent-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2px;
+    width: 148px;
+    height: 56px;
+    padding: 7px 10px;
+    border-radius: 12px;
+    background: #f2f2ee;
+    text-align: left;
+  }
+  .agent-card.is-active { background: #fff; box-shadow: 0 0 0 1px var(--moss-line), 0 0 0 3px #edf2ee; }
+  .card-top { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+  .card-mark { display: grid; place-items: center; width: 13px; height: 13px; margin-top: 2px; flex: none; color: var(--muted); }
+  .agent-card.is-active .card-mark { color: #d97757; }
+  .card-name {
+    min-width: 0;
+    font-size: 11.5px; line-height: 1.25; font-weight: 500; color: var(--ink-2);
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .agent-card.is-active .card-name { color: var(--ink); font-weight: 650; }
+  .card-state { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 10.5px; line-height: 1.3; color: var(--muted); }
+  .card-state span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .card-state.is-running { color: var(--moss); }
+  .card-state.is-done { color: var(--moss); }
+  .card-state.is-idle { color: var(--muted); }
+
+  /* Conversation body */
+  .p-body { padding: 12px 16px 4px; min-height: 218px; background: var(--surface); }
+  .p-tool {
+    display: flex; align-items: center; gap: 8px;
+    min-height: 30px;
+    font-size: 12px; color: #777771;
+  }
+  .p-tool + .p-tool { margin-top: 2px; }
+  .p-tool .t-mark { width: 12px; height: 12px; flex: none; color: #82827b; }
+  .p-tool strong { flex: none; font-weight: 500; color: #53534e; }
+  .p-tool code {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: 11px/1.6 var(--font-mono); color: #777771;
+  }
+  .p-tool .t-state { margin-left: auto; flex: none; font-size: 10px; color: #93938c; }
+  .p-tool .t-state.is-on { color: var(--moss); font-weight: 600; }
+  .p-activity {
+    display: flex; align-items: center; gap: 7px;
+    min-height: 44px; margin-top: 4px;
+    font-size: 12px; color: var(--muted);
+  }
+  .p-activity .a-mark { width: 14px; height: 14px; flex: none; color: var(--moss); }
+  .p-act-lead { flex: none; font-weight: 500; color: #6c6c65; }
+  .p-act-lead.is-live {
+    background: linear-gradient(100deg, #6c6c65 30%, #4c5f45 50%, #6c6c65 70%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    animation: ind-sheen 2.4s linear infinite;
+  }
+  .p-act-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9a9a92; }
+
+  /* Running dock */
+  .p-dock { display: flex; justify-content: center; padding: 2px 12px 0; background: var(--surface); }
+  .p-dock[data-show="none"] { display: none; }
+  .dock-pill {
+    display: none; align-items: center; gap: 9px;
+    min-height: 38px; padding: 5px 6px 5px 13px;
+    border: 1px solid #e8e9e0; border-radius: 999px;
+    background: #fffefb;
+    box-shadow: inset 0 1px 0 #fff, 0 3px 12px -10px #3c463214;
+    font-size: 12px;
+  }
+  .p-dock[data-show="running"] .dock-running { display: flex; }
+  .p-dock[data-show="done"] .dock-done { display: flex; }
+  .dock-orb { position: relative; display: grid; place-items: center; width: 15px; height: 15px; flex: none; }
+  .dock-orb::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #8fa88c; box-shadow: 0 0 0 3px #8fa88c21; }
+  .dock-orb::after { content: ''; position: absolute; inset: -1px; border: 1px solid #8fa88c66; border-radius: 50%; animation: ind-ping 3s cubic-bezier(.2,.6,.3,1) infinite; }
+  .dock-label { font-weight: 500; color: #4b4b42; }
+  .dock-time { color: #76756a; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .dock-stop { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; background: #f4e4df; color: #7d4239; font-size: 11px; font-weight: 500; }
+  .dock-stop i { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+  .dock-done { border-color: var(--moss-line); background: #f8fbf6; }
+  .dock-done .dock-check { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--moss); color: #fff; flex: none; }
+  .dock-done .dock-check svg { width: 10px; height: 10px; }
+  .dock-done .dock-label { color: var(--moss-ink); }
+
+  /* Composer */
+  .p-composer {
+    margin: 8px 12px 16px;
+    padding: 12px 12px 10px;
+    border: 1px solid #e5e4da;
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: 0 4px 16px -18px #3c463244;
+    color: var(--muted-2);
+    font-size: 13.5px;
+    line-height: 1.55;
+    min-height: 74px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .p-composer-row { display: flex; align-items: center; gap: 10px; }
+  .p-composer .c-plus { width: 20px; height: 20px; color: var(--muted); }
+  .p-send {
+    margin-left: auto;
+    display: grid; place-items: center;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: #33352e; color: #fff;
+  }
+  .p-send svg { width: 14px; height: 14px; }
+
+  /* ── Chooser ────────────────────────────────────────────────────── */
+  .panel h2 {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 620;
+    letter-spacing: .01em;
+  }
+  .panel h2 .hint { margin-left: 8px; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .options { display: flex; flex-direction: column; gap: 7px; }
+  .option {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "name demo" "note demo";
+    gap: 1px 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--surface);
+    text-align: left;
+    font-family: inherit;
+    transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+  }
+  .option:hover { border-color: var(--line-strong); background: #fcfcfa; }
+  .option[aria-pressed="true"] {
+    border-color: var(--moss-line);
+    background: #fbfdf9;
+    box-shadow: 0 0 0 1px var(--moss-line);
+  }
+  .opt-name { grid-area: name; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .opt-note { grid-area: note; font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+  .opt-demo {
+    grid-area: demo;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 6px;
+    padding-left: 10px;
+    border-left: 1px dashed var(--line);
+  }
+  .mini { display: flex; align-items: center; gap: 6px; font-size: 9.5px; color: var(--muted-2); white-space: nowrap; }
+  .mini .m-label { width: 30px; text-align: right; }
+  .mini .m-slot { display: grid; place-items: center; width: 34px; height: 20px; }
+
+  .controls { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .seg {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+    background: #e9e8e0;
+  }
+  .seg button {
+    flex: 1;
+    min-height: 30px;
+    padding: 0 6px;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background .15s ease, box-shadow .15s ease;
+  }
+  .seg button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(40,40,30,.12); color: var(--ink); }
+  .controls-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .replay {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 34px; padding: 0 13px;
+    border: 1px solid var(--moss-line); border-radius: 9px;
+    background: var(--moss-soft); color: var(--moss-ink);
+    font-family: inherit; font-size: 12px; font-weight: 600;
+  }
+  .replay:hover { background: #e4eee6; }
+  .freeze {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-height: 34px; padding: 0 12px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink-2); font-size: 11.5px; cursor: pointer;
+    user-select: none;
+  }
+  .freeze input { width: 14px; height: 14px; margin: 0; accent-color: var(--moss); }
+
+  /* ── Indicators ─────────────────────────────────────────────────── */
+  .ind { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; }
+
+  .ind-idle { width: 5px; height: 5px; margin: 0 4px; border-radius: 50%; background: #c4c3b9; }
+
+  /* Baseline: the 5px dot that breathes. Frozen, it is just a dot. */
+  .ind-current { width: 5px; height: 5px; margin: 0 4px; border-radius: 50%; background: var(--moss); animation: ind-breath 2s ease-in-out infinite; }
+  .ind-current.is-done-dot { animation: none; }
+
+  /* Bars: three staggered ticks. Even frozen, the silhouette reads as work. */
+  .ind-bars { display: flex; align-items: flex-end; justify-content: center; gap: 1.5px; width: 12px; height: 11px; }
+  .ind-bars i { width: 2.5px; height: 11px; border-radius: 1px; background: var(--moss); transform-origin: bottom; animation: ind-bar .9s ease-in-out infinite; }
+  .ind-bars i:nth-child(1) { animation-delay: -.3s; }
+  .ind-bars i:nth-child(2) { animation-delay: -.15s; }
+  .ind-bars i:nth-child(3) { animation-delay: -.45s; }
+
+  /* Ring: a conventional spinner; frozen it stops on a gap arc. */
+  .ind-ring i { width: 11px; height: 11px; border: 1.5px solid #cfdcd2; border-top-color: var(--moss); border-radius: 50%; animation: ind-spin .9s linear infinite; }
+
+  /* Ripple: a larger dot with an expanding halo. */
+  .ind-ripple i { width: 7px; height: 7px; border-radius: 50%; background: var(--moss); }
+  .ind-ripple::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--moss); border-radius: 50%; opacity: 0; animation: ind-ping 1.8s cubic-bezier(.2,.6,.3,1) infinite; }
+
+  /* Done: a filled check badge, a different silhouette from every live state. */
+  .ind-done { width: 13px; height: 13px; border-radius: 50%; background: var(--moss); color: #fff; box-shadow: 0 0 0 3px rgba(63,114,84,.1); animation: ind-stamp .35s cubic-bezier(.2,.9,.3,1.25); }
+  .ind-done svg { width: 8px; height: 8px; }
+
+  /* Text: the state spelled out. Only when there is width to spend. */
+  .ind-chip { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; background: var(--moss-soft); color: var(--moss-ink); font-size: 10px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; flex: none; }
+  .ind-chip i { width: 5px; height: 5px; border-radius: 50%; background: var(--moss); animation: ind-breath 1.6s ease-in-out infinite; }
+  .ind-chip.is-done { background: var(--moss); color: #fff; gap: 3px; }
+  .ind-chip.is-done svg { width: 8px; height: 8px; }
+
+  @keyframes ind-breath { 50% { opacity: .3; } }
+  @keyframes ind-bar { 0%, 100% { transform: scaleY(.32); } 50% { transform: scaleY(1); } }
+  @keyframes ind-spin { to { transform: rotate(360deg); } }
+  @keyframes ind-ping { 0% { transform: scale(.5); opacity: .55; } 70%, 100% { transform: scale(1.02); opacity: 0; } }
+  @keyframes ind-stamp { from { transform: scale(.55); opacity: .2; } to { transform: scale(1); opacity: 1; } }
+  @keyframes ind-sheen { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+
+  /* Freeze switch: pause, don't remove, so the still frame is what PWA shows. */
+  .stage.is-frozen .ind, .stage.is-frozen .ind *, .stage.is-frozen .ind::after,
+  .stage.is-frozen .ind-chip i, .stage.is-frozen .p-act-lead, .stage.is-frozen .dock-orb::after {
+    animation-play-state: paused !important;
+  }
+  .frozen-tag {
+    display: none;
+    width: fit-content;
+    margin: 9px auto 0;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #f6eedc; color: var(--amber);
+    font: 600 9.5px/1.4 var(--font-mono);
+    letter-spacing: .04em;
+    text-align: center;
+  }
+  .stage.is-frozen .frozen-tag { display: block; }
+
+  /* ── Device switch ──────────────────────────────────────────────── */
+  .device-bar { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
+  .device-label { font-size: 11px; color: var(--muted); }
+  .device-seg { width: 178px; flex: none; }
+
+  .desktop-shell { display: none; }
+  .stage[data-device="web"] { grid-template-columns: minmax(0, 1fr); }
+  .stage[data-device="web"] .phone-shell { display: none; }
+  .stage[data-device="web"] .desktop-shell { display: block; }
+  .stage[data-device="web"] .panel { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .stage[data-device="web"] .options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stage[data-device="web"] .controls { max-width: 470px; border-top: 0; padding-top: 0; margin-top: 18px; }
+  @media (max-width: 760px) {
+    .stage[data-device="web"] .options { grid-template-columns: 1fr; }
+  }
+
+  /* ── Desktop mock ───────────────────────────────────────────────── */
+  .desktop {
+    display: flex;
+    min-height: 536px;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 1px 0 #fff inset, 0 28px 70px -46px rgba(38, 42, 30, .5);
+    overflow: hidden;
+    font-family: var(--font-ui);
+    color: var(--ink);
+  }
+  .desk-sidebar {
+    width: 224px; flex: none; min-width: 0;
+    display: flex; flex-direction: column;
+    padding: 16px 10px 12px;
+    background: linear-gradient(180deg, #f6f6f3, #efefeb);
+    border-right: 1px solid #e5e5de;
+  }
+  .desk-brand { display: flex; align-items: center; gap: 7px; padding: 0 8px 16px; font-size: 13px; font-weight: 650; letter-spacing: -.4px; }
+  .brand-mark { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; background: var(--moss); color: #fff; font-size: 10px; }
+  .desk-new {
+    display: flex; align-items: center; gap: 7px;
+    height: 32px; padding: 0 9px;
+    border: 1px solid #deded6; border-radius: 8px;
+    background: var(--surface); box-shadow: 0 1px 2px rgba(30,30,20,.04);
+    font-size: 11.5px; font-weight: 500;
+  }
+  .desk-new .hint { margin-left: auto; font-size: 9px; font-weight: 400; color: #9b9b92; }
+  .desk-heading { display: flex; align-items: center; gap: 6px; margin: 19px 8px 8px; font-size: 9.5px; letter-spacing: .1em; color: #8a8a80; }
+  .desk-summary { display: flex; align-items: center; gap: 4px; margin-left: auto; color: #5d8167; font-size: 10px; letter-spacing: 0; }
+  .desk-sum-dot { width: 4px; height: 4px; border-radius: 50%; background: #72977b; flex: none; }
+  .desk-project { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 7px; border-radius: 6px; font-size: 12px; font-weight: 540; }
+  .desk-project svg { width: 13px; height: 13px; color: #8f8f83; }
+  .desk-project .r-time { margin-left: auto; font: 9.5px var(--font-mono); color: #aaa99f; }
+  .desk-rows { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; padding-left: 9px; }
+  .desk-row { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: #606058; }
+  .desk-row.is-active { background: var(--color-fill-selected, #e3e3dc); color: #252520; }
+  .desk-row .r-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desk-row .r-time { font: 9px var(--font-mono); color: #aaa99f; font-variant-numeric: tabular-nums; flex: none; }
+  .desk-connection { display: flex; align-items: center; gap: 6px; margin-top: auto; padding: 10px 8px 2px; font-size: 10px; color: #96968d; }
+  .desk-connection i { width: 4px; height: 4px; border-radius: 50%; background: #70917a; flex: none; }
+
+  .desk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .desk-topbar { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; padding: 0 18px; border-bottom: 1px solid #efefe9; }
+  .desk-title { flex: 1; min-width: 0; }
+  .desk-title strong { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk-title span { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 9.5px; color: #a1a197; }
+  .desk-title svg { width: 9px; height: 9px; }
+  .desk-ico { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: #96968d; }
+  .desk-tabs { display: flex; align-items: stretch; gap: 14px; height: 34px; flex: none; padding: 0 18px; border-bottom: 1px solid #efefe9; overflow-x: auto; scrollbar-width: none; }
+  .desk-tabs::-webkit-scrollbar { display: none; }
+  .desk-tab { display: flex; align-items: center; gap: 6px; flex: none; border-bottom: 2px solid transparent; font-size: 11.5px; color: #96968d; white-space: nowrap; }
+  .desk-tab.is-active { border-bottom-color: #44443c; color: #33332d; }
+  .desk-tab .t-mark { display: grid; place-items: center; width: 13px; height: 13px; flex: none; color: #d97757; }
+  .desk-tab .t-close { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 50%; color: #b3b3a8; font-size: 12px; line-height: 1; }
+  .desk-tab .t-close:hover { background: #e3e3dc; color: #55554c; }
+  .desk-status { font-size: 9.5px; font-weight: 400; color: #a3a397; }
+  .desk-status.is-running { color: #3c6849; font-weight: 500; }
+  .desk-status.is-done { color: #3c6849; font-weight: 500; }
+  .desk-status:empty { display: none; }
+
+  .desk-body { flex: 1; min-height: 190px; padding: 12px 22px 4px; }
+  .desk-tool { display: flex; align-items: center; gap: 7px; min-height: 28px; font-size: 11.5px; color: #777771; }
+  .desk-tool + .desk-tool { margin-top: 2px; }
+  .desk-tool .t-mark { width: 12px; height: 12px; flex: none; color: #82827b; }
+  .desk-tool strong { flex: none; font-weight: 500; color: #53534e; }
+  .desk-tool code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10.5px/1.6 var(--font-mono); color: #777771; }
+  .desk-tool .t-state { margin-left: auto; flex: none; font-size: 9.5px; color: #93938c; }
+  .desk-tool .t-state.is-on { color: var(--moss); font-weight: 600; }
+  .desk-activity { display: flex; align-items: center; gap: 7px; min-height: 36px; margin-top: 4px; font-size: 11.5px; color: #9a9a92; }
+  .desk-activity .a-mark { width: 13px; height: 13px; flex: none; color: var(--moss); }
+  .desk-act-lead { flex: none; font-weight: 500; color: #6c6c65; }
+  .desk-act-lead.is-live {
+    background: linear-gradient(100deg, #6c6c65 30%, #4c5f45 50%, #6c6c65 70%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    animation: ind-sheen 2.4s linear infinite;
+  }
+  .desk-act-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .desk-dock { display: flex; justify-content: center; padding: 2px 12px 4px; }
+  .desk-dock[data-show="none"] { display: none; }
+  .desk-dock .dock-pill { font-size: 11.5px; }
+  .desk-dock[data-show="running"] .dock-running { display: flex; }
+  .desk-dock[data-show="done"] .dock-done { display: flex; }
+
+  .desk-composer {
+    display: flex; flex-direction: column; justify-content: space-between;
+    min-height: 64px; margin: 6px 14px 14px; padding: 10px 11px 8px;
+    border: 1px solid #e5e4da; border-radius: 12px;
+    background: var(--surface); color: var(--muted-2); font-size: 12px;
+  }
+  .desk-composer-row { display: flex; align-items: center; gap: 8px; }
+  .desk-composer .c-plus { width: 17px; height: 17px; color: var(--muted); }
+  .desk-composer .p-send { width: 27px; height: 27px; }
+
+  .stage.is-frozen .desk-act-lead { animation-play-state: paused !important; }
+
+  @media (max-width: 760px) {
+    .desktop { flex-direction: column; }
+    .desk-sidebar { width: 100%; border-right: 0; border-bottom: 1px solid #e5e5de; }
+    .desk-rows { padding-bottom: 4px; }
+    .desk-connection { display: none; }
+    .desk-topbar { padding: 0 13px; }
+    .desk-tabs { padding: 0 13px; }
+    .desk-body { padding: 10px 14px 4px; }
+  }
+
+  /* A quiet check marks a completed, already-read conversation on desktop. */
+  .ind-done.is-quiet { background: #e4e4dd; color: #909086; box-shadow: none; animation: none; }
+
+  /* ── Notes ──────────────────────────────────────────────────────── */
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    margin-top: 52px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .note { padding: 20px 22px; background: var(--surface-2); }
+  .note h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: .01em; }
+  .note p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
+  .note b { font-weight: 600; color: var(--ink); }
+  .note.is-wide { grid-column: 1 / -1; background: var(--surface); }
+  .note.is-full { grid-column: 1 / -1; }
+  .note.is-wide p { max-width: 76ch; }
+  @media (max-width: 720px) { .notes { grid-template-columns: 1fr; } }
+
+  .foot {
+    margin-top: 26px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .foot a { color: var(--moss-ink); text-decoration: underline; text-underline-offset: 2px; }
+
+  :focus-visible { outline: 2px solid #6995ca; outline-offset: 3px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">交互方案 · 手机与桌面</p>
+  <h1>运行状态指示器</h1>
+  <p class="lede">
+    现在运行中只是一个 5px 圆点在呼吸，完成后还是同一个圆点。动画被冻结后，两种状态会变成<strong>一模一样的静态绿点</strong>。
+    手机端和桌面端的标签行都有这个问题；下面的方案都先把状态做成静态可读的形状，再让动画锦上添花。
+  </p>
+
+  <div class="device-bar">
+    <span class="device-label">预览</span>
+    <div class="seg device-seg" id="deviceSeg" role="group" aria-label="预览设备">
+      <button type="button" data-device="mobile" aria-pressed="true">手机</button>
+      <button type="button" data-device="web" aria-pressed="false">桌面 Web</button>
+    </div>
+  </div>
+
+  <div class="stage" id="stage" data-variant="bars" data-device="mobile">
+    <div class="phone-shell">
+      <span class="frozen-tag">动画已冻结</span>
+      <div class="phone" aria-label="手机端原型">
+        <div class="phone-top">
+          <span class="p-ico" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+          </span>
+          <div class="p-title">
+            <strong>修复移动端状态点</strong>
+            <span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 21v-6a3 3 0 0 1 3-3"/></svg>
+              main
+            </span>
+          </div>
+          <span class="p-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </span>
+          <span class="p-ico" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+          </span>
+        </div>
+
+        <div class="conv-tabs" role="tablist" aria-label="对话">
+          <button class="conv-tab is-active" role="tab" aria-selected="true">
+            <span class="tab-mark" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+            </span>
+            <span class="tab-name">修复移动端状态点</span>
+            <span id="tab-ind"></span>
+          </button>
+          <button class="conv-tab" role="tab" aria-selected="false">
+            <span class="tab-mark" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+            </span>
+            <span class="ind ind-idle" aria-hidden="true"></span>
+          </button>
+          <button class="conv-tab" role="tab" aria-selected="false">
+            <span class="tab-mark" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+            </span>
+            <span class="ind ind-idle" aria-hidden="true"></span>
+          </button>
+          <span class="tab-new" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </span>
+        </div>
+
+        <div class="agent-rail">
+          <div class="agent-card is-active">
+            <span class="card-top">
+              <span class="card-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+              </span>
+              <span class="card-name">修复移动端状态点</span>
+            </span>
+            <span class="card-state" id="card-state"></span>
+          </div>
+          <div class="agent-card">
+            <span class="card-top">
+              <span class="card-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+              </span>
+              <span class="card-name">登录页空状态</span>
+            </span>
+            <span class="card-state is-idle"><span class="ind ind-idle" aria-hidden="true"></span><span>就绪</span></span>
+          </div>
+          <div class="agent-card">
+            <span class="card-top">
+              <span class="card-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4zM8 10l3 3-3 3M13 16h4"/></svg>
+              </span>
+              <span class="card-name">终端分屏</span>
+            </span>
+            <span class="card-state is-idle"><span class="ind ind-idle" aria-hidden="true"></span><span>就绪</span></span>
+          </div>
+        </div>
+
+        <div class="p-body">
+          <div class="p-tool">
+            <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3"/></svg>
+            <strong>Edit</strong>
+            <code>src/components/session-rail.css</code>
+            <span class="t-state">已完成</span>
+          </div>
+          <div class="p-tool">
+            <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3"/></svg>
+            <strong>Edit</strong>
+            <code>src/components/conversation.css</code>
+            <span class="t-state">已完成</span>
+          </div>
+          <div class="p-tool">
+            <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></svg>
+            <strong>Bash</strong>
+            <code>npm run build</code>
+            <span class="t-state" id="last-tool-state">进行中</span>
+          </div>
+
+          <div class="p-activity">
+            <svg class="a-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/></svg>
+            <span class="p-act-lead" id="activity-lead">处理中</span>
+            <span class="p-act-detail">编辑 3 个文件 · 运行 5 条命令</span>
+          </div>
+        </div>
+
+        <div class="p-dock" id="dock" data-show="running">
+          <div class="dock-pill dock-running">
+            <span class="dock-orb" aria-hidden="true"></span>
+            <span class="dock-label">正在进行中</span>
+            <span class="dock-time">0:42</span>
+            <span class="dock-stop"><i></i>停止</span>
+          </div>
+          <div class="dock-pill dock-done">
+            <span class="dock-check" aria-hidden="true">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.6 8.7 9.8 3.5"/></svg>
+            </span>
+            <span class="dock-label">已完成 · 1:24</span>
+          </div>
+        </div>
+
+        <div class="p-composer">
+          <span>向 Claude Code 发送消息…</span>
+          <div class="p-composer-row">
+            <svg class="c-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="p-send" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="desktop-shell">
+      <span class="frozen-tag">动画已冻结</span>
+      <div class="desktop" aria-label="桌面端原型">
+        <div class="desk-sidebar">
+          <div class="desk-brand"><span class="brand-mark" aria-hidden="true">✳</span>better herdr</div>
+          <div class="desk-new">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            新建项目
+            <span class="hint">本地项目</span>
+          </div>
+          <div class="desk-heading"><span>项目</span><span class="desk-summary" id="w-summary"><span class="desk-sum-dot"></span>1 进行中</span></div>
+          <div class="desk-project">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7.5h6l2 2h9v9a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>
+            vibe-coding-system
+            <span class="r-time">3</span>
+          </div>
+          <div class="desk-rows">
+            <div class="desk-row is-active">
+              <span id="w-row-ind"></span>
+              <span class="r-name">修复移动端状态点</span>
+              <span class="r-time">21:04</span>
+            </div>
+            <div class="desk-row">
+              <span class="ind ind-done is-quiet" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.6 8.7 9.8 3.5"/></svg></span>
+              <span class="r-name">登录页空状态</span>
+              <span class="r-time">20:41</span>
+            </div>
+            <div class="desk-row">
+              <span class="ind ind-done is-quiet" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.6 8.7 9.8 3.5"/></svg></span>
+              <span class="r-name">终端重构</span>
+              <span class="r-time">19:58</span>
+            </div>
+          </div>
+          <div class="desk-connection"><i aria-hidden="true"></i>已连接</div>
+        </div>
+
+        <div class="desk-main">
+          <div class="desk-topbar">
+            <div class="desk-title">
+              <strong>修复移动端状态点</strong>
+              <span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 21v-6a3 3 0 0 1 3-3"/></svg>
+                main
+              </span>
+            </div>
+            <span class="desk-ico" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </span>
+            <span class="desk-ico" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+            </span>
+          </div>
+
+          <div class="desk-tabs" role="tablist" aria-label="分屏">
+            <div class="desk-tab is-active" role="tab" aria-selected="true">
+              <span class="t-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+              </span>
+              修复移动端状态点
+              <span id="w-tab-ind"></span>
+              <span class="desk-status is-running" id="w-tab-status">进行中</span>
+              <span class="t-close" aria-hidden="true">×</span>
+            </div>
+            <div class="desk-tab" role="tab" aria-selected="false">
+              <span class="t-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+              </span>
+              登录页空状态
+              <span class="ind ind-idle" aria-hidden="true"></span>
+              <span class="desk-status">就绪</span>
+            </div>
+            <div class="desk-tab" role="tab" aria-selected="false">
+              <span class="t-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4zM8 10l3 3-3 3M13 16h4"/></svg>
+              </span>
+              终端重构
+              <span class="ind ind-idle" aria-hidden="true"></span>
+              <span class="desk-status">就绪</span>
+            </div>
+          </div>
+
+          <div class="desk-body">
+            <div class="desk-tool">
+              <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3"/></svg>
+              <strong>Edit</strong>
+              <code>src/components/session-rail.css</code>
+              <span class="t-state">已完成</span>
+            </div>
+            <div class="desk-tool">
+              <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 3H5a1 1 0 0 0-1 1v16h16V11m-8-8 8 8h-8V3"/></svg>
+              <strong>Edit</strong>
+              <code>src/components/conversation.css</code>
+              <span class="t-state">已完成</span>
+            </div>
+            <div class="desk-tool">
+              <svg class="t-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></svg>
+              <strong>Bash</strong>
+              <code>npm run build</code>
+              <span class="t-state" id="w-last-tool-state">进行中</span>
+            </div>
+            <div class="desk-activity">
+              <svg class="a-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/></svg>
+              <span class="desk-act-lead" id="w-activity-lead">处理中</span>
+              <span class="desk-act-detail">编辑 3 个文件 · 运行 5 条命令</span>
+            </div>
+          </div>
+
+          <div class="desk-dock" id="w-dock" data-show="running">
+            <div class="dock-pill dock-running">
+              <span class="dock-orb" aria-hidden="true"></span>
+              <span class="dock-label">正在进行中</span>
+              <span class="dock-time">0:42</span>
+              <span class="dock-stop"><i></i>停止</span>
+            </div>
+            <div class="dock-pill dock-done">
+              <span class="dock-check" aria-hidden="true">
+                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.6 8.7 9.8 3.5"/></svg>
+              </span>
+              <span class="dock-label">已完成 · 1:24</span>
+            </div>
+          </div>
+
+          <div class="desk-composer">
+            <span>向 Claude Code 发送消息…</span>
+            <div class="desk-composer-row">
+              <svg class="c-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="p-send" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <h2>方案 <span class="hint">点选对比</span></h2>
+      <div class="options" id="options" role="group" aria-label="指示器方案"></div>
+
+      <div class="controls">
+        <h2>预览状态</h2>
+        <div class="seg" id="seg" role="group" aria-label="运行状态">
+          <button type="button" data-status="running" aria-pressed="true">进行中</button>
+          <button type="button" data-status="done" aria-pressed="false">已完成 · 未读</button>
+          <button type="button" data-status="idle" aria-pressed="false">就绪</button>
+        </div>
+        <div class="controls-row">
+          <button type="button" class="replay" id="replay">▶ 播放完成过程</button>
+          <label class="freeze">
+            <input type="checkbox" id="freeze">
+            冻结动画
+          </label>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="notes">
+    <div class="note">
+      <h3>形状先于动画</h3>
+      <p>iOS PWA 会冻结动画。状态必须在<b>不动的第一帧</b>也能分辨：实心圆点、三根条、缺口环、对勾，各有各的轮廓。</p>
+    </div>
+    <div class="note">
+      <h3>不要只换颜色</h3>
+      <p>进行中和完成都用了同一种绿色，色觉差异下也难分。让<b>形状和文字</b>一起承担信息，颜色只做强调。</p>
+    </div>
+    <div class="note">
+      <h3>完成态要留到被看见</h3>
+      <p>对勾停在标签与卡片上，直到打开该会话才消失。这比“点消失、动画停下”更能说明它已经结束。</p>
+    </div>
+    <div class="note">
+      <h3>文字只在有余量处出现</h3>
+      <p>当前标签放得下「进行中」，折叠标签放不下。所以文字只用于当前标签和 Agent 卡片状态行，折叠标签用图形。</p>
+    </div>
+    <div class="note is-full">
+      <h3>桌面端不是放大手机</h3>
+      <p>桌面标签行本来就有状态文字，侧边栏也有状态位。这里不用加新控件：把 5px 圆点换成<b>等化条 / 对勾</b>，文字从 8px 提到 9.5px 并加对比度即可。</p>
+    </div>
+    <div class="note is-wide">
+      <h3>建议采用</h3>
+      <p><b>等化条 + 对勾</b>。手机端折叠标签只有 54px，三条 2.5px 的小条最容易在静态下读出“在工作”，完成后换成对勾徽标；Agent 卡片保留「进行中 / 已完成 · 未读」文字。桌面端沿用同一套图形，把状态文字从 8px 提到 9.5px 并提高对比度，侧边栏继续用对勾表示已完成。若想更保守，可用<b>缺口环</b>替代等化条，语义同样清楚。</p>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>参考：</span>
+    <a href="https://www.npmjs.com/package/thinking-orbs" target="_blank" rel="noopener noreferrer">thinking-orbs</a>
+    <a href="https://linear.app/developers/agent-interaction.md" target="_blank" rel="noopener noreferrer">Linear Agent Interaction</a>
+    <a href="https://21st.dev/blog/react-badge-status-components" target="_blank" rel="noopener noreferrer">Status badges: colour is not a label</a>
+    <a href="https://raw.githubusercontent.com/Jakubantalik/transitions.dev/refs/heads/main/skills/transitions-dev/28-thinking-states.md" target="_blank" rel="noopener noreferrer">Thinking states</a>
+    <span>· 原型数据为示例</span>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var CHECK = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.6 8.7 9.8 3.5"/></svg>';
+    var stage = document.getElementById('stage');
+    var options = document.getElementById('options');
+    var seg = document.getElementById('seg');
+    var deviceSeg = document.getElementById('deviceSeg');
+    var dock = document.getElementById('dock');
+    var freeze = document.getElementById('freeze');
+    var replay = document.getElementById('replay');
+    var wTabInd = document.getElementById('w-tab-ind');
+    var wTabStatus = document.getElementById('w-tab-status');
+    var wRowInd = document.getElementById('w-row-ind');
+    var wSummary = document.getElementById('w-summary');
+    var wLead = document.getElementById('w-activity-lead');
+    var wLast = document.getElementById('w-last-tool-state');
+    var wDock = document.getElementById('w-dock');
+    var replayTimer = 0, dockTimer = 0;
+
+    var VARIANTS = [
+      { id: 'current', name: '现状 · 呼吸点', note: '5px 圆点靠透明度呼吸。冻结后与已完成是同一个点。' },
+      { id: 'bars', name: '等化条 + 对勾', note: '三根小条错峰起伏，静态也像在工作；完成换对勾徽标。' },
+      { id: 'ring', name: '缺口环 + 对勾', note: '通用转圈，冻结时停在缺口弧上；完成换对勾徽标。' },
+      { id: 'ripple', name: '脉冲光环 + 对勾', note: '比现状大一号的圆点加涟漪；冻结后仍会退回普通圆点。' },
+      { id: 'text', name: '状态文字 + 对勾', note: '当前标签直接写「进行中」，最直白，但会挤占标题。' }
+    ];
+
+    var state = { variant: 'bars', status: 'running' };
+
+    function indicator(variant, status) {
+      if (status === 'idle') return '<span class="ind ind-idle" aria-hidden="true"></span>';
+      if (status === 'done') {
+        if (variant === 'current') return '<span class="ind ind-current is-done-dot" aria-hidden="true"></span>';
+        if (variant === 'text') return '<span class="ind-chip is-done" aria-hidden="true">' + CHECK + '已完成</span>';
+        return '<span class="ind ind-done" aria-hidden="true">' + CHECK + '</span>';
+      }
+      switch (variant) {
+        case 'current': return '<span class="ind ind-current" aria-hidden="true"></span>';
+        case 'bars': return '<span class="ind ind-bars" aria-hidden="true"><i></i><i></i><i></i></span>';
+        case 'ring': return '<span class="ind ind-ring" aria-hidden="true"><i></i></span>';
+        case 'ripple': return '<span class="ind ind-ripple" aria-hidden="true"><i></i></span>';
+        case 'text': return '<span class="ind-chip" aria-hidden="true"><i></i>进行中</span>';
+        default: return '';
+      }
+    }
+
+    function buildOptions() {
+      options.innerHTML = VARIANTS.map(function (v) {
+        return '<button type="button" class="option" data-variant="' + v.id + '" aria-pressed="' + (v.id === state.variant) + '">' +
+          '<span class="opt-name">' + v.name + '</span>' +
+          '<span class="opt-note">' + v.note + '</span>' +
+          '<span class="opt-demo">' +
+            '<span class="mini"><span class="m-label">进行中</span><span class="m-slot">' + indicator(v.id, 'running') + '</span></span>' +
+            '<span class="mini"><span class="m-label">已完成</span><span class="m-slot">' + indicator(v.id, 'done') + '</span></span>' +
+          '</span>' +
+        '</button>';
+      }).join('');
+    }
+
+    function render() {
+      stage.setAttribute('data-variant', state.variant);
+      document.getElementById('tab-ind').innerHTML = indicator(state.variant, state.status);
+
+      var card = document.getElementById('card-state');
+      var cardText = state.status === 'done' ? '已完成 · 未读' : state.status === 'running' ? '进行中' : '就绪';
+      var cardInd = state.variant === 'text' && state.status === 'running'
+        ? '<span class="ind ind-idle" aria-hidden="true"></span>'
+        : indicator(state.variant, state.status);
+      card.className = 'card-state is-' + state.status;
+      card.innerHTML = cardInd + '<span>' + cardText + '</span>';
+
+      var lead = document.getElementById('activity-lead');
+      lead.classList.toggle('is-live', state.status === 'running');
+      lead.textContent = state.status === 'running' ? '处理中' : state.status === 'done' ? '处理 1:24' : '处理 2:10';
+      var last = document.getElementById('last-tool-state');
+      last.textContent = state.status === 'running' ? '进行中' : '已完成';
+      last.classList.toggle('is-on', state.status === 'running');
+
+      if (state.status === 'running') dock.setAttribute('data-show', 'running');
+      else if (state.status === 'done') dock.setAttribute('data-show', 'none');
+      else dock.setAttribute('data-show', 'none');
+
+      // Desktop tab: the status text is already there, so the text variant uses the chip alone.
+      var chip = state.variant === 'text' && state.status !== 'idle';
+      wTabInd.innerHTML = chip ? indicator('text', state.status) : indicator(state.variant, state.status);
+      wTabStatus.textContent = chip ? '' : state.status === 'running' ? '进行中' : state.status === 'done' ? '已完成' : '就绪';
+      wTabStatus.className = 'desk-status is-' + state.status;
+
+      // The sidebar row is narrow: a chip would not fit, so text falls back to bars.
+      wRowInd.innerHTML = state.status === 'idle'
+        ? '<span class="ind ind-done is-quiet" aria-hidden="true">' + CHECK + '</span>'
+        : indicator(state.variant === 'text' ? 'bars' : state.variant, state.status);
+
+      if (state.status === 'idle') wSummary.style.display = 'none';
+      else {
+        wSummary.style.display = 'flex';
+        wSummary.innerHTML = '<span class="desk-sum-dot"></span>' + (state.status === 'running' ? '1 进行中' : '1 已完成');
+      }
+
+      wLead.classList.toggle('is-live', state.status === 'running');
+      wLead.textContent = state.status === 'running' ? '处理中' : state.status === 'done' ? '处理 1:24' : '处理 2:10';
+      wLast.textContent = state.status === 'running' ? '进行中' : '已完成';
+      wLast.classList.toggle('is-on', state.status === 'running');
+      wDock.setAttribute('data-show', state.status === 'running' ? 'running' : 'none');
+
+      Array.prototype.forEach.call(options.children, function (button) {
+        button.setAttribute('aria-pressed', String(button.getAttribute('data-variant') === state.variant));
+      });
+      Array.prototype.forEach.call(seg.children, function (button) {
+        button.setAttribute('aria-pressed', String(button.getAttribute('data-status') === state.status));
+      });
+    }
+
+    options.addEventListener('click', function (event) {
+      var button = event.target.closest('.option');
+      if (!button) return;
+      state.variant = button.getAttribute('data-variant');
+      render();
+    });
+
+    seg.addEventListener('click', function (event) {
+      var button = event.target.closest('button[data-status]');
+      if (!button) return;
+      window.clearTimeout(replayTimer);
+      window.clearTimeout(dockTimer);
+      state.status = button.getAttribute('data-status');
+      render();
+    });
+
+    deviceSeg.addEventListener('click', function (event) {
+      var button = event.target.closest('button[data-device]');
+      if (!button) return;
+      stage.setAttribute('data-device', button.getAttribute('data-device'));
+      Array.prototype.forEach.call(deviceSeg.children, function (item) {
+        item.setAttribute('aria-pressed', String(item === button));
+      });
+    });
+
+    replay.addEventListener('click', function () {
+      window.clearTimeout(replayTimer);
+      window.clearTimeout(dockTimer);
+      state.status = 'running';
+      render();
+      replay.disabled = true;
+      replayTimer = window.setTimeout(function () {
+        state.status = 'done';
+        render();
+        dock.setAttribute('data-show', 'done');
+        wDock.setAttribute('data-show', 'done');
+        dockTimer = window.setTimeout(function () {
+          dock.setAttribute('data-show', 'none');
+          wDock.setAttribute('data-show', 'none');
+        }, 2000);
+        replay.disabled = false;
+      }, 2400);
+    });
+
+    freeze.addEventListener('change', function () {
+      stage.classList.toggle('is-frozen', freeze.checked);
+    });
+
+    buildOptions();
+    render();
+  })();
+</script>

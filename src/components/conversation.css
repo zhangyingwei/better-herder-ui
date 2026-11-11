@@ -236,6 +236,11 @@
 .cv-capsule.is-leaving { pointer-events: none; }
 /* The "load earlier" pill owns the top edge; the capsule drops below it instead of overlapping. */
 .cv-capsule.is-below-earlier { top: 47px; }
+/* Phones float the split switcher in the top-right corner. The other floating
+   chrome steps below it instead of covering it. */
+.conversation-column:has(.split-stack) .cv-earlier-wrap { top: 62px; }
+.conversation-column:has(.split-stack) .cv-capsule { top: 62px; }
+.conversation-column:has(.split-stack) .conversation:has(.cv-earlier-wrap) .cv-capsule { top: 104px; }
 .cv-capsule-text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); line-height: 1.5; color: inherit; }
 /* Codex-style rail: one tick per message of mine along the column edge; the reading position is the long dark one. */
 .cv-rail { display: none; position: absolute; top: 50%; transform: translateY(-50%); right: -52px; width: 24px; pointer-events: none; }
@@ -706,7 +711,7 @@
 /* Phone tab switch: only a short page fade. The tab strip's width change is
    instant; a slide here would repaint the whole transcript while it animates.
    The 120ms fade is enough to keep the handoff from flashing. */
-.conversation-switch { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.conversation-switch { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .conversation-switch.is-switching { animation: cv-switch-fade 120ms var(--ease-out); }
 @keyframes cv-switch-fade {
   from { opacity: 0; }

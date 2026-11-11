@@ -39,12 +39,16 @@ test('phone conversation tabs stay 44pt tall and square, and only collapse when 
   assert.doesNotMatch(rail, /conv-pane-btn|pane-sheet/, 'the split entry moved to the topbar avatar stack');
 });
 
-test('the topbar split stack is a 44pt target with overlapping avatars', () => {
+test('the floating split switcher keeps 44pt targets and stops overlapping avatars', () => {
   const stack = read('../src/components/split-stack.css');
-  assert.match(block(stack, '.split-stack{'), /height:\s*44px/, 'the stack fills the topbar control height');
-  assert.match(block(stack, '.split-stack{'), /min-width:\s*44px/, 'even one avatar keeps a 44pt target');
-  assert.match(block(stack, '.split-avatar{'), /width:\s*26px/, 'avatars are 26pt circles');
-  assert.match(block(stack, '.split-avatar + .split-avatar{'), /margin-left:\s*-9px/, 'avatars overlap like a facepile');
+  const bar = block(stack, '.split-stack{');
+  assert.match(bar, /position:\s*absolute/, 'the switcher floats over the conversation');
+  assert.match(bar, /top:\s*10px/, 'it sits at the top-right of the content area');
+  assert.match(bar, /right:\s*12px/, 'it sits at the top-right of the content area');
+  assert.match(block(stack, '.split-avatar,.split-add{'), /height:\s*44px/, 'each avatar keeps a 44pt target');
+  assert.match(block(stack, '.split-avatar,.split-add{'), /width:\s*40px/, 'the target stays wide enough to hit');
+  assert.match(block(stack, '.split-avatar-face,.split-add-face{'), /width:\s*26px/, 'the visible face stays 26pt');
+  assert.doesNotMatch(stack, /margin-left:-9px/, 'avatars no longer overlap');
 });
 
 test('session actions and topbar buttons are 44pt on touch layouts', () => {

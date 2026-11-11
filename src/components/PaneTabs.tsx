@@ -5,6 +5,7 @@ import { isUnread, needsAttention } from '../unread';
 import type { PaneEntry, ClosablePaneEntry } from '../panes';
 import { Icon } from '../ui';
 import { AgentMark } from './AgentMark';
+import { StatusMark, type StatusMarkTone } from './StatusMark';
 import './pane-tabs.css';
 
 /**
@@ -60,15 +61,21 @@ export function PaneTabs({ panes, activeId, completionSeen, attentionSeen, closi
       const agent = entry.agent;
       const unread = isUnread(agent, completionSeen);
       const attention = needsAttention(agent, attentionSeen);
+      // Waiting beats working, working beats an older unread completion.
+      const markTone: StatusMarkTone = attention ? 'attention'
+        : agent.status === 'running' ? 'running'
+        : agent.status === 'queued' ? 'attention'
+        : agent.status === 'error' ? 'error'
+        : unread ? 'unread'
+        : agent.status === 'done' ? 'done'
+        : 'idle';
       const label = [STATUS_TEXT[agent.status], unread ? '未读' : '', attention ? '等待你的回答' : ''].filter(Boolean).join('，');
       return <div key={agent.id} className={`agent-tab${current ? ' active' : ''}${closing ? ' is-closing' : ''}`} role="presentation">
         <button id={`agent-${agent.id}`} role="tab" aria-selected={current} aria-busy={closing || undefined} disabled={closing} aria-label={`${KIND_LABELS[agent.kind] ?? agent.kind}：${agent.name}，${label}`} title={`${KIND_LABELS[agent.kind] ?? agent.kind} · ${agent.name} · ${label}`} className="agent-tab-switch" onClick={() => onSelect(agent.id)}>
           <span className="agent-kind" aria-hidden="true"><AgentMark kind={agent.kind} size={14} /></span>
           <span className="agent-tab-name">{agent.name}</span>
-          {attention && <i className="attention-dot" aria-hidden="true" />}
-          {unread && <i className="unread-dot" aria-hidden="true" />}
-          <span className={`agent-dot ${agent.status}`} aria-hidden="true" />
-          <span className="agent-status-text">{STATUS_TEXT[agent.status]}</span>
+          <StatusMark tone={markTone} />
+          <span className={`agent-status-text is-${markTone}`}>{STATUS_TEXT[agent.status]}</span>
         </button>
         {closeControl(entry, agent.name, closing)}
       </div>;
