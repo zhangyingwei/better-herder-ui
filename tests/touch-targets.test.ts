@@ -26,6 +26,7 @@ test('phone conversation tabs stay 44pt tall and square, and only collapse when 
   assert.match(tab, /width:\s*100px/, 'the plain layout gives every tab its title width');
   assert.match(tab, /border-radius:\s*0/, 'tabs keep square corners');
   assert.match(rail, /\.conv-tab\.is-active\{[^}]*width:168px/s, 'the current tab is wider');
+  assert.match(rail, /\.conv-tab\.is-active\{[^}]*border-bottom-color:transparent/s, 'the current tab opens into the conversation instead of sitting on the baseline');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\)\{[^}]*width:54px/s, 'only the overflow layout narrows the other tabs');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \+ \.conv-tab:not\(\.is-active\)\{margin-left:-10px\}/, 'collapsed neighbours overlap by 10');
   assert.match(rail, /\.conversation-tabs\.is-compact \.conv-tab:not\(\.is-active\) \.conv-tab-name,[\s\S]*?\{display:none\}/, 'collapsed tabs show their mark and dot only');

@@ -5,7 +5,9 @@
    the right end is fixed to the new-conversation button. */
 .conversation-tabs{
   flex:none;display:flex;align-items:stretch;height:44px;
-  background:#fbfaf5;border-bottom:1px solid var(--color-line);
+  /* The baseline belongs to the row, but the current tab's white body covers
+     it so the tab opens into the conversation instead of sitting on a shelf. */
+  background:linear-gradient(to top,#e5e4da 0 1px,var(--color-white) 1px);
   position:relative;z-index:6;
 }
 /* The 16px fade sits over the scroll area only, just left of the fixed
@@ -13,7 +15,7 @@
 .conversation-tabs::after{
   content:'';position:absolute;top:0;bottom:1px;right:44px;width:16px;
   pointer-events:none;z-index:3;
-  background:linear-gradient(to right,rgba(251,250,245,0),#fbfaf5);
+  background:linear-gradient(to right,rgba(255,255,255,0),var(--color-white));
 }
 .conv-tabs-scroll{
   position:relative;display:flex;align-items:stretch;height:44px;
@@ -26,17 +28,19 @@
   position:relative;display:flex;align-items:center;gap:6px;flex:none;
   width:100px;height:44px;padding:0 10px;overflow:hidden;
   color:var(--color-muted);text-align:left;
-  border:1px solid #e5e4da;border-bottom:0;border-left:0;border-radius:0;
+  border:1px solid #e5e4da;border-left:0;border-radius:0;
   background:#f4f3ec;
   transition:width var(--dur-base) ease,background-color var(--dur-base) ease,border-color var(--dur-base) ease;
 }
 .conv-tab:first-child{border-left:1px solid #e5e4da}
 .conv-tab.is-active{
   width:168px;z-index:2;
-  background:var(--color-white);border-color:#e0dfd4;color:var(--color-ink);
+  background:var(--color-white);border-color:#e0dfd4;border-bottom-color:transparent;color:var(--color-ink);
 }
+/* The current tab opens into the conversation: its accent edge replaces the
+   row's baseline instead of sitting on top of a second line. */
 .conv-tab.is-active::after{
-  content:'';position:absolute;left:10px;right:10px;bottom:0;height:2px;
+  content:'';position:absolute;left:0;right:0;bottom:0;height:2px;
   background:var(--color-accent);
 }
 .conv-tab:disabled{opacity:.55}
@@ -70,7 +74,7 @@
 /* Fixed right end: only the always-visible new conversation remains. */
 .conversation-tabs-actions{
   display:flex;flex:none;align-items:stretch;height:44px;
-  position:relative;z-index:2;background:#fbfaf5;
+  position:relative;z-index:2;
 }
 .conv-new{
   width:44px;flex:none;height:44px;position:relative;display:flex;align-items:center;justify-content:center;
