@@ -696,9 +696,10 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], configs: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
+        onConfigure: async patch => { qa.configs.push(patch); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
         onPendingSend: async id => { qa.retries.push(id); },
         onPendingReconcile: async id => { qa.reconciles.push(id); },
@@ -1429,4 +1430,49 @@ test('the config picker keeps its effort footer inset from the content edges', {
     assert.ok(Math.abs(data.segLeft - (data.bodyLeft + data.bodyPad)) < 1, 'the phone segmented control aligns with the content');
     assert.deepEqual(phone.errors, []);
   } finally { await phone.close(); }
+});
+
+test('the composer grows with its content and stops at the 170px ceiling', { timeout: 30000 }, async () => {
+  for (const [width, height] of [[1200, 800], [390, 844]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const textarea = app.page.locator('textarea');
+      const heightOf = () => textarea.evaluate(node => node.getBoundingClientRect().height);
+      assert.equal(await app.page.evaluate(() => CSS.supports('field-sizing', 'content')), true, 'the test browser must exercise the field-sizing path');
+      assert.ok(Math.abs((await heightOf()) - 46) < 1, `${width}px: an empty composer keeps the two-row height`);
+      await textarea.fill('one\ntwo\nthree\nfour');
+      await app.page.waitForFunction(() => document.querySelector('textarea')!.getBoundingClientRect().height > 50);
+      const grown = await heightOf();
+      assert.ok(grown > 50 && grown <= 170, `${width}px: the composer grows with its lines (${grown})`);
+      const layers = await app.page.evaluate(() => {
+        const field = document.querySelector('.cv-textarea') as HTMLElement;
+        const highlight = document.querySelector('.cv-textarea-highlight') as HTMLElement;
+        return { field: field.getBoundingClientRect().height, highlight: highlight.getBoundingClientRect().height };
+      });
+      assert.ok(Math.abs(layers.field - layers.highlight) < 1, `${width}px: the highlight layer tracks the grown field`);
+      await textarea.fill(Array.from({ length: 12 }, (_, index) => `line ${index}`).join('\n'));
+      await app.page.waitForFunction(() => Math.abs(document.querySelector('textarea')!.getBoundingClientRect().height - 170) < 1);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('an IME-confirming Enter never picks a model from the composer search', { timeout: 30000 }, async () => {
+  const capability: AgentCapability = { kind: 'codex', name: 'Codex', available: true, models: [{ id: 'model-a', name: 'A' }, { id: 'model-b', name: 'B' }], reasoning: [''], commands: [], supportsSubagents: false };
+  const app = await openComposer(1200, 800, [], { capability, agent: { ...props().agent, model: 'model-a' } });
+  try {
+    const overlayCss = readFileSync(new URL('../src/ui/primitives/overlay.css', import.meta.url), 'utf8');
+    await app.page.addStyleTag({ content: overlayCss });
+    await app.page.locator('.cv-config-trigger').click();
+    const search = app.page.locator('.cv-config-search input');
+    await search.waitFor();
+    await search.fill('B');
+    await search.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+    assert.equal(await app.page.locator('.cv-config-trigger').getAttribute('aria-expanded'), 'true', 'IME confirmation leaves the picker open');
+    assert.deepEqual(await app.page.evaluate('window.qa.configs'), [], 'IME confirmation does not apply a model');
+    await search.press('Enter');
+    await app.page.locator('.cv-config-pop').waitFor({ state: 'hidden' });
+    assert.deepEqual(await app.page.evaluate('window.qa.configs'), [{ model: 'model-b' }], 'a plain Enter still picks the first match');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
 });

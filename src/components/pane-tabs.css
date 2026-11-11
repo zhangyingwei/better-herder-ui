@@ -6,8 +6,11 @@
   padding:0 22px;border-bottom:1px solid #efefe9;background:var(--color-surface);
   position:relative;
 }
-.tab-row .agent-tabs{height:auto;flex:1;flex-basis:auto;padding:0;gap:10px;border-bottom:0}
-.tab-row .agent-tabs::-webkit-scrollbar{display:none}
+.tab-row .agent-tabs{height:auto;flex:1;flex-basis:auto;padding:0;gap:10px;border-bottom:0;scrollbar-width:none}
+/* Safari before 18.2 has no standard scrollbar-width; keep the WebKit escape hatch only there. */
+@supports not (scrollbar-width: none){
+  .tab-row .agent-tabs::-webkit-scrollbar{display:none}
+}
 
 /* The read-only chip on a browser pane's desktop tab. Geometry follows the
    approved prototype: a small mono capsule in the Agent status lane. */

@@ -123,7 +123,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
   // A switch in flight must not slam the panel shut; only losing the Agent does.
   useEffect(() => { if (unavailable && open) setOpen(false); }, [unavailable, open]);
 
-  const search = <label className="cv-config-search"><span className="cv-sr-only">搜索模型</span><input ref={searchRef} type="search" value={query} placeholder="搜索模型" autoComplete="off" onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); const first = visibleModels[0]; if (first) chooseModel(first.id); } }} /></label>;
+  const search = <label className="cv-config-search"><span className="cv-sr-only">搜索模型</span><input ref={searchRef} type="search" value={query} placeholder="搜索模型" autoComplete="off" onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); const first = visibleModels[0]; if (first) chooseModel(first.id); } }} /></label>;
   const models = <section className="cv-config-section">
     <h3 id={modelLabelId}>模型</h3>
     {!displayModel && <p className="cv-config-note">当前使用默认模型</p>}

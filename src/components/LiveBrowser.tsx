@@ -714,6 +714,7 @@ export function LiveBrowser({ project, panel, ui, onUi, mobile }: LiveBrowserPro
       title={dialog ? (dialog.message || (dialog.dialogType === 'beforeunload' ? '确定要离开此页面吗？' : '页面弹窗')) : ''}
       message={dialog?.dialogType === 'prompt'
         ? <input ref={promptRef} autoFocus value={dialogText} onChange={event => setDialogText(event.target.value)} onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Enter') { event.preventDefault(); answerDialog(true); }
           if (event.key === 'Escape') { event.preventDefault(); answerDialog(false); }
         }} />

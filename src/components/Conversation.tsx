@@ -24,6 +24,10 @@ import { FullscreenPage, Icon as SharedIcon, Popover, Sheet } from '../ui';
 import type { IconName } from '../ui';
 import './conversation.css';
 
+// The browser sizes the composer with CSS where it can. Older Safari (before 26.2)
+// still needs the scrollHeight measurement below.
+const SUPPORTS_FIELD_SIZING = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
+
 export interface ConversationProps {
   agent: Agent;
   messages: Message[];
@@ -844,14 +848,18 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     const scroller = input.closest('.conversation')?.querySelector<HTMLElement>('.cv-scroll');
     const topBefore = scroller?.scrollTop ?? 0;
     const wasAtBottom = !!scroller && scroller.scrollHeight - scroller.clientHeight - topBefore < 1;
-    // Measure from the natural two-row height, never from zero: a zero-height box puts the caret
-    // outside the visible area and Chrome answers by scrolling the transcript underneath.
-    input.style.height = 'auto';
-    const height = input.scrollHeight;
-    input.style.height = `${Math.min(170, Math.max(46, height))}px`;
-    input.style.overflowY = height > 170 ? 'auto' : 'hidden';
-    // Measuring shrinks the textarea for an instant, which can clamp the transcript's scrollTop
-    // to a temporary maximum. Settle after every measurement so the final layout wins.
+    // With field-sizing: content the browser already grew the box during layout; writing a
+    // measured height here would shrink it for an instant, so only run the legacy path.
+    if (!SUPPORTS_FIELD_SIZING) {
+      // Measure from the natural two-row height, never from zero: a zero-height box puts the caret
+      // outside the visible area and Chrome answers by scrolling the transcript underneath.
+      input.style.height = 'auto';
+      const height = input.scrollHeight;
+      input.style.height = `${Math.min(170, Math.max(46, height))}px`;
+      input.style.overflowY = height > 170 ? 'auto' : 'hidden';
+    }
+    // The fallback measurement shrinks the textarea for an instant, which can clamp the
+    // transcript's scrollTop to a temporary maximum. Settle after every growth so the final layout wins.
     onComposerGrow?.({ wasAtBottom, topBefore });
   }, [draft.text, textareaRef, onComposerGrow]);
 
