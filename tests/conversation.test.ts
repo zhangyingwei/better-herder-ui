@@ -550,6 +550,30 @@ test('the composer offers project files and image or file uploads', () => {
   assert.equal((html.match(/type="file"/g) ?? []).length, 2, 'one picker for images and one for any file');
 });
 
+test('phones insert a newline on Enter while desktop still sends with it', { timeout: 60000 }, async () => {
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const textarea = app.page.locator('textarea');
+      await textarea.fill('hello');
+      await textarea.press('Enter');
+      if (mobile) {
+        assert.equal(await app.page.evaluate('window.qa.sends.length'), 0, `${width}px: the phone keyboard never sends`);
+        assert.equal(await textarea.inputValue(), 'hello\n', `${width}px: Enter is a newline on a phone`);
+        assert.match(await app.page.locator('.cv-composer-hint').innerText(), /回车换行/, 'the phone hint names the send button instead of Enter');
+        await app.page.getByRole('button', { name: '发送消息' }).click();
+        await app.page.waitForFunction('window.qa.sends.length === 1');
+        assert.equal((await app.page.evaluate('window.qa.sends[0]') as { text: string }).text, 'hello\n', 'the button sends the multiline draft');
+      } else {
+        await app.page.waitForFunction('window.qa.sends.length === 1');
+        assert.equal((await app.page.evaluate('window.qa.sends[0]') as { text: string }).text, 'hello', `${width}px: desktop Enter still sends`);
+        assert.match(await app.page.locator('.cv-composer-hint').innerText(), /Enter 发送/, 'the desktop hint keeps Enter');
+      }
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
 test('a pending question lives in the transcript and a pill returns to it', { timeout: 30000 }, async () => {
   const app = await openComposer(390, 844);
   try {
@@ -654,6 +678,36 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       await card.locator('.cv-pending-retry').click();
       await card.getByText('问题已经更新，请按最新选项回答。').waitFor();
       assert.equal((await answers()).length, beforeStaleRetry, `${width}px: a retry from an older prompt must not send`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('phones submit a free-text answer only from its button', { timeout: 60000 }, async () => {
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const agent = {
+        ...props().agent, status: 'queued' as const, inputReady: false,
+        pendingInput: { callId: 'ask', questions: [{ header: 'Route', question: 'PICK_PATH', options: [{ label: 'Fast' }] }] },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const form = app.page.locator('.cv-pending-answer');
+      await form.waitFor();
+      const input = form.locator('input');
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      await input.fill('自由回答');
+      await input.press('Enter');
+      if (mobile) {
+        assert.equal((await answers()).length, 0, `${width}px: the phone keyboard never submits an answer`);
+        assert.match(await input.getAttribute('placeholder') ?? '', /点发送回答按钮/, 'the phone placeholder names the button');
+        await form.getByRole('button', { name: '发送回答' }).click();
+        await app.page.waitForFunction('window.qa.answers.length === 1');
+        assert.equal((await answers())[0].text, '自由回答');
+      } else {
+        await app.page.waitForFunction('window.qa.answers.length === 1');
+        assert.equal((await answers())[0].text, '自由回答', `${width}px: desktop Enter still submits the answer`);
+      }
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
   }

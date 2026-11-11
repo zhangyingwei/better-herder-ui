@@ -477,6 +477,9 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const [answerInput, setAnswerInput] = useState('');
   const [answering, setAnswering] = useState('');
   const [answerError, setAnswerError] = useState('');
+  // A phone has no Shift and a one-line field has nowhere to put a newline, so
+  // its Enter must not submit: the button is the only way to send an answer.
+  const mobileLayout = useIsMobile();
   // A transient explanation (question changed / unknown outcome) plus the retry entry for an
   // attempt whose delivery could not be confirmed. The card stays mounted until the server
   // removes the question, so a failed answer never looks like a successful one.
@@ -627,7 +630,11 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     </div>}
     {!trustInput && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
     {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text', { delivered: () => { if (activeQuestion) markAnswered(activeQuestionIndex); } }); }}>
-      <input aria-label="回答内容" placeholder="或输入文字回答，Enter 发送" value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} />
+      <input aria-label="回答内容" placeholder={mobileLayout ? '或输入文字回答，点发送回答按钮' : '或输入文字回答，Enter 发送'} value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} onKeyDown={event => {
+        // Implicit form submission is the browser's default action for Enter here.
+        if (!mobileLayout || event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
+        event.preventDefault();
+      }} />
       <button type="submit" disabled={!connected || !!answering || !answerInput.trim()}>{answering === 'text' ? <span className="cv-spinner" /> : '发送回答'}</button>
     </form>}
     {answerNotice && <p className="cv-pending-notice" role="status">{answerNotice}</p>}
@@ -1148,7 +1155,9 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     // popover (the overlay's backward Tab) would blur the field and tear the
     // list down, so a backward Tab is held at the field instead.
     if (menuOpen && event.key === 'Tab' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); return; }
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); }
+    // A phone keyboard has no Shift, so Enter must stay a newline there; the
+    // send button is the only way to send. Desktop keeps Enter to send.
+    if (event.key === 'Enter' && !event.shiftKey && !mobileLayout) { event.preventDefault(); void send(); }
   }
 
   // A busy Agent queues the change; the picker applies model and effort together.
@@ -1318,7 +1327,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     </form>
     {(sendError || configApplyError || configError) && <p className="cv-composer-error" role="alert">{sendError || configApplyError || configError}</p>}
     <div className="cv-composer-hint" id={hintId}>
-      <span role="status" className={!connected ? 'is-offline' : draftSyncError ? 'is-error' : undefined}>{offlineQueued ? '网络恢复后会自动发送这条消息。' : !connected ? '连接已断开，草稿会保留。' : draftSyncError ? draftSyncError : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : 'Enter 发送 · Shift + Enter 换行'}</span>
+      <span role="status" className={!connected ? 'is-offline' : draftSyncError ? 'is-error' : undefined}>{offlineQueued ? '网络恢复后会自动发送这条消息。' : !connected ? '连接已断开，草稿会保留。' : draftSyncError ? draftSyncError : caps?.available === false ? caps.reason || '当前助手暂不可用。' : agent.pendingConfig?.state === 'queued' ? '模型设置将在当前轮次结束后生效。' : agent.pendingConfig?.state === 'sending' ? '正在切换模型…' : busy ? '正在处理，新消息会排队，可随时发送。' : mobileLayout ? '回车换行 · 点发送按钮发送' : 'Enter 发送 · Shift + Enter 换行'}</span>
     </div>
   </div>;
 }
