@@ -433,6 +433,30 @@ test('renaming a session updates the Herdr workspace label, and a panel keeps it
   assert.equal(f.server.snapshot().sessions.find(item => item.id === W1)?.title, '我的工作台', '重启后仍以 Herdr label 为准');
 });
 
+test('a project rename is a local display alias: the checkout, Herdr and sessions stay untouched', async t => {
+  const f = await setup(t);
+  const id = f.pid('one');
+  const before = f.server.snapshot().projects.find(item => item.id === id)!;
+  const renamed = await f.call('PATCH', `/api/projects/${id}`, { name: '  我的项目  ' });
+  assert.equal(renamed.statusCode, 200, renamed.body);
+  assert.equal(renamed.json().project.name, '我的项目');
+  const after = f.server.snapshot().projects.find(item => item.id === id)!;
+  assert.equal(after.name, '我的项目');
+  assert.equal(after.path, before.path, '重命名不改磁盘路径');
+  assert.equal(f.server.snapshot().sessions.find(item => item.projectId === id)?.title, 'one', '项目别名不影响工作区名');
+  assert.equal(f.herdr.calls.some(call => /rename/.test(call.method)), false, '项目改名不调用 Herdr');
+  assert.equal(f.server.snapshot().projects.find(item => item.id === f.pid('two'))?.name, 'two', '其他项目不受影响');
+
+  assert.equal((await f.call('PATCH', `/api/projects/${id}`, { name: '   ' })).statusCode, 400, '空名称不能保存');
+  assert.equal((await f.call('PATCH', `/api/projects/${id}`, { name: 'x'.repeat(81) })).statusCode, 400);
+  assert.equal((await f.call('PATCH', `/api/projects/${id}`, { name: 'bad\u0007name' })).statusCode, 400);
+  assert.equal((await f.call('PATCH', `/api/projects/${id}`, {})).statusCode, 400);
+  assert.equal((await f.call('PATCH', '/api/projects/missing', { name: 'x' })).statusCode, 404);
+
+  await f.restart();
+  assert.equal(f.server.snapshot().projects.find(item => item.id === id)?.name, '我的项目', '重启后别名仍在');
+});
+
 test('browser preview settings validate, persist and survive restart', async t => {
   // The environment would otherwise decide pushProxyEnv and make this assertion host-dependent.
   const savedEnv = { proxy: process.env.BETTER_HERDR_PUSH_PROXY, https: process.env.HTTPS_PROXY, lower: process.env.https_proxy };
@@ -3087,7 +3111,7 @@ test('only layout reaches ui-preferences.json; drafts and terminal content remai
   assert.equal(f.server.snapshot().ui.drafts[A1].text, 'DRAFT-ONLY-IN-MEMORY');
   const disk = await readFile(join(f.dataDir, 'ui-preferences.json'), 'utf8'), saved = JSON.parse(disk);
   assert.equal(saved.activePanelId, T1); assert.equal(saved.panels[T1].toolWidth, 510); assert.equal(saved.panels[T1].selectedFile, 'hello.txt');
-  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'activeSessionId', 'archivedProjects', 'attentionSeen', 'collapsed', 'collapsedSessions', 'completionSeen', 'lastPanels', 'panels', 'suggestionsDismissed']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activePanelId', 'activeSessionId', 'archivedProjects', 'attentionSeen', 'collapsed', 'collapsedSessions', 'completionSeen', 'lastPanels', 'panels', 'projectAliases', 'suggestionsDismissed']);
   assert.doesNotMatch(disk, /DRAFT-ONLY|TERMINAL-ONLY|DO-NOT-PERSIST|"(?:messages|drafts|agents|runs|projects|prompt|content)"\s*:/);
   assert.deepEqual(await dataDirFiles(f.dataDir), ['settings.json', 'ui-preferences.json']);
   await f.restart();

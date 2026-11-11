@@ -156,6 +156,43 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
   >{children}</Overlay>;
 }
 
+/** Projects have no Herdr rename; the workbench keeps a display alias for the checkout. */
+function RenameProjectDialog({ project, onClose, onRenamed }: { project: Project; onClose: () => void; onRenamed: (project: Project) => void }) {
+  const mobile = useIsMobile();
+  const [name, setName] = useState(project.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function rename(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (!name.trim()) { setError('名称不能为空'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ project: Project }>(`/api/projects/${project.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) });
+      onRenamed(result.project);
+      onClose();
+    } catch (caught) {
+      setError(userErrorText(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title="重命名项目" onClose={onClose}>
+    <p className="form-description">只修改工作台里显示的项目名称。磁盘文件夹、路径、Git 仓库和 Herdr 中的名称都不会变动。</p>
+    <form onSubmit={rename}>
+      <label htmlFor="project-display-name">项目名称</label>
+      <input id="project-display-name" value={name} maxLength={80} autoComplete="off" spellCheck={false} placeholder={project.name} onChange={event => { setName(event.target.value); setError(''); }} />
+      <p className="field-hint">名称保存在本机的工作台设置里。</p>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        {!mobile && <button type="button" className="secondary-button" onClick={onClose}>取消</button>}
+        <button type="submit" className="primary-button" disabled={busy || !name.trim()}>{busy ? '保存中…' : '保存'}</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
 function RenameSessionDialog({ session, onClose, onRenamed }: { session: Session; onClose: () => void; onRenamed: (session: Session) => void }) {
   const mobile = useIsMobile();
   const [name, setName] = useState(session.title);
@@ -401,6 +438,7 @@ export default function App() {
   // popover engine can own placement, the outside click and the focus trap.
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; bottom: number; left: number; right: number; width: number; height: number }>();
   const [closingProject, setClosingProject] = useState('');
+  const [renamingProject, setRenamingProject] = useState<Project>();
   const [renamingSession, setRenamingSession] = useState<Session>();
   const [deleteWorktreeOnClose, setDeleteWorktreeOnClose] = useState(false);
   const [worktreeCreateFor, setWorktreeCreateFor] = useState<Project>();
@@ -1859,6 +1897,7 @@ export default function App() {
     const items = <div className="action-sheet-group">
       <span className="action-sheet-title">{menuTitle}</span>
       <button role="menuitem" disabled={Boolean(creatingSessionFor)} onClick={() => void newSession(target)}>{creatingSessionFor === target.id ? '正在新建工作区…' : '新建工作区'}</button>
+      {!linked && <button role="menuitem" onClick={() => { setMenuProject(''); setRenamingProject(target); }}>重命名项目</button>}
       {!mobile && !linked && (target.supportsWorktree || target.worktree) && <button role="menuitem" onClick={() => { setMenuProject(''); setWorktreeCreateFor(target); }}>新建 Worktree</button>}
       <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
       {!linked && <button role="menuitem" onClick={() => { setMenuProject(''); setArchivingProject(target); }}>归档项目</button>}
@@ -2227,6 +2266,7 @@ export default function App() {
     {panelMenuTarget && renderPanelMenu(panelMenuTarget)}
     <AnimatePresence>
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
+    {renamingProject && <RenameProjectDialog key={`rename-project-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, projects: previous.projects.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {renamingSession && <RenameSessionDialog key={`rename-session-${renamingSession.id}`} session={renamingSession} onClose={() => setRenamingSession(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, sessions: previous.sessions.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}

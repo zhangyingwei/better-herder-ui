@@ -1461,7 +1461,19 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { ok: true, path: cleanText(removed?.path) || owner.path };
   });
-  /** The workspace label is the session name; a project name follows its checkout path. */
+  /** A project's name is a local display alias; the checkout path and Herdr stay untouched. */
+  app.patch<{ Params: { id: string } }>('/api/projects/:id', async request => {
+    await ready();
+    const owner = project(request.params.id);
+    const raw = object(request.body).name;
+    if (typeof raw !== 'string') fail('项目名称无效', 400);
+    const name = raw.trim();
+    if (!name) fail('项目名称不能为空', 400);
+    if (name.length > 80 || /[\x00-\x1f\x7f]/.test(name)) fail('项目名称最多 80 个字符，且不能包含控制字符', 400);
+    await source.updateUi({ projectAliases: { [owner.id]: name } });
+    return { project: project(owner.id) };
+  });
+  /** The workspace label is the session name; a project name is its checkout folder or a local alias. */
   app.patch<{ Params: { id: string } }>('/api/sessions/:id', async request => {
     await ready();
     const owner = session(request.params.id);

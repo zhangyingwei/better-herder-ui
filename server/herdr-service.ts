@@ -150,7 +150,14 @@ export class HerdrService extends EventEmitter {
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
   }
-  snapshot(): Snapshot { return { ...this.view, ui: this.preferences.ui, seq: this.seq }; }
+  snapshot(): Snapshot {
+    // A project alias is display-only. Applying it here (instead of while
+    // building `projects`) keeps renames working even when Herdr is offline and
+    // still lets the publish diff ship a project upsert.
+    const aliases = this.preferences.ui.projectAliases ?? {};
+    const projects = this.view.projects.map(project => aliases[project.id] ? { ...project, name: aliases[project.id] } : project);
+    return { ...this.view, projects, ui: this.preferences.ui, seq: this.seq };
+  }
   /**
    * A bounded copy for `/api/state` and reset frames. The internal view stays complete:
    * business logic keeps reading `snapshot()`, while clients page the rest back through
