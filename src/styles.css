@@ -122,10 +122,15 @@ button:active:not(:disabled){transform:scale(.98)}
   /* Project groups become iOS inset grouped cards. */
   .sidebar .project-list{flex:1;min-height:0;padding:0 0 8px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   .sidebar .project-group{margin:0 16px 10px;background:var(--color-white);border-radius:var(--radius-lg);box-shadow:0 .5px 1px rgba(0,0,0,.04);overflow:hidden}
-  .sidebar .project-heading{height:64px;padding:0 12px 0 14px;border-radius:0;background:transparent}
+  .sidebar .project-heading{height:64px;padding:0 12px 0 14px;border-radius:0;background:transparent;transition:background-color var(--dur-fast) ease}
   .sidebar .project-heading:hover{background:transparent}
   .sidebar .project-toggle{height:64px;padding:0;gap:10px;color:var(--color-ink);font-size:var(--text-4xl);font-weight:600;letter-spacing:-.2px}
-  .sidebar .project-toggle:active:not(:disabled){background:var(--color-chrome)}
+  /* The press belongs to the whole card row, not the inner text column. The
+     toggle stops at the action button and the card's inner padding, so its own
+     background flashed a box in the middle; paint the header instead, which
+     spans the card edge to edge and is clipped by the card's rounded corners. */
+  .sidebar .project-toggle{-webkit-tap-highlight-color:transparent}
+  .sidebar .project-heading:has(.project-toggle:active){background:var(--color-chrome)}
   .sidebar .project-toggle>svg{display:none}
   .sidebar .project-toggle svg{color:#8e8e83}
   .sidebar .project-tile{width:40px;height:40px;border-radius:var(--radius-lg);background:#eef3ec;color:#6f8a74;display:grid;place-items:center;flex:none}
