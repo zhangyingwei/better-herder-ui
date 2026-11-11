@@ -25,6 +25,7 @@ import { useHistoryDismiss } from './use-history-dismiss';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { initialMobilePane, projectCardExpanded, sessionCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
+import { useTabSwipe } from './use-tab-swipe';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { readOfflineSends, saveOfflineSends } from './offline-queue';
@@ -1629,6 +1630,18 @@ export default function App() {
   const toolsVisible = panelUi.toolOpen;
   const conversationOpen = mobile && mobilePane === 'conversation';
   paneOpenRef.current = conversationOpen;
+  // Flip through conversations with a horizontal flick over the transcript.
+  // The edge strip stays with the back gesture; the tab strip, composer and
+  // horizontally scrolling message content keep their own gestures.
+  useTabSwipe({
+    enabled: conversationOpen && !panelUi.toolOpen && !overlayOpen && railCards.length > 1,
+    onSwipe: direction => {
+      if (!panel) return;
+      const index = railCards.findIndex(card => card.panel.id === panel.id);
+      const target = index >= 0 ? railCards[index + (direction === 'next' ? 1 : -1)] : undefined;
+      if (target) void selectPanel(target.panel);
+    },
+  });
   function blurActiveElement() {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
