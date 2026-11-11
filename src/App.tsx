@@ -438,8 +438,8 @@ export default function App() {
   const [mobileOpenProject, setMobileOpenProject] = useState<string | null | undefined>(undefined);
   // Inside an open project card, which session shows its conversations.
   const [mobileOpenSession, setMobileOpenSession] = useState<string | null | undefined>(undefined);
-  /** How the next conversation enters; only tab switches inside the phone page set this. */
-  const [tabSwitchMotion, setTabSwitchMotion] = useState<{ panelId: string; direction: 1 | -1 }>();
+  /** The conversation that should fade in after a phone tab switch. */
+  const [tabSwitchId, setTabSwitchId] = useState<string>();
   const tablet = useMediaQuery('(min-width: 600px)');
   const bootRetry = useRef(false);
   const stateRef = useRef(state); stateRef.current = state;
@@ -979,16 +979,10 @@ export default function App() {
   }
   // The view moves first; the server copy only matters to the next window that opens.
   async function selectPanel(next: Panel) {
-    // Only a tab switch already inside the phone conversation page animates;
-    // opening it from the list still uses the page push. Clearing the stale
-    // motion keeps a later list → conversation return from replaying it.
-    let motion: { panelId: string; direction: 1 | -1 } | undefined;
-    if (mobile && mobilePane === 'conversation' && panel && panel.id !== next.id) {
-      const from = sessionPanels.findIndex(item => item.id === panel.id);
-      const to = sessionPanels.findIndex(item => item.id === next.id);
-      if (from >= 0 && to >= 0) motion = { panelId: next.id, direction: to > from ? 1 : -1 };
-    }
-    setTabSwitchMotion(motion);
+    // Only a tab switch already inside the phone conversation page fades in;
+    // opening it from the list still uses the page push. Clearing the stale id
+    // keeps a later list → conversation return from replaying it.
+    setTabSwitchId(mobile && mobilePane === 'conversation' && panel && panel.id !== next.id ? next.id : undefined);
     showPanel(next);
     await updateUi({ activePanelId: next.id, activeSessionId: next.sessionId, lastPanels: { [next.sessionId]: next.id } });
   }
@@ -2218,7 +2212,7 @@ export default function App() {
             onSelectPanel={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
             onCreateConversation={() => void newConversation(session.id)}
           /> : panel && paneTabsVisible(panes) && <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}
-          <div key={panel?.id ?? 'none'} className={`conversation-switch${tabSwitchMotion && tabSwitchMotion.panelId === panel?.id ? (tabSwitchMotion.direction > 0 ? ' is-forward' : ' is-backward') : ''}`}>
+          <div key={panel?.id ?? 'none'} className={`conversation-switch${tabSwitchId === panel?.id ? ' is-switching' : ''}`}>
           {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
         </div>
         </section>

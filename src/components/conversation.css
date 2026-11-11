@@ -703,17 +703,12 @@
 }
 @keyframes cv-sheet-scrim-in { from { opacity: 0; } to { opacity: 1; } }
 
-/* Phone tab switch: the entering conversation follows the tab order. The
-   outgoing view is replaced at once; the short fade keeps the handoff from
-   flashing, and the 16px slide gives the tab direction without flying. */
+/* Phone tab switch: only a short page fade. The tab strip's width change is
+   instant; a slide here would repaint the whole transcript while it animates.
+   The 120ms fade is enough to keep the handoff from flashing. */
 .conversation-switch { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.conversation-switch.is-forward { animation: cv-switch-forward 200ms var(--ease-out); }
-.conversation-switch.is-backward { animation: cv-switch-backward 200ms var(--ease-out); }
-@keyframes cv-switch-forward {
-  from { opacity: 0; transform: translate3d(16px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes cv-switch-backward {
-  from { opacity: 0; transform: translate3d(-16px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+.conversation-switch.is-switching { animation: cv-switch-fade 120ms var(--ease-out); }
+@keyframes cv-switch-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }

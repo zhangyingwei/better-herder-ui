@@ -29,6 +29,7 @@ export function SessionRail({ cards, activePanelId, closingId, creating, tablet,
   // one frame before the measurement lands. The Scroll row is the page width
   // minus the fixed new-conversation action; the row's own padding is
   // subtracted below.
+  const [underline, setUnderline] = useState<{ left: number; width: number }>();
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && railTabsCompact({
     count: cards.length,
     available: window.innerWidth - 44 - RAIL_TAB_PADDING,
@@ -46,6 +47,19 @@ export function SessionRail({ cards, activePanelId, closingId, creating, tablet,
     observer.observe(node);
     return () => observer.disconnect();
   }, [cards.length, tablet]);
+
+  // Measure the current tab after every layout change; the indicator itself is
+  // transformed, never resized, so the switch stays on the compositor.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const tab = activeRef.current;
+      if (tab) setUnderline({ left: tab.offsetLeft, width: tab.offsetWidth });
+    };
+    measure();
+    const observer = tabsRef.current ? new ResizeObserver(measure) : undefined;
+    if (observer && tabsRef.current) observer.observe(tabsRef.current);
+    return () => observer?.disconnect();
+  }, [activePanelId, compact, cards.length]);
 
   // Keep the current tab in sight without scrolling the page under the strip.
   // A width transition is still running when this effect fires, so measure
@@ -86,6 +100,8 @@ export function SessionRail({ cards, activePanelId, closingId, creating, tablet,
             <i className={`conv-tab-dot is-${card.tone}`} aria-hidden="true" />
           </button>;
         })}
+        {underline && <span className="conv-tab-underline" aria-hidden="true"
+          style={{ transform: `translateX(${underline.left}px) scaleX(${underline.width})` }} />}
       </div>
       <div className="conversation-tabs-actions">
         <button type="button" className="conv-new" aria-label="新建对话" title="新建对话"

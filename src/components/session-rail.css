@@ -30,7 +30,7 @@
   color:var(--color-muted);text-align:left;
   border:1px solid #e5e4da;border-left:0;border-radius:0;
   background:#f4f3ec;
-  transition:width 220ms var(--ease-out),padding 220ms var(--ease-out),gap 220ms var(--ease-out),background-color var(--dur-base) ease,border-color var(--dur-base) ease;
+  transition:background-color var(--dur-base) ease,border-color var(--dur-base) ease,color var(--dur-base) ease;
 }
 .conv-tab:first-child{border-left:1px solid #e5e4da}
 .conv-tab.is-active{
@@ -39,10 +39,6 @@
 }
 /* The current tab opens into the conversation: its accent edge replaces the
    row's baseline instead of sitting on top of a second line. */
-.conv-tab.is-active::after{
-  content:'';position:absolute;left:0;right:0;bottom:0;height:2px;
-  background:var(--color-accent);
-}
 .conv-tab:disabled{opacity:.55}
 .conv-tab-mark{width:12px;height:12px;display:grid;place-items:center;flex:none;color:var(--color-muted)}
 .conv-tab.is-active .conv-tab-mark{color:var(--color-accent-ink)}
@@ -75,6 +71,15 @@
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .attention-dot,
 .conversation-tabs.is-compact .conv-tab:not(.is-active) .unread-dot{display:none}
 .conversation-tabs.is-compact .conv-tab:not(.is-active) + .conv-tab:not(.is-active){margin-left:-10px}
+
+/* The active edge is its own layer: sliding it with a transform keeps the
+   switch off the layout path, so changing tab widths never animates reflow. */
+.conv-tab-underline{
+  position:absolute;left:0;bottom:0;width:1px;height:2px;z-index:3;
+  pointer-events:none;background:var(--color-accent);
+  transform-origin:left bottom;
+  transition:transform 180ms var(--ease-out);
+}
 
 /* Fixed right end: only the always-visible new conversation remains. */
 .conversation-tabs-actions{
