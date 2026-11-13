@@ -68,6 +68,24 @@ test('width never exceeds the viewport minus both gutters', () => {
   assert.equal(position.width, 276, 'width clamps to viewport - 24');
 });
 
+test('flips above when the measured layer is taller than the space below', () => {
+  const trigger = { top: 400, bottom: 440, left: 200, right: 300, width: 100, height: 40 };
+  assert.equal(place({ trigger }).side, 'below', 'a 320px minSpace is satisfied below');
+  const measured = place({ trigger, height: 360 });
+  assert.equal(measured.side, 'above', 'the actual menu height decides the side');
+  assert.equal(measured.bottom, 408, 'above placement still anchors by the bottom edge');
+  assert.equal(measured.maxHeight, undefined, '380px above is enough for a 360px menu');
+});
+
+test('caps a layer that fits neither side and scrolls it', () => {
+  const trigger = { top: 150, bottom: 190, left: 200, right: 300, width: 100, height: 40 };
+  const position = place({ trigger, height: 260, viewport: { width: 1000, height: 400 } });
+  assert.equal(position.side, 'above', 'the bigger upper room wins when nothing fits');
+  assert.equal(position.maxHeight, 130, 'maxHeight is the usable room above');
+  const forcedBelow = place({ trigger, height: 260, viewport: { width: 1000, height: 400 }, placement: 'below' });
+  assert.equal(forcedBelow.maxHeight, 190, 'an explicit side is capped instead of flipped');
+});
+
 test('custom gap and minSpace are honoured', () => {
   const position = place({
     gap: 20,

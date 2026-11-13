@@ -99,6 +99,8 @@ export interface PopoverPosition {
   right?: number;
   width: number;
   side: 'below' | 'above';
+  /** Set when the layer is taller than the chosen side; the surface scrolls inside it. */
+  maxHeight?: number;
 }
 
 export interface PlacePopoverInput {
@@ -108,6 +110,8 @@ export interface PlacePopoverInput {
   gap?: number;
   edge?: number;
   minSpace?: number;
+  /** Measured content height. When present it decides the side more accurately than minSpace. */
+  height?: number;
   align?: 'start' | 'end';
   placement?: 'auto' | 'below' | 'above';
 }
@@ -117,12 +121,15 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 /**
  * Anchored layer geometry, lifted from PermissionPicker: the picker keeps a
  * 12px gutter, never grows wider than the viewport minus gutters, and flips
- * above the trigger when less than `minSpace` remains below.
+ * above the trigger when less than `minSpace` — or than the measured layer
+ * itself — remains below. The measured height is what stops a tall menu from
+ * hanging past the window edge on a short screen.
  */
 export function placePopover(input: PlacePopoverInput): PopoverPosition {
   const edge = input.edge ?? 12;
   const gap = input.gap ?? 8;
   const minSpace = input.minSpace ?? 320;
+  const height = Math.max(0, input.height ?? 0);
   const align = input.align ?? 'start';
   const requested = input.placement ?? 'auto';
   const width = Math.max(0, Math.min(input.width, input.viewport.width - edge * 2));
@@ -133,15 +140,20 @@ export function placePopover(input: PlacePopoverInput): PopoverPosition {
   const aside = align === 'end'
     ? { right: clamp(input.viewport.width - right, edge, input.viewport.width - width - edge) }
     : { left: clamp(left, edge, input.viewport.width - width - edge) };
-  const belowRoom = input.viewport.height - bottom - gap - edge;
+  const belowRoom = Math.max(0, input.viewport.height - bottom - gap - edge);
+  const aboveRoom = Math.max(0, top - gap - edge);
   const side = requested === 'above'
     ? 'above'
     : requested === 'below'
       ? 'below'
-      : (belowRoom >= minSpace ? 'below' : 'above');
+      : (belowRoom >= Math.max(minSpace, height) ? 'below' : 'above');
+  const room = side === 'above' ? aboveRoom : belowRoom;
+  // A side can still be short when the layer is taller than the whole viewport;
+  // cap it so the surface scrolls instead of losing its last items off-screen.
+  const maxHeight = height > room ? room : undefined;
   if (side === 'above') {
     // Anchor the layer by its bottom edge so it grows upward and stays in view.
-    return { ...aside, bottom: input.viewport.height - top + gap, width, side };
+    return { ...aside, bottom: input.viewport.height - top + gap, width, side, ...(maxHeight === undefined ? {} : { maxHeight }) };
   }
-  return { ...aside, top: bottom + gap, width, side };
+  return { ...aside, top: bottom + gap, width, side, ...(maxHeight === undefined ? {} : { maxHeight }) };
 }

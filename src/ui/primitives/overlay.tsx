@@ -95,7 +95,7 @@ function anchorMetrics(anchor: HTMLElement | DOMRect | PopoverAnchor | null): Po
 }
 
 function samePosition(a: CSSProperties, b: CSSProperties): boolean {
-  return a.top === b.top && a.bottom === b.bottom && a.left === b.left && a.right === b.right && a.width === b.width;
+  return a.top === b.top && a.bottom === b.bottom && a.left === b.left && a.right === b.right && a.width === b.width && a.maxHeight === b.maxHeight;
 }
 
 function CloseGlyph() {
@@ -217,6 +217,9 @@ export function Overlay({
     const measure = () => {
       const trigger = anchorMetrics(anchor);
       if (!trigger) return;
+      // scrollHeight is the content height even when a previous pass capped the
+      // box, so a resize re-decides the side from the real menu size.
+      const height = surfaceRef.current?.scrollHeight || undefined;
       const next = placePopover({
         trigger,
         viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -224,6 +227,7 @@ export function Overlay({
         gap,
         edge: 12,
         minSpace,
+        height,
         align,
         placement,
       });
@@ -234,6 +238,7 @@ export function Overlay({
         left: next.left,
         right: next.right,
         width: next.width,
+        ...(next.maxHeight === undefined ? {} : { maxHeight: next.maxHeight, overflowY: 'auto' as const }),
       };
       // Bail out when nothing moved: a parent may hand us a fresh DOMRect-like
       // object every render, and re-setting the same object avoids a loop.
