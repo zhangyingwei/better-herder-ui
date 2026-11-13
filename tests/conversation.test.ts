@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -26,6 +27,7 @@ if (existsSync(filename)) {
 function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
+    project: { id: 'p1', name: 'demo', path: '/tmp/demo', createdAt: '', browserUrl: '' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
     onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),
@@ -417,6 +419,14 @@ test('tool, thinking, and changed file blocks keep their content', () => {
   for (const text of ['Read', '先检查类型', 'src/main.ts', '+4', '−2', '已应用']) assert.ok(html.includes(text), text);
 });
 
+test('an image block renders a clickable card without fetching during server render', () => {
+  const html = render({ messages: [{ id: 'img', panelId: 'p', agentId: 'a', role: 'assistant', createdAt: '', blocks: [{ type: 'image', path: 'shots/screen.png' }] }] });
+  assert.match(html, /<button type="button" class="cv-image is-loading" aria-label="放大查看图片：shots\/screen\.png" title="shots\/screen\.png">/);
+  assert.match(html, /cv-image-skeleton/, 'the placeholder holds the height until the bytes arrive');
+  assert.doesNotMatch(html, /<img|asset\?path=|blob:/, 'SSR never fetches bytes and never shows a broken image');
+  assert.doesNotMatch(html, /cv-activity/, 'a picture the Agent read belongs to the answer, not the folded process trace');
+});
+
 test('file mentions use the caret and do not mistake an email for a file', () => {
   assert.equal(typeof compiled.exports.getComposerToken, 'function');
   const parse = compiled.exports.getComposerToken;
@@ -750,8 +760,9 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], configs: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', opened: [], sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], configs: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
+        onOpenFile: path => { qa.opened.push(path); },
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onConfigure: async patch => { qa.configs.push(patch); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
@@ -781,9 +792,10 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
   });
   const tokens = readFileSync(new URL('../src/ui/tokens.css', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/components/conversation.css', import.meta.url), 'utf8');
+  const imageCss = readFileSync(new URL('../src/components/inline-image.css', import.meta.url), 'utf8');
   const server = createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${tokens}${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${tokens}${css}${imageCss}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ headless: true });
@@ -796,6 +808,126 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
   await page.locator('textarea').waitFor();
   return { page, errors, close: async () => { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); } };
 }
+
+/** A real PNG the browser can decode, so tests can assert the rendered size. */
+const crcTable = Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+function crc32(buffer: Buffer): number {
+  let value = 0xffffffff;
+  for (const byte of buffer) value = crcTable[(value ^ byte) & 0xff] ^ (value >>> 8);
+  return (value ^ 0xffffffff) >>> 0;
+}
+function pngBytes(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const checksum = Buffer.alloc(4); checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4);
+  header[8] = 8; header[9] = 2; // 8-bit truecolour
+  // Every row starts with filter type 0; the pixels themselves stay black.
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.alloc(height * (1 + width * 3)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const imageBlock = (id: string, path: string) => ({ id, agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'image', path }] });
+// React commits the replacement asynchronously, so wait on the new message, never on any <img>.
+const imageLoaded = (id: string) => `(() => { const image = document.querySelector('article[data-message-id="${id}"] .cv-image img'); return !!image && image.complete && image.naturalWidth > 0; })()`;
+
+test('inline images load near the viewport, size per layout and open the file viewer', { timeout: 90000 }, async () => {
+  const wide = pngBytes(700, 100);
+  const tall = pngBytes(100, 1000);
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const served: string[] = [];
+      let body = wide;
+      let status = 200;
+      await app.page.route('**/asset?**', async route => {
+        served.push(new URL(route.request().url()).searchParams.get('path') ?? '');
+        await route.fulfill({ status, contentType: status === 200 ? 'image/png' : 'application/json', body: status === 200 ? body : Buffer.from('{"error":"无法预览图片"}') });
+      });
+      const card = app.page.locator('.cv-image');
+      // A project-internal absolute path is sent project-relative; the viewer still gets the original.
+      await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify([imageBlock('img-wide', '/tmp/demo/shots/wide.png')])} })`);
+      await card.waitFor();
+      // The card is a real button with the file's name, and the bytes come through the asset route.
+      assert.equal(await card.getAttribute('aria-label'), '放大查看图片：/tmp/demo/shots/wide.png');
+      await app.page.waitForFunction(imageLoaded('img-wide'));
+      assert.deepEqual(served, ['shots/wide.png'], 'the project-internal path reaches the asset route relative');
+      const cardBox = await card.boundingBox();
+      const messageBox = await app.page.locator('article[data-message-id="img-wide"]').boundingBox();
+      assert.ok(cardBox && messageBox);
+      if (mobile) assert.ok(Math.abs(cardBox.width - messageBox.width) <= 1, `the phone card fills the message width (${cardBox.width} vs ${messageBox.width})`);
+      else assert.ok(Math.abs(cardBox.width - 520) <= 1, `the desktop card stops at 520px (${cardBox.width})`);
+      const sideways = await app.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.ok(sideways[0] <= sideways[1], `the picture never scrolls the page sideways (${sideways[0]} <= ${sideways[1]})`);
+      await card.click();
+      assert.deepEqual(await app.page.evaluate('window.qa.opened'), ['/tmp/demo/shots/wide.png']);
+
+      // A tall picture is capped by height, never stretched into a broken aspect ratio.
+      body = tall;
+      await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify([imageBlock('img-tall', 'shots/tall.png')])} })`);
+      await app.page.waitForFunction(imageLoaded('img-tall'));
+      const tallBox = await app.page.locator('.cv-image img').boundingBox();
+      assert.ok(tallBox);
+      assert.ok(Math.abs(tallBox.height - (mobile ? 260 : 360)) <= 1, `the ${mobile ? 'phone' : 'desktop'} picture keeps its ${mobile ? 260 : 360}px ceiling (${tallBox.height})`);
+
+      // A refused file is a compact placeholder that still opens the viewer. An absolute
+      // path outside the project is passed through unchanged, as the preview scope expects.
+      status = 404;
+      await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify([imageBlock('img-missing', '/private/tmp/outside.png')])} })`);
+      const missing = app.page.locator('.cv-image.is-error');
+      await missing.waitFor();
+      assert.equal(served.at(-1), '/private/tmp/outside.png', 'an outside file keeps its absolute path');
+      assert.match(await missing.innerText(), /无法预览图片 · 点击打开/);
+      assert.equal(await missing.locator('img').count(), 0, 'a refused file never reaches an <img>');
+      assert.equal(await missing.evaluate(node => getComputedStyle(node).height === '180px'), false, 'the error placeholder is compact, not the loading skeleton');
+      await missing.focus();
+      await missing.press('Enter');
+      assert.deepEqual(await app.page.evaluate('window.qa.opened'), ['/tmp/demo/shots/wide.png', '/private/tmp/outside.png'], 'Enter opens the focused card');
+
+      if (mobile) {
+        // A picture is part of the answer, so the folded process rows never hide it.
+        status = 200; body = wide;
+        await app.page.evaluate(`window.qa.update({ messages: [{ id: 'img-mixed', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'thinking', text: '想一下' }, { type: 'tool', name: 'Read', target: 'shots/mixed.png', status: 'done' }, { type: 'image', path: 'shots/mixed.png' }] }] })`);
+        await app.page.locator('.cv-activity').waitFor();
+        await app.page.locator('article[data-message-id="img-mixed"] > .cv-image').waitFor();
+        assert.equal(await app.page.locator('.cv-activity .cv-image').count(), 0, 'the picture stays outside the folded process trace');
+      }
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a long transcript only requests pictures that come near the viewport', { timeout: 60000 }, async () => {
+  const app = await openComposer(1200, 800);
+  try {
+    const requested: string[] = [];
+    await app.page.route('**/asset?**', async route => {
+      requested.push(new URL(route.request().url()).searchParams.get('path') ?? '');
+      await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes(40, 40) });
+    });
+    const messages = [
+      imageBlock('img-far', 'shots/far.png'),
+      ...Array.from({ length: 130 }, (_, index) => ({ id: `filler-${index}`, agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: `第 ${index} 段说明。${'用来撑高对话的长文字。'.repeat(14)}` }] })),
+    ];
+    await app.page.evaluate(`window.qa.update({ messages: ${JSON.stringify(messages)} })`);
+    // Past 100 messages the transcript is virtualized, so the far picture is not even mounted.
+    await app.page.locator('.cv-scroll[data-virtualized=true]').waitFor();
+    await app.page.getByText('第 129 段说明', { exact: false }).waitFor();
+    assert.equal(await app.page.locator('.cv-image.is-loading').count(), 0, 'the virtual window never mounts a picture far above');
+    assert.deepEqual(requested, [], 'nothing is fetched while the picture stays far above the viewport');
+    await app.page.locator('.cv-scroll').evaluate(node => { node.scrollTop = 0; });
+    await app.page.waitForFunction(imageLoaded('img-far'));
+    assert.deepEqual(requested, ['shots/far.png'], 'scrolling the picture into range fetches it once');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
 
 test('the add menu browses project directories and picked files become context', { timeout: 30000 }, async () => {
   const app = await openComposer();

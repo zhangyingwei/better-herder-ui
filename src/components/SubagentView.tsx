@@ -8,6 +8,7 @@ import { fileLinkReference, fileMarkdownSchema, resolveFileLink } from '../file-
 import { STATUS_TEXT, statusLabel } from '../status-copy';
 import { Icon } from '../ui';
 import { EmptyState } from './EmptyState';
+import { InlineImage } from './InlineImage';
 import { ToolIcon } from './ToolIcon';
 import './tools.css';
 import './subagent-detail.css';
@@ -124,6 +125,7 @@ function MessageContent({ project, block, changes, onOpenFile }: { project: Proj
     return path ? <button type="button" className="tools-file-link" title={`预览 ${path}`} onClick={() => onOpenFile(fileLinkReference(href!, project)!)}>{children}</button> : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
   }, img: ({ alt }) => <span className="tools-image-alt">{alt ? `[图片：${alt}]` : '[图片]'}</span> }}>{block.text}</ReactMarkdown></div>;
   if (block.type === 'thinking') return <details className="tools-thinking"><summary>思考过程{block.seconds != null && <span>{block.seconds} 秒</span>}</summary><div>{block.text}</div></details>;
+  if (block.type === 'image') return <InlineImage project={project} path={block.path} onOpen={onOpenFile} />;
   if (block.type === 'interaction') return <div className="tools-tool-call"><Icon name="tool" size={13} strokeWidth={1.5} /><span><strong>询问</strong><code>{block.questions.map(question => question.question).join(' · ')}</code></span>{block.answered !== false && <small>已回答</small>}</div>;
   if (block.type === 'tool') {
     const path = block.target && /^(?:file:\/\/|\/|\.\.?\/|[^\s/]+\/|[^\s/]+\.[a-z\d]+(?::\d+(?::\d+)?)?$)/i.test(block.target) ? resolveFileLink(block.target, project) : null;

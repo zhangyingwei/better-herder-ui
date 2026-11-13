@@ -283,6 +283,8 @@ function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
     if (existing.type === 'tool' && block.type === 'tool' && block.id && existing.id === block.id) return existing;
     if (existing.type === 'interaction' && block.type === 'interaction' && existing.id === block.id) return existing;
     if (existing.type === 'file' && block.type === 'file' && existing.path === block.path) { Object.assign(existing, block); return existing; }
+    // One picture read twice (or merged across pages) keeps a single card.
+    if (existing.type === 'image' && block.type === 'image' && existing.path === block.path) return existing;
     if ((existing.type === 'text' || existing.type === 'thinking') && (block.type === 'text' || block.type === 'thinking')) {
       if (existing.text === block.text || existing.text.startsWith(block.text)) return existing;
       if (block.text.startsWith(existing.text)) { existing.text = block.text; return existing; }
@@ -292,7 +294,40 @@ function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
   return block;
 }
 
-interface PendingTool { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[]; input: Wire; name: string; patch: string }
+interface PendingTool { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[]; imagePaths: string[]; input: Wire; name: string; patch: string; failed: boolean }
+
+/** Extensions a transcript preview can render; SVG stays out because it is active markup. */
+const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|bmp|avif|ico)$/i;
+const MAX_IMAGES = 8;
+/** Codex reaches view_image through its JS `exec` tool; only static object literals are reliable. */
+const EXEC_VIEW_IMAGE = /tools?\.view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
+const VIEW_IMAGE = /view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
+
+/**
+ * The picture files a tool call read, in the log's own spelling. `raw` is the unparsed input,
+ * which is the only place Codex's `exec` call keeps its JavaScript.
+ */
+function imageReadPaths(kind: string, name: string, input: Wire, raw: string): string[] {
+  const tool = name.toLowerCase(), paths: string[] = [];
+  if (kind === 'claude' && tool === 'read') {
+    const path = text(input.file_path || input.path);
+    if (path) paths.push(path);
+  } else if (kind === 'pi' && tool === 'read') {
+    const path = text(input.path || input.file_path);
+    if (path) paths.push(path);
+  } else if (kind === 'codex') {
+    if (tool === 'exec') {
+      for (const match of raw.matchAll(EXEC_VIEW_IMAGE)) paths.push(match[2]);
+      // Also matches the tail of the namespaced form above; the dedupe below removes that copy.
+      for (const match of raw.matchAll(VIEW_IMAGE)) paths.push(match[2]);
+    } else if (tool === 'view_image') {
+      const path = text(input.path || input.file_path);
+      if (path) paths.push(path);
+    }
+  }
+  // A concatenated or interpolated path is not a static file; `${` only appears in template strings.
+  return paths.filter((path, index) => !path.includes('${') && IMAGE_PATH.test(path) && paths.indexOf(path) === index).slice(0, MAX_IMAGES);
+}
 
 /**
  * The change behind a file card, in order of fidelity: the CLI's own structured patch,
@@ -344,7 +379,7 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     for (const block of blocks) mergeBlock(entry, block);
     return entry;
   }
-  function tool(row: RecordLine, nativeId: unknown, callId: unknown, name: unknown, args: unknown, patch = '') {
+  function tool(row: RecordLine, nativeId: unknown, callId: unknown, name: unknown, args: unknown, patch = '', status = '') {
     const id = text(callId), toolName = text(name);
     if (!id || !toolName) return;
     const inputArgs = argumentsOf(args), target = targetOf(inputArgs);
@@ -355,7 +390,10 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
     const files = /^(write|edit|multiedit)$/i.test(toolName) && target ? [target]
       : /(?:^|\.)apply_patch$/.test(toolName) ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim()) : [];
     // Only editing tools keep their input: diffs are built from it when the result has no native patch.
-    tools.set(id, { block: merged, message: owner, files, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '' });
+    const imagePaths = imageReadPaths(input.kind, toolName, inputArgs, patch);
+    // Codex records the outcome on the call itself; Claude/Pi carry no status and rely on the result row.
+    const failed = /^(?:failed|error|cancelled)$/i.test(status);
+    tools.set(id, { block: merged, message: owner, files, imagePaths, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '', failed });
   }
   function result(callId: unknown, error: boolean, applied = true, meta: Wire = {}, output = '') {
     const found = tools.get(text(callId));
@@ -371,8 +409,13 @@ function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
       found.block.background = { id: taskId, status, ...(path ? { output: path } : {}), ...(previous?.summary ? { summary: previous.summary } : {}) };
       return;
     }
-    found.block.status = error ? 'error' : 'done';
-    if (error || !applied) return;
+    const failed = error || found.failed;
+    found.block.status = failed ? 'error' : 'done';
+    if (failed) return;
+    // A picture is readable even when the call's file-card semantics (`applied`) cannot be
+    // proven: Codex writes `custom_tool_call_output.output` as an object, never "Success.".
+    for (const path of found.imagePaths) mergeBlock(found.message, { type: 'image', path, toolId: found.block.id });
+    if (!applied) return;
     for (const path of found.files) {
       const change = fileChange(found, meta, path);
       mergeBlock(found.message, { type: 'file', path, applied: true, ...(change ? { change, added: change.added, removed: change.removed } : {}) });
@@ -608,7 +651,7 @@ function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript 
         recognized++;
         // `custom_tool_call` carries the patch as raw input; `function_call` wraps it in JSON arguments.
         const callArgs = argumentsOf(payload.arguments || payload.input);
-        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, payload.arguments || payload.input, text(payload.input) || text(callArgs.input));
+        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, payload.arguments || payload.input, text(payload.input) || text(callArgs.input), text(payload.status));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         recognized++;
         const output = text(payload.output), metadata = argumentsOf(payload.output);

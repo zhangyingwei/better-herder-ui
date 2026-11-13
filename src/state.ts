@@ -5,6 +5,7 @@ function blockKey(block: MessageBlock): string {
   switch (block.type) {
     case 'tool': return block.id ? `tool:${block.id}` : `tool:${JSON.stringify(block)}`;
     case 'file': return `file:${block.path}`;
+    case 'image': return 'image:' + block.path;
     case 'interaction': return `interaction:${block.id}`;
     case 'command': return `command:${block.name}:${block.args ?? ''}`;
     // Text and thinking only dedupe when their content is exactly the same.

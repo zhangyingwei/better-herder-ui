@@ -806,3 +806,131 @@ test('paged Claude reads keep absolute offsets instead of page-relative ones', a
   assert.deepEqual(page.messageOffsets, { 'user-1': offsets[1], 'assistant-1': offsets[2] }, 'paged offsets stay absolute file positions');
   assert.equal(page.cursor, offsets[0], 'the page cursor is the oldest record in the page');
 });
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+/**
+ * One Codex exec call plus its receipt in the shape the real CLI writes: the call carries
+ * `status`, and the output is a JSON array object rather than a "Success." string.
+ */
+async function codexExec(f: Fixture, input: string, status = 'completed') {
+  await jsonl(f.codexPath(), [f.codexHeader,
+    { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'exec-1', name: 'exec', input, status } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'exec-1', output: [{ type: 'input_text', text: 'ok' }] } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  return result.messages[0].blocks;
+}
+
+test('Claude Read of a picture adds one image block once the tool succeeds', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: '/tmp/shot.png' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'BASE64_IMAGE_BYTES' }] } }),
+  ]);
+  const result = await f.read(f.input);
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages[0].blocks, [
+    { type: 'tool', id: 'read-1', name: 'Read', target: '/tmp/shot.png', status: 'done' },
+    { type: 'image', path: '/tmp/shot.png', toolId: 'read-1' },
+  ]);
+  assert.ok(!JSON.stringify(result).includes('BASE64_IMAGE_BYTES'), 'the CLI base64 payload never reaches the client');
+});
+
+test('Claude Read of a text file never becomes an image block', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: 'src/a.ts' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'export const a = 1' }] } }),
+  ]);
+  assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'tool', id: 'read-1', name: 'Read', target: 'src/a.ts', status: 'done' }]);
+});
+
+test('a failed Claude Read of a picture adds no image block', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: '/tmp/shot.png' } }] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read-1', is_error: true, content: 'No such file' }] } }),
+  ]);
+  assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'tool', id: 'read-1', name: 'Read', target: '/tmp/shot.png', status: 'error' }]);
+});
+
+test('Pi read of a picture adds an image block through its tool result', async t => {
+  const f = await fixture(t);
+  const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: TIME, message });
+  await jsonl(f.piPath, [f.piHeader,
+    entry('assistant', null, { role: 'assistant', content: [{ type: 'toolCall', id: 'read-1', name: 'read', arguments: { path: '/tmp/a.png' } }] }),
+    entry('tool', 'assistant', { role: 'toolResult', toolCallId: 'read-1', toolName: 'read', content: [{ type: 'text', text: 'ok' }], isError: false }),
+  ]);
+  const result = await f.read({ ...f.input, kind: 'pi', session: { kind: 'path', value: f.piPath } });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages[0].blocks, [
+    { type: 'tool', id: 'read-1', name: 'read', target: '/tmp/a.png', status: 'done' },
+    { type: 'image', path: '/tmp/a.png', toolId: 'read-1' },
+  ]);
+});
+
+test('Codex exec turns a static view_image literal into an image block', async t => {
+  const f = await fixture(t);
+  const blocks = await codexExec(f, 'const r=await tools.view_image({path:"/tmp/a.png"}); text(tools.output(r));');
+  assert.deepEqual(blocks, [
+    { type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'done' },
+    { type: 'image', path: '/tmp/a.png', toolId: 'exec-1' },
+  ]);
+});
+
+test('Codex exec with only a concatenated view_image path stays without an image block', async t => {
+  const f = await fixture(t);
+  const blocks = await codexExec(f, 'for (const path of paths) { await tools.view_image({ path }); }\nawait tools.view_image({ path: "/tmp/" + name });');
+  assert.deepEqual(blocks, [{ type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'done' }]);
+});
+
+test('Codex exec never presents a template-string interpolated path as a picture', async t => {
+  const f = await fixture(t);
+  const blocks = await codexExec(f, 'for (let i = 0; i < 3; i++) { await tools.view_image({path: `/tmp/review-${i}.png`}); }');
+  assert.deepEqual(blocks, [{ type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'done' }]);
+});
+
+test('a Codex exec that reports a failed status keeps no image block', async t => {
+  const f = await fixture(t);
+  const blocks = await codexExec(f, 'await tools.view_image({path:"/tmp/a.png"});', 'failed');
+  assert.deepEqual(blocks, [{ type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'error' }]);
+});
+
+test('one Codex exec shows at most eight pictures', async t => {
+  const f = await fixture(t);
+  const input = Array.from({ length: 9 }, (_, i) => `await tools.view_image({path:"/tmp/${i}.png"});`).join('\n');
+  const images = (await codexExec(f, input)).filter(block => block.type === 'image');
+  assert.deepEqual(images.map(image => image.path), Array.from({ length: 8 }, (_, i) => `/tmp/${i}.png`));
+});
+
+test('a Codex view_image function call becomes an image block', async t => {
+  const f = await fixture(t);
+  await jsonl(f.codexPath(), [f.codexHeader,
+    { type: 'response_item', payload: { type: 'function_call', call_id: 'view-1', name: 'view_image', arguments: '{"path":"/tmp/b.PNG"}' } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'view-1', output: 'attached' } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages[0].blocks, [
+    { type: 'tool', id: 'view-1', name: 'view_image', target: '/tmp/b.PNG', status: 'done' },
+    { type: 'image', path: '/tmp/b.PNG', toolId: 'view-1' },
+  ]);
+});
+
+test('one message reading the same picture twice keeps a single image block', async t => {  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('assistant', { uuid: 'a1', message: { id: 'a1', role: 'assistant', content: [
+      { type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: '/tmp/a.png' } },
+      { type: 'tool_use', id: 'read-2', name: 'Read', input: { file_path: '/tmp/a.png' } },
+    ] } }),
+    f.claude('user', { uuid: 'r1', message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'read-1', content: 'ok' },
+      { type: 'tool_result', tool_use_id: 'read-2', content: 'ok' },
+    ] } }),
+  ]);
+  const result = await f.read(f.input);
+  const images = result.messages[0].blocks.filter(block => block.type === 'image');
+  assert.deepEqual(images, [{ type: 'image', path: '/tmp/a.png', toolId: 'read-1' }]);
+});
