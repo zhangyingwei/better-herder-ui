@@ -56,6 +56,14 @@ export function rememberRecentProject(name: string, path: string, now = Date.now
   return next;
 }
 
+/** A purged checkout must not stay clickable in the picker and fail on attach. */
+export function forgetRecentProject(path: string, target?: StorageLike): RecentProject[] {
+  const store = resolveStorage(target);
+  const next = loadRecentProjects(store).filter(item => pathKey(item.path) !== pathKey(path));
+  try { store?.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* Storage is optional. */ }
+  return next;
+}
+
 export function loadLastFolder(target?: StorageLike): string {
   const store = resolveStorage(target);
   try {

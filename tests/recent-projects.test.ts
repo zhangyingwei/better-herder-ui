@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { breadcrumbs, folderName, isWithin, loadLastFolder, loadRecentProjects, mergeRecentProjects, parentPath, rememberLastFolder, rememberRecentProject, type RecentProject } from '../src/recent-projects.js';
+import { breadcrumbs, folderName, forgetRecentProject, isWithin, loadLastFolder, loadRecentProjects, mergeRecentProjects, parentPath, rememberLastFolder, rememberRecentProject, type RecentProject } from '../src/recent-projects.js';
 
 function storage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -30,6 +30,14 @@ test('remember moves an existing path to the front and caps the list', () => {
   assert.equal(loaded.length, 8);
   assert.deepEqual(loaded[0], { name: 'p3', path: '/p3', at: 100 });
   assert.equal(loaded.filter(item => item.path === '/p3').length, 1);
+});
+
+test('forgetting a purged project removes only that path', () => {
+  const store = storage();
+  rememberRecentProject('one', '/one', 1, store);
+  rememberRecentProject('two', '/two', 2, store);
+  assert.deepEqual(forgetRecentProject('/one', store).map(item => item.path), ['/two']);
+  assert.deepEqual(loadRecentProjects(store).map(item => item.path), ['/two']);
 });
 
 test('invalid entries never replace a good recent list', () => {

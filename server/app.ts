@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -25,7 +25,7 @@ import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig,
 import { validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive, resolveProjectPath } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
 import { listLocations } from './locations.js';
-import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, parseRootList, removeTrustedRoot } from './trust.js';
+import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, isWithinRoot, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
 import { parseQuestionMenu, promptShape, reviewing, type Menu, type PromptShape } from './question-menu.js';
@@ -1283,6 +1283,24 @@ export async function createApp(options: AppOptions) {
     try { return await realpath(value); } catch { return resolve(value); }
   }
   /**
+   * A purge deletes real files, so every target is resolved and vetted before
+   * anything is closed. Paths come from Herdr's snapshot, never from the
+   * request, and the obvious catastrophes are refused here instead of relying
+   * on the confirmation UI: the home directory (or an ancestor), the app's own
+   * data directory, and paths shared with another open project.
+   */
+  async function purgeDirectory(path: string): Promise<string> {
+    if (!path) fail('项目没有可用目录，无法删除磁盘文件', 409);
+    const canonical = await canonicalOrSelf(path);
+    const info = await stat(canonical).catch(() => null);
+    if (!info?.isDirectory()) fail('项目目录不存在或不是文件夹，无法删除磁盘文件', 409);
+    const home = await canonicalOrSelf(homedir());
+    if (isWithinRoot(canonical, home)) fail('不能删除主目录或其上级目录', 403);
+    const dataDir = await canonicalOrSelf(options.dataDir);
+    if (isWithinRoot(canonical, dataDir)) fail('不能删除包含应用数据的目录', 403);
+    return canonical;
+  }
+  /**
    * A linked anchor can disappear externally while a sibling session keeps the project
    * on screen. Find the checkout in `worktree list` and reopen its anchor before the
    * sibling → remove sequence; a failed reopen must leave every session untouched.
@@ -1602,20 +1620,38 @@ export async function createApp(options: AppOptions) {
     return { ok: true };
   });
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async request => {
-    await ready(); const owner = project(request.params.id); const body = plainObject(request.body), group = body.group === true;
-    if (snapshot().projects.length <= 1) fail('至少保留一个项目');
+    await ready(); const owner = project(request.params.id); const body = plainObject(request.body);
+    const purge = body.purge === true;
+    if (purge && owner.worktree?.isLinked) fail('Worktree 工作区请用「关闭并删除磁盘目录」', 409);
     const repoKey = owner.worktree?.repoKey;
+    // A purge cleans the whole checkout group: deleting the main clone while a
+    // linked Worktree stays open would leave Herdr pointing at missing files.
+    const group = purge
+      ? Boolean(repoKey && snapshot().projects.some(item => item.id !== owner.id && item.worktree?.isLinked && item.worktree.repoKey === repoKey))
+      : body.group === true;
     const targets = group && repoKey
       ? new Set(snapshot().projects.filter(item => item.worktree?.repoKey === repoKey).map(item => item.id))
       : new Set([owner.id]);
+    if (snapshot().projects.length <= targets.size) fail('至少保留一个项目');
     const tabIds = new Set(snapshot().panels.filter(p => targets.has(p.projectId)).map(p => p.id));
     if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) fail('项目中有 Agent 正在运行，关闭会终止其中的进程，请先确认', 409);
+    // Vet every directory before closing anything: a refused purge must leave
+    // the project and its files exactly where they were.
+    const purgeTargets: string[] = [];
+    if (purge) {
+      const shared = await Promise.all(snapshot().projects.filter(item => !targets.has(item.id) && item.path).map(item => canonicalOrSelf(item.path)));
+      const directories = await Promise.all([...new Set(snapshot().projects.filter(item => targets.has(item.id)).map(item => item.path))].map(purgeDirectory));
+      for (const directory of directories) {
+        if (shared.some(path => isWithinRoot(directory, path))) fail('这个项目的目录中还包含其他项目，不能删除', 409);
+        if (!purgeTargets.includes(directory)) purgeTargets.push(directory);
+      }
+    }
     if (group) {
       // Only an explicit group close uses close_group; it closes the worktree group but
       // never deletes a checkout. Anchor on the source checkout when the group has one.
       const members = snapshot().projects.filter(item => targets.has(item.id));
-      const source = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
-      const anchor = worktreeAnchor(source.id, 'source');
+      const anchorProject = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
+      const anchor = worktreeAnchor(anchorProject.id, 'source');
       if (!anchor) fail('项目下没有可用的工作区', 409);
       await closeWorkspaceGroup(anchor.id, true);
     } else {
@@ -1623,7 +1659,23 @@ export async function createApp(options: AppOptions) {
       for (const item of snapshot().sessions.filter(s => targets.has(s.projectId))) await closeWorkspaceGroup(item.id, false);
     }
     await closePanels(tabIds);
-    await source.refreshFresh(); return { ok: true };
+    // A purge must not stop one step short: the workspaces are already closed,
+    // so a slow snapshot should not leave the files behind with no row to retry.
+    try { await source.refreshFresh(); } catch (error) { if (!purge) throw error; }
+    if (purge) {
+      // Deepest first: a nested Worktree goes before the clone that contains it.
+      for (const directory of purgeTargets.sort((a, b) => b.length - a.length)) {
+        try {
+          await rm(directory, { recursive: true, force: false, maxRetries: 2 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+          const code = (error as NodeJS.ErrnoException)?.code;
+          fail(`项目已关闭，但删除磁盘目录失败：${directory}${code ? `（${code}）` : ''}`, 500);
+        }
+      }
+      return { ok: true, removed: purgeTargets };
+    }
+    return { ok: true };
   });
   /**
    * Archiving is a sidebar-level hide: the Herdr workspace and its running Agents stay

@@ -32,7 +32,7 @@ import { readOfflineSends, saveOfflineSends } from './offline-queue';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
 import { TitleMeta } from './components/TitleMeta';
-import { folderName, rememberRecentProject } from './recent-projects';
+import { folderName, forgetRecentProject, rememberRecentProject } from './recent-projects';
 import { previewReference } from './file-links';
 import { loadKeepKeyboard, saveKeepKeyboard } from './input-preference';
 import {
@@ -438,6 +438,8 @@ export default function App() {
   // popover engine can own placement, the outside click and the focus trap.
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; bottom: number; left: number; right: number; width: number; height: number }>();
   const [closingProject, setClosingProject] = useState('');
+  const [purgingProject, setPurgingProject] = useState<Project>();
+  const [purgeAcknowledged, setPurgeAcknowledged] = useState(false);
   const [renamingProject, setRenamingProject] = useState<Project>();
   const [renamingSession, setRenamingSession] = useState<Session>();
   const [deleteWorktreeOnClose, setDeleteWorktreeOnClose] = useState(false);
@@ -724,6 +726,14 @@ export default function App() {
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === closingTarget.worktree!.repoKey)
     : [];
   const closingProjectIds = new Set([shownClosingProject ?? '', ...closingWorktrees.map(item => item.id)]);
+  // A purge takes every open checkout of the repo with it; the dialog names the
+  // exact directories so the destructive action is never abstract.
+  const shownPurging = useRetained(purgingProject);
+  const purgingWorktrees = shownPurging?.worktree && !shownPurging.worktree.isLinked
+    ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === shownPurging.worktree!.repoKey)
+    : [];
+  const purgingProjectIds = new Set([shownPurging?.id ?? '', ...purgingWorktrees.map(item => item.id)]);
+  const purgePaths = [shownPurging?.path ?? '', ...purgingWorktrees.map(item => item.path)].filter(Boolean);
   // The confirmation keeps its subject while its exit animation runs.
   const shownArchiving = useRetained(archivingProject);
   // A main checkout archives together with the worktrees Herdr grouped with it.
@@ -1376,6 +1386,22 @@ export default function App() {
       setDeleteWorktreeOnClose(false);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
+  /** Close the checkout group and delete its directories; the path list is gone from the picker too. */
+  async function purgeProject() {
+    if (!purgingProject || busy) return;
+    const target = purgingProject;
+    const paths = [target.path, ...(target.worktree && !target.worktree.isLinked
+      ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === target.worktree!.repoKey).map(item => item.path)
+      : [])].filter(Boolean);
+    setBusy(true);
+    try {
+      await api(`/api/projects/${target.id}`, { method: 'DELETE', body: JSON.stringify({ force: true, purge: true }) });
+      for (const path of paths) forgetRecentProject(path);
+      if (mobile && mobileOpenProject === target.id) setMobileOpenProject(undefined);
+      setPurgingProject(undefined);
+      setPurgeAcknowledged(false);
+    } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
+  }
   /** Archiving only hides the group in this workbench; Herdr and its Agents keep running. */
   async function archiveProject() {
     if (!archivingProject || busy) return;
@@ -1647,7 +1673,7 @@ export default function App() {
   // tools rail must hand focus and Tab back to the stack while one is open.
   // The overlay stack also sees portals outside this component's tree (for
   // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
-  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || preview || menuProject || sessionMenu || splitTarget || closingSession || renamingSession || panelMenu || renamingPanel);
+  const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || purgingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || preview || menuProject || sessionMenu || splitTarget || closingSession || renamingSession || panelMenu || renamingPanel);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
@@ -1892,6 +1918,12 @@ export default function App() {
     const linked = Boolean(target.worktree?.isLinked);
     const menuTitle = linked ? (projectBranch(target, state.panels) || target.name) : target.name;
     const close = () => setMenuProject('');
+    // Close and purge both take the whole checkout group, so "at least one
+    // project" is measured after that group, not against the row count.
+    const groupSize = 1 + (target.worktree && !target.worktree.isLinked
+      ? state.projects.filter(item => item.id !== target.id && item.worktree?.isLinked && item.worktree.repoKey === target.worktree!.repoKey).length
+      : 0);
+    const lastProject = state.projects.length - groupSize < 1;
     // The group/title/divider classes stay as the compatibility hooks; the
     // sheet header carries the title and the leading Cancel on phones.
     const items = <div className="action-sheet-group">
@@ -1902,7 +1934,8 @@ export default function App() {
       <button role="menuitem" onClick={() => void copyProjectPath(target)}>{copiedProject === target.id ? '已复制' : '复制路径'}</button>
       {!linked && <button role="menuitem" onClick={() => { setMenuProject(''); setArchivingProject(target); }}>归档项目</button>}
       <div className="action-sheet-divider" role="separator" />
-      <button role="menuitem" disabled={state.projects.length <= 1} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{state.projects.length <= 1 ? '（至少保留一个）' : ''}</button>
+      <button role="menuitem" disabled={lastProject} className="danger-text" onClick={() => { setMenuProject(''); setDeleteWorktreeOnClose(false); setClosingProject(target.id); }}>{linked ? '关闭 Worktree 工作区' : '关闭项目'}{lastProject ? '（至少保留一个）' : ''}</button>
+      {!linked && <button role="menuitem" disabled={lastProject} className="danger-text" onClick={() => { setMenuProject(''); setPurgeAcknowledged(false); setPurgingProject(target); }}>彻底删除项目…{lastProject ? '（至少保留一个）' : ''}</button>}
     </div>;
     // The engine owns the scrim, placement, Esc and the system-back entry.
     // On phones the Sheet itself is the material; `.project-menu` moves to the
@@ -2298,6 +2331,27 @@ export default function App() {
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => { setClosingProject(''); setDeleteWorktreeOnClose(false); } },
         { label: busy ? '处理中…' : closingTarget?.worktree?.isLinked ? (deleteWorktreeOnClose ? '删除并关闭' : '关闭工作区') : '关闭项目', tone: 'destructive' as const, busy, onSelect: () => void closeProject(true, closingWorktrees.length > 0) },
+      ]}
+    />
+    <AlertDialog
+      open={Boolean(purgingProject)}
+      title="彻底删除项目"
+      onClose={() => { setPurgingProject(undefined); setPurgeAcknowledged(false); }}
+      message={<div className="alert-confirm-copy">
+        <p>{purgingWorktrees.length > 0
+          ? <>将关闭「{shownPurging?.name}」和它的 {purgingWorktrees.length} 个 Worktree 的全部工作区，并永久删除这些目录：</>
+          : <>将关闭「{shownPurging?.name}」的全部工作区，并永久删除这个目录：</>}</p>
+        <ul className="purge-paths">{purgePaths.map(item => <li key={item}><code>{item}</code></li>)}</ul>
+        <p>目录里的所有文件都会删除，包括未提交的改动、未跟踪的文件和本地 Git 数据。此操作无法撤销。</p>
+        {liveRuns.some(r => state?.panels.some(p => p.id === r.panelId && purgingProjectIds.has(p.projectId))) && <p className="inline-warning">删除会立即终止仍在运行的 Agent。</p>}
+        <label className={`ios-option-row${purgeAcknowledged ? ' is-destructive' : ''}`}>
+          <span className="ios-option-text"><span>我确认永久删除这些文件</span><small>删除后无法恢复。</small></span>
+          <input type="checkbox" role="switch" checked={purgeAcknowledged} onChange={event => setPurgeAcknowledged(event.target.checked)} />
+        </label>
+      </div>}
+      actions={[
+        { label: '取消', tone: 'cancel' as const, onSelect: () => { setPurgingProject(undefined); setPurgeAcknowledged(false); } },
+        { label: busy ? '正在删除…' : '永久删除', tone: 'destructive' as const, busy, disabled: !purgeAcknowledged, onSelect: () => void purgeProject() },
       ]}
     />
     <AlertDialog

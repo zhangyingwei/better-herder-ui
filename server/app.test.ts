@@ -1151,6 +1151,53 @@ test('worktrees are exposed, created, opened and removed through Herdr without l
   assert.equal((await f.call('POST', `/api/projects/${f.pid('two')}/worktrees`, { branch: 'feature/x' })).statusCode, 409);
 });
 
+test('purging a project deletes its checkout and leaves other projects alone', async t => {
+  const f = await setup(t);
+  const purged = await f.call('DELETE', `/api/projects/${f.pid('two')}`, { force: true, purge: true });
+  assert.equal(purged.statusCode, 200, purged.body);
+  assert.deepEqual(purged.json().removed, [join(f.root, 'two')]);
+  await assert.rejects(stat(join(f.root, 'two')), { code: 'ENOENT' }, '磁盘目录已删除');
+  assert.equal((await stat(join(f.root, 'one'))).isDirectory(), true, '其他项目的目录保留');
+
+  // The workbench always keeps one project, and a refused purge must not close
+  // or delete anything.
+  const last = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true, purge: true });
+  assert.equal(last.statusCode, 400, last.body);
+  assert.equal((await stat(join(f.root, 'one'))).isDirectory(), true, '拒绝时不删除文件');
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one')), true, '拒绝时不关闭项目');
+});
+
+test('purging a main checkout closes the Worktree group and removes every checkout', async t => {
+  const f = await setup(t);
+  const repo = join(f.root, 'one');
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'fixture@example.com']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 'Fixture']);
+  execFileSync('git', ['-C', repo, 'add', 'hello.txt']);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'init']);
+  f.herdr.native.workspaces[0].worktree = { repo_key: join(repo, '.git'), repo_name: 'one', repo_root: repo, checkout_path: repo, is_linked_worktree: false };
+  f.herdr.worktreeBranches.set(W1, 'main');
+  await f.server.source.refresh();
+
+  const linked = join(f.root, 'purge-linked');
+  await mkdir(linked);
+  await writeFile(join(linked, 'note.txt'), 'linked');
+  const created = await f.call('POST', `/api/projects/${f.pid('one')}/worktrees`, { branch: 'feature/purge', base: 'main', path: linked });
+  assert.equal(created.statusCode, 200, created.body);
+  const linkedId = created.json().project.id;
+  const sibling = await f.call('DELETE', `/api/projects/${linkedId}`, { force: true, purge: true });
+  assert.equal(sibling.statusCode, 409, sibling.body);
+  assert.match(sibling.json().error, /Worktree/);
+
+  const purged = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true, purge: true });
+  assert.equal(purged.statusCode, 200, purged.body);
+  assert.deepEqual(purged.json().removed.sort(), [repo, linked].sort());
+  await assert.rejects(stat(repo), { code: 'ENOENT' }, '主目录已删除');
+  await assert.rejects(stat(linked), { code: 'ENOENT' }, 'Worktree 目录已删除');
+  assert.deepEqual(f.herdr.callsFor('workspace.close').at(-1)?.params, { workspace_id: W1, close_group: true });
+  assert.equal(f.server.snapshot().projects.some(project => project.id === f.pid('one') || project.id === linkedId), false);
+});
+
 test('creates folders only inside trusted roots and surfaces safe errors', async t => {
   const f = await setup(t);
   const created = await f.call('POST', '/api/directories', { path: f.root, name: 'fresh-project' });

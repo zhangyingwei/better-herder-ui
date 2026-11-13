@@ -749,6 +749,9 @@ button.panel-row.ui-row:hover:not(:disabled) { background: transparent; }
 .ui-overlay--alert .alert-confirm-copy > * + * { margin-top: 10px; }
 /* The worktree checkbox keeps the standard row alignment inside the centered alert. */
 .ui-overlay--alert .alert-confirm-copy .ios-option-row { text-align: left; }
+/* Purge lists the exact directories; paths wrap instead of widening the alert. */
+.purge-paths { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; text-align: left; }
+.purge-paths code { display: block; padding: 7px 9px; border-radius: 8px; background: #f3f3ee; color: #55554c; font: var(--text-sm) var(--font-mono); line-height: 1.55; word-break: break-all; }
 
 /* ── Project / archive views ────────────────────────────────────────────────
    One segmented switch per shell: full width under the desktop "new project"
