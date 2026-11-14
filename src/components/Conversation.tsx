@@ -11,6 +11,9 @@ import { commandForm, commandOffered, parseTypedCommand } from '../../shared/com
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
 import { userErrorText } from '../error-copy';
+import { KIND_LABELS } from '../agent-kind';
+import { matchMentionTargets, mentionText } from '../mentions';
+import type { MentionTarget } from '../mentions';
 import { ApiError } from '../api';
 import { createRequestId } from '../id';
 import { STATUS_TEXT, statusLabel } from '../status-copy';
@@ -21,6 +24,9 @@ import { activitySummary, foldProcessRows, formatClock, formatDuration, groupCon
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
 import { InlineImage } from './InlineImage';
+import { AgentMark } from './AgentMark';
+import { StatusMark } from './StatusMark';
+import type { StatusMarkTone } from './StatusMark';
 import { FullscreenPage, Icon as SharedIcon, Popover, Sheet } from '../ui';
 import type { IconName } from '../ui';
 import './conversation.css';
@@ -69,21 +75,42 @@ export interface ConversationProps {
   backgroundTasks: BackgroundTaskInfo[];
   searchFiles: (query: string) => Promise<FileEntry[]>;
   listProjectFiles: (path: string) => Promise<FileEntry[]>;
+  /** Other conversations in this project that `@` can reference by pane id. */
+  mentionTargets?: MentionTarget[];
   listCommands?: (agentId: string) => Promise<SlashCommand[]>;
   suggestionsDismissed: boolean;
   onDismissSuggestions: () => void;
   onLoadEarlier?: () => Promise<void>;
 }
 
-type ComposerToken = { kind: 'file' | 'command'; query: string; start: number; end: number };
+type ComposerToken = { kind: 'mention' | 'command'; query: string; start: number; end: number };
 
 export function getComposerToken(text: string, caret: number): ComposerToken | null {
   const before = text.slice(0, caret);
   const end = caret + (text.slice(caret).match(/^\S*/)?.[0].length ?? 0);
   const mention = before.match(/(?:^|\s)@([^\s@]*)$/u);
-  if (mention) return { kind: 'file', query: mention[1], start: caret - mention[1].length - 1, end };
+  if (mention) return { kind: 'mention', query: mention[1], start: caret - mention[1].length - 1, end };
   const command = before.match(/^\/([^\s/]*)$/u);
   return command ? { kind: 'command', query: command[1], start: 0, end } : null;
+}
+
+/** One arrow-key line: conversations first, then files. */
+export function composerOptionAt(index: number, mentions: MentionTarget[], files: FileEntry[]): ComposerOption | null {
+  if (index < 0) return null;
+  if (index < mentions.length) return { kind: 'mention', target: mentions[index] };
+  const file = files[index - mentions.length];
+  return file ? { kind: 'file', file } : null;
+}
+
+export type ComposerOption = { kind: 'mention'; target: MentionTarget } | { kind: 'file'; file: FileEntry };
+
+/** `queued` is Herdr's blocked state: the Agent is waiting for a person. */
+function mentionTone(status: Status): StatusMarkTone {
+  if (status === 'running') return 'running';
+  if (status === 'queued') return 'attention';
+  if (status === 'done') return 'done';
+  if (status === 'error') return 'error';
+  return 'idle';
 }
 
 /** Splits a draft so the leading slash command can render as one highlighted tag.
@@ -673,7 +700,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard' | 'onPendingSubmit' | 'onPendingClear'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'mentionTargets' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard' | 'onPendingSubmit' | 'onPendingClear'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -699,7 +726,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, mentionTargets = [], listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -786,11 +813,12 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   const token = focused && !isComposing ? getComposerToken(draft.text, caret) : null;
   const tokenKey = token ? JSON.stringify(token) : '';
   const menuOpen = !!token && tokenKey !== dismissedToken;
-  const fileQuery = menuOpen && token?.kind === 'file' ? token.query : null;
+  const referenceQuery = menuOpen && token?.kind === 'mention' ? token.query : null;
   const commands = token?.kind === 'command' ? getCommandSuggestions(commandCatalog.filter(commandOffered), token.query) : [];
-  const files = fileSearch.query === fileQuery && fileSearch.status === 'done'
+  const mentions = referenceQuery === null ? [] : matchMentionTargets(mentionTargets, referenceQuery);
+  const files = fileSearch.query === referenceQuery && fileSearch.status === 'done'
     ? fileSearch.files.filter(file => file.type === 'file' && !draft.contexts.includes(file.path)).slice(0, 20) : [];
-  const optionCount = token?.kind === 'file' ? files.length : commands.length;
+  const optionCount = token?.kind === 'mention' ? mentions.length + files.length : commands.length;
   const uploading = attachments.some(item => item.status === 'uploading');
   // A thumbnail chip already stands for its path, so the plain path chip would duplicate it.
   const attachmentPaths = attachments.flatMap(item => item.path ? [item.path] : []);
@@ -920,23 +948,23 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   }, [fingerprint, busy, submitted]);
 
   useEffect(() => {
-    if (fileQuery === null) return;
+    if (referenceQuery === null) return;
     let cancelled = false;
-    setFileSearch({ query: fileQuery, status: 'loading', files: [] });
+    setFileSearch({ query: referenceQuery, status: 'loading', files: [] });
     if (!connected) {
-      setFileSearch({ query: fileQuery, status: 'error', files: [], error: '连接恢复后可搜索文件。' });
+      setFileSearch({ query: referenceQuery, status: 'error', files: [], error: '连接恢复后可搜索文件。' });
       return;
     }
     const timer = window.setTimeout(async () => {
       try {
-        const found = await searchRef.current(fileQuery);
-        if (!cancelled) setFileSearch({ query: fileQuery, status: 'done', files: [...new Map(found.map(file => [file.path, file])).values()] });
+        const found = await searchRef.current(referenceQuery);
+        if (!cancelled) setFileSearch({ query: referenceQuery, status: 'done', files: [...new Map(found.map(file => [file.path, file])).values()] });
       } catch (error) {
-        if (!cancelled) setFileSearch({ query: fileQuery, status: 'error', files: [], error: errorText(error) });
+        if (!cancelled) setFileSearch({ query: referenceQuery, status: 'error', files: [], error: errorText(error) });
       }
     }, 160);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [fileQuery, connected, searchRevision]);
+  }, [referenceQuery, connected, searchRevision]);
 
   useEffect(() => { setSelectedIndex(0); }, [tokenKey, optionCount]);
   useEffect(() => {
@@ -1039,11 +1067,19 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
 
   function chooseOption(index: number) {
     if (!token || composing.current) return;
-    if (token.kind === 'file') {
-      const file = files[index];
-      if (!file) return;
-      onDraft({ text: draft.text.slice(0, token.start) + draft.text.slice(token.end), contexts: [...new Set([...draft.contexts, file.path])] });
-      focusAt(token.start);
+    if (token.kind === 'mention') {
+      const option = composerOptionAt(index, mentions, files);
+      if (!option) return;
+      if (option.kind === 'mention') {
+        // The pane id travels in the message, so the Agent can target this conversation
+        // with `herdr agent prompt` instead of guessing from the title.
+        const insertion = mentionText(option.target);
+        onDraft({ ...draft, text: draft.text.slice(0, token.start) + insertion + draft.text.slice(token.end) });
+        focusAt(token.start + insertion.length);
+      } else {
+        onDraft({ text: draft.text.slice(0, token.start) + draft.text.slice(token.end), contexts: [...new Set([...draft.contexts, option.file.path])] });
+        focusAt(token.start);
+      }
     } else {
       const command = commands[index];
       if (!command) return;
@@ -1235,13 +1271,21 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   // One list renders in the inline popup (phones) and in the shared Popover
   // (desktop); role=listbox and aria-activedescendant stay on the textarea.
   const suggestions = <>
-    <div className="cv-popup-heading">{token?.kind === 'file' ? '添加参考文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
-    <div ref={popupRef} id={menuId} role="listbox" aria-label={token?.kind === 'file' ? '文件搜索结果' : '命令建议'}>
-      {token?.kind === 'file' ? <>
-        {(fileSearch.query !== fileQuery || fileSearch.status === 'loading') && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在搜索文件…</p>}
-        {fileSearch.query === fileQuery && fileSearch.status === 'error' && <div className="cv-popup-state" role="alert"><span>文件搜索失败：{fileSearch.error}</span><button type="button" className="cv-text-button" disabled={!connected} onMouseDown={event => event.preventDefault()} onClick={() => setSearchRevision(value => value + 1)}>重新搜索</button></div>}
-        {fileSearch.query === fileQuery && fileSearch.status === 'done' && !files.length && <p className="cv-popup-state" role="status">没有找到可添加的文件。</p>}
-        {files.map((file, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={file.path} title={file.path} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="file" /><span><strong>{file.name}</strong><small>{file.path}</small></span></button>)}
+    <div className="cv-popup-heading">{token?.kind === 'mention' ? '引用对话或文件' : '可用命令'}<span>↑ ↓ 选择 · Enter 确认 · Esc 关闭</span></div>
+    <div ref={popupRef} id={menuId} role="listbox" aria-label={token?.kind === 'mention' ? '对话与文件搜索结果' : '命令建议'}>
+      {token?.kind === 'mention' ? <>
+        {!mentions.length && fileSearch.query === referenceQuery && fileSearch.status === 'done' && !files.length && <p className="cv-popup-state" role="status">没有匹配的对话或文件。</p>}
+        {!!mentions.length && <div className="cv-popup-section" role="group" aria-label="对话">
+          <p className="cv-popup-group" role="presentation">对话</p>
+          {mentions.map((target, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option is-conversation" tabIndex={-1} key={target.panelId} title={`${target.title} · ${KIND_LABELS[target.kind]} · ${statusLabel(target.status)}`} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><AgentMark kind={target.kind} /><span><strong>{target.title}</strong><small>{KIND_LABELS[target.kind]}</small></span><StatusMark tone={mentionTone(target.status)} size="sm" /></button>)}
+        </div>}
+        {(fileSearch.query !== referenceQuery || fileSearch.status === 'loading') && <p className="cv-popup-state" role="status"><span className="cv-spinner" />正在搜索文件…</p>}
+        {fileSearch.query === referenceQuery && fileSearch.status === 'error' && <div className="cv-popup-state" role="alert"><span>文件搜索失败：{fileSearch.error}</span><button type="button" className="cv-text-button" disabled={!connected} onMouseDown={event => event.preventDefault()} onClick={() => setSearchRevision(value => value + 1)}>重新搜索</button></div>}
+        {fileSearch.query === referenceQuery && fileSearch.status === 'done' && !files.length && mentions.length > 0 && <p className="cv-popup-state" role="status">没有找到可添加的文件。</p>}
+        {!!files.length && <div className="cv-popup-section" role="group" aria-label="文件">
+          <p className="cv-popup-group" role="presentation">文件</p>
+          {files.map((file, index) => { const optionIndex = mentions.length + index; return <button type="button" role="option" aria-selected={optionIndex === selectedIndex} id={`${menuId}-${optionIndex}`} data-option-index={optionIndex} className="cv-popup-option" tabIndex={-1} key={file.path} title={file.path} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(optionIndex)} onClick={() => chooseOption(optionIndex)}><Icon name="file" /><span><strong>{file.name}</strong><small>{file.path}</small></span></button>; })}
+        </div>}
       </> : <>
         {!commands.length && <p className="cv-popup-state" role="status">{commandStatus === 'loading' ? '正在加载命令…' : commandStatus === 'error' ? '命令加载失败，可以直接输入命令。' : '没有匹配的可用命令。'}</p>}
         {commands.map((command, index) => <button type="button" role="option" aria-selected={index === selectedIndex} id={`${menuId}-${index}`} data-option-index={index} className="cv-popup-option" tabIndex={-1} key={command.name} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSelectedIndex(index)} onClick={() => chooseOption(index)}><Icon name="tool" /><span><strong>/{command.name.replace(/^\//, '')}</strong><small>{commandScope(command)}{command.argumentHint ? `${command.argumentHint} · ` : ''}{command.description}</small></span></button>)}
@@ -1274,7 +1318,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
           shared anchored layer, which owns Esc, the outside click and Tab. */}
       {menuOpen && (mobileLayout
         ? <div className={`cv-composer-popup${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} style={menuRoom !== null ? { maxHeight: menuRoom } : undefined}>{suggestions}</div>
-        : <Popover open onClose={() => setDismissedToken(tokenKey)} title={token?.kind === 'file' ? '文件搜索结果' : '命令建议'} header={false} anchor={composerRef.current} placement="above" gap={8} width={composerWidth ?? 640} className={`cv-composer-popup is-overlay${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} initialFocus="none" restoreFocus={false}>{suggestions}</Popover>)}
+        : <Popover open onClose={() => setDismissedToken(tokenKey)} title={token?.kind === 'mention' ? '对话与文件搜索结果' : '命令建议'} header={false} anchor={composerRef.current} placement="above" gap={8} width={composerWidth ?? 640} className={`cv-composer-popup is-overlay${menuRoom !== null && menuRoom < 240 ? ' is-compact' : ''}`} initialFocus="none" restoreFocus={false}>{suggestions}</Popover>)}
       {pickerOpen && (mobileLayout
         ? <FullscreenPage open onClose={() => setAddMenu(null)} title="项目文件" mobile navAction="cancel" className="cv-picker-sheet is-overlay" scrimClassName="cv-sheet-layer is-picker" navTrailing={<button type="button" className="ui-overlay-nav-action cv-picker-done" disabled={!picker.selected.length} onClick={addPickedFiles}>添加{picker.selected.length ? ` (${picker.selected.length})` : ''}</button>}>
           {pickerCrumbs}
@@ -1301,7 +1345,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
         <div className="cv-textarea-highlight" aria-hidden="true" style={isComposing ? { display: 'none' } : undefined}>
           <div className="cv-textarea-highlight-inner" ref={highlightInnerRef}>{commandHighlight ? <><mark className="cv-command-tag">{commandHighlight.command}</mark><span>{commandHighlight.rest}</span></> : draft.text}</div>
         </div>
-        <textarea ref={textareaRef} className={`cv-textarea${isComposing ? ' is-composing' : ''}`} aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 添加文件，/ 查看命令`} value={draft.text}
+        <textarea ref={textareaRef} className={`cv-textarea${isComposing ? ' is-composing' : ''}`} aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 引用文件或对话，/ 查看命令`} value={draft.text}
           onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
           onPointerDown={event => {

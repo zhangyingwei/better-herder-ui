@@ -430,10 +430,25 @@ test('an image block renders a clickable card without fetching during server ren
 test('file mentions use the caret and do not mistake an email for a file', () => {
   assert.equal(typeof compiled.exports.getComposerToken, 'function');
   const parse = compiled.exports.getComposerToken;
-  assert.deepEqual(parse('查看 @src/mai 后续', 11), { kind: 'file', query: 'src/mai', start: 3, end: 11 });
+  assert.deepEqual(parse('查看 @src/mai 后续', 11), { kind: 'mention', query: 'src/mai', start: 3, end: 11 });
   assert.equal(parse('hello@example.com', 17), null);
   assert.deepEqual(parse('/com', 4), { kind: 'command', query: 'com', start: 0, end: 4 });
   assert.equal(parse('说明 /com', 7), null);
+});
+
+test('the composer option list walks conversations before files', () => {
+  const optionAt = compiled.exports.composerOptionAt;
+  assert.equal(typeof optionAt, 'function');
+  const targets = [
+    { paneId: 'w:p1', panelId: 't1', title: '打包发布', kind: 'claude', status: 'idle', activeAt: '' },
+    { paneId: 'w:p2', panelId: 't2', title: '前端修复', kind: 'codex', status: 'running', activeAt: '' },
+  ];
+  const files = [{ name: 'a.ts', path: 'src/a.ts', type: 'file', size: 10 }];
+  assert.deepEqual(optionAt(0, targets, files), { kind: 'mention', target: targets[0] });
+  assert.deepEqual(optionAt(1, targets, files), { kind: 'mention', target: targets[1] });
+  assert.deepEqual(optionAt(2, targets, files), { kind: 'file', file: files[0] });
+  assert.equal(optionAt(3, targets, files), null);
+  assert.equal(optionAt(0, [], []), null);
 });
 
 test('slash suggestions contain only valid capability commands', () => {
@@ -749,6 +764,43 @@ test('a live process group says 处理中 with the sheen, then reports its durat
   } finally { await app.close(); }
 });
 
+test('the composer @ list groups conversations above files and inserts a pane reference', { timeout: 60000 }, async () => {
+  const mentionTargets = [
+    { paneId: 'wY:p8H', panelId: 'tab-b', title: '打包发布', kind: 'claude' as const, status: 'running' as const, activeAt: '2026-11-13T00:00:00.000Z' },
+    { paneId: 'wY:p9A', panelId: 'tab-c', title: '前端修复', kind: 'codex' as const, status: 'idle' as const, activeAt: '2026-11-12T00:00:00.000Z' },
+  ];
+  for (const [width, height, label] of [[1200, 800, 'desktop'], [390, 844, 'mobile']] as const) {
+    const app = await openComposer(width, height, [], { mentionTargets });
+    try {
+      const box = app.page.locator('textarea');
+      await box.click();
+      await box.pressSequentially('@');
+      const conversations = app.page.locator('.cv-popup-option.is-conversation');
+      await conversations.first().waitFor();
+      const file = app.page.locator('.cv-popup-option:not(.is-conversation)').first();
+      await file.waitFor();
+      assert.deepEqual(await app.page.locator('.cv-popup-group').allInnerTexts(), ['对话', '文件'], `${label}: conversations come first`);
+      assert.equal(await conversations.count(), 2, `${label}: every mentionable conversation is listed`);
+      assert.match(await conversations.first().innerText(), /打包发布/);
+      assert.match(await conversations.first().innerText(), /Claude Code/);
+
+      await conversations.first().click();
+      assert.equal(await box.inputValue(), '@打包发布（wY:p8H）', `${label}: the pane id travels in the message`);
+      assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), [], `${label}: a conversation is not a file context`);
+
+      // A file still lands in contexts and never in the text.
+      await box.fill('');
+      await box.pressSequentially('@mai');
+      const matchingFile = app.page.locator('.cv-popup-option:not(.is-conversation)').first();
+      await matchingFile.waitFor();
+      await matchingFile.click();
+      assert.equal(await box.inputValue(), '', `${label}: a file mention stays out of the text`);
+      assert.deepEqual(await app.page.evaluate('window.qa.draft.contexts'), ['src/main.ts']);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
 /** Serve the real composer so the add menu, picker and uploads run in a browser. */
 async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}) {
   const bundle = await build({
@@ -783,7 +835,7 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
         listProjectFiles: async path => { qa.calls.push(path); return path === ''
           ? [{ name: 'src', path: 'src', type: 'directory', size: 0 }, { name: 'README.md', path: 'README.md', type: 'file', size: 12 }]
           : [{ name: 'main.ts', path: 'src/main.ts', type: 'file', size: 2048 }]; },
-        searchFiles: async () => [],
+        searchFiles: async () => [{ name: 'main.ts', path: 'src/main.ts', type: 'file', size: 2048 }],
       });
       function render() { root.render(<Conversation {...state} />); }
       render();
