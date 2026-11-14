@@ -72,6 +72,25 @@ async function codexCatalog(): Promise<{ slug?: unknown; display_name?: unknown;
   } catch { return []; }
 }
 
+/**
+ * The variables a model-listing child needs to run at all — never provider credentials.
+ * A Herdr pane is a child of the Herdr daemon, not of this server, so credentials this
+ * process inherited from its own launcher (e.g. another tool's ANTHROPIC_AUTH_TOKEN) are
+ * invisible to the Pi TUI. Passing them to discovery would advertise providers the TUI
+ * cannot select, which then fails after the user picks one.
+ */
+function discoveryEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const keep = new Set(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
+    'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'ComSpec', 'PATHEXT']);
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    // PI_* selects Pi's own config directory/offline mode; it is not a provider credential.
+    if (keep.has(key) || key.startsWith('PI_')) env[key] = value;
+  }
+  return { ...env, ...extra };
+}
+
 /** Only read model declarations; never inspect auth files or return configuration objects. */
 async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]> {
   const models = defaultModels();
@@ -118,7 +137,7 @@ async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]
     const settings = await optionalJson(join(dir, 'settings.json'));
     try {
       const result = await exec('pi', ['--offline', '--no-extensions', '--no-mcp', '--no-context-files', '--list-models'],
-        { timeout: 5000, maxBuffer: 256 * 1024, env: { ...process.env, PI_OFFLINE: '1', NO_COLOR: '1' } });
+        { timeout: 5000, maxBuffer: 256 * 1024, env: discoveryEnv({ PI_OFFLINE: '1', NO_COLOR: '1' }) });
       const rows = result.stdout.split('\n').map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 4 && /^\d/.test(parts[2]));
       const current = rows.find(([provider, id]) => provider === settings.defaultProvider && id === settings.defaultModel);
       if (current) add(`${current[0]}/${current[1]}`);

@@ -588,6 +588,18 @@ export async function createApp(options: AppOptions) {
       if (/Trust project folder\?/.test(await readAgentScreen(target.id, 'visible'))) throw error;
       await transport.call('pane.send_text', { pane_id: target.id, text: value });
       await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+      // Pi's slash-command autocomplete opens after the pasted burst and swallows the first
+      // Enter as "accept the completion", leaving the command unsubmitted in the editor. Press
+      // Enter again only while that exact command is still there — never over an open picker,
+      // where it would select whichever row happens to be highlighted.
+      if (value.trimStart().startsWith('/')) {
+        await pause(250);
+        const screen = await readAgentScreen(target.id, 'visible').catch(() => '');
+        const typed = value.trim().split('\n')[0].slice(0, 40);
+        if (typed && screen.includes(typed) && !/Enter to select|Escape\/Ctrl\+C/i.test(screen)) {
+          await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
+        }
+      }
     }
   }
   const messageText = (message: Message) => message.blocks.map(block => block.type === 'text' ? block.text : '').filter(Boolean).join('\n');
@@ -904,7 +916,10 @@ export async function createApp(options: AppOptions) {
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 200));
       let screen = '';
-      try { screen = await readAgentScreen(target.id); } catch { /* Keep polling the source. */ }
+      // Pi redraws its status in place and leaves old selectors in scrollback; only the visible
+      // frame tells whether *this* command opened a picker. A stale "No matching models" line
+      // used to make a valid switch look failed, and the Esc below then aborted it.
+      try { screen = await readAgentScreen(target.id, target.kind === 'pi' ? 'visible' : 'recent_unwrapped'); } catch { /* Keep polling the source. */ }
       const parsed = parseConfigScreen(target.kind as 'claude' | 'codex' | 'pi', screen);
       if (parsed.status === 'error') {
         // Pi's invalid-model path opens a picker; always leave the TUI usable again.

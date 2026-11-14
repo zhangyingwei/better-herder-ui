@@ -59,6 +59,8 @@ test('screen parsing picks the latest terminal event, not an older scrollback co
   assert.deepEqual(parseConfigScreen('pi', ' Model: deepseek-flash\n(deepseek) deepseek-flash • high'), { status: 'ok', model: 'deepseek-flash' });
   assert.deepEqual(parseConfigScreen('pi', ' Thinking level: medium'), { status: 'ok', reasoning: 'medium' });
   assert.deepEqual(parseConfigScreen('pi', '> definitely-not-a-model\n\n  No matching models\n\n  Enter to select · Escape/Ctrl+C to cancel'), { status: 'error', error: 'Pi 没有找到这个模型。' });
+  // The selector also opens when the provider is missing from this Pi session; say so instead of blaming the id.
+  assert.deepEqual(parseConfigScreen('pi', '> claude\n\n  Only showing models from configured providers. Use /login to add providers.\n\n  No matching models\n\n  Enter to select · Escape/Ctrl+C to cancel'), { status: 'error', error: 'Pi 当前会话没有配置这个模型所属的服务商，请先在 Pi 中登录或添加凭据后再切换。' });
   assert.deepEqual(parseConfigScreen('pi', '  No matching models\n  Model: deepseek-flash'), { status: 'ok', model: 'deepseek-flash' });
 });
 

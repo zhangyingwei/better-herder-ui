@@ -302,6 +302,36 @@ test('local model discovery stays within each CLI, preserves configured models a
   }
 });
 
+test('Pi model discovery never offers providers that only this server process can see', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-pi-env-'));
+  const keys = ['PATH', 'PI_CODING_AGENT_DIR', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'] as const;
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    await writeFile(join(cwd, 'claude'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else console.log('stream-json --include-partial-messages --forward-subagent-text');\n`);
+    await writeFile(join(cwd, 'codex'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('fixture 1'); else console.log('--json --skip-git-repo-check');\n`);
+    // Mimics `pi --list-models`: credentials from the inherited environment add a provider
+    // that a Pi TUI started by the Herdr daemon (which lacks them) can never select.
+    const pi = `#!${process.execPath}
+if (process.argv.includes('--version')) console.log('fixture 1');
+else if (process.argv.includes('--list-models')) {
+  console.log('provider  model  context  max-out  thinking  images');
+  console.log('persistent  pi-model  100K  10K  yes  no');
+  if (process.env.ANTHROPIC_AUTH_TOKEN) console.log('anthropic  claude-env-only  1M  128K  yes  yes');
+} else console.log('--mode --session-id --list-models');
+`;
+    await writeFile(join(cwd, 'pi'), pi); await chmod(join(cwd, 'pi'), 0o700);
+    process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
+    process.env.ANTHROPIC_AUTH_TOKEN = 'inherited-by-the-server';
+    process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:1';
+    delete process.env.PI_CODING_AGENT_DIR;
+    const info = await discoverRuntime();
+    assert.deepEqual(info.capabilities.find(c => c.kind === 'pi')!.models.map(m => m.id), ['', 'persistent/pi-model']);
+  } finally {
+    for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('Claude lists exactly the models its own /model picker offers', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-claude-picker-'));
   const dir = join(cwd, 'claude-home');

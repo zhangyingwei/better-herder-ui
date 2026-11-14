@@ -129,7 +129,14 @@ export function parseConfigScreen(kind: AgentKind, screen: string): ScreenResult
   }
   const success = lastMatch(text, /Thinking level: (\w+)|Model: ([\w./:+-]+)/i);
   const picker = lastMatch(text, /No matching models|Enter to select|Escape\/Ctrl\+C/i);
-  if (picker && (!success || picker.index > success.index)) return { status: 'error', error: 'Pi 没有找到这个模型。' };
+  if (picker && (!success || picker.index > success.index)) {
+    // The picker also opens when the provider itself is not configured in this Pi session;
+    // that is a credentials problem, not a wrong model id, and needs a different next step.
+    const unconfigured = /only showing models from configured providers|use \/login to add providers/i.test(text);
+    return { status: 'error', error: unconfigured
+      ? 'Pi 当前会话没有配置这个模型所属的服务商，请先在 Pi 中登录或添加凭据后再切换。'
+      : 'Pi 没有找到这个模型。' };
+  }
   if (success) return success.match[1] ? { status: 'ok', reasoning: success.match[1] } : { status: 'ok', model: success.match[2] };
   return { status: 'unknown' };
 }
