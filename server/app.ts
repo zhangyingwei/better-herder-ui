@@ -784,7 +784,7 @@ export async function createApp(options: AppOptions) {
     });
   }
   type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue' | 'typed';
-  async function deliver(target: { id: string; kind?: string }, item: PendingMessage): Promise<DeliveryOutcome> {
+  async function deliver(target: { id: string; kind?: string }, item: PendingMessage, options: { clearForeignDraft?: boolean } = {}): Promise<DeliveryOutcome> {
     // The pane id survived, but the native conversation behind it did not: never deliver
     // text admitted for the previous Agent into a freshly started one.
     // Only a known, different native conversation is a replacement. An identity that was
@@ -803,6 +803,8 @@ export async function createApp(options: AppOptions) {
       if (item.state !== 'queued') { item.state = 'queued'; delete item.error; publishPending(); }
       return 'requeue';
     }
+    // A failed send recorded what was sitting in the box; only that exact text may be cleared.
+    const failedDraft = item.draft;
     item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
     showProvisional(item);
     let gate: ClaudeGateBlock | null = null;
@@ -816,6 +818,34 @@ export async function createApp(options: AppOptions) {
         // A change requested in the composer owns the prompt surface until it is applied.
         if (configBlocking(target.id)) throw Object.assign(new Error('模型设置正在应用，请稍后发送。'), { requeue: true });
         gate = await claudeSendGate(target, item);
+        if (gate?.code === 'input_draft' && options.clearForeignDraft) {
+          // The user explicitly asked to replace the draft, but only the text this message
+          // reported failing on may be destroyed; anything typed since then is theirs again.
+          const box = await readClaudeBox(target.id);
+          if (box.state.kind !== 'draft') {
+            // Already cleared or submitted in the TUI; just re-evaluate the empty box.
+            gate = await claudeSendGate(target, item);
+          } else {
+            const current = previewClaudeInput(box.state.content);
+            if (failedDraft === undefined || current !== failedDraft) {
+              const message = 'Herdr 输入框内容和发送失败时不一致，请在终端中确认后再试。';
+              gate = { ...gate, message, draft: current };
+              throw Object.assign(new Error(message), { claudeGate: gate });
+            } else if (!box.state.clearable) {
+              const message = '输入框里的草稿包含多行或附件，请在 Herdr 中处理。';
+              gate = { ...gate, message, draft: current };
+              throw Object.assign(new Error(message), { claudeGate: gate });
+            } else {
+              try { await clearClaudeBox(target.id); }
+              catch {
+                const message = '清空 Herdr 输入框失败，请在终端中手动清空。';
+                gate = { ...gate, message, draft: current };
+                throw Object.assign(new Error(message), { claudeGate: gate });
+              }
+              gate = await claudeSendGate(target, item);
+            }
+          }
+        }
         if (gate) throw Object.assign(new Error(gate.message), { claudeGate: gate });
         try {
           await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
@@ -2217,6 +2247,68 @@ export async function createApp(options: AppOptions) {
     removePending(target.id, item.id);
     await source.refreshFresh();
     return { ok: true, cleared };
+  });
+  // Resend after replacing a draft this message did not leave behind. The user sees the
+  // draft text in the UI and confirms; only that exact text is ever cleared.
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/clear-resend', async request => {
+    await ready(); const target = agent(request.params.id);
+    if (target.kind !== 'claude') fail('只有 Claude 会把未发送的内容留在输入框里。', 400);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'sent') fail('这条消息已经发送。', 409);
+    if (item.state !== 'error' || item.draft === undefined) fail('这条消息不需要清空输入框，请直接重新发送。', 409);
+    const outcome = await deliver(target, item, { clearForeignDraft: true });
+    if (outcome === 'requeue') {
+      await source.refreshFresh();
+      return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
+    }
+    if (outcome === 'typed') fail('消息已填入输入框但未发送，请补发或清空。', 409, 'typed_not_submitted');
+    if (outcome === 'error') fail(`消息未发送：${item.error || '发送失败'}`, 502);
+    await source.refreshFresh();
+    return { ok: true, state: outcome, queued: outcome === 'unconfirmed' };
+  });
+  // Send the draft first, then queue this message behind that turn. Only Enter is pressed;
+  // the draft itself is never retyped and is never destroyed.
+  app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/submit-resend', async request => {
+    await ready(); const target = agent(request.params.id);
+    if (target.kind !== 'claude') fail('只有 Claude 会把未发送的内容留在输入框里。', 400);
+    const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
+    if (!item) fail('消息不在队列中', 404);
+    if (item.state === 'sending') fail('消息正在发送', 409);
+    if (item.state === 'sent') fail('这条消息已经发送。', 409);
+    if (item.state !== 'error' || item.draft === undefined) fail('这条消息不需要先发送输入框内容，请直接重新发送。', 409);
+    const live = snapshot().agents.find(entry => entry.id === target.id);
+    if (!live || !['idle', 'done'].includes(live.status) || live.inputReady === false) fail('Agent 正在处理当前轮次，等它空闲后再试。', 409);
+    await withAgentLock(target.id, async () => {
+      if (!allPending().includes(item)) fail('消息不在队列中', 404);
+      if (item.state !== 'error' || item.draft === undefined) fail('这条消息状态已变化，请刷新后重试。', 409);
+      const box = await readClaudeBox(target.id);
+      if (box.state.kind === 'unreadable' || box.state.kind === 'none') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
+      // The draft may already be gone (sent or cleared in the TUI); then only the queue remains.
+      if (box.state.kind === 'draft') {
+        const current = previewClaudeInput(box.state.content);
+        if (current !== item.draft) {
+          item.error = 'Herdr 输入框内容和发送失败时不一致，请在终端中确认后再试。';
+          item.draft = current; publishPending(); markProvisionalError(item, new Error(item.error));
+          fail(item.error, 409);
+        }
+        await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
+        // Prove the draft left the box; a running turn can hide it, so allow the pane to go busy.
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await pause(attempt ? 250 : 150);
+          const after = await readClaudeBox(target.id);
+          if (after.state.kind === 'empty' || after.state.kind === 'suggestion' || after.state.kind === 'none') break;
+          if (after.state.kind === 'unreadable') continue;
+          if (attempt === 3) fail('回车后内容仍在输入框，请先在 Herdr 中确认。', 409);
+        }
+      }
+    });
+    // The draft's turn now owns the prompt surface; deliver this message after it becomes idle.
+    dropProvisional(item);
+    item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
+    await source.refreshFresh();
+    return { ok: true, state: 'queued' as const, queued: true };
   });
   // Recheck an uncertain delivery without sending it again.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/reconcile', async request => {

@@ -2264,6 +2264,86 @@ test('an unrecognized draft is refused and never cleared automatically', async t
   assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'a foreign draft is never cleared');
 });
 
+test('clear-resend replaces the exact foreign draft and sends the message again', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, claudeBox('MANUAL DRAFT'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'clear-resend-ok' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the foreign draft to block the send');
+  assert.equal(f.server.snapshot().pending.find(entry => entry.id === pendingId)?.draft, 'MANUAL DRAFT');
+  f.herdr.onSendKeys = params => {
+    if (((params.keys as string[]) ?? []).includes('ctrl+k')) f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+  };
+  const resent = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear-resend`, {});
+  assert.equal(resent.statusCode, 200, resent.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params.keys, ['ctrl+k', 'ctrl+u']);
+  assert.deepEqual(f.herdr.callsFor('agent.prompt').at(-1)?.params, { target: A1, text: 'NEW MESSAGE', wait: { until: ['working', 'blocked'] } });
+  await waitUntil(() => f.server.snapshot().pending.find(entry => entry.id === pendingId)?.state === 'sent', 'the replacement message to be sent');
+});
+
+test('submit-resend sends the foreign draft first and queues the newest message behind its turn', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, claudeBox('MANUAL DRAFT'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'submit-resend-ok' });
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the foreign draft to block the send');
+  f.herdr.onSendKeys = params => {
+    if (!((params.keys as string[]) ?? []).includes('enter')) return;
+    // Pressing Enter starts the draft's own turn and empties the box.
+    f.herdr.output.set(A1, EMPTY_CLAUDE_BOX);
+    f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'working';
+  };
+  const readied = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/submit-resend`, {});
+  assert.equal(readied.statusCode, 200, readied.body);
+  assert.deepEqual(JSON.parse(readied.body), { ok: true, state: 'queued', queued: true });
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] });
+  const queued = f.server.snapshot().pending.find(item => item.id === pendingId)!;
+  assert.equal(queued.state, 'queued');
+  assert.equal(queued.draft, undefined);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0, 'the newest message waits for the draft turn');
+
+  f.herdr.native.panes.find(pane => pane.pane_id === A1)!.agent_status = 'idle';
+  await f.call('GET', '/api/state');
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === 'NEW MESSAGE'), 'the newest message to be sent after the draft turn');
+});
+
+test('submit-resend refuses a box that changed since the failure', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, claudeBox('MANUAL DRAFT'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'submit-resend-changed' });
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the foreign draft to block the send');
+  f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const before = f.herdr.callsFor('agent.send_keys').length;
+  const readied = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/submit-resend`, {});
+  assert.equal(readied.statusCode, 409, readied.body);
+  assert.match(readied.json().error, /不一致/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before, 'a changed draft is never submitted');
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.equal(item.state, 'error');
+  assert.equal(item.draft, 'DIFFERENT DRAFT');
+});
+
+test('clear-resend refuses when the box changed since the send failed', async t => {
+  const f = await setup(t);
+  f.herdr.output.set(A1, claudeBox('MANUAL DRAFT'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'clear-resend-changed' });
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'error'), 'the foreign draft to block the send');
+  // The user typed something new after the failure; that text is theirs again.
+  f.herdr.output.set(A1, claudeBox('DIFFERENT DRAFT'));
+  const before = f.herdr.callsFor('agent.send_keys').length;
+  const resent = await f.call('POST', `/api/agents/${A1}/pending/${pendingId}/clear-resend`, {});
+  assert.notEqual(resent.statusCode, 200, resent.body);
+  assert.match(resent.json().error, /不一致/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before, 'a changed draft is never cleared');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 0);
+  const item = f.server.snapshot().pending.find(entry => entry.id === pendingId)!;
+  assert.equal(item.state, 'error');
+  assert.equal(item.draft, 'DIFFERENT DRAFT');
+});
+
 test('a non-empty screen without a Claude box fails closed', async t => {
   const f = await setup(t);
   f.herdr.output.set(A1, 'REVIEW YOUR ANSWERS\n❯ 1. Submit');
@@ -3256,6 +3336,58 @@ test('a model change re-reads the Agent after taking the lock instead of trustin
   f.herdr.output.set(A1, '❯ /model sonnet\n  ⎿  Set model to Sonnet');
   await f.call('GET', '/api/state');
   await waitUntil(() => f.herdr.callsFor('agent.prompt').some(call => call.params.text === '/model sonnet'), 'the model change to apply once idle');
+});
+
+test('a Pi model switch verifies the visible frame and confirms from the native model_change', async t => {
+  const f = await setup(t, false, async () => ({ messages: [], model: 'sonnet', source: 'native' }));
+  const PI = 'herdr-pane-pi-agent';
+  f.herdr.native.panes.push({ pane_id: PI, workspace_id: W1, tab_id: T1, cwd: join(f.root, 'one'), agent: 'pi', agent_status: 'idle', interactive_ready: true, revision: 0, agent_session: { agent: 'pi', kind: 'path', source: 'fixture', value: join(f.root, 'pi-session.jsonl') } });
+  await f.call('GET', '/api/state');
+  // Pi redraws its status in place; an older selector in scrollback must not be read as this result.
+  f.herdr.output.set(PI, '  Model: sonnet');
+  const response = await f.call('PATCH', `/api/agents/${PI}`, { model: 'sonnet' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(JSON.parse(response.body), { ok: true, queued: false, confirmed: true });
+  assert.ok(f.herdr.callsFor('agent.read').some(call => call.params.target === PI && call.params.source === 'visible'), 'Pi verification reads the visible screen');
+});
+
+test('a Pi slash command swallowed by its autocomplete is submitted with one more Enter', async t => {
+  // The native log has no model yet, so the requested value is a real change, not a no-op.
+  let transcriptModel = '';
+  const f = await setup(t, false, async () => ({ messages: [], model: transcriptModel, source: 'native' }));
+  const PI = 'herdr-pane-pi-autocomplete';
+  f.herdr.native.panes.push({ pane_id: PI, workspace_id: W1, tab_id: T1, cwd: join(f.root, 'one'), agent: 'pi', agent_status: 'idle', interactive_ready: true, revision: 0, agent_session: { agent: 'pi', kind: 'path', source: 'fixture', value: join(f.root, 'pi-session.jsonl') } });
+  // Unnamed Pi Agents reject agent.prompt; the typed fallback is the only path.
+  f.herdr.onPrompt = async () => { throw new HerdrClientError('agent_not_ready', 'not an active named agent'); };
+  await f.call('GET', '/api/state');
+  // The pasted command makes Pi open its completion popup, so the first Enter accepts the
+  // completion and the command stays in the editor.
+  f.herdr.onSendText = () => { f.herdr.output.set(PI, '  /model sonnet'); };
+  let enters = 0;
+  f.herdr.onSendKeys = params => {
+    if (!((params.keys as string[]) ?? []).includes('enter')) return;
+    enters++;
+    if (enters === 2) { f.herdr.output.set(PI, '  Model: sonnet'); transcriptModel = 'sonnet'; }
+  };
+  const response = await f.call('PATCH', `/api/agents/${PI}`, { model: 'sonnet' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(JSON.parse(response.body), { ok: true, queued: false, confirmed: true });
+  assert.equal(enters, 2, 'the still-typed command gets a second Enter');
+});
+
+test('an open Pi picker never receives the retry Enter', async t => {
+  const f = await setup(t);
+  const PI = 'herdr-pane-pi-picker';
+  f.herdr.native.panes.push({ pane_id: PI, workspace_id: W1, tab_id: T1, cwd: join(f.root, 'one'), agent: 'pi', agent_status: 'idle', interactive_ready: true, revision: 0, agent_session: { agent: 'pi', kind: 'path', source: 'fixture', value: join(f.root, 'pi-session.jsonl') } });
+  f.herdr.onPrompt = async () => { throw new HerdrClientError('agent_not_ready', 'not an active named agent'); };
+  await f.call('GET', '/api/state');
+  f.herdr.onSendText = () => { f.herdr.output.set(PI, '/model sonnet\n\n  No matching models\n\n  Enter to select · Escape/Ctrl+C to cancel'); };
+  let enters = 0;
+  f.herdr.onSendKeys = params => { if (((params.keys as string[]) ?? []).includes('enter')) enters++; };
+  const response = await f.call('PATCH', `/api/agents/${PI}`, { model: 'sonnet' });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.match(JSON.parse(response.body).error, /没有找到这个模型/);
+  assert.equal(enters, 1, 'Enter over a picker would select a different row');
 });
 
 test('a blocked send reports a Chinese actionable error instead of the raw Herdr code', async t => {

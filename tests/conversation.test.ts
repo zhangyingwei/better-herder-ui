@@ -31,7 +31,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
     onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),
-    pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {}, onPendingSubmit: async () => {}, onPendingClear: async () => {},
+    pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {}, onPendingSubmit: async () => {}, onPendingClear: async () => {}, onPendingClearResend: async () => {}, onPendingSubmitResend: async () => {},
     onConfigure: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };

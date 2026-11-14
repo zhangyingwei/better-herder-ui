@@ -106,6 +106,9 @@
 .cv-send-menu .is-danger { color: #b04a33; }
 /* 132px wide: wrap the server's refusal instead of clipping it. */
 .cv-send-menu .cv-send-menu-error { margin: 2px 0 4px; padding: 0 8px; color: #a2553f; font-size: var(--text-sm); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+/* The foreign draft is shown before it can be destroyed. */
+.cv-send-menu .cv-send-menu-note { margin: 2px 0 4px; padding: 0 8px; color: var(--color-muted); font-size: var(--text-sm); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.cv-send-menu .cv-send-menu-note span { display: block; margin-top: 2px; color: var(--color-ink); }
 .cv-markdown { min-width: 0; overflow-wrap: anywhere; }
 .cv-markdown > :first-child { margin-top: 0; }
 .cv-markdown > :last-child { margin-bottom: 0; }
@@ -637,6 +640,8 @@
   .cv-action-group button:active:not(:disabled) { transform: none; background: var(--color-fill-strong); }
   /* A refused action keeps the sheet open; the reason sits above the grouped rows. */
   .cv-sheet-error { margin: 0 2px 10px; color: #a2553f; font-size: var(--text-lg); line-height: 1.55; text-align: center; overflow-wrap: anywhere; }
+  .cv-sheet-note { margin: 0 2px 10px; color: var(--color-muted); font-size: var(--text-lg); line-height: 1.55; text-align: center; overflow-wrap: anywhere; }
+  .cv-sheet-note span { display: block; margin-top: 2px; color: var(--color-ink); }
   .cv-history-group { overflow: hidden; border-radius: var(--radius-xl); background: rgba(255, 255, 255, .98); }
   .cv-history-item { display: block; width: 100%; min-height: 50px; padding: 12px 16px; border-bottom: .5px solid rgba(85, 85, 75, .18); color: var(--color-ink); font-size: var(--text-lg); line-height: 1.5; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cv-history-item:last-child { border-bottom: 0; }
