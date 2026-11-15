@@ -2020,11 +2020,10 @@ export default function App() {
     if (!state) return null;
     const ownPanels = panelsOfSession(visiblePanels, item.id);
     const stats = sessionStats(ownPanels, state.agents, state.browserPanes, state.terminalPanes, state.runs, completionSeen, attentionSeen);
-    const projectSessions = visibleSessions.filter(candidate => candidate.projectId === item.projectId);
     // A workspace is the group name for its conversations: desktop keeps every
     // group open; phones open one session card at a time.
     const expanded = mobile
-      ? sessionCardExpanded(mobileOpenSession, projectSessions.map(candidate => candidate.id), sessionId)
+      ? sessionCardExpanded(mobileOpenSession, item.id, sessionId)
       : true;
     const current = item.id === sessionId;
     const creating = creatingConversationFor === item.id;

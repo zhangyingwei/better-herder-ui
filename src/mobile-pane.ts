@@ -41,15 +41,19 @@ export function projectCardExpanded(
  * explicit choice pins that session, `null` collapses all of them, and the
  * default follows the active session. The conversation page pushes over this
  * list, so returning from it keeps the session that was being read open.
+ *
+ * `sessionId` is this row's own id, never every id in the project: a shared
+ * list would answer "is the open session somewhere in this project", which is
+ * true for every sibling row and opens the whole card at once.
  */
 export function sessionCardExpanded(
   openSession: string | null | undefined,
-  sessionIds: string[],
+  sessionId: string,
   activeSessionId: string | undefined,
 ): boolean {
   if (openSession === null) return false;
-  if (openSession === undefined) return Boolean(activeSessionId && sessionIds.includes(activeSessionId));
-  return sessionIds.includes(openSession);
+  if (openSession === undefined) return Boolean(activeSessionId && sessionId === activeSessionId);
+  return openSession === sessionId;
 }
 
 /**

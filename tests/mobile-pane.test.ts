@@ -33,12 +33,22 @@ test('only the desktop sidebar marks the session it is showing', () => {
 });
 
 test('one session per project card shows its conversations by default', () => {
-  assert.equal(sessionCardExpanded(undefined, ['s1'], 's1'), true, 'the active session opens by default');
-  assert.equal(sessionCardExpanded(undefined, ['s2'], 's1'), false, 'other sessions stay collapsed');
-  assert.equal(sessionCardExpanded(undefined, ['s1'], undefined), false, 'no active session opens nothing');
-  assert.equal(sessionCardExpanded(null, ['s1'], 's1'), false, 'null collapses every session');
-  assert.equal(sessionCardExpanded('s2', ['s1', 's2'], 's1'), true, 'an explicit session opens');
-  assert.equal(sessionCardExpanded('s2', ['s1'], 's1'), false, 'an explicit session closes the others');
+  assert.equal(sessionCardExpanded(undefined, 's1', 's1'), true, 'the active session opens by default');
+  assert.equal(sessionCardExpanded(undefined, 's2', 's1'), false, 'a sibling session in the same project stays collapsed');
+  assert.equal(sessionCardExpanded(undefined, 's1', undefined), false, 'no active session opens nothing');
+  assert.equal(sessionCardExpanded(null, 's1', 's1'), false, 'null collapses every session');
+  assert.equal(sessionCardExpanded('s2', 's2', 's1'), true, 'an explicit session opens');
+  assert.equal(sessionCardExpanded('s2', 's1', 's1'), false, 'the other session closes when one is pinned');
+});
+
+test('sibling sessions in one project never expand together', () => {
+  // The reported bug: every row was asked whether the open session was anywhere
+  // in the project, so opening one workspace opened the whole project card.
+  const projectSessions = ['s1', 's2', 's3'];
+  const openRows = (openSession: string | null | undefined) => projectSessions.map(id => sessionCardExpanded(openSession, id, 's1'));
+  assert.deepEqual(openRows(undefined), [true, false, false], 'the default opens only the active session');
+  assert.deepEqual(openRows('s2'), [false, true, false], 'tapping a sibling expands just that session');
+  assert.deepEqual(openRows(null), [false, false, false], 'tapping an open session collapses every row');
 });
 
 test('shouldPopPane pops on rightward distance or rightward velocity', () => {
