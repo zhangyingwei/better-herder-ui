@@ -28,7 +28,11 @@ function wireBytes(message: Message): number {
 /** The one-line quote the conversation rail shows for a message of mine. */
 function anchorText(message: Message): string {
   for (const block of message.blocks) {
-    if (block.type === 'text' && block.text.trim()) return block.text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (block.type === 'text' && block.text.trim()) {
+      // A teammate envelope quotes its whole transport; the sender is the useful label.
+      const sender = /<teammate-message[^>]*\bteammate_id="([^"]*)"[^>]*>/.exec(block.text)?.[1]?.trim();
+      return sender ? `来自 ${sender} 的消息` : block.text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    }
     if (block.type === 'command') return `/${block.name}${block.args ? ` ${block.args}` : ''}`.slice(0, 80);
   }
   return '（附件）';

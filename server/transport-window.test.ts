@@ -158,6 +158,14 @@ test('user anchors survive even when their messages are trimmed', () => {
   assert.equal(anchors.find(anchor => anchor.id === 'm0')?.text, 'm0', 'its anchor still carries the quote');
 });
 
+test('a teammate envelope becomes its sender in the rail quote', () => {
+  const envelope = 'Another Claude session sent a message:\n<teammate-message teammate_id="go-agent-research" color="blue" summary="调研完成">\n调研结果全文\n</teammate-message>';
+  const prompt: Message = { ...message('m0', 'a1'), role: 'user', blocks: [{ type: 'text', text: envelope }] };
+  const input = snapshot([agent('a1', 'id-1')], [prompt]);
+  const projected = projectSnapshot(input, offsetsFor(input.messages, 'id-1'), { messages: 100, bytes: Number.POSITIVE_INFINITY });
+  assert.equal(projected.agents[0].history?.anchors?.[0].text, '来自 go-agent-research 的消息', 'the rail names the sender, not the transport');
+});
+
 test('untrimmed Agents still expose anchors and non-Claude/child Agents do not', () => {
   const messages = Array.from({ length: 4 }, (_, index) => ({
     ...message(`m${index}`, 'a1'),

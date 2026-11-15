@@ -48,6 +48,23 @@
 .cv-task-brief[open] .cv-task-brief-chevron { transform: rotate(90deg); }
 .cv-task-brief-body { padding: 10px 13px; border: 1px solid var(--cv-line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); color: var(--cv-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-task-brief[open] > summary { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+/* A message delivered from another agent session keeps your bubble; inside it the
+   transport (preamble, <teammate-message> envelope, escaped JSON) becomes a report. */
+.cv-message-user:has(.cv-teammate) { max-width: 100%; }
+.cv-teammate { min-width: 0; }
+.cv-teammate-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 3px; align-items: center; list-style: none; }
+details.cv-teammate > summary { cursor: pointer; }
+.cv-teammate-summary::-webkit-details-marker { display: none; }
+.cv-teammate-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cv-teammate-mark { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; font-size: var(--text-sm); font-weight: 600; line-height: 1; }
+.cv-teammate-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #53534e; }
+.cv-teammate-kind { flex: none; padding: 1px 8px; border-radius: var(--radius-pill); background: #e9e9e4; color: #77776f; font-size: var(--text-sm); line-height: 1.6; }
+.cv-teammate-time { flex: none; margin-left: auto; color: #ababa2; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.cv-teammate-chevron { width: 15px; height: 15px; color: #ababa2; transition: transform var(--dur-quick); }
+.cv-teammate[open] .cv-teammate-chevron { transform: rotate(90deg); }
+.cv-teammate-preview { grid-column: 1 / -1; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: #77776f; font-size: var(--text-base); line-height: 1.55; }
+.cv-teammate-body { margin-top: 8px; max-height: min(56vh, 480px); overflow: auto; overscroll-behavior: contain; }
+.cv-teammate.is-static > .cv-teammate-body { max-height: none; }
 .cv-command-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 9px; border: 1px solid #e5e5df; border-radius: var(--radius-md); background: var(--color-surface); color: #62625a; font-size: var(--text-md); }
 .cv-command-chip > svg { flex: none; width: 14px; height: 14px; color: var(--color-muted-mid); }
 .cv-command-chip code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-md)/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -588,6 +605,11 @@
   .cv-latest.is-compact.is-shown { width: 44px; }
   /* Phones give the role the room; turn/level stay in the expanded brief. */
   .cv-task-brief-meta { display: none; }
+  /* A folded teammate report is one tap row on a phone, and its mark gets thumb size. */
+  .cv-teammate-summary { min-height: 44px; }
+  .cv-teammate-mark { width: 28px; height: 28px; }
+  .cv-teammate-kind, .cv-teammate-time { font-size: var(--text-base); }
+  .cv-teammate-preview { font-size: var(--text-xl); }
   .cv-earlier { min-height: 36px; font-size: var(--text-base); }
   .cv-textarea { font-size: max(16px, var(--text-3xl)); }
   .cv-textarea-highlight-inner { font-size: max(16px, var(--text-3xl)); }

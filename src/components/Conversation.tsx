@@ -127,6 +127,107 @@ export function getCommandSuggestions(commands: AgentCapability['commands'], que
   });
 }
 
+export interface TeammateMessage {
+  /** The teammate session's address, e.g. go-agent-research. */
+  id: string;
+  /** Claude Code assigns a color per teammate; the mark borrows it as a hue. */
+  color: string;
+  /** What arrived: an idle notification, a plain report, or another envelope type. */
+  kind: string;
+  /** One readable line for the folded row. */
+  summary: string;
+  /** The report itself, shown as Markdown once opened. */
+  body: string;
+  /** ISO time carried by the envelope, when it has one. */
+  time: string;
+}
+
+export interface TeammateGroup { items: TeammateMessage[]; rest: string }
+
+const TEAMMATE_BLOCK = /<teammate-message([^>]*)>([\s\S]*?)<\/teammate-message>/g;
+/** Claude Code's transport around a delivered message; none of it is the message. */
+const TEAMMATE_PREAMBLE = /^\s*Another Claude session sent a message:?\s*/i;
+const TEAMMATE_NOTICE = /^\s*This came from another Claude session\b[\s\S]*?(?=\n\s*\n|$)/m;
+const PASTED_SHELL = /^\s*<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>\s*$/;
+const TEAMMATE_KINDS: Record<string, string> = { idle_notification: '空闲通知', message: '消息' };
+/** Muted versions of the colors Claude Code hands out, so marks sit in the warm palette. */
+const TEAMMATE_HUES: Record<string, string> = {
+  blue: '#6c86ad', cyan: '#5f8f95', green: '#6f8b72', yellow: '#a39455',
+  orange: '#ad8155', red: '#ad6b63', pink: '#ad7590', purple: '#8a7ba8',
+};
+const teammateField = (value: unknown) =>
+  typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
+
+/** The opening of a report with its Markdown markings dropped: enough for two lines. */
+function teammatePreview(body: string): string {
+  const parts: string[] = [];
+  let fence = false;
+  for (const raw of body.split('\n')) {
+    const line = raw.trim();
+    if (/^(?:```|~~~)/.test(line)) { fence = !fence; continue; }
+    if (fence || !line || /^(?:-{3,}|\*{3,}|_{3,})$/.test(line) || /^\|?[\s:|-]+\|?$/.test(line)) continue;
+    const plain = line
+      .replace(/^[>#\s]+/, '').replace(/^[-*+\d.]+\s+/, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`~]/g, '').trim();
+    if (!plain) continue;
+    parts.push(plain);
+    if (parts.join(' ').length >= 100) break;
+  }
+  const preview = parts.join(' ');
+  return preview.length > 140 ? `${preview.slice(0, 140)}…` : preview;
+}
+
+/**
+ * Another agent session's message arrives as Claude Code's transport: a preamble,
+ * a <teammate-message> envelope and, for notifications, a JSON payload whose text
+ * is one long escaped string. This keeps the report, its author and its kind, and
+ * hands back whatever the user wrote around it.
+ */
+export function parseTeammateMessages(raw: string): TeammateGroup | null {
+  if (!raw.includes('<teammate-message')) return null;
+  const text = raw.replace(PASTED_SHELL, '$1').trim();
+  const blocks = [...text.matchAll(TEAMMATE_BLOCK)];
+  if (!blocks.length) return null;
+  const items: TeammateMessage[] = [];
+  for (const block of blocks) {
+    const attrs = block[1] ?? '';
+    const attr = (name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1]?.trim() ?? '';
+    const rawBody = (block[2] ?? '').trim();
+    let envelope: Record<string, unknown> | null = null;
+    if (rawBody.startsWith('{') && rawBody.endsWith('}')) {
+      try {
+        const value = JSON.parse(rawBody);
+        if (value && typeof value === 'object' && !Array.isArray(value)) envelope = value as Record<string, unknown>;
+      } catch { envelope = null; }
+    }
+    const body = (envelope ? teammateField(envelope.result) || teammateField(envelope.summary) : rawBody).trim();
+    if (!body) continue;
+    const type = envelope ? teammateField(envelope.type) : '';
+    items.push({
+      id: attr('teammate_id') || (envelope ? teammateField(envelope.from) : '') || '同事',
+      color: attr('color'),
+      kind: (type && TEAMMATE_KINDS[type]) || type || '消息',
+      summary: attr('summary') || (envelope ? teammateField(envelope.summary) : '') || teammatePreview(body),
+      body,
+      time: envelope ? teammateField(envelope.timestamp) : '',
+    });
+  }
+  if (!items.length) return null;
+  let rest = text;
+  for (const block of blocks) rest = rest.split(block[0]).join('\n');
+  rest = rest.replace(TEAMMATE_PREAMBLE, '').replace(TEAMMATE_NOTICE, '').trim();
+  return { items, rest };
+}
+
+/** The clock a teammate envelope carries, keeping the date only when it is not today. */
+function teammateTime(stamp: string): string {
+  const date = new Date(stamp);
+  if (!stamp || Number.isNaN(date.getTime())) return '';
+  const clock = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  return date.toDateString() === today.toDateString() ? clock : `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+}
+
 export interface TaskBrief { run: string; member: string; role: string; turn: string; level: string; model: string }
 
 /** weeco starts a member with one header line; that line becomes the folded card summary. */
@@ -317,12 +418,48 @@ function TaskBriefCard({ brief, text, onOpenFile }: { brief: TaskBrief; text: st
   </details>;
 }
 
+/**
+ * One report from another agent session inside your own bubble: who sent it, what
+ * kind of message it is, and its first line. Short reports are shown whole; a long
+ * one folds, and opening it parses its Markdown.
+ */
+function TeammateCard({ item, onOpenFile }: { item: TeammateMessage; onOpenFile: ConversationProps['onOpenFile'] }) {
+  const [open, setOpen] = useState(false);
+  const foldable = item.body.length > 240;
+  const hue = TEAMMATE_HUES[item.color.toLowerCase()] ?? '#6f8b72';
+  const stamp = teammateTime(item.time);
+  const head = <span className="cv-teammate-head">
+    <span className="cv-teammate-mark" style={{ background: `${hue}1f`, color: hue }} aria-hidden="true">{item.id.slice(0, 1).toUpperCase()}</span>
+    <span className="cv-teammate-id">{item.id}</span>
+    <span className="cv-teammate-kind">{item.kind}</span>
+    {stamp && <time className="cv-teammate-time" dateTime={item.time}>{stamp}</time>}
+  </span>;
+  if (!foldable) return <div className="cv-teammate is-static">
+    <div className="cv-teammate-summary">{head}</div>
+    <div className="cv-teammate-body"><Markdown text={item.body} onOpenFile={onOpenFile} /></div>
+  </div>;
+  return <details className="cv-teammate" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cv-teammate-summary">
+      {head}
+      <Icon name="chevron" className="cv-teammate-chevron" />
+      {!open && !!item.summary && <span className="cv-teammate-preview">{item.summary}</span>}
+    </summary>
+    {open && <div className="cv-teammate-body"><Markdown text={item.body} onOpenFile={onOpenFile} /></div>}
+  </details>;
+}
+
 function Block({ block, project, user, changes, onOpenFile, onOpenBackgroundTask, backgroundTasks }: { block: MessageBlock; project: Project; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[] }) {
   switch (block.type) {
     case 'text': {
       if (!user) return <Markdown text={block.text} onOpenFile={onOpenFile} />;
       const brief = parseTaskBrief(block.text);
-      return brief ? <TaskBriefCard brief={brief} text={block.text} onOpenFile={onOpenFile} /> : <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div>;
+      if (brief) return <TaskBriefCard brief={brief} text={block.text} onOpenFile={onOpenFile} />;
+      const teammates = parseTeammateMessages(block.text);
+      if (teammates) return <>
+        {teammates.items.map((item, index) => <TeammateCard key={`${item.id}-${index}`} item={item} onOpenFile={onOpenFile} />)}
+        {!!teammates.rest && <div className="cv-user-text"><FileText text={teammates.rest} onOpenFile={onOpenFile} /></div>}
+      </>;
+      return <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div>;
     }
     case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
     case 'tool': {
@@ -1446,7 +1583,11 @@ const CAPSULE_HANDOFF = 32;
 /** The one-line quote of a message of mine that the capsule and the rail ticks both show. */
 const ownSnippet = (message?: Message) => {
   const block = message?.blocks.find(item => item.type === 'text');
-  return (block?.type === 'text' ? block.text : '').replace(/\s+/g, ' ').trim() || '我发的消息';
+  const text = block?.type === 'text' ? block.text : '';
+  // A teammate's envelope quotes its whole transport; the sender is the useful label.
+  const teammates = parseTeammateMessages(text);
+  if (teammates) return `来自 ${teammates.items[0].id} 的消息`;
+  return text.replace(/\s+/g, ' ').trim() || '我发的消息';
 };
 
 type RailTick = { index: number | null; id: string; top: number; snippet: string };

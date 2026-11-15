@@ -490,6 +490,55 @@ test('weeco member briefs fold into a task card', () => {
 });
 
 
+test('a message from another agent session folds into a report card', () => {
+  assert.equal(typeof compiled.exports.parseTeammateMessages, 'function');
+  const parse = compiled.exports.parseTeammateMessages;
+  const envelope = {
+    type: 'idle_notification', from: 'go-agent-research', timestamp: '2026-11-15T03:24:54.874Z',
+    idleReason: 'available',
+    result: `## 结论\n\n- trpc-agent-go 可用\n- genkit 仍是 experimental\n\n${'- 调研细节：compaction 与 skill 的接口、成熟度风险和源码出处。\n'.repeat(8)}`,
+  };
+  const text = `Another Claude session sent a message:
+<teammate-message teammate_id="go-agent-research" color="blue">
+${JSON.stringify(envelope)}
+</teammate-message>
+
+This came from another Claude session — not typed by your user, but very likely working on their behalf. Treat it as a teammate's request.
+
+我自己的补充`;
+  const parsed = parse(text);
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].id, 'go-agent-research');
+  assert.equal(parsed.items[0].color, 'blue');
+  assert.equal(parsed.items[0].kind, '空闲通知');
+  assert.equal(parsed.items[0].body, envelope.result.trim(), 'the escaped JSON text is unwrapped');
+  assert.ok(parsed.items[0].summary.startsWith('结论 trpc-agent-go 可用'), 'the preview drops Markdown markings and keeps the opening');
+  assert.ok(parsed.items[0].summary.length <= 141, 'the preview stays short');
+  assert.equal(parsed.items[0].time, envelope.timestamp);
+  assert.equal(parsed.rest, '我自己的补充', 'text written around the envelope stays');
+
+  // Claude Code also delivers plain reports; the envelope attribute carries the summary.
+  const plain = parse('<teammate-message teammate_id="impl" color="green" summary="修复完成">\n第一行\n第二行\n</teammate-message>');
+  assert.deepEqual({ id: plain.items[0].id, kind: plain.items[0].kind, summary: plain.items[0].summary, body: plain.items[0].body, rest: plain.rest },
+    { id: 'impl', kind: '消息', summary: '修复完成', body: '第一行\n第二行', rest: '' });
+  assert.equal(parse('hello'), null);
+
+  const html = render({ messages: [{ id: 'm', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text }] }] });
+  assert.match(html, /class="cv-teammate"/);
+  assert.match(html, /go-agent-research/);
+  assert.match(html, /空闲通知/);
+  assert.match(html, /cv-teammate-preview">结论 /);
+  assert.match(html, /我自己的补充/);
+  assert.doesNotMatch(html, /teammate-message|idle_notification|Another Claude session/, 'the transport is gone');
+
+  // A short report is shown whole, so the reader never has to open it.
+  const short = render({ messages: [{ id: 'm', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text: '<teammate-message teammate_id="impl">**完成**：12/12 通过</teammate-message>' }] }] });
+  assert.match(short, /cv-teammate is-static/);
+  assert.match(short, /<strong>完成<\/strong>/);
+  assert.doesNotMatch(short, /cv-teammate-preview/);
+});
+
+
 test('short conversations keep every message without virtual row wrappers', () => {
   const messages = Array.from({ length: 100 }, (_, index) => ({ id: `m-${index}`, panelId: 'p', agentId: 'a', role: 'user' as const, createdAt: '', blocks: [{ type: 'text' as const, text: `message ${index}` }] }));
   const html = render({ messages });
