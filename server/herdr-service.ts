@@ -15,6 +15,7 @@ import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowO
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
 import { agentAdapter } from './agents/index.js';
 import type { AgentPrompt } from './agents/types.js';
+import { pendingPrompt, promptRecords } from './agents/prompt-lifecycle.js';
 import { promptToPendingInput, terminalFallbackPrompt } from './agents/shared/pending.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
@@ -873,9 +874,19 @@ export class HerdrService extends EventEmitter {
           const answered = marker ? [...marker.answered].filter(index => index < pending.questions.length).sort((a, b) => a - b) : [];
           // Keep the question visible while other questions in the same prompt are unanswered.
           if (!marker?.all && answered.length < pending.questions.length) {
+            const prompt: AgentPrompt = {
+              id: pending.id,
+              kind: 'question',
+              title: pending.questions[0]?.question ?? '',
+              questions: pending.questions,
+              allowCancel: true,
+              source: 'native',
+              confidence: 'exact',
+            };
             agent.pendingInput = {
               questions: pending.questions,
               callId: pending.id,
+              prompt,
               // Absence of a prompt id already means "unverified"; do not add a field that
               // older snapshots and existing tests compare deeply.
               ...(identity?.promptId ? { promptId: identity.promptId, verified: true } : {}),
@@ -895,32 +906,40 @@ export class HerdrService extends EventEmitter {
         // branch's terminal fallback stays as-is: never resurrect an old question just
         // because the rollout still contains it (§7.1).
         if (kind === 'codex' && history?.source === 'native' && terminalPrompt?.kind !== 'approval') {
+          const prompts = history.prompts ?? [];
           const resolved = new Set<string>();
           for (const message of history.messages) for (const block of message.blocks) {
             if (block.type === 'interaction' && block.answered) resolved.add(block.id);
           }
-          // A delivered answer marks only the question it answered. For a single-question
-          // native prompt that already means the whole prompt; checking only `all` would
-          // let the historical card resurface after the screen cache expires.
-          const answeredCompletely = (prompt: AgentPrompt): boolean => {
+          // A delivered answer marks only the question it answered. The adapter-level
+          // PromptRecord lifecycle decides answered/expired/pending from this evidence.
+          const delivered = new Map<string, number>();
+          for (const prompt of prompts) {
             const marker = this.answeredInputs.get(`${agent.id}\u0000${prompt.id}`);
-            if (!marker) return false;
-            if (marker.all) return true;
-            const answered = [...marker.answered].filter(index => index >= 0 && index < prompt.questions.length);
-            return answered.length >= prompt.questions.length;
-          };
-          const native = [...(history.prompts ?? [])].reverse().find(prompt => prompt.kind === 'question'
+            const count = marker?.all ? prompt.questions.length
+              : [...(marker?.answered ?? [])].filter(index => index >= 0 && index < prompt.questions.length).length;
+            delivered.set(prompt.id, count);
+          }
+          const candidate = [...prompts].reverse().find(prompt => prompt.kind === 'question'
             && !resolved.has(prompt.id)
-            && !answeredCompletely(prompt));
-          if (native) {
-            const base = promptToPendingInput(native);
+            && (delivered.get(prompt.id) ?? 0) < prompt.questions.length);
+          if (candidate) {
             const screen = await this.visiblePromptText(actual);
-            const identity = screen ? this.identityFor(agent.id, screen, base) : null;
             // A prompt-shaped menu is not proof that this native question is the one on
             // screen: a model picker or another dialog can also produce a promptId. Ask the
             // adapter to match the actual question text/options before taking over the card.
-            const shows = screen && agentAdapter(kind)?.terminal.showsPrompt?.(screen, native) !== false;
-            if (identity?.promptId && shows) agent.pendingInput = promptToPendingInput(native, identity);
+            const shows = Boolean(screen && agentAdapter(kind)?.terminal.showsPrompt?.(screen, candidate) !== false);
+            const records = promptRecords(prompts, {
+              resolved,
+              answered: delivered,
+              visible: prompt => prompt.id === candidate.id && shows,
+            });
+            const native = pendingPrompt(records);
+            if (native) {
+              const base = promptToPendingInput(native);
+              const identity = screen ? this.identityFor(agent.id, screen, base) : null;
+              if (identity?.promptId) agent.pendingInput = promptToPendingInput(native, identity);
+            }
           }
         }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed

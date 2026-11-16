@@ -586,7 +586,10 @@ test('an unanswered native question surfaces as pendingInput until its tool resu
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
   assert.equal(f.service.snapshot().agents[0].status, 'idle');
-  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
+    questions, callId: 'ask',
+    prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
+  });
 
   f.history.set(native.pane_id, [base[0], { ...base[1], blocks: [{ type: 'interaction', id: 'ask', questions, answered: true }] }]);
   await f.service.refresh();
@@ -605,7 +608,10 @@ test('an abandoned question does not resurface after the Agent moves on', async 
   ]);
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
-  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
+    questions, callId: 'ask',
+    prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
+  });
 
   // The question was abandoned without a tool result; later activity must retire it.
   f.history.set(native.pane_id, [interaction, continued]);
@@ -624,7 +630,10 @@ test('an answer delivered by the panel hides the question before the transcript 
   f.history.set(native.pane_id, base);
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
-  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask' });
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
+    questions, callId: 'ask',
+    prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
+  });
 
   // The panel delivered the answer, but Claude has not written the tool result yet. Until
   // now a refresh or an Agent switch re-showed the question, and its menu was already gone.
@@ -725,7 +734,10 @@ test('a partly answered prompt keeps only its remaining questions', async t => {
   f.api.native = nativeSnapshot([native]);
   f.service.markInputAnswered(native.pane_id, 'ask-two', 0);
   await f.service.refresh();
-  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, { questions, callId: 'ask-two', answered: [0] });
+  assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
+    questions, callId: 'ask-two', answered: [0],
+    prompt: { id: 'ask-two', kind: 'question', title: 'First', questions, allowCancel: true, source: 'native', confidence: 'exact' },
+  });
 
   f.service.markInputAnswered(native.pane_id, 'ask-two', 1);
   await f.service.refresh();
