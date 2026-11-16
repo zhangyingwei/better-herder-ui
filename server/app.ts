@@ -227,7 +227,7 @@ export async function createApp(options: AppOptions) {
   // are discovered per project on demand (they depend on the cwd and its command files).
   let capabilities = discovered.map(cap => ({ ...cap, commands: [], supportsSubagents: false }));
   const canRediscover = !options.capabilities;
-  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript, options.browserPaneDiscovery);
+  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript, options.browserPaneDiscovery, undefined, options.mirror);
   // Command files change rarely; the menu asks once a minute at most. Sending reads the same cache
   // so a typed terminal-only command cannot slip past the guard while the browser is closed.
   const commandCache = new Map<string, { at: number; commands: SlashCommand[] }>();
@@ -1357,6 +1357,8 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { capabilities, runtime: snapshot().runtime };
   });
+  /** Read-only observe mirror counters; null means the runtime was disabled for this server. */
+  app.get('/api/runtime/mirrors', async () => ({ mirror: options.mirror?.stats() ?? null }));
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   // Browsing is unrestricted; the picker's sidebar asks /api/locations for
   // places, drives and volumes, and the trusted roots separately.
@@ -3504,8 +3506,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); options.mirror?.stopAll?.(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); options.mirror?.stopAll?.(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

@@ -25,6 +25,7 @@ export interface TerminalMirrorProvider {
   detach(paneId: string): void;
   snapshot(paneId: string): Promise<string | null>;
   stats(): unknown;
+  stopAll?(): void;
 }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
