@@ -908,6 +908,7 @@ export class HerdrService extends EventEmitter {
             agent.pendingInput = {
               questions: pending.questions,
               callId: pending.id,
+              kind: 'question',
               prompt,
               // Absence of a prompt id already means "unverified"; do not add a field that
               // older snapshots and existing tests compare deeply.

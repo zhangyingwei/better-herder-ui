@@ -656,7 +656,7 @@ test('an unanswered native question surfaces as pendingInput until its tool resu
   await f.service.refresh();
   assert.equal(f.service.snapshot().agents[0].status, 'idle');
   assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
-    questions, callId: 'ask',
+    questions, callId: 'ask', kind: 'question',
     prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
   });
 
@@ -678,7 +678,7 @@ test('an abandoned question does not resurface after the Agent moves on', async 
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
   assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
-    questions, callId: 'ask',
+    questions, callId: 'ask', kind: 'question',
     prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
   });
 
@@ -700,7 +700,7 @@ test('an answer delivered by the panel hides the question before the transcript 
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
   assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
-    questions, callId: 'ask',
+    questions, callId: 'ask', kind: 'question',
     prompt: { id: 'ask', kind: 'question', title: 'Pick a path', questions, allowCancel: true, source: 'native', confidence: 'exact' },
   });
 
@@ -804,7 +804,7 @@ test('a partly answered prompt keeps only its remaining questions', async t => {
   f.service.markInputAnswered(native.pane_id, 'ask-two', 0);
   await f.service.refresh();
   assert.deepEqual(f.service.snapshot().agents[0].pendingInput, {
-    questions, callId: 'ask-two', answered: [0],
+    questions, callId: 'ask-two', kind: 'question', answered: [0],
     prompt: { id: 'ask-two', kind: 'question', title: 'First', questions, allowCancel: true, source: 'native', confidence: 'exact' },
   });
 
