@@ -502,7 +502,9 @@ export function codexScreenShowsQuestion(screen: string, prompt: AgentPrompt, in
     const head = shape.head.replace(/\s+/g, ' ').trim();
     const text = question.question.replace(/\s+/g, ' ').trim();
     const counter = /^(?:Question\s+)?\d+\s*\/\s*\d+$/i.test(head) || /^\d+[.)]?$/.test(head);
-    if (head && text && !counter && (head.includes(text) || text.includes(head))) return true;
+    // The head must be the question's final line (or a wrapper containing the whole
+    // question). An arbitrary word from the question ("Continue", "Go") is not evidence.
+    if (head && text && !counter && (head.includes(text) || text.endsWith(head))) return true;
     // Only a question too short to identify (e.g. "选哪个？") falls back to labels. This
     // still requires the exact option set, never a shared label subset.
     const anchor = flatten(question.question);

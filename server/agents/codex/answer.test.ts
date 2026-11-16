@@ -254,6 +254,28 @@ test('a counter or numeric head is not question evidence', () => {
   assert.equal(codexAnswer(numeric, { option: 0 }).next(state('1\n› 1. One\n  2. Two')), undefined);
 });
 
+test('a word from the question is not enough to identify it', () => {
+  for (const [title, head] of [
+    ['Continue with the deployment?', 'Continue'],
+    ['Go ahead with the deployment?', 'Go'],
+    ['OK to continue with the deployment?', 'OK'],
+  ]) {
+    const prompt: AgentPrompt = codexNativePrompts([{
+      type: 'response_item',
+      payload: {
+        type: 'function_call',
+        name: 'request_user_input_async',
+        call_id: `call_${head}`,
+        arguments: JSON.stringify({ questions: [{ title, options: ['One', 'Two'] }] }),
+      },
+    }])[0];
+    assert.ok(prompt, 'word-head fixture must parse');
+    const screen = `${head}\n› 1. One\n  2. Two`;
+    assert.equal(codexAnswer(prompt, { option: 0 }).next(state(screen)), undefined,
+      `head "${head}" is only a word from the question, not its prompt line`);
+  }
+});
+
 test('next stops sending once the screen no longer shows the prompt', () => {
   const execution = codexAnswer(noKeyApproval, { option: 0 });
   assert.equal(execution.next(state('• Working (1s • esc to interrupt)')), undefined, 'a vanished prompt must not get blind keys');
