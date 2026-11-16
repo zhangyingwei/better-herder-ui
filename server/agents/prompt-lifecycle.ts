@@ -32,7 +32,10 @@ export function promptRecords(prompts: AgentPrompt[], evidence: PromptEvidence =
     const delivered = Math.max(0, answered.get(prompt.id) ?? 0);
     const complete = resolved.has(prompt.id) || (prompt.questions.length > 0 && delivered >= prompt.questions.length);
     const superseded = index < list.length - 1;
-    const screen = !complete && !superseded ? Boolean(evidence.visible?.(prompt)) : false;
+    // A prompt with no questions can never be answered; treating it as pending would
+    // render an empty card that no key can dismiss.
+    const answerable = prompt.questions.length > 0;
+    const screen = answerable && !complete && !superseded ? Boolean(evidence.visible?.(prompt)) : false;
     const status: PromptRecord['status'] = complete ? 'answered'
       : superseded ? 'expired'
       : screen ? 'pending'

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { createApp } from './app.js';
-import { resolveRuntimeConfig } from './runtime-config.js';
+import { mirrorsEnabled, resolveRuntimeConfig } from './runtime-config.js';
 import { embeddedStatic } from './embedded-static.js';
 import { materializeStatic } from './static-assets.js';
 import { migrateDataDir } from './data-migration.js';
@@ -63,9 +63,9 @@ export async function startServer(options: StartServerOptions = {}) {
   }
   // Read-only terminal mirrors are an operational optimization; an explicit
   // BETTER_HERDR_MIRROR=0 disables every observe child without changing prompts.
-  const mirror = process.env.BETTER_HERDR_MIRROR === '0'
-    ? undefined
-    : new MirrorRuntime({ socketPath: resolveHerdrSocketPath({ socketPath: process.env.BETTER_HERDR_SOCKET }) });
+  const mirror = mirrorsEnabled()
+    ? new MirrorRuntime({ socketPath: resolveHerdrSocketPath({ socketPath: process.env.BETTER_HERDR_SOCKET }) })
+    : undefined;
   const { app } = await createApp({ dataDir, token, tls, caCertPath: caPath, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, mirror, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
   // Production starts on its own port and walks forward when the development
   // server (or another instance) already owns it. Development stays strict so

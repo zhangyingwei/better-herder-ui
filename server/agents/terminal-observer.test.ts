@@ -409,6 +409,34 @@ test('parseObserveRecord accepts real herdr observe frames and rejects garbage',
   assert.equal(parseObserveRecord('   '), undefined);
 });
 
+test('sync lets a newly blocked pane replace the lowest-priority stream once', () => {
+  const fake = fakeSpawner();
+  const runtime = new MirrorRuntime({ spawn: fake.spawn, sweepIntervalMs: 0 });
+  try {
+    const running = Array.from({ length: 12 }, (_, index) => `running-${index}`);
+    runtime.sync(running);
+    const killedBefore = [...fake.children.values()].filter(child => child.killed).length;
+    assert.equal(runtime.stats().attached, 12);
+
+    // The service sorts blocked/pending panes first; the runtime keeps that prefix.
+    const reordered = ['blocked-0', ...running];
+    runtime.sync(reordered);
+    assert.equal(runtime.stats().attached, 12, 'the cap still holds');
+    assert.ok(fake.children.has('blocked-0'), 'the higher-priority pane gets a mirror');
+    assert.equal(fake.children.get('running-11')?.killed, true, 'only the lowest-priority stream is dropped');
+    assert.equal([...fake.children.values()].filter(child => child.killed).length, killedBefore + 1);
+
+    const spawned = fake.calls.length;
+    const killed = [...fake.children.values()].filter(child => child.killed).length;
+    runtime.sync(reordered);
+    assert.equal(fake.calls.length, spawned, 'a stable priority order does not churn');
+    assert.equal([...fake.children.values()].filter(child => child.killed).length, killed,
+      'a stable priority order does not kill again');
+  } finally {
+    runtime.stopAll();
+  }
+});
+
 test('sync caps at 12 without spawning or killing wanted panes on repeated passes', () => {
   const fake = fakeSpawner();
   const runtime = new MirrorRuntime({ spawn: fake.spawn, sweepIntervalMs: 0 });

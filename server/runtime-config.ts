@@ -62,3 +62,11 @@ export function resolveRuntimeConfig(
 
   return { dataDir, certPath, keyPath, caPath, tlsRequested, explicitTls, missingTlsFiles, port };
 }
+
+/**
+ * Read-only observe mirrors are an operational optimization, disabled explicitly
+ * with `BETTER_HERDR_MIRROR=0`. Any other value (including unset) keeps them on.
+ */
+export function mirrorsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BETTER_HERDR_MIRROR !== '0';
+}

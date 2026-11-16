@@ -553,9 +553,9 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 ### Phase 3：固定尺寸镜像
 
 - 新增 `server/agents/terminal-observer.ts`：每个 pane 一个只读 `herdr terminal session observe <pane> --cols 200 --rows 60`，NDJSON 帧回放进 `TerminalMirrorPool`；stdin 永远关闭，绝不 resize。
-- 按需 attach（Codex/Pi blocked/running 或有原生提示），`detach` 幂等；镜像与 observe 进程共用 LRU 上限 12，空闲 10 分钟回收；坏 JSON/base64、stderr、非零退出都隔离并 drop。
+- 每轮按优先级（blocked/待答 > 有原生提示 > 其它 running）把完整 wanted 集合交给 `sync`：先移除离开集合的流，再只为前 12 个缺失 pane 建立 observe；新高优先级 pane 会替换最低优先级流一次，稳定顺序下不抖动。`detach` 幂等；镜像与 observe 进程共用上限 12，空闲 10 分钟回收；坏 JSON/base64、stderr、非零退出都隔离并 drop。
 - 服务层注入 `TerminalMirrorProvider`，`agent.read` 失败时用镜像文本兜底；镜像只用于识别/前后帧，不单独作为“已回答”证据。
-- `BETTER_HERDR_MIRROR=0` 可关闭；`/api/runtime/mirrors` 暴露 `{panes,max,attached,frames,bytes,failures}`；server 关闭时 `stopAll()`。
+- `BETTER_HERDR_MIRROR=0` 可关闭（解析集中在 `mirrorsEnabled`，有单测）；`/api/runtime/mirrors` 暴露 `{panes,max,attached,frames,bytes,failures}`（有注入测试）；server 关闭时 `stopAll()`（有测试）。
 
 ### Phase 4：全量解析迁移
 
@@ -569,7 +569,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - **PromptRecord 覆盖范围（P2-3）**：Codex 原生 `request_user_input_async` 与 Claude interaction 都经 `promptRecords` 判定 pending/answered/expired；终端审批、Pi trust 和未解析终端卡是“当前屏幕检测”，由 adapter 的 `detectPrompt` 直接产生，不套用历史提示生命周期。
 - **Phase 4 的解析边界（P2-4）**：`shared/transcript.ts` 与共享 collector 已无 Agent kind 解析分支，generic 终端兜底已进入生产。`herdr-service.ts` 剩余的 kind 比较只用于刷新编排、模型底栏读取、Pi 屏幕优先级和 `pi-trust` wire 兼容，不再解析消息、工具或子代理。
 - **Codex 第二套生命周期（P2-2）**：`codexNativePromptStates` / `codexPendingNativePrompts` 已删除，PromptRecord 是唯一实现。
-- **镜像兜底（P2-6）**：`agent.read` 失败时的镜像文本只用于识别，最长受 2.5s 缓存窗口影响；回答确认始终读实时屏幕。代码注释已标明该边界。
+- **镜像兜底（P2-6）**：`agent.read` 失败时的镜像文本只用于识别；镜像帧可能落后于实时屏幕，失败读本身也不能证明提示仍在。回答确认始终读实时屏幕。代码注释已标明该边界。
 
 ### 已验证与未验证
 

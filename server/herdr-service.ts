@@ -283,8 +283,9 @@ export class HerdrService extends EventEmitter {
       return text;
     } catch {
       this.promptReads.delete(pane.pane_id);
-      // Recognition fallback only: the mirror can be up to the 2.5s cache window old,
-      // so it may identify a prompt but never proves an answer was applied.
+      // Recognition fallback only: a failed live read cannot prove the prompt is still
+      // there, and mirror frames can lag the screen. It may identify a prompt, never
+      // prove that an answer was applied.
       const mirrored = await this.mirrors?.snapshot(pane.pane_id);
       return mirrored ?? '';
     }

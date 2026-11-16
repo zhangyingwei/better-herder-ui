@@ -50,6 +50,12 @@ test('answeredCounts clamps markers to the question count at the caller', () => 
   assert.equal(counts.get('a'), 2);
 });
 
+test('a prompt with no questions is history, never an empty pending card', () => {
+  const [record] = promptRecords([prompt('empty', 0)], { visible: () => true, now: 'T' });
+  assert.equal(record.status, 'expired');
+  assert.equal(pendingPrompt([record]), undefined);
+});
+
 test('malformed prompts never throw', () => {
   assert.deepEqual(promptRecords(null as unknown as AgentPrompt[]), []);
   assert.deepEqual(promptRecords([null as unknown as AgentPrompt]), []);

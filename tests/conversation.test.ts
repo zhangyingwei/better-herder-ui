@@ -366,6 +366,16 @@ test('a refused typed action keeps its surface and explains why on both layouts'
   }
 });
 
+test('a legacy trust snapshot without a prompt still names its Agent', () => {
+  const questions = [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', custom: false, options: [{ label: '信任此目录' }] }];
+  const html = render({
+    agent: { ...props().agent, kind: 'pi', name: 'Pi', status: 'queued', inputReady: false, pendingInput: { kind: 'trust', callId: 'pi-trust', questions } },
+  });
+  assert.match(html, /cv-pending-trust/);
+  assert.match(html, /Pi 需要确认项目目录信任/, 'the fallback heading still says who is asking');
+  assert.doesNotMatch(html, /aria-label="终端当前画面"/, 'legacy trust never exposes the raw screen either');
+});
+
 test('a blocked Agent shows the terminal question and answer controls', () => {
   const agent = { ...props().agent, status: 'queued' as const, inputReady: false, readOnlyReason: 'Agent 正在等待审批或回答，请在下方直接处理。', pendingInput: { text: 'Do you want to proceed?\n  1. Yes\n  2. No' } };
   const html = render({ agent });
