@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   codexIsNoise,
-  codexNativePromptStates,
   codexNativePrompts,
-  codexPendingNativePrompts,
   codexPromptCallIds,
   codexQueueFooter,
   codexScreenShowsPrompt,
@@ -109,19 +107,9 @@ test('custom_tool_call input and free-text-only questions are parsed', () => {
   assert.equal(prompts[0].questions[1].custom, true);
 });
 
-test('an accepted-only tool result is not proof that the question was answered', () => {
-  const states = codexNativePromptStates([functionCall, acceptedOutput]);
-  assert.equal(states.length, 1);
-  assert.equal(states[0].status, 'expired', 'without live evidence the printed question stays history');
-  assert.equal(states[0].evidence.nativeResultSeen, false);
-  assert.equal(codexPendingNativePrompts([functionCall, acceptedOutput]).length, 0);
-});
-
-test('a blocked agent or a matching fixed screen keeps the latest question pending', () => {
-  const blocked = codexNativePromptStates([functionCall, acceptedOutput], { agentStatus: 'queued' });
-  assert.equal(blocked[0].status, 'pending');
-  assert.equal(blocked[0].evidence.agentWaiting, true);
-
+test('a fixed screen only matches the question it actually shows', () => {
+  const prompt = codexNativePrompts([functionCall])[0];
+  assert.ok(prompt, 'the fixture question must parse');
   const screen = [
     '• Working (1m 02s • esc to interrupt)',
     'Question 1/2',
@@ -129,36 +117,8 @@ test('a blocked agent or a matching fixed screen keeps the latest question pendi
     '› 1. 打字后文字出现慢',
     '  2. 连续输出或滚动不流畅',
   ].join('\n');
-  const shown = codexNativePromptStates([functionCall, acceptedOutput], { agentStatus: 'running', screen });
-  assert.equal(shown[0].status, 'pending', 'the screen still shows the question');
-  assert.equal(shown[0].evidence.screenSeen, true);
-  assert.equal(codexScreenShowsPrompt(screen, shown[0].prompt), true);
-  assert.equal(codexScreenShowsPrompt('• Working (1s • esc to interrupt)', shown[0].prompt), false);
-});
-
-test('a visible terminal approval supersedes an older native question', () => {
-  const states = codexNativePromptStates([functionCall, acceptedOutput], { agentStatus: 'queued', screen: approvalScreen });
-  assert.equal(states[0].status, 'expired', 'the approval on screen is the interaction being waited on');
-});
-
-test('a later native question supersedes an older one', () => {
-  const later = {
-    type: 'response_item',
-    payload: { type: 'function_call', name: 'request_user_input_async', call_id: 'call_later', arguments: JSON.stringify({ questions: [{ title: '第二个问题', options: ['A'] }] }) },
-  };
-  const states = codexNativePromptStates([functionCall, later], { agentStatus: 'queued' });
-  assert.equal(states[0].status, 'expired', 'the superseded question must not resurface');
-  assert.equal(states[1].status, 'pending');
-});
-
-test('an explicit answer payload marks the question answered', () => {
-  const answered = {
-    type: 'response_item',
-    payload: { type: 'function_call_output', call_id: realCallId, output: JSON.stringify({ answers: [['打字后文字出现慢'], ['电脑本机浏览器']] }) },
-  };
-  const states = codexNativePromptStates([functionCall, answered], { agentStatus: 'queued' });
-  assert.equal(states[0].status, 'answered');
-  assert.equal(states[0].evidence.nativeResultSeen, true);
+  assert.equal(codexScreenShowsPrompt(screen, prompt), true, 'the screen still shows the question');
+  assert.equal(codexScreenShowsPrompt('• Working (1s • esc to interrupt)', prompt), false);
 });
 
 test('Action Required approval screen is parsed into reason, command, options and keys', () => {

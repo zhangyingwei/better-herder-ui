@@ -115,9 +115,7 @@ export const codexAdapter: AgentAdapter = {
 export { codexAnswer, codexVerify } from './answer.js';
 export {
   codexIsNoise,
-  codexNativePromptStates,
   codexNativePrompts,
-  codexPendingNativePrompts,
   codexPromptCallIds,
   codexQueueFooter,
   codexScreenShowsPrompt,
@@ -125,4 +123,4 @@ export {
   codexWorkingLine,
   isCodexPromptCall,
 } from './prompt.js';
-export type { CodexApprovalPrompt, CodexNativePromptContext, CodexNativePromptState } from './prompt.js';
+export type { CodexApprovalPrompt } from './prompt.js';

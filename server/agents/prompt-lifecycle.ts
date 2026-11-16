@@ -1,4 +1,3 @@
-import type { Status } from '../../shared/types.js';
 import type { AgentPrompt, PromptRecord } from './types.js';
 
 /**
@@ -7,6 +6,11 @@ import type { AgentPrompt, PromptRecord } from './types.js';
  * An adapter prompt is history until the evidence proves it is the interaction the
  * Agent still waits on: the current visible screen (or a specific caller-supplied
  * visibility check), no delivered answer, and no newer prompt superseding it.
+ *
+ * Agent status is deliberately not evidence. Herdr's `queued` can lag behind a
+ * terminal answer and queue hints are noise, so trusting it would revive a prompt
+ * the user already dismissed. The screen is the authority; a read failure yields
+ * `expired` for that refresh and recovers on the next one.
  */
 export interface PromptEvidence {
   /** Prompt ids already answered in the native transcript. */
@@ -15,7 +19,6 @@ export interface PromptEvidence {
   answered?: ReadonlyMap<string, number>;
   /** The last unresolved prompt is pending only when this returns true. */
   visible?: (prompt: AgentPrompt) => boolean;
-  agentStatus?: Status;
   /** Injectable clock for deterministic tests. */
   now?: string;
 }
@@ -40,10 +43,7 @@ export function promptRecords(prompts: AgentPrompt[], evidence: PromptEvidence =
       createdAt: now,
       lastSeenAt: now,
       status,
-      evidence: {
-        ...(evidence.agentStatus ? { agentStatus: evidence.agentStatus } : {}),
-        ...(screen ? { terminalSeenAt: now } : {}),
-      },
+      evidence: screen ? { terminalSeenAt: now } : {},
     };
   });
 }

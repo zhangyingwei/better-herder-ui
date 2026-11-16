@@ -13,7 +13,7 @@ import { samePath } from './native-path.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
-import { agentAdapter } from './agents/index.js';
+import { agentAdapter, agentTerminal } from './agents/index.js';
 import type { AgentPrompt } from './agents/types.js';
 import { pendingPrompt, promptRecords } from './agents/prompt-lifecycle.js';
 import { promptToPendingInput, terminalFallbackPrompt } from './agents/shared/pending.js';
@@ -283,6 +283,8 @@ export class HerdrService extends EventEmitter {
       return text;
     } catch {
       this.promptReads.delete(pane.pane_id);
+      // Recognition fallback only: the mirror can be up to the 2.5s cache window old,
+      // so it may identify a prompt but never proves an answer was applied.
       const mirrored = await this.mirrors?.snapshot(pane.pane_id);
       return mirrored ?? '';
     }
@@ -490,6 +492,8 @@ export class HerdrService extends EventEmitter {
       return tail;
     } catch {
       this.blockedReads.delete(pane.pane_id);
+      // Recognition fallback only; see `visiblePromptText`. Answer verification always
+      // reads the live screen, never this cached mirror.
       const mirrored = await this.mirrors?.snapshot(pane.pane_id);
       if (!mirrored) return '';
       const tail = mirrored.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
@@ -688,7 +692,7 @@ export class HerdrService extends EventEmitter {
         let terminalPrompt: AgentPrompt | null = null;
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
-          const terminal = agentAdapter(kind)?.terminal;
+          const terminal = agentTerminal(kind);
           if (text.trim() && terminal?.isNoise(text)) {
             // A known non-prompt (the Codex queued-input footer) is shown while the turn is
             // still running. Treat it as work, not as a question: the composer stays available
@@ -900,16 +904,23 @@ export class HerdrService extends EventEmitter {
           if (marker) marker.at = Date.now();
           const answered = marker ? [...marker.answered].filter(index => index < pending.questions.length).sort((a, b) => a - b) : [];
           // Keep the question visible while other questions in the same prompt are unanswered.
-          if (!marker?.all && answered.length < pending.questions.length) {
-            const prompt: AgentPrompt = {
-              id: pending.id,
-              kind: 'question',
-              title: pending.questions[0]?.question ?? '',
-              questions: pending.questions,
-              allowCancel: true,
-              source: 'native',
-              confidence: 'exact',
-            };
+          const prompt: AgentPrompt = {
+            id: pending.id,
+            kind: 'question',
+            title: pending.questions[0]?.question ?? '',
+            questions: pending.questions,
+            allowCancel: true,
+            source: 'native',
+            confidence: 'exact',
+          };
+          const delivered = marker?.all ? prompt.questions.length : answered.length;
+          // One lifecycle for every native prompt: the interaction is pending only while it is
+          // the latest unresolved asking and not every question was delivered.
+          const [record] = promptRecords([prompt], {
+            answered: new Map([[prompt.id, delivered]]),
+            visible: () => true,
+          });
+          if (record?.status === 'pending') {
             agent.pendingInput = {
               questions: pending.questions,
               callId: pending.id,
@@ -956,7 +967,7 @@ export class HerdrService extends EventEmitter {
             // A prompt-shaped menu is not proof that this native question is the one on
             // screen: a model picker or another dialog can also produce a promptId. Ask the
             // adapter to match the actual question text/options before taking over the card.
-            const shows = Boolean(screen && agentAdapter(kind)?.terminal.showsPrompt?.(screen, candidate) !== false);
+            const shows = Boolean(screen && agentTerminal(kind).showsPrompt?.(screen, candidate) !== false);
             const records = promptRecords(prompts, {
               resolved,
               answered: delivered,

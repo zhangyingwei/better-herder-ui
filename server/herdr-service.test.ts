@@ -357,6 +357,18 @@ test('a synthetic run exists only while the Agent is working', async t => {
   assert.deepEqual(f.service.snapshot().runs, [], 'the run card disappears once the Agent is idle again');
 });
 
+test('an unknown Agent kind still reads a blocked screen through the generic fallback', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent: 'aider', agent_status: 'blocked' } as HerdrPane]);
+  f.api.terminal.set(native.pane_id, 'Pick an option:\n  1. Yes\n  2. No\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.kind, 'aider');
+  assert.match(agent.pendingInput?.text ?? '', /Pick an option/);
+  assert.equal(agent.pendingInput?.kind, 'terminal', 'the generic adapter never invents a structured prompt');
+});
+
 test('blocked Agents expose the terminal question until they are unblocked', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd);
