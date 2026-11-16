@@ -531,3 +531,37 @@ herdr terminal session observe <pane> --cols 120 --rows 40
    已把 observe 语义与窄屏裁剪验证前移到 Phase 0 和 §8.3 前置条件；验证通过前不把镜像作为回答正确性的保证，继续使用现有读屏路径。
 
 总体结论：建议沿适配器收口方向推进；实施前先补齐交互生命周期、回答安全契约和终端能力验证。
+
+## 16. Phase 1–4 实现状态（2026-11-16 收口）
+
+### Phase 1：回答运行路径
+
+- 新增 `server/agents/answer-dispatch.ts`：每步重新读屏，`next()` 一次只发一步，发送后重新读屏并 `verify()`；`applied/stale/unknown` 不伪造成功，超时与 `next()` 为空时不盲发。
+- `server/app.ts` 的 `/api/agents/:id/answer` 新路径在 `PendingInput.prompt` 可用、`promptId/contentKey/questionIndex` 与屏幕身份一致时，使用 `agentAdapter(kind).answer.begin()` + dispatcher；旧客户端/无法规划的选择保留 legacy。
+- `AnswerRequestV2` 字段进入生产路由与客户端请求：`requestId` 回执重放、同 id 并发合并、per-Agent 串行锁、`promptId/contentKey/questionIndex` 不匹配时 409 `prompt_changed`。
+- `server/agents/prompt-lifecycle.ts` 成为生产 `PromptRecord` 判定：answered / expired / pending 只由已回答、是否最新、屏幕是否仍显示该 prompt 决定；`herdr-service` 已消费。
+- Pi trust 与 Claude 2.1.325 safety check 都进入统一信任卡；Claude 通过箭头菜单从默认 `No, exit` 显式移到 `Yes, I trust this folder` 后才 Enter。
+
+### Phase 2：提示契约
+
+- `AgentPrompt` 移入 `shared/types.ts`；`PendingInput.prompt` 始终携带归一化提示，并显式输出 `kind`。
+- `Conversation.tsx` 只按 `prompt.kind`/`kind` 选择问题、审批、信任、终端卡；删除了 `callId === 'pi-trust'` 特判与 Agent kind 分支。
+- 旧快照无 prompt 时仍按扁平字段兜底一轮。
+
+### Phase 3：固定尺寸镜像
+
+- 新增 `server/agents/terminal-observer.ts`：每个 pane 一个只读 `herdr terminal session observe <pane> --cols 200 --rows 60`，NDJSON 帧回放进 `TerminalMirrorPool`；stdin 永远关闭，绝不 resize。
+- 按需 attach（Codex/Pi blocked/running 或有原生提示），`detach` 幂等；镜像与 observe 进程共用 LRU 上限 12，空闲 10 分钟回收；坏 JSON/base64、stderr、非零退出都隔离并 drop。
+- 服务层注入 `TerminalMirrorProvider`，`agent.read` 失败时用镜像文本兜底；镜像只用于识别/前后帧，不单独作为“已回答”证据。
+- `BETTER_HERDR_MIRROR=0` 可关闭；`/api/runtime/mirrors` 暴露 `{panes,max,attached,frames,bytes,failures}`；server 关闭时 `stopAll()`。
+
+### Phase 4：全量解析迁移
+
+- `shared/transcript.ts` 不再按 Agent kind 分支；图片/编辑/命令归一下放到 `{claude,codex,pi}/parse.ts`，generic 终端适配器可通过 `agentTerminal(kind)` 兜底未知类型。
+- Codex 原生 `request_user_input_async` 有明确 answer（`answers/answer/responses/declined/cancelled`）时生成唯一只读 `interaction` 历史块；`{"accepted":true}` 只表示投递，仍是 pending 候选。
+- 已回答历史不会复活为待答卡；`herdr-service` 用 PromptRecord 过滤，消息流保留一次只读问题记录。
+
+### 已验证与未验证
+
+- 已验证：适配器/解析/transcript/服务层/app/UI 定向测试；真实 Codex 审批屏、真实 rollout、真实 observe 首帧；桌面 1280×900 + 手机 390×844 的四种卡片形态。最终全量测试与构建结果记录在本次交付报告中。
+- 未验证/保留：真实 Claude/Codex/Pi TUI 的回答时序与重绘节奏；`toggle`/纯导航键仍走 legacy；Claude 多选复核页最后 Enter 由 app 既有复核逻辑补发；镜像不承担回答确认；超高/超长审批屏超过解析窗口会退回终端卡；题面被 TUI 截断的极端布局需真实样本。
