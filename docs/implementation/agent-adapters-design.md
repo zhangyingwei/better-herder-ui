@@ -547,6 +547,8 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - `AgentPrompt` 移入 `shared/types.ts`；`PendingInput.prompt` 始终携带归一化提示，并显式输出 `kind`。
 - `Conversation.tsx` 只按 `prompt.kind`/`kind` 选择问题、审批、信任、终端卡；删除了 `callId === 'pi-trust'` 特判与 Agent kind 分支。
 - 旧快照无 prompt 时仍按扁平字段兜底一轮。
+- 信任卡标题使用 `prompt.title`（Claude 不再显示 Pi 文案），且不渲染原始终端画面；终端卡的六个快捷键在手机上为 44px。
+- 双端证据与再生成命令见 `docs/evidence/phase2-prompt-kinds/README.md`。
 
 ### Phase 3：固定尺寸镜像
 
@@ -557,9 +559,17 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 
 ### Phase 4：全量解析迁移
 
-- `shared/transcript.ts` 不再按 Agent kind 分支；图片/编辑/命令归一下放到 `{claude,codex,pi}/parse.ts`，generic 终端适配器可通过 `agentTerminal(kind)` 兜底未知类型。
+- `shared/transcript.ts` 不再按 Agent kind 分支；图片/编辑/命令归一下放到 `{claude,codex,pi}/parse.ts`，generic 终端适配器通过 `agentTerminal(kind)` 进入生产路径，未知 kind 的 blocked 屏幕仍是安全的终端卡。
 - Codex 原生 `request_user_input_async` 有明确 answer（`answers/answer/responses/declined/cancelled`）时生成唯一只读 `interaction` 历史块；`{"accepted":true}` 只表示投递，仍是 pending 候选。
 - 已回答历史不会复活为待答卡；`herdr-service` 用 PromptRecord 过滤，消息流保留一次只读问题记录。
+
+### 收口决策与剩余边界
+
+- **屏幕是提示状态的权威（P2-1）**：`agentStatus` 不参与 PromptRecord 判定，也不再写进 evidence。Herdr 的 `queued` 可能晚于终端回答，队列提示本身是 noise；若以它为准会让已回答的问题短暂复活。读屏失败时该轮判 `expired`，下一轮恢复。设计 §7.1 的“blocked/queued 或屏幕可见”按此实现决策收窄为“原生完成结果 + 最新未取代 + 屏幕可见”。
+- **PromptRecord 覆盖范围（P2-3）**：Codex 原生 `request_user_input_async` 与 Claude interaction 都经 `promptRecords` 判定 pending/answered/expired；终端审批、Pi trust 和未解析终端卡是“当前屏幕检测”，由 adapter 的 `detectPrompt` 直接产生，不套用历史提示生命周期。
+- **Phase 4 的解析边界（P2-4）**：`shared/transcript.ts` 与共享 collector 已无 Agent kind 解析分支，generic 终端兜底已进入生产。`herdr-service.ts` 剩余的 kind 比较只用于刷新编排、模型底栏读取、Pi 屏幕优先级和 `pi-trust` wire 兼容，不再解析消息、工具或子代理。
+- **Codex 第二套生命周期（P2-2）**：`codexNativePromptStates` / `codexPendingNativePrompts` 已删除，PromptRecord 是唯一实现。
+- **镜像兜底（P2-6）**：`agent.read` 失败时的镜像文本只用于识别，最长受 2.5s 缓存窗口影响；回答确认始终读实时屏幕。代码注释已标明该边界。
 
 ### 已验证与未验证
 
