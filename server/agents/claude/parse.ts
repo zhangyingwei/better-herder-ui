@@ -4,7 +4,18 @@
  * paging, caching and subagent file reads stay in `server/transcripts.ts`.
  */
 import type { TranscriptInput } from '../../transcripts.js';
-import { collector, promptsOfMessages, sameCwdOrInside, text, object, array, fail, timestamp, type AgentParseResult, type RecordLine } from '../shared/transcript.js';
+import {
+  collector, promptsOfMessages, sameCwdOrInside, staticImagePaths, text, object, array, fail, timestamp,
+  type AgentParseResult, type RecordLine, type Wire,
+} from '../shared/transcript.js';
+
+/**
+ * Claude's `Read` tool names its target `file_path`. Only that call can preview a picture;
+ * the shared collector applies the static-path/dedupe/limit rules.
+ */
+export function claudeImagePaths(name: string, input: Wire): string[] {
+  return name.toLowerCase() === 'read' ? staticImagePaths([text(input.file_path || input.path)]) : [];
+}
 
 /** Validate the Herdr association carried by Claude records; returns whether the window had one. */
 export function claudeAssociation(records: RecordLine[], input: TranscriptInput): boolean {
@@ -47,7 +58,7 @@ export function parseClaudeTranscript(records: RecordLine[], input: TranscriptIn
   const sessionId = input.session.value;
   const associated = claudeAssociation(records, input);
   let recognized = 0, unknown = 0;
-  const out = collector(input, sessionId);
+  const out = collector(input, sessionId, '', { imagePaths: claudeImagePaths, questionTool: 'AskUserQuestion' });
   const metadata = new Set(['mode', 'permission-mode', 'system', 'progress', 'queue-operation', 'file-history-snapshot', 'summary', 'last-prompt', 'custom-title', 'agent-name', 'agent-color', 'pr-link']);
   let selectedModel = '', selectedReasoning = '', actualModel = '', actualReasoning = '';
   let pendingCommand: { name: string; args: string } | null = null;

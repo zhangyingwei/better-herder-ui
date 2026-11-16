@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { Message, MessageBlock } from '../../../shared/types.js';
 import type { TranscriptInput } from '../../transcripts.js';
 import type { RecordLine } from '../shared/transcript.js';
 import { parseCodexTranscript } from './parse.js';
@@ -47,3 +48,64 @@ test('object options with labels still parse', () => {
   assert.equal(parsed.prompts.length, 1);
   assert.deepEqual(parsed.prompts[0].questions[0].options, [{ label: '快' }, { label: '稳', description: '更慢但安全' }]);
 });
+
+/**
+ * The question payloads above are real rollout rows. The output rows below are constructed:
+ * `{"accepted":true}` is the real delivery receipt (rollout 2026-11-16T10-35-38-... line 225),
+ * while an answer arrives as `answers` on the same call id. No captured rollout on this
+ * machine contains an answered async prompt yet, so this row is labelled, not presented as one.
+ */
+const answeredOutput = { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_a193d832b383419f9f0b9b3dd037a4af', output: JSON.stringify({ answers: { [questions[0].title]: ['打字后文字出现慢'] } }) } };
+
+type InteractionBlock = Extract<MessageBlock, { type: 'interaction' }>;
+const interactionBlocks = (messages: Message[]): InteractionBlock[] => messages
+  .flatMap(message => message.blocks)
+  .filter((block): block is InteractionBlock => block.type === 'interaction');
+
+test('an explicitly answered async prompt becomes one read-only interaction block', () => {
+  const parsed = parseCodexTranscript(records(
+    { type: 'response_item', payload: { type: 'function_call', status: 'completed', name: 'request_user_input_async', call_id: 'call_a193d832b383419f9f0b9b3dd037a4af', arguments: JSON.stringify({ questions }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_a193d832b383419f9f0b9b3dd037a4af', output: '{"accepted":true}' } },
+    answeredOutput,
+    { type: 'response_item', payload: { type: 'message', id: 'msg-after', role: 'assistant', content: [{ type: 'output_text', text: '继续' }] } },
+  ), input);
+  const blocks = parsed.messages.flatMap(message => message.blocks);
+  const interactions = interactionBlocks(parsed.messages);
+  assert.equal(interactions.length, 1, 'the answer leaves exactly one history block, not a duplicate per output row');
+  assert.equal(interactions[0].answered, true, 'the block is history, never a pending card');
+  assert.equal(interactions[0].id, 'call_a193d832b383419f9f0b9b3dd037a4af');
+  assert.deepEqual(interactions[0].questions.map(question => question.question), questions.map(question => question.title));
+  assert.deepEqual(interactions[0].questions[0].options.map(option => option.label), questions[0].options,
+    'string options from the real payload survive in the history block');
+  assert.deepEqual(blocks.filter(block => block.type === 'tool'), [], 'the question call is a card, not a tool row');
+  assert.equal(parsed.prompts.length, 1, 'the answered prompt is exposed once');
+  assert.equal(parsed.prompts[0].id, 'call_a193d832b383419f9f0b9b3dd037a4af');
+  assert.deepEqual(parsed.messages.map(message => message.id), ['call_a193d832b383419f9f0b9b3dd037a4af', 'msg-after'],
+    'the history block keeps its place before the text that followed the answer');
+});
+
+test('an accepted-only output is not an answer and leaves the prompt pending', () => {
+  const parsed = parseCodexTranscript(records(
+    { type: 'response_item', payload: { type: 'function_call', status: 'completed', name: 'request_user_input_async', call_id: 'call_ask', arguments: JSON.stringify({ questions }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_ask', output: '{"accepted":true}' } },
+  ), input);
+  assert.deepEqual(interactionBlocks(parsed.messages), [],
+    'delivery is not an answer, so no history block appears');
+  assert.equal(parsed.prompts.length, 1, 'the prompt stays available as a pending candidate');
+  assert.equal(parsed.prompts[0].id, 'call_ask');
+  assert.deepEqual(parsed.prompts[0].questions[0].options.map(option => option.label), questions[0].options);
+});
+
+test('declined and cancelled outputs are explicit answers', () => {
+  for (const output of ['{"declined":true}', '{"cancelled":true}']) {
+    const parsed = parseCodexTranscript(records(
+      { type: 'response_item', payload: { type: 'function_call', name: 'request_user_input_async', call_id: 'call_stop', arguments: JSON.stringify({ questions: [questions[1]] }) } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_stop', output } },
+    ), input);
+    const interactions = interactionBlocks(parsed.messages);
+    assert.deepEqual(interactions.map(block => block.answered), [true], `${output} ends the question`);
+    assert.equal(interactions[0].id, 'call_stop');
+    assert.deepEqual(interactions[0].questions[0].options.map(option => option.label), questions[1].options);
+  }
+});
+

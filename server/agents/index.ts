@@ -9,7 +9,7 @@
  * overlay can replace a default without editing this file.
  */
 import type { AgentAdapter, ParsedTranscript, TranscriptParseInput } from './types.js';
-import { adapterFor, registerAdapter, registeredKinds } from './registry.js';
+import { adapterFor, registerAdapter, registeredKinds, terminalAdapterFor } from './registry.js';
 import { claudeAdapter } from './claude/index.js';
 import { codexAdapter, setCodexTranscriptParser } from './codex/index.js';
 import { piAdapter } from './pi/index.js';
@@ -65,6 +65,16 @@ function ensureRegistered(): void {
 export function agentAdapter(kind: string): AgentAdapter | undefined {
   ensureRegistered();
   return adapterFor(kind as AgentAdapter['kind']);
+}
+
+/**
+ * Terminal parsing for a kind. Unknown kinds get the generic fallback instead of
+ * `undefined`, so a blocked screen stays a safe terminal read rather than a crash or a
+ * fabricated question card. The transcript side still reports an unsupported parse.
+ */
+export function agentTerminal(kind: string): AgentAdapter['terminal'] {
+  ensureRegistered();
+  return terminalAdapterFor(kind);
 }
 
 /** Every registered adapter, in registration order. */

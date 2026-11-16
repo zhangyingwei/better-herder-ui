@@ -184,8 +184,12 @@ export interface CodexNativePromptState {
   evidence: { nativeResultSeen: boolean; screenSeen: boolean; agentWaiting: boolean };
 }
 
-/** `{"accepted":true}` only acknowledges the call; it does not mean the user answered. */
-function outputAnswered(output: unknown): boolean {
+/**
+ * `{"accepted":true}` only acknowledges the call; it does not mean the user answered.
+ * Shared with the row parser so the message stream and the prompt lifecycle agree on
+ * what an explicit answer is.
+ */
+export function codexOutputAnswered(output: unknown): boolean {
   const raw = decodeJson(output);
   const bag = asObject(raw);
   if (bag.answers !== undefined || bag.answer !== undefined || bag.responses !== undefined) return true;
@@ -219,7 +223,7 @@ export function codexNativePromptStates(records: unknown[], context: CodexNative
       ? codexTerminalPrompt(context.screen, { agentStatus: 'queued', inputReady: false })
       : null;
     return collected.map(({ prompt, at }) => {
-      const nativeResultSeen = outputRecords(rows, prompt.id, at).some(record => outputAnswered(payloadOf(record).output));
+      const nativeResultSeen = outputRecords(rows, prompt.id, at).some(record => codexOutputAnswered(payloadOf(record).output));
       const superseded = collected.some(other => other.at > at);
       const screenSeen = context.screen ? codexScreenShowsPrompt(context.screen, prompt) : false;
       const agentWaiting = context.agentStatus === 'queued';

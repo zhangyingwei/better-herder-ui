@@ -4,13 +4,21 @@
  * the directory trust menu, read from the terminal.
  */
 import type { TranscriptInput } from '../../transcripts.js';
-import { collector, fail, object, sameCwd, text, timestamp, type AgentParseResult, type RecordLine } from '../shared/transcript.js';
+import {
+  collector, fail, object, sameCwd, staticImagePaths, text, timestamp,
+  type AgentParseResult, type RecordLine, type Wire,
+} from '../shared/transcript.js';
+
+/** Pi's `read` tool prefers `path`; only that call can preview a picture. */
+export function piImagePaths(name: string, input: Wire): string[] {
+  return name.toLowerCase() === 'read' ? staticImagePaths([text(input.path || input.file_path)]) : [];
+}
 
 export function parsePiTranscript(records: RecordLine[], input: TranscriptInput): AgentParseResult {
   const header = records[0].data;
   if (header.type !== 'session' || !text(header.id) || !sameCwd(header.cwd, input.cwd)
     || (input.session.kind === 'id' && header.id !== input.session.value) || ![2, 3].includes(Number(header.version))) fail('Pi 原生会话头与 Herdr 关联不一致或版本不支持');
-  const out = collector(input, text(header.id), timestamp(header.timestamp));
+  const out = collector(input, text(header.id), timestamp(header.timestamp), { imagePaths: piImagePaths });
   const entries = records.slice(1), index = new Map<string, RecordLine>();
   for (const row of entries) {
     if (row.data.type === 'session') fail('Pi 原生日志包含重复会话头');
