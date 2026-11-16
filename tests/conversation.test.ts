@@ -420,6 +420,49 @@ test('a single question has no navigation controls', () => {
   assert.doesNotMatch(html, /问题 1 \/ 1/);
 });
 
+test('an approval prompt shows its reason, command and keyed options instead of the terminal screen', () => {
+  const agent = {
+    ...props().agent, status: 'queued' as const, inputReady: false,
+    pendingInput: {
+      kind: 'approval' as const, callId: 'codex-approval', promptId: 'abcdef0123456789',
+      context: { reason: '运行构建需要写入 dist/ 目录。', command: 'npm run build -- --watch' },
+      questions: [{ question: '允许 Codex 执行这条命令吗？', options: [
+        { label: '允许一次', description: '只执行这一次', key: 'y' },
+        { label: '总是允许', key: 'p' },
+        { label: '拒绝并说明', key: 'esc' },
+      ] }],
+      text: 'Action Required\n整屏终端内容 SHOULD_NOT_RENDER',
+    },
+  };
+  const html = render({ agent });
+  assert.match(html, /Codex 正在等待审批/);
+  assert.match(html, /cv-pending-approval/, 'the card exposes its approval form');
+  assert.match(html, /运行构建需要写入 dist\//);
+  assert.match(html, /cv-pending-command/);
+  assert.match(html, /npm run build -- --watch/);
+  assert.match(html, /cv-pending-key/);
+  assert.match(html, />y</);
+  assert.match(html, />p</);
+  assert.match(html, />esc</);
+  assert.match(html, /允许一次/);
+  assert.match(html, /只执行这一次/);
+  assert.match(html, /取消审批/);
+  assert.match(html, /Esc，拒绝这次审批/);
+  assert.doesNotMatch(html, /SHOULD_NOT_RENDER/, 'the whole terminal screen never becomes the body');
+  assert.doesNotMatch(html, /aria-label="终端当前画面"/, 'approval does not fall back to the terminal frame');
+  assert.doesNotMatch(html, /aria-label="回答内容"/, 'approval answers from its options');
+});
+
+test('a terminal-kind prompt keeps the screen and keys without inventing options', () => {
+  const agent = { ...props().agent, status: 'queued' as const, inputReady: false, pendingInput: { kind: 'terminal' as const, text: 'Pick a model:\n❯ 1. Fast\n  2. Careful' } };
+  const html = render({ agent });
+  assert.match(html, /aria-label="终端当前画面"/);
+  assert.match(html, /Pick a model:/);
+  assert.match(html, /aria-label="快捷回答"/);
+  assert.doesNotMatch(html, /cv-pending-options/, 'the fallback never dresses the screen up as a question');
+  assert.doesNotMatch(html, /cv-pending-approval/);
+});
+
 test('user slash commands render as a compact chip', () => {
   const html = render({ messages: [{ id: 'command', panelId: 'p', agentId: 'a', role: 'user', createdAt: '', blocks: [{ type: 'command', name: '/compact', args: 'keep tests' }] }] });
   assert.match(html, /class="cv-command-chip"/);
@@ -788,6 +831,81 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       await card.locator('.cv-pending-retry').click();
       await card.getByText('问题已经更新，请按最新选项回答。').waitFor();
       assert.equal((await answers()).length, beforeStaleRetry, `${width}px: a retry from an older prompt must not send`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('an approval card answers by option on desktop and phone', { timeout: 90000 }, async () => {
+  const command = `npm run build -- --watch --filter ${'packages/feature-'.repeat(8)}ui`;
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const approval = (promptId: string) => ({
+        ...props().agent, status: 'queued' as const, inputReady: false,
+        pendingInput: {
+          kind: 'approval' as const, callId: 'codex-approval', promptId, contentKey: 'approval-content', questionIndex: 0, verified: true,
+          context: { reason: 'APPROVAL_REASON 需要写入构建产物。', command },
+          questions: [{ question: 'APPROVAL_QUESTION 允许执行吗？', options: [
+            { label: '允许一次', key: 'y' },
+            { label: '拒绝并说明', key: 'esc' },
+          ] }],
+          text: 'Action Required\nRAW_TERMINAL_SCREEN_SHOULD_NOT_RENDER',
+        },
+      });
+      const show = (promptId: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: approval(promptId) })})`);
+      const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const card = app.page.locator('.cv-pending-inline');
+
+      await show('abcdef0123456789');
+      await card.waitFor();
+      assert.match(await card.innerText(), /APPROVAL_REASON/);
+      assert.match(await card.innerText(), /APPROVAL_QUESTION/);
+      assert.equal(await card.locator('.cv-pending-key').count(), 2, `${width}px: every option shows its direct key`);
+      assert.deepEqual(await card.locator('.cv-pending-key').allInnerTexts(), ['y', 'esc']);
+      assert.equal(await card.getByText('RAW_TERMINAL_SCREEN_SHOULD_NOT_RENDER').count(), 0, `${width}px: the raw screen stays out of the card`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the long command stays inside its own scroller`);
+      assert.equal(await app.page.evaluate(`getComputedStyle(document.querySelector('.cv-pending-approval-options')).flexDirection`), mobile ? 'column' : 'row', `${width}px: options follow the layout`);
+      if (!mobile) assert.equal(await app.page.evaluate(`getComputedStyle(document.querySelector('.cv-pending-approval-options')).justifyContent`), 'flex-end', 'desktop buttons align right');
+      if (mobile) assert.ok((await card.locator('.cv-pending-approval-option').first().boundingBox())!.height >= 44, 'phone options are thumb sized');
+
+      // The cancel entry and the options are reachable in order from the keyboard.
+      // A scrollable command block also takes focus in Chromium, so walk forward
+      // instead of assuming the option is exactly one Tab away.
+      const tabUntil = async (className: string) => {
+        for (let step = 0; step < 6; step++) {
+          await app.page.keyboard.press('Tab');
+          if (String(await app.page.evaluate('document.activeElement?.className')).includes(className)) return true;
+        }
+        return false;
+      };
+      await card.locator('.cv-pending-cancel').focus();
+      assert.ok(await tabUntil('cv-pending-approval-option'), `${width}px: Tab reaches the first option`);
+
+      await card.locator('.cv-pending-approval-option').first().click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const first = (await answers())[0];
+      assert.equal(first.option, 0, `${width}px: an approval sends the chosen option`);
+      assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.answered, 0);
+      assert.match(first.requestId ?? '', /^[0-9a-f][0-9a-f-]{35}$/);
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
+
+      // An unknown outcome keeps the card and offers a retry the keyboard can reach.
+      await show('fedcba9876543210');
+      await card.locator('.cv-pending-approval-option').nth(1).waitFor();
+      await queue({ error: { message: '无法确认回答是否生效。', status: 502, code: 'answer_unknown' } });
+      await card.locator('.cv-pending-approval-option').nth(1).click();
+      await card.locator('.cv-pending-retry').waitFor();
+      await card.locator('.cv-pending-approval-option').nth(1).focus();
+      assert.ok(await tabUntil('cv-pending-retry'), `${width}px: Tab reaches the retry`);
+      await queue({ outcome: 'delivered' });
+      await app.page.keyboard.press('Enter');
+      await app.page.waitForFunction('window.qa.answers.length === 3');
+      assert.equal((await answers())[2].promptId, 'fedcba9876543210', `${width}px: the retry reads the current approval`);
+      assert.notEqual((await answers())[2].requestId, first.requestId, 'the retry is a new attempt');
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
   }

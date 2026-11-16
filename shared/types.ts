@@ -57,7 +57,7 @@ export interface SlashCommand { name: string; description: string; source: 'buil
 /** One user message in the conversation rail; independent of the trimmed transport window. */
 export interface HistoryAnchor { id: string; text: string; createdAt: string }
 export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean; /** Stable transcript identity; local history stays valid only while it matches. */ identity?: string; /** User-message anchors from the full native tail window, even when their messages are trimmed from transport. */ anchors?: HistoryAnchor[] }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
-export interface InteractionOption { label: string; description?: string }
+export interface InteractionOption { label: string; description?: string; /** A direct key the Agent accepts for this option, e.g. "y", "p", "esc". */ key?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
 export type PendingInput = {
@@ -72,6 +72,10 @@ export type PendingInput = {
   verified?: boolean;
   /** The server believes the question may have expired but keeps it visible for a retry. */
   uncertain?: boolean;
+  /** How the card should present this prompt; absent keeps today's question layout. */
+  kind?: 'question' | 'approval' | 'trust' | 'terminal';
+  /** Approval context the card shows outside the terminal frame. */
+  context?: { reason?: string; command?: string };
 };
 /** One attempt to answer the terminal prompt. `requestId` makes retries idempotent. */
 export interface AnswerRequest {

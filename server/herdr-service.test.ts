@@ -9,6 +9,26 @@ import { DEFAULT_PANEL_UI, type Agent, type AgentCapability, type Message, type 
 import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
+import { parseCodexTranscript } from './agents/codex/parse.js';
+
+/**
+ * A real Codex 0.169 rollout sequence: the question call is answered by an
+ * `{"accepted":true}` output immediately (that is delivery, not the person's answer).
+ * The row parser must still expose the question, and the service must trust the screen.
+ */
+function codexAskTranscript(f: { cwd: string }, session: string) {
+  const rows = [
+    { type: 'session_meta', timestamp: createdAt, payload: { id: session, cwd: f.cwd } },
+    { type: 'response_item', timestamp: createdAt, payload: {
+      type: 'function_call', name: 'request_user_input_async', call_id: 'call-ask',
+      arguments: JSON.stringify({ questions: [{ title: 'Pick a path', options: ['Fast', 'Safe'] }] }),
+    } },
+    { type: 'response_item', timestamp: createdAt, payload: { type: 'function_call_output', call_id: 'call-ask', output: '{"accepted":true}' } },
+  ];
+  return parseCodexTranscript(rows.map((data, index) => ({ data, line: index + 1, offset: index })), {
+    kind: 'codex', session: { kind: 'id', value: session }, cwd: f.cwd, agentId: 'pane', panelId: 'panel',
+  });
+}
 
 const capabilities: AgentCapability[] = (['claude', 'codex', 'pi'] as const).map(kind => ({
   kind, name: kind, available: true, models: [], reasoning: [], commands: [], supportsSubagents: false,
@@ -91,6 +111,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   const nativeConfig = new Map<string, { model?: string; reasoning?: string }>();
   const children = new Map<string, NonNullable<AgentTranscript['children']>>();
   const backgrounds = new Map<string, AgentTranscript['background']>();
+  const prompts = new Map<string, AgentTranscript['prompts']>();
   const transcriptCalls: TranscriptInput[] = [];
   /** Pauses a transcript read, so a test can observe the service mid-refresh. */
   const readGates = new Map<string, () => Promise<void>>();
@@ -109,10 +130,10 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     if (transient.has(input.agentId)) return { source: 'unavailable' as const, messages: [], children: [] };
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
-    return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
+    return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
   }, browserPaneDiscovery, codexSessions);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, transcriptCalls, readGates, unavailable, transient, missing };
+  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -313,6 +334,7 @@ test('blocked Agents expose the terminal question until they are unblocked', asy
   assert.equal(agent.inputReady, false);
   assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/);
   assert.match(agent.pendingInput?.text ?? '', /2\. No/);
+  assert.equal(agent.pendingInput?.kind, 'terminal', 'an unparsed blocked screen is the terminal fallback card');
   assert.ok(f.api.calls.some(call => call.method === 'agent.read'), 'blocked state reads the terminal question');
 
   f.api.native = nativeSnapshot([native]);
@@ -341,6 +363,127 @@ test('a Codex queued follow-up footer is work, not a question', async t => {
   assert.equal(agent.status, 'running', 'the turn is still running');
   assert.equal(agent.inputReady, true, 'another follow-up can still be queued');
   assert.equal(agent.readOnlyReason, undefined);
+});
+
+test('a native Codex question whose screen is visible becomes the pending card', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  assert.ok(parsed.prompts.some(prompt => prompt.id === 'call-ask'), 'the real parser keeps the question');
+  assert.deepEqual(parsed.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool').map(block => [block.id, block.status]),
+    [['call-ask', 'done']], 'the accepted output marks the tool call done, which is not an answer');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, 'Pick a path\n› 1. Fast\n  2. Safe\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.pendingInput?.callId, 'call-ask', 'the visible native question becomes the pending card');
+  assert.deepEqual(agent.pendingInput?.questions?.[0]?.options.map(option => option.label), ['Fast', 'Safe']);
+  assert.ok(agent.pendingInput?.promptId, 'the card carries the verified screen identity');
+});
+
+test('a native Codex question without a visible screen is not resurrected', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  // The rollout still contains the question, but the screen shows ordinary output.
+  f.api.terminal.set(native.pane_id, 'Here is the summary of the changes.');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.pendingInput?.kind, 'terminal', 'the raw terminal frame stays the only card');
+  assert.match(agent.pendingInput?.text ?? '', /summary of the changes/);
+  assert.equal(agent.pendingInput?.callId, undefined, 'no native question card is invented');
+  assert.equal(agent.pendingInput?.questions, undefined);
+});
+
+test('with no readable screen a native Codex question stays hidden', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].pendingInput, undefined, 'no screen evidence, no card');
+});
+
+test('a visible Codex approval screen becomes an approval card with its context', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminal.set(native.pane_id, [
+    '  [ ! ] Action Required',
+    '',
+    '  Reason: Run the test suite to verify the adapter.',
+    '',
+    '  Command: npm test',
+    '',
+    '  › 1. Yes, proceed (y)',
+    "    2. Yes, and don't ask again for this command (p)",
+    '    3. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ].join('\n'));
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.pendingInput?.kind, 'approval', 'the card is an approval, not a question');
+  assert.match(agent.pendingInput?.context?.reason ?? '', /Run the test suite/);
+  assert.equal(agent.pendingInput?.context?.command, 'npm test');
+  assert.deepEqual(agent.pendingInput?.questions?.[0]?.options.map(option => [option.label, option.key]), [
+    ['Yes, proceed (y)', 'y'],
+    ["Yes, and don't ask again for this command (p)", 'p'],
+    ['No, and tell Codex what to do differently (esc)', 'esc'],
+  ]);
+});
+
+test('a delivered native Codex answer marker hides the remaining questions', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, 'Pick a path\n› 1. Fast\n  2. Safe\n');
+  // The workbench delivered the answer; the rollout has not caught up yet.
+  f.service.markInputAnswered(native.pane_id, 'call-ask', 'all');
+  await f.service.refresh();
+  const pending = f.service.snapshot().agents[0].pendingInput;
+  // Nothing native is re-projected; only the raw frame can remain while it is still on screen.
+  assert.equal(pending?.callId, undefined, 'a delivered native card is not re-projected');
+  assert.equal(pending?.questions, undefined, 'no question options are resurrected');
+});
+
+test('the Claude 2.1.325 safety check stays a raw terminal card', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:claude-trust', 'claude');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminal.set(native.pane_id, [
+    ' Accessing workspace:',
+    '',
+    ' /private/tmp/claude-qa-fixture',
+    '',
+    ' Quick safety check: Is this a project you created or one you trust?',
+    '',
+    ' ❯ No, exit',
+    '   Yes, I trust this folder',
+    '',
+    ' Enter to confirm · Esc to cancel',
+  ].join('\n'));
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  // The arrow-row trust prompt is recognized, but the option answer route only understands
+  // numbered menus; until AnswerExecution owns it the raw frame (and its keys) is the card.
+  assert.equal(agent.pendingInput?.kind, 'terminal');
+  assert.equal(agent.pendingInput?.questions, undefined, 'no dead trust card is offered');
+  assert.match(agent.pendingInput?.text ?? '', /Quick safety check/);
+  assert.match(agent.pendingInput?.text ?? '', /Yes, I trust this folder/);
 });
 
 test('an unanswered native question surfaces as pendingInput until its tool result arrives', async t => {
@@ -842,6 +985,19 @@ test('Pi trust is detected even when its session file exists but has no messages
   assert.deepEqual(snapshot.messages, []);
   assert.equal(snapshot.agents[0].inputReady, false);
   assert.equal(snapshot.agents[0].pendingInput?.callId, 'pi-trust', 'a readable but empty session must not hide the trust menu');
+});
+
+test('a blocked Pi trust menu keeps the pi-trust callId the answer route expects', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:pi-blocked-trust', 'pi');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminal.set(native.pane_id, 'Trust project folder?\n→ Trust\n  Do not trust\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.pendingInput?.kind, 'trust');
+  assert.equal(agent.pendingInput?.callId, 'pi-trust', 'blocked and idle trust screens share one answer contract');
+  assert.deepEqual(agent.pendingInput?.questions?.[0]?.options.map(option => option.label), ['信任此目录']);
 });
 
 test('a completed turn shows the terminal again even without a workbench prompt', async t => {

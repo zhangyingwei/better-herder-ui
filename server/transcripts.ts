@@ -1,11 +1,14 @@
 import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Agent, BackgroundTask, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import type { Agent, AgentKind, BackgroundTask, Message, Run, Status } from '../shared/types.js';
 import { createCodexSessionIndex, type CodexChildFile, type CodexSessionIndex } from './codex-sessions.js';
-import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from './diff.js';
-import { samePath } from './native-path.js';
+import { agentAdapter } from './agents/index.js';
+import type { AgentPrompt, ParsedTranscript } from './agents/types.js';
+import { claudeAssociation, claudeChildTurnFinished, parseClaudeTranscript } from './agents/claude/parse.js';
+import { codexChildStatus } from './agents/codex/parse.js';
+import { fail, object, sameCwd, sameCwdOrInside, text, TranscriptError, within, type RecordLine } from './agents/shared/transcript.js';
 
 export interface TranscriptInput {
   kind: string;
@@ -34,8 +37,13 @@ export interface AgentTranscript {
   background?: BackgroundTaskEvent[];
   /** Claude only: byte offset of the earliest record for each message id. */
   messageOffsets?: Record<string, number>;
+  /**
+   * Native structured prompts (AskUserQuestion / request_user_input_async) the adapter
+   * extracted from this window. They are history until the coordinator proves liveness;
+   * the transcript reader only carries them so the service can do that.
+   */
+  prompts?: AgentPrompt[];
 }
-interface ParsedTranscript { messages: Message[]; model?: string; reasoning?: string; background?: BackgroundTaskEvent[]; messageOffsets?: Record<string, number> }
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
@@ -62,34 +70,11 @@ const CHILD_META_BYTES = 64 * 1024;
 const CHILD_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
 export interface TranscriptPage { before?: number }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-type Wire = Record<string, unknown>;
-type RecordLine = { data: Wire; line: number; /** Byte offset of this record's first line; stripped from the public transcript. */ offset?: number };
 interface ChildFile { path: string; metaPath: string; agentId: string; size: number; stamp: string }
-class TranscriptError extends Error {}
-const object = (value: unknown): Wire => value && typeof value === 'object' && !Array.isArray(value) ? value as Wire : {};
-const text = (value: unknown): string => typeof value === 'string' ? value : '';
-const array = (value: unknown): Wire[] => Array.isArray(value) ? value.map(object) : [];
-function fail(reason: string): never { throw new TranscriptError(reason); }
+
 function unavailable(error: unknown): AgentTranscript {
   const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
   return { messages: [], children: [], source: 'unavailable', ...(code === 'ENOENT' || code === 'ENOTDIR' ? { missing: true } : {}), reason: error instanceof TranscriptError ? error.message : '无法读取 Herdr 关联的原生会话日志' };
-}
-function within(root: string, target: string): boolean {
-  const rest = relative(root, target);
-  return !rest || (!isAbsolute(rest) && rest !== '..' && !rest.startsWith(`..${sep}`));
-}
-function timestamp(value: unknown): string {
-  if (typeof value !== 'string' && typeof value !== 'number') return '';
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : '';
-}
-function sameCwd(value: unknown, cwd: string): boolean {
-  return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && samePath(resolve(value), resolve(cwd));
-}
-/** Claude records the cwd of each entry, so an Agent that ran `cd` inside the project must stay readable. */
-function sameCwdOrInside(value: unknown, cwd: string): boolean {
-  if (typeof value !== 'string' || !isAbsolute(value) || value.includes('\0')) return false;
-  return within(resolve(cwd), resolve(value));
 }
 function validate(input: TranscriptInput): void {
   if (!input || !['claude', 'codex', 'pi'].includes(input.kind)) fail('不支持此代理的原生会话日志');
@@ -250,7 +235,7 @@ async function claudeChildFiles(directory: string): Promise<ChildFile[]> {
     .map(({ mtime: _mtime, ...file }) => file);
 }
 
-async function childMeta(root: string, path: string): Promise<Wire> {
+async function childMeta(root: string, path: string): Promise<Record<string, unknown>> {
   try {
     const identity = await inspect(root, path);
     if (identity.info.size > CHILD_META_BYTES) return {};
@@ -258,340 +243,14 @@ async function childMeta(root: string, path: string): Promise<Wire> {
   } catch { return {}; }
 }
 
-function argumentsOf(value: unknown): Wire {
-  if (typeof value !== 'string') return object(value);
-  try { return object(JSON.parse(value)); } catch { return {}; }
-}
-function targetOf(input: Wire): string {
-  // Codex's collaboration tools use `target` / `task_name` / `title`; the question
-  // prompt itself is the only useful target a request_user_input call carries.
-  return text(input.file_path || input.path || input.command || input.cmd || input.query || input.pattern || input.description || input.url
-    || input.target || input.task_name || input.title || object(array(input.questions)[0]).title || object(array(input.questions)[0]).question);
-}
-function questionsOf(input: Wire): InteractionQuestion[] | undefined {
-  const questions = array(input.questions).map(raw => {
-    const question = object(raw), prompt = text(question.question);
-    if (!prompt) return undefined;
-    const rawOptions = array(question.options);
-    const options = rawOptions.map(raw => {
-      const option = object(raw), label = text(option.label);
-      return label ? { label, ...(text(option.description) ? { description: text(option.description) } : {}) } : undefined;
-    }).filter((option): option is InteractionOption => !!option);
-    // Claude's preview layout (any option carries `preview`) swaps the custom row for a note
-    // prompt, so the panel must not offer a free-text answer for these questions.
-    const preview = rawOptions.some(raw => object(raw).preview !== undefined);
-    return { question: prompt, ...(text(question.header) ? { header: text(question.header) } : {}), ...(question.multiSelect === true ? { multiSelect: true } : {}), ...(preview ? { custom: false } : {}), options };
-  }).filter((question): question is InteractionQuestion => !!question);
-  return questions.length ? questions : undefined;
-}
-function mergeBlock(message: Message, block: MessageBlock): MessageBlock {
-  for (const existing of message.blocks) {
-    if (existing.type !== block.type) continue;
-    if (existing.type === 'tool' && block.type === 'tool' && block.id && existing.id === block.id) return existing;
-    if (existing.type === 'interaction' && block.type === 'interaction' && existing.id === block.id) return existing;
-    if (existing.type === 'file' && block.type === 'file' && existing.path === block.path) { Object.assign(existing, block); return existing; }
-    // One picture read twice (or merged across pages) keeps a single card.
-    if (existing.type === 'image' && block.type === 'image' && existing.path === block.path) return existing;
-    if ((existing.type === 'text' || existing.type === 'thinking') && (block.type === 'text' || block.type === 'thinking')) {
-      if (existing.text === block.text || existing.text.startsWith(block.text)) return existing;
-      if (block.text.startsWith(existing.text)) { existing.text = block.text; return existing; }
-    }
-  }
-  message.blocks.push(block);
-  return block;
-}
-
-interface PendingTool { block: Extract<MessageBlock, { type: 'tool' }>; message: Message; files: string[]; imagePaths: string[]; input: Wire; name: string; patch: string; failed: boolean }
-
-/** Extensions a transcript preview can render; SVG stays out because it is active markup. */
-const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|bmp|avif|ico)$/i;
-const MAX_IMAGES = 8;
-/** Codex reaches view_image through its JS `exec` tool; only static object literals are reliable. */
-const EXEC_VIEW_IMAGE = /tools?\.view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
-const VIEW_IMAGE = /view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
-
 /**
- * The picture files a tool call read, in the log's own spelling. `raw` is the unparsed input,
- * which is the only place Codex's `exec` call keeps its JavaScript.
+ * Parse already-decoded rows through the Agent's adapter. IO stays here; adapters only see
+ * rows and the Herdr association. The native prompt list is kept alongside the rows.
  */
-function imageReadPaths(kind: string, name: string, input: Wire, raw: string): string[] {
-  const tool = name.toLowerCase(), paths: string[] = [];
-  if (kind === 'claude' && tool === 'read') {
-    const path = text(input.file_path || input.path);
-    if (path) paths.push(path);
-  } else if (kind === 'pi' && tool === 'read') {
-    const path = text(input.path || input.file_path);
-    if (path) paths.push(path);
-  } else if (kind === 'codex') {
-    if (tool === 'exec') {
-      for (const match of raw.matchAll(EXEC_VIEW_IMAGE)) paths.push(match[2]);
-      // Also matches the tail of the namespaced form above; the dedupe below removes that copy.
-      for (const match of raw.matchAll(VIEW_IMAGE)) paths.push(match[2]);
-    } else if (tool === 'view_image') {
-      const path = text(input.path || input.file_path);
-      if (path) paths.push(path);
-    }
-  }
-  // A concatenated or interpolated path is not a static file; `${` only appears in template strings.
-  return paths.filter((path, index) => !path.includes('${') && IMAGE_PATH.test(path) && paths.indexOf(path) === index).slice(0, MAX_IMAGES);
-}
-
-/**
- * The change behind a file card, in order of fidelity: the CLI's own structured patch,
- * then a patch from the tool result or input, then the old/new text the call carried.
- * A result for another file (a multi-file patch) is never applied to this card.
- */
-function fileChange(found: PendingTool, meta: Wire, path: string): FileChange | undefined {
-  const target = text(meta.filePath);
-  const sameFile = !target || normalisedTarget(target) === normalisedTarget(path) || target.endsWith(`/${path}`) || path.endsWith(`/${target}`);
-  const flags: Partial<FileChange> = {
-    ...(meta.type === 'create' ? { created: true } : {}),
-    ...(meta.replaceAll === true ? { replacedAll: true } : {}),
-  };
-  const native = sameFile ? normalizeHunks(meta.structuredPatch) : undefined;
-  if (native) return capChange({ hunks: native, added: 0, removed: 0, located: true, ...flags });
-  const patch = text(meta.patch) || text(meta.diff);
-  const unified = patch ? changeFromUnified(patch) : undefined;
-  if (unified) return capChange({ ...unified, ...flags });
-  if (/(?:^|\.)apply_patch$/i.test(found.name)) {
-    const applied = changeFromApplyPatch(found.patch, path);
-    if (applied) return capChange({ ...applied, ...flags });
-  }
-  const input = changeFromTool(found.name, found.input);
-  return input ? capChange({ ...input, ...flags }) : undefined;
-}
-const normalisedTarget = (value: string): string => value.replace(/\\/g, '/').replace(/^\.\//, '');
-
-function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
-  const messages = new Map<string, Message>();
-  /** The byte offset where each message first appears; paging uses the oldest record. */
-  const offsets = new Map<string, number>();
-  const tools = new Map<string, PendingTool>();
-  const interactions = new Map<string, Extract<MessageBlock, { type: 'interaction' }>>();
-  function message(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
-    if (!blocks.length) return;
-    const id = text(nativeId) || `${input.kind}:${sessionId}:${row.line}`;
-    // A message can span several records; only the earliest one is a valid page boundary.
-    if (row.offset !== undefined) {
-      const previous = offsets.get(id);
-      if (previous === undefined || row.offset < previous) offsets.set(id, row.offset);
-    }
-    let entry = messages.get(id);
-    if (entry && entry.role !== role) fail('原生会话消息 ID 存在角色冲突');
-    if (!entry) {
-      entry = { id, panelId: input.panelId, agentId: input.agentId, role, blocks: [],
-        createdAt: timestamp(row.data.timestamp) || timestamp(object(row.data.message).timestamp) || headerTime };
-      messages.set(id, entry);
-    }
-    for (const block of blocks) mergeBlock(entry, block);
-    return entry;
-  }
-  function tool(row: RecordLine, nativeId: unknown, callId: unknown, name: unknown, args: unknown, patch = '', status = '') {
-    const id = text(callId), toolName = text(name);
-    if (!id || !toolName) return;
-    const inputArgs = argumentsOf(args), target = targetOf(inputArgs);
-    const block: Extract<MessageBlock, { type: 'tool' }> = { type: 'tool', id, name: toolName, target, status: 'running' };
-    const owner = message(row, 'assistant', nativeId, [block])!;
-    const merged = owner.blocks.find(b => b.type === 'tool' && b.id === id) as typeof block;
-    const editing = /^(write|edit|multiedit)$/i.test(toolName) || /(?:^|\.)apply_patch$/.test(toolName);
-    const files = /^(write|edit|multiedit)$/i.test(toolName) && target ? [target]
-      : /(?:^|\.)apply_patch$/.test(toolName) ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim()) : [];
-    // Only editing tools keep their input: diffs are built from it when the result has no native patch.
-    const imagePaths = imageReadPaths(input.kind, toolName, inputArgs, patch);
-    // Codex records the outcome on the call itself; Claude/Pi carry no status and rely on the result row.
-    const failed = /^(?:failed|error|cancelled)$/i.test(status);
-    tools.set(id, { block: merged, message: owner, files, imagePaths, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '', failed });
-  }
-  function result(callId: unknown, error: boolean, applied = true, meta: Wire = {}, output = '') {
-    const found = tools.get(text(callId));
-    if (!found) return;
-    // A background command reports success the moment it is started; it is still running.
-    // The CLI's own receipt starts with this line; a command that merely prints it must stay foreground.
-    const taskId = text(meta.backgroundTaskId) || /^Command running in background with ID:\s*([\w-]+)/.exec(output.trimStart())?.[1] || '';
-    if (taskId) {
-      const previous = found.block.background;
-      const status = previous && previous.status !== 'running' ? previous.status : 'running';
-      const path = /Output is being written to:\s*(\S+\.output)/.exec(output)?.[1] || previous?.output;
-      found.block.status = status;
-      found.block.background = { id: taskId, status, ...(path ? { output: path } : {}), ...(previous?.summary ? { summary: previous.summary } : {}) };
-      return;
-    }
-    const failed = error || found.failed;
-    found.block.status = failed ? 'error' : 'done';
-    if (failed) return;
-    // A picture is readable even when the call's file-card semantics (`applied`) cannot be
-    // proven: Codex writes `custom_tool_call_output.output` as an object, never "Success.".
-    for (const path of found.imagePaths) mergeBlock(found.message, { type: 'image', path, toolId: found.block.id });
-    if (!applied) return;
-    for (const path of found.files) {
-      const change = fileChange(found, meta, path);
-      mergeBlock(found.message, { type: 'file', path, applied: true, ...(change ? { change, added: change.added, removed: change.removed } : {}) });
-    }
-  }
-  /**
-   * Claude Code records a finished background task as a queue-operation row holding a
-   * `<task-notification>`, never as another tool_result. Every notice is reported to the
-   * caller so a start record that has left the tail window can still be updated; only a
-   * block that actually announced itself as a background task is changed here, because
-   * foreground tool calls receive these notices in some CLI modes too.
-   */
-  const notices: BackgroundTaskEvent[] = [];
-  function notification(content: string): boolean {
-    const body = /<task-notification>([\s\S]*?)<\/task-notification>/.exec(content)?.[1];
-    if (!body) return false;
-    const field = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body)?.[1]?.trim() ?? '';
-    const toolId = field('tool-use-id'), taskId = field('task-id');
-    if (!toolId && !taskId) return false;
-    const native = field('status');
-    const status = native === 'completed' ? 'done' : native === 'failed' ? 'error' : native === 'stopped' ? 'cancelled' : 'running';
-    const path = field('output-file'), summary = field('summary');
-    notices.push({ ...(toolId ? { toolId } : {}), taskId, status, ...(path ? { output: path } : {}), ...(summary ? { summary } : {}) });
-    const found = (toolId ? tools.get(toolId) : undefined)
-      ?? [...tools.values()].find(item => item.block.background?.id === taskId);
-    const previous = found?.block.background;
-    if (!found || !previous) return true;
-    found.block.status = status;
-    found.block.background = { id: taskId || previous.id, status, ...(path || previous.output ? { output: path || previous.output } : {}), ...(summary ? { summary } : previous.summary ? { summary: previous.summary } : {}) };
-    return true;
-  }
-  /** A question UI is answered exactly when its tool_result arrives; that is what ends the blocked wait. */
-  function interaction(row: RecordLine, nativeId: unknown, callId: unknown, args: unknown): boolean {
-    const id = text(callId), questions = questionsOf(argumentsOf(args));
-    if (!id || !questions) return false;
-    const block: Extract<MessageBlock, { type: 'interaction' }> = { type: 'interaction', id, questions, answered: false };
-    const owner = message(row, 'assistant', nativeId, [block])!;
-    const merged = owner.blocks.find(b => b.type === 'interaction' && b.id === id) as typeof block;
-    interactions.set(id, merged);
-    return true;
-  }
-  function answered(callId: unknown) {
-    const block = interactions.get(text(callId));
-    if (block) block.answered = true;
-  }
-  function content(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, value: unknown) {
-    if (typeof value === 'string') { if (value) message(row, role, nativeId, [{ type: 'text', text: value }]); return; }
-    for (const block of array(value)) {
-      if (['text', 'input_text', 'output_text'].includes(text(block.type)) && typeof block.text === 'string' && block.text) message(row, role, nativeId, [{ type: 'text', text: block.text }]);
-      if (role === 'assistant' && block.type === 'thinking' && !block.redacted && text(block.thinking || block.text)) message(row, role, nativeId, [{ type: 'thinking', text: text(block.thinking || block.text) }]);
-      if (role === 'assistant' && (block.type === 'tool_use' || block.type === 'toolCall')) {
-        if (text(block.name) === 'AskUserQuestion' && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
-        tool(row, nativeId, block.id, block.name, block.input || block.arguments);
-      }
-      if (block.type === 'tool_result') {
-        const output = typeof block.content === 'string' ? block.content : array(block.content).map(item => text(item.text)).join('\n');
-        result(block.tool_use_id, block.is_error === true, true, object(row.data.toolUseResult ?? row.data.tool_use_result), output);
-        answered(block.tool_use_id);
-      }
-    }
-  }
-  /** A command typed by the user is visible; the picker's own /model and /effort stay out of the flow. */
-  function command(row: RecordLine, nativeId: unknown, name: string, args: string) {
-    const block: MessageBlock = args ? { type: 'command', name, args } : { type: 'command', name };
-    message(row, 'user', nativeId, [block]);
-  }
-  return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices, messageOffsets: () => Object.fromEntries(offsets) };
-}
-
-/** Validate the Herdr association carried by Claude records; returns whether the window had one. */
-function claudeAssociation(records: RecordLine[], input: TranscriptInput): boolean {
-  const sessionId = input.session.value;
-  let associated = false;
-  for (const row of records) {
-    const data = row.data;
-    if (data.sessionId !== undefined) {
-      if (text(data.sessionId).toLowerCase() !== sessionId.toLowerCase()) fail('Claude 原生日志的会话 ID 与 Herdr 不一致');
-      associated = true;
-    }
-    if (data.cwd !== undefined && !sameCwdOrInside(data.cwd, input.cwd)) fail('Claude 原生日志的工作目录与 Herdr 不一致');
-  }
-  return associated;
-}
-
-// Claude 2.1.312 puts <command-message> first; older logs lead with <command-name>.
-const COMMAND_ROW = /^\s*<command-(?:name|message)>/;
-const COMMAND_NAME = /<command-name>([\s\S]*?)<\/command-name>/;
-const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
-/** Claude Code wraps pasted input in this tag; it marks transport, not message content. */
-const PASTED_CONTENT = /^\s*<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>\s*$/;
-const LOCAL_STDOUT = /^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
-const LOCAL_COMMAND_META = /^<local-command-(?:caveat|stderr)>/;
-/** Claude records slash commands as user rows; they are UI output, not conversation messages. */
-function claudeCommand(raw: string): { name: string; args: string } | null {
-  if (!COMMAND_ROW.test(raw)) return null;
-  const name = COMMAND_NAME.exec(raw)?.[1]?.trim();
-  if (!name) return null;
-  return { name, args: COMMAND_ARGS.exec(raw)?.[1]?.trim() ?? '' };
-}
-
-function claude(records: RecordLine[], input: TranscriptInput, mustAssociate = true, includeSidechain = false): ParsedTranscript {
-  const sessionId = input.session.value;
-  const associated = claudeAssociation(records, input);
-  let recognized = 0, unknown = 0;
-  const out = collector(input, sessionId);
-  const metadata = new Set(['mode', 'permission-mode', 'system', 'progress', 'queue-operation', 'file-history-snapshot', 'summary', 'last-prompt', 'custom-title', 'agent-name', 'agent-color', 'pr-link']);
-  let selectedModel = '', selectedReasoning = '', actualModel = '', actualReasoning = '';
-  let pendingCommand: { name: string; args: string } | null = null;
-  for (const row of records) {
-    const data = row.data;
-    // A background task's completion lives in a queue row, not in the conversation itself.
-    if (data.type === 'queue-operation') { out.notification(text(data.content)); continue; }
-    if (metadata.has(text(data.type))) continue;
-    if (data.type !== 'user' && data.type !== 'assistant') { unknown++; continue; }
-    const payload = object(data.message);
-    if (payload.role !== data.type) { unknown++; continue; }
-    recognized++;
-    if (data.isMeta === true || (!includeSidechain && data.isSidechain === true)) continue;
-    // A finished background task is also recorded as a system user row; the queue row above
-    // already updated its tool block, and this row would render as a raw <task-notification>.
-    if (data.type === 'user' && text(object(data.origin).kind) === 'task-notification') continue;
-    if (data.type === 'user' && typeof payload.content === 'string') {
-      const raw = payload.content;
-      const command = claudeCommand(raw);
-      if (command) {
-        pendingCommand = command;
-        if (!/^\/(?:model|effort|thinking|reasoning)$/i.test(command.name)) out.command(row, data.uuid || payload.id, command.name, command.args);
-        continue;
-      }
-      if (LOCAL_COMMAND_META.test(raw)) { pendingCommand = null; continue; }
-      const stdout = LOCAL_STDOUT.exec(raw);
-      if (stdout) {
-        const output = stdout[1].trim();
-        // A rejected command leaves the previous selection in force.
-        if (pendingCommand?.name === '/model' && /^Set model to\b/.test(output) && pendingCommand.args) selectedModel = pendingCommand.args;
-        if (pendingCommand?.name === '/effort' && /^Set effort level to\b/.test(output) && pendingCommand.args) selectedReasoning = pendingCommand.args;
-        pendingCommand = null;
-        continue;
-      }
-    }
-    if (data.type === 'assistant') {
-      if (text(payload.model)) actualModel = text(payload.model);
-      if (text(data.effort)) actualReasoning = text(data.effort);
-    }
-    const userText = data.type === 'user' && typeof payload.content === 'string'
-      ? PASTED_CONTENT.exec(payload.content)?.[1]?.trim() ?? payload.content
-      : payload.content;
-    out.content(row, data.type, data.type === 'assistant' ? payload.id || data.uuid : data.uuid || payload.id, userText);
-  }
-  if (mustAssociate && !associated) fail('Claude 原生日志缺少可靠的会话 ID');
-  if (unknown && !recognized) fail('无法识别 Claude 原生会话日志格式');
-  // The last successful slash command is the user's explicit choice; the assistant row is what ran.
-  // Prefer the choice so routed aliases keep the option the user selected.
-  return { messages: out.messages(), model: selectedModel || actualModel, reasoning: selectedReasoning || actualReasoning, background: out.notifications(), messageOffsets: out.messageOffsets() };
-}
-
-/** Teammate logs may have neither finished metadata nor a parent toolUseId. Only the
- * latest non-meta turn can finish them: a follow-up user message/tool call resumes work. */
-function claudeChildTurnFinished(records: RecordLine[]): boolean {
-  for (let i = records.length - 1; i >= 0; i--) {
-    const data = records[i].data;
-    if (data.isMeta === true || (data.type !== 'user' && data.type !== 'assistant')) continue;
-    const message = object(data.message);
-    if (message.role !== data.type) continue;
-    return data.type === 'assistant' && message.stop_reason === 'end_turn'
-      && array(message.content).some(block => block.type === 'text' && !!text(block.text))
-      && !array(message.content).some(block => block.type === 'tool_use');
-  }
-  return false;
+function parseRows(kind: AgentKind, records: RecordLine[], input: TranscriptInput, flags?: { mustAssociate?: boolean; includeSidechain?: boolean }): ParsedTranscript {
+  const adapter = agentAdapter(kind);
+  if (!adapter) fail('不支持此代理的原生会话日志');
+  return adapter.transcript.parse({ kind, rows: records, input, ...(flags ? { flags } : {}) });
 }
 
 /** Only children with real parsed content are published; metadata alone is not a subagent. */
@@ -608,7 +267,10 @@ async function claudeChildren(root: string, files: ChildFile[], input: Transcrip
       const { records } = await readRange(identity, Math.max(0, end - CLAUDE_CHILD_BYTES), end, CLAUDE_CHILD_RECORDS);
       const meta = await childMeta(root, file.metaPath);
       const id = `${input.agentId}:subagent:${file.agentId}`;
-      const parsed = claude(records, { ...input, agentId: id }, false, true);
+      // Child logs need sidechain rows and no parent association; the top-level adapter
+      // envelope has no options slot for that yet, so the child path calls the same pure
+      // parser the adapter uses.
+      const parsed = parseClaudeTranscript(records, { ...input, agentId: id }, { mustAssociate: false, includeSidechain: true });
       if (!parsed.messages.length) continue;
       const result = toolStatus.get(text(meta.toolUseId)) ?? '';
       const finished = meta.finished === true ? 'done' as const : meta.finished === false ? 'running' as const : undefined;
@@ -628,18 +290,6 @@ async function claudeChildren(root: string, files: ChildFile[], input: Transcrip
   }
   children.sort((a, b) => (a.messages[0]?.createdAt ?? '').localeCompare(b.messages[0]?.createdAt ?? '') || a.agent.id.localeCompare(b.agent.id));
   return children;
-}
-
-/** Codex writes a turn's start and completion as event rows; the newest one decides whether the child is still working. */
-function codexChildStatus(records: RecordLine[]): Status {
-  for (let index = records.length - 1; index >= 0; index--) {
-    const data = records[index].data;
-    if (data.type !== 'event_msg') continue;
-    const type = text(object(data.payload).type);
-    if (type === 'task_complete' || type === 'turn_aborted') return 'done';
-    if (type === 'task_started') return 'running';
-  }
-  return 'running';
 }
 
 /** Codex subagents are sibling rollout files; each parse is independent so one bad child cannot hide its siblings. */
@@ -662,7 +312,7 @@ async function codexChildren(root: string, files: CodexChildFile[], input: Trans
       // The head provides session_meta once; a tail that includes it must not look like a duplicate.
       const tail = records.filter(row => row.data.type !== 'session_meta');
       const id = `${input.agentId}:subagent:${session}`;
-      const parsed = codex([header, ...tail], { ...input, agentId: id, session: { kind: 'id', value: session } });
+      const parsed = parseRows('codex', [header, ...tail], { ...input, agentId: id, session: { kind: 'id', value: session } }).transcript;
       if (!parsed.messages.length) continue;
       children.push({
         agent: {
@@ -679,159 +329,6 @@ async function codexChildren(root: string, files: CodexChildFile[], input: Trans
   }
   children.sort((a, b) => (a.messages[0]?.createdAt ?? '').localeCompare(b.messages[0]?.createdAt ?? '') || a.agent.id.localeCompare(b.agent.id));
   return children;
-}
-
-/** Decode the escapes Codex leaves in a raw JS tool argument before it becomes a label. */
-function decodeJs(value: string): string {
-  return value.replace(/\\(["'`\\nrt])/g, (_match, char: string) => char === 'n' ? '\n' : char === 'r' ? '\r' : char === 't' ? '\t' : char);
-}
-const EXEC_CALL = /tools\.exec_command\(\{\s*(?:cmd|command)\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g;
-const PATCH_CALL = /tools\.apply_patch\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
-/**
- * Codex's `exec` tool is a JS cell, not JSON: the command lives inside
- * `tools.exec_command({cmd:"..."})`. Without lifting it out every call renders as a
- * bare `exec`, indistinguishable from the next one.
- */
-function codexExecSummary(source: string): string {
-  const commands = [...source.matchAll(EXEC_CALL)]
-    .map(match => decodeJs(match[1] ?? match[2] ?? match[3] ?? '').replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-  if (commands.length) {
-    const first = commands[0].length > 120 ? `${commands[0].slice(0, 120)}…` : commands[0];
-    return commands.length > 1 ? `${first} +${commands.length - 1}` : first;
-  }
-  const patch = PATCH_CALL.exec(source);
-  if (patch) {
-    const files = [...decodeJs(patch[1] ?? patch[2] ?? '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim());
-    if (files.length) return files.length > 1 ? `${files[0]} +${files.length - 1}` : files[0];
-  }
-  const image = /tools\.view_image\(\{\s*path\s*:\s*"([^"]+)"\s*[,}]/.exec(source)?.[1];
-  if (image) return image;
-  const stdin = /tools\.write_stdin\(\{[^}]*?session_id\s*:\s*(\d+)/.exec(source)?.[1];
-  if (stdin) return `session ${stdin}`;
-  // An unrecognized JS cell stays unnamed rather than echoing a line of code.
-  return '';
-}
-
-/** Normalize a Codex tool call's raw input into the fields the shared collector reads. */
-function codexCallInput(name: string, raw: unknown): Wire {
-  const parsed = argumentsOf(raw);
-  if (typeof raw !== 'string') return parsed;
-  if (name === 'exec') {
-    const summary = codexExecSummary(raw);
-    return summary ? { ...parsed, command: summary } : parsed;
-  }
-  if (name === 'wait') {
-    const cell = text(parsed.cell_id);
-    return cell ? { ...parsed, command: `cell ${cell}` } : parsed;
-  }
-  if (name === 'wait_agent') {
-    const timeout = Number(parsed.timeout_ms);
-    return { ...parsed, command: Number.isFinite(timeout) && timeout > 0 ? `等待 ${timeout}ms` : '等待子代理' };
-  }
-  return parsed;
-}
-
-function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
-  const header = records[0].data, meta = object(header.payload);
-  if (header.type !== 'session_meta' || text(meta.id).toLowerCase() !== input.session.value.toLowerCase() || !sameCwd(meta.cwd, input.cwd)) fail('Codex session_meta 与 Herdr 会话 ID 或工作目录不一致');
-  const out = collector(input, text(meta.id), timestamp(header.timestamp));
-  const nativeRoles = new Set(records.filter(r => r.data.type === 'response_item' && object(r.data.payload).type === 'message').map(r => text(object(r.data.payload).role)));
-  const nativeReasoning = records.some(r => r.data.type === 'response_item' && object(r.data.payload).type === 'reasoning');
-  let recognized = 0, unknown = 0, model = '', reasoning = '';
-  for (const row of records.slice(1)) {
-    const data = row.data, payload = object(data.payload);
-    if (data.type === 'session_meta') fail('Codex 原生日志包含重复会话头');
-    if (data.type === 'turn_context') {
-      // Each turn carries the model and effort actually used for that turn.
-      if (text(payload.model)) model = text(payload.model);
-      if (text(payload.effort) || text(payload.reasoning_effort)) reasoning = text(payload.effort) || text(payload.reasoning_effort);
-      continue;
-    }
-    if (data.type === 'response_item') {
-      if (payload.type === 'message') {
-        recognized++;
-        if (payload.role === 'user' || payload.role === 'assistant') out.content(row, payload.role, payload.id || data.uuid, payload.content);
-      } else if (payload.type === 'reasoning') {
-        recognized++;
-        const blocks: MessageBlock[] = [...array(payload.summary), ...array(payload.content)].filter(b => ['summary_text', 'reasoning_text', 'text'].includes(text(b.type)) && text(b.text)).map(b => ({ type: 'thinking', text: text(b.text) }));
-        out.message(row, 'assistant', payload.id || data.uuid, blocks);
-      } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
-        recognized++;
-        // `custom_tool_call` carries the patch as raw input; `function_call` wraps it in JSON arguments.
-        const rawInput = payload.arguments || payload.input;
-        const callArgs = codexCallInput(text(payload.name), rawInput);
-        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, callArgs, text(payload.input) || text(callArgs.input), text(payload.status));
-      } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
-        recognized++;
-        const output = text(payload.output), metadata = argumentsOf(payload.output);
-        const error = payload.is_error === true || Number(payload.exit_code || metadata.exit_code) > 0 || /Process exited with code [1-9]/.test(output);
-        out.result(payload.call_id, error, payload.type !== 'custom_tool_call_output' || /^Success\./.test(output) || /^Success\./.test(text(metadata.output)));
-      } else if (payload.type === 'web_search_call') {
-        recognized++; out.tool(row, payload.id, payload.id, 'web_search', payload.action);
-      } else unknown++;
-    } else if (data.type === 'event_msg') {
-      const type = text(payload.type);
-      if (['user_message', 'agent_message', 'agent_reasoning'].includes(type)) {
-        recognized++;
-        const role = type === 'user_message' ? 'user' : 'assistant';
-        if (type === 'agent_reasoning' ? nativeReasoning : nativeRoles.has(role)) continue;
-        const value = text(payload.message || payload.text);
-        if (value) out.message(row, role, payload.id || data.uuid, [{ type: type === 'agent_reasoning' ? 'thinking' : 'text', text: value }]);
-      } else if (['task_started', 'task_complete', 'turn_aborted', 'token_count', 'context_compacted', 'warning', 'error'].includes(type)) recognized++;
-      else unknown++;
-    } else unknown++;
-  }
-  if (unknown && !recognized) fail('无法识别 Codex 原生会话日志格式');
-  return { messages: out.messages(), model, reasoning, messageOffsets: out.messageOffsets() };
-}
-
-function pi(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
-  const header = records[0].data;
-  if (header.type !== 'session' || !text(header.id) || !sameCwd(header.cwd, input.cwd)
-    || (input.session.kind === 'id' && header.id !== input.session.value) || ![2, 3].includes(Number(header.version))) fail('Pi 原生会话头与 Herdr 关联不一致或版本不支持');
-  const out = collector(input, text(header.id), timestamp(header.timestamp));
-  const entries = records.slice(1), index = new Map<string, RecordLine>();
-  for (const row of entries) {
-    if (row.data.type === 'session') fail('Pi 原生日志包含重复会话头');
-    if (text(row.data.id)) index.set(text(row.data.id), row);
-  }
-  const path: RecordLine[] = [], seen = new Set<string>();
-  let current = entries.at(-1);
-  while (current) {
-    const id = text(current.data.id);
-    if (!id || seen.has(id)) fail('Pi 原生会话分支链不完整');
-    seen.add(id); path.push(current);
-    const parent = current.data.parentId;
-    if (parent === null) break;
-    if (!text(parent) || !index.has(text(parent))) fail('Pi 原生会话分支链不完整');
-    current = index.get(text(parent));
-  }
-  const metadata = new Set(['model_change', 'thinking_level_change', 'usage', 'compaction', 'context_edit', 'branch_summary', 'custom', 'custom_message', 'label', 'session_info']);
-  let recognized = 0, unknown = 0, model = '', reasoning = '';
-  for (const row of path.reverse()) {
-    const type = text(row.data.type);
-    if (type === 'model_change') {
-      const provider = text(row.data.provider), modelId = text(row.data.modelId);
-      if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
-      continue;
-    }
-    if (type === 'thinking_level_change') {
-      if (text(row.data.thinkingLevel)) reasoning = text(row.data.thinkingLevel);
-      continue;
-    }
-    if (metadata.has(type)) continue;
-    if (type !== 'message') { unknown++; continue; }
-    const payload = object(row.data.message); recognized++;
-    if (payload.role === 'assistant') {
-      const provider = text(payload.provider), modelId = text(payload.model);
-      if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
-    }
-    if (payload.role === 'user' || payload.role === 'assistant') out.content(row, payload.role, row.data.id, payload.content);
-    if (payload.role === 'toolResult') out.result(payload.toolCallId, payload.isError === true, true, object(payload.details));
-  }
-  if (unknown && !recognized) fail('无法识别 Pi 原生会话日志格式');
-  return { messages: out.messages(), model, reasoning };
 }
 
 /** All caches are bounded process memory. Every hit rechecks realpath, inode, mtime and size. */
@@ -870,8 +367,10 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
         const { records, cursor } = await claudeWindow(identity, before ?? size, CLAUDE_PAGE_RECORDS);
         // Tail windows normally carry sessionId/cwd; only fall back to the head when they do not.
         if (!claudeAssociation(records, input)) await claudeHead(identity, input);
-        const parsed = claude(records, input, false);
-        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, background: parsed.background, children: [], source: 'native', cursor, hasMore: cursor > 0, ...(parsed.messageOffsets ? { messageOffsets: parsed.messageOffsets } : {}) };
+        const { transcript: parsed, prompts } = parseRows('claude', records, input, { mustAssociate: false });
+        result = parsed.source === 'native'
+          ? { messages: parsed.messages, model: parsed.model ?? '', reasoning: parsed.reasoning ?? '', background: parsed.background ?? [], children: [], source: 'native', cursor, hasMore: cursor > 0, messageOffsets: parsed.messageOffsets ?? {}, ...(prompts.length ? { prompts } : {}) }
+          : { ...parsed, children: [] };
         if (subagents?.files.length) result.children = await claudeChildren(subagents.root, subagents.files, input, result.messages).catch(() => []);
       } catch (error) { result = unavailable(error); }
     } else {
@@ -879,8 +378,10 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
         if (identity.info.size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
         const { records } = await readRange(identity, 0, identity.info.size, MAX_RECORDS + 1);
         if (records.length > MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
-        const parsed = input.kind === 'codex' ? codex(records, input) : pi(records, input);
-        result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, children: [], source: 'native' };
+        const { transcript: parsed, prompts } = parseRows(input.kind as AgentKind, records, input);
+        result = parsed.source === 'native'
+          ? { messages: parsed.messages, model: parsed.model ?? '', reasoning: parsed.reasoning ?? '', children: [], source: 'native', ...(prompts.length ? { prompts } : {}) }
+          : { ...parsed, children: [] };
         if (input.kind === 'codex' && codexFiles.length) result.children = await codexChildren(root, codexFiles, input).catch(() => []);
       } catch (error) { result = unavailable(error); }
     }

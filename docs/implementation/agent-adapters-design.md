@@ -356,6 +356,14 @@ herdr terminal session observe <pane> --cols 120 --rows 40
   - 在确定修复前，终端识别继续读当前 PTY 的 visible 屏幕，不引入第二个尺寸来源。
 - 固定 VT 只能稳定“读面”，不能恢复 TUI 在窄屏下已经隐藏或硬换行的内容；任何“镜像里看不到”的判断都不能当作 Agent 已不再等待。
 
+**Phase 0 能力验证结果（2026-11-16，隔离 pane `w3R:p6`）**
+
+- `observe --cols 80 --rows 24` 期间，pane 内 `stty size` 仍为 `40 120`：该参数是只读投影，不改变 PTY。
+- 投影帧的 `width/height` 为 80×24；把同一组帧回放到 120×40 固定 VT，内容与 80×24 回放一致（短屏样例）。
+- 窄投影会裁剪硬行而不是换行：在 120 列 PTY 打印 110 个 `A`，80 列 observe 回放后只剩 80 个。因此镜像投影宽度必须 ≥ PTY 宽度，默认采用 200×60（覆盖 120×40 与超宽窗口）；不能把“镜像里看不到”当作提示已消失。
+- 多浏览器尺寸冲突不成立：observe 是独立只读流，投影尺寸不影响 PTY；控制流的尺寸仍由终端会话决定。
+- 结论：TerminalMirror 可以用于**识别与前后帧比对**，但回答确认仍以现有 fresh visible read 为准；镜像不得单独作为“已回答”的证据。
+
 ### 8.4 性能预算（实测）
 
 - 单个 observe 进程：RSS 约 8.5 MB，CPU 约 0–0.1%；空闲 8 秒 3 帧（约 28 KB），活跃输出 8 秒 21 帧（约 36 KB）。
@@ -405,6 +413,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - 终端：权限提示、启动信任、其他对话框。
 - 回答：选项/方向键/文本，确认优先看原生 interaction 的 tool result，其次看屏幕。
 - 迁移风险：现有 `interaction` 和 PendingInput 行为不能变。
+- Claude 2.1.325 的启动信任屏是箭头行（默认 `No, exit`，第二项 `Yes, I trust this folder`），没有编号菜单；本轮适配器能识别，但 answer 路由尚未接 `AnswerExecution`，因此先保持原始终端兜底，不做一键信任。
 
 ### Codex
 
@@ -444,6 +453,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 ### Phase 1：Codex 问答与审批
 
 - `request_user_input_async` → 原生问题卡；
+- 真实 rollout 的 `function_call_output {"accepted":true}` 只表示“提问已投递”，**不是用户回答**；liveness 不能以 tool block `done` 判定，必须以当前可见屏身份（`promptId`）或 `answeredInputs` 为准，否则原生提问永远不会显示；
 - `Action Required` → 终端审批卡（含 reason/command/options/keys）；
 - 实现 `PromptRecord` 生命周期、去重、失效与“旧提问不复活”规则；
 - 实现 `AnswerRequestV2`：`requestId` 回执重放、`promptId` / `contentKey` 校验、每 Agent 串行锁、`unknown` 处理；

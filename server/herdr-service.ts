@@ -13,20 +13,14 @@ import { samePath } from './native-path.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
+import { agentAdapter } from './agents/index.js';
+import type { AgentPrompt } from './agents/types.js';
+import { promptToPendingInput, terminalFallbackPrompt } from './agents/shared/pending.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
-/**
- * Codex shows a "Queued follow-up inputs" footer while it is still working and the
- * person has queued another message. Its title can read Action Required, but the
- * screen is not a question and must not become an answer card.
- */
-function codexQueueFooter(screen: string): boolean {
-  const tail = screen.trimEnd().split('\n').slice(-20).join('\n');
-  return /Queued follow-up inputs/i.test(tail) && /Working\s*\([^)]*esc to interrupt\)/i.test(tail);
-}
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
 const numericLabel = /^\d+$/;
@@ -670,19 +664,40 @@ export class HerdrService extends EventEmitter {
         if (!agent.inputReady) agent.readOnlyReason = actual.agent_status === 'blocked' ? 'Agent 正在等待审批或回答，请在下方直接处理。' : '这个 Agent 暂时不能接收消息，请稍后重试。';
         if (agent.status === 'running') this.worked.add(agent.id);
         if (agent.status === 'done' && this.worked.has(agent.id)) this.finished.add(agent.id);
+        // The structured terminal prompt this blocked screen produced, if any. A visible
+        // approval outranks a native question that is still in the rollout (§7.1).
+        let terminalPrompt: AgentPrompt | null = null;
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
-          if (text && kind === 'codex' && codexQueueFooter(text)) {
-            // The queued-input footer is shown while the turn is still running. Treat it as
-            // work, not as a question: the composer stays available for another queued message.
+          const terminal = agentAdapter(kind)?.terminal;
+          if (text.trim() && terminal?.isNoise(text)) {
+            // A known non-prompt (the Codex queued-input footer) is shown while the turn is
+            // still running. Treat it as work, not as a question: the composer stays available
+            // for another queued message.
             agent.status = 'running';
             agent.inputReady = true;
             delete agent.readOnlyReason;
             this.worked.add(agent.id);
           } else if (text) {
-            const identity = this.identityFor(agent.id, text, { text });
+            // An adapter may structure the screen (approval/trust); otherwise the raw terminal
+            // frame remains the generic fallback card.
+            const detected = terminal?.detectPrompt(text, { agentStatus: agent.status, inputReady: false }) ?? null;
+            terminalPrompt = detected;
+            // Claude's new safety check offers arrow rows, not a numbered menu, so the option
+            // answer route cannot confirm a click yet. Until AnswerExecution owns that flow,
+            // keep it as the raw terminal card with its keys instead of a dead trust card.
+            // Pi's trust card keeps its own `pi-trust` path below.
+            const structured = detected && detected.questions.length
+              && !(kind === 'claude' && detected.kind === 'trust');
+            // Pi's trust card is answered by the dedicated `pi-trust` route. A blocked pane
+            // reaches this branch before the idle-screen branch below, so keep the wire id
+            // here as well; otherwise the card would fall into the numbered-menu option path.
+            const base = structured
+              ? promptToPendingInput(detected, {}, kind === 'pi' && detected.kind === 'trust' ? { callId: 'pi-trust' } : {})
+              : promptToPendingInput(terminalFallbackPrompt(text));
+            const identity = this.identityFor(agent.id, text, base);
             agent.pendingInput = {
-              text,
+              ...base,
               ...(identity.promptId ? { promptId: identity.promptId, verified: true } : {}),
               ...(identity.contentKey ? { contentKey: identity.contentKey } : {}),
               ...(identity.questionIndex === undefined ? {} : { questionIndex: identity.questionIndex }),
@@ -704,19 +719,20 @@ export class HerdrService extends EventEmitter {
             piScreen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
           } catch { piScreen = undefined; }
         }
-        if (piScreen !== undefined && /Trust project folder\?/.test(piScreen)) {
+        // Pi's trust menu lives only on the visible screen. The Pi adapter decides whether the
+        // screen is that gate and whether its default row is answerable here; a trust screen
+        // with a moved cursor still blocks input without producing a card.
+        const piTerminal = kind === 'pi' ? agentAdapter('pi')?.terminal : undefined;
+        const piPrompt = kind === 'pi' && piScreen !== undefined
+          ? piTerminal?.detectPrompt(piScreen, { agentStatus: agent.status, inputReady: false }) ?? null
+          : null;
+        if (kind === 'pi' && piScreen !== undefined && piTerminal?.blocksInput?.(piScreen)) {
           agent.inputReady = false;
           agent.readOnlyReason = 'Pi 正在等待目录信任确认。';
-          // Only the default "Trust" row is offered: other rows need cursor movement that the
-          // workbench cannot verify, so those stay a Herdr-terminal decision.
-          if (/^\s*[→❯›>]\s*Trust\s*$/m.test(piScreen)) {
+          if (piPrompt?.kind === 'trust' && piPrompt.questions.length) {
             const identity = this.identityFor(agent.id, piScreen, { callId: 'pi-trust' });
-            agent.pendingInput = {
-              callId: 'pi-trust',
-              questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }],
-              ...(identity.promptId ? { promptId: identity.promptId, verified: true, questionIndex: 0 } : {}),
-              ...(identity.contentKey ? { contentKey: identity.contentKey } : {}),
-            };
+            // The answer route and the client still key the Pi trust card by `pi-trust`.
+            agent.pendingInput = promptToPendingInput(piPrompt, { promptId: identity.promptId, contentKey: identity.contentKey, questionIndex: 0 }, { callId: 'pi-trust' });
           }
         }
         if (history?.source === 'native') {
@@ -868,6 +884,31 @@ export class HerdrService extends EventEmitter {
               ...(answered.length ? { answered } : {}),
               ...(uncertain ? { uncertain: true } : {}),
             };
+          }
+        }
+        // Codex's structured question lives in the rollout as `request_user_input_async`, not
+        // as an interaction block. When the pane is blocked on input and the screen is not a
+        // terminal approval, the newest native question is a candidate; it only becomes the
+        // pending card when the current screen still shows it (`identityFor` gives a promptId).
+        // Otherwise the blocked branch's terminal fallback stays as-is: never resurrect an old
+        // question just because the rollout still contains it (§7.1).
+        if (kind === 'codex' && agent.status === 'queued' && history?.source === 'native' && terminalPrompt?.kind !== 'approval') {
+          const resolved = new Set<string>();
+          for (const message of history.messages) for (const block of message.blocks) {
+            // `request_user_input_async` records `{"accepted":true}` as its tool output as
+            // soon as the question is delivered; that is not the person's answer. The real
+            // answer arrives later as a user message, so the tool result proves nothing.
+            if (block.type === 'tool' && block.id && block.status === 'done' && block.name !== 'request_user_input_async') resolved.add(block.id);
+            if (block.type === 'interaction' && block.answered) resolved.add(block.id);
+          }
+          const native = [...(history.prompts ?? [])].reverse().find(prompt => prompt.kind === 'question'
+            && !resolved.has(prompt.id)
+            && !this.answeredInputs.get(`${agent.id}\u0000${prompt.id}`)?.all);
+          if (native) {
+            const base = promptToPendingInput(native);
+            const screen = await this.visiblePromptText(actual);
+            const identity = screen ? this.identityFor(agent.id, screen, base) : null;
+            if (identity?.promptId) agent.pendingInput = promptToPendingInput(native, identity);
           }
         }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed

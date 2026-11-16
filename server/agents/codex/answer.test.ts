@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { AgentPrompt, AnswerExecutionState } from '../types.js';
+import { codexAnswer, codexVerify } from './answer.js';
+import { codexNativePrompts, codexTerminalPrompt } from './prompt.js';
+
+const approvalScreen = [
+  '  [ ! ] Action Required',
+  '',
+  '  Reason: Run the test suite to verify the adapter.',
+  '',
+  '  Command: npm test',
+  '',
+  '  › 1. Yes, proceed (y)',
+  "    2. Yes, and don't ask again for this command (p)",
+  '    3. No, and tell Codex what to do differently (esc)',
+  '',
+  '  Press enter to confirm or esc to cancel',
+].join('\n');
+
+const approval = codexTerminalPrompt(approvalScreen, { agentStatus: 'queued', inputReady: false });
+assert.ok(approval, 'fixture approval screen must parse');
+
+const noKeyScreen = [
+  'Action Required',
+  'Reason: Rebuild the server bundle.',
+  'Command: npm run build',
+  '1. Yes, proceed',
+  '2. No',
+  'Press enter to confirm or esc to cancel',
+].join('\n');
+const noKeyApproval = codexTerminalPrompt(noKeyScreen, { agentStatus: 'queued', inputReady: false });
+assert.ok(noKeyApproval, 'number-only approval screen must parse');
+
+const nativePrompt: AgentPrompt = codexNativePrompts([{
+  type: 'response_item',
+  payload: {
+    type: 'function_call',
+    name: 'request_user_input_async',
+    call_id: 'call_1',
+    arguments: JSON.stringify({ questions: [{ title: '卡顿主要发生在哪种访问方式？', options: ['电脑本机浏览器', '手机通过局域网访问', '电脑和手机都卡', '远程网络访问'] }] }),
+  },
+}])[0];
+assert.ok(nativePrompt, 'fixture native prompt must parse');
+
+const nativeScreen = [
+  '• Working (2m 01s • esc to interrupt)',
+  'Question 1/1',
+  '卡顿主要发生在哪种访问方式？',
+  '› 1. 电脑本机浏览器',
+  '  2. 手机通过局域网访问',
+  '  3. 电脑和手机都卡',
+  '  4. 远程网络访问',
+].join('\n');
+
+const state = (current: string, sent: AnswerExecutionState['sent'] = [], before = current): AnswerExecutionState => ({ before, sent, attempt: 0, current });
+
+test('approval option uses the advertised direct key', () => {
+  const execution = codexAnswer(approval, { option: 0 });
+  assert.deepEqual(execution.next(state(approvalScreen)), { kind: 'key', value: 'y' });
+  const second = codexAnswer(approval, { option: 1 });
+  assert.deepEqual(second.next(state(approvalScreen)), { kind: 'key', value: 'p' });
+  assert.equal(execution.expect.kind, 'prompt-gone');
+  assert.equal(execution.expect.fingerprint, approval.id);
+  assert.equal(execution.timeoutMs > 0, true);
+  assert.equal(execution.maxSteps >= 1, true);
+});
+
+test('approval cancel sends esc', () => {
+  const execution = codexAnswer(approval, { cancel: true });
+  assert.deepEqual(execution.next(state(approvalScreen)), { kind: 'key', value: 'esc' });
+});
+
+test('approval without shortcuts selects by number and then confirms with enter', () => {
+  const execution = codexAnswer(noKeyApproval, { option: 0 });
+  assert.equal(execution.maxSteps, 2);
+  const first = execution.next(state(noKeyScreen));
+  assert.deepEqual(first, { kind: 'key', value: '1' });
+  const second = execution.next(state(noKeyScreen, [first!]));
+  assert.deepEqual(second, { kind: 'key', value: 'enter' });
+  assert.equal(execution.next(state(noKeyScreen, [first!, second!])), undefined, 'the plan ends after two steps');
+});
+
+test('explicit key sequences are sent one step at a time', () => {
+  const execution = codexAnswer(approval, { keys: ['y'] });
+  assert.deepEqual(execution.next(state(approvalScreen)), { kind: 'key', value: 'y' });
+  assert.equal(execution.next(state(approvalScreen, [{ kind: 'key', value: 'y' }])), undefined);
+});
+
+test('native question option selects with a digit then submits', () => {
+  const execution = codexAnswer(nativePrompt, { option: 1 });
+  const first = execution.next(state(nativeScreen));
+  assert.deepEqual(first, { kind: 'key', value: '2' });
+  const second = execution.next(state(nativeScreen, [first!]));
+  assert.deepEqual(second, { kind: 'key', value: 'enter' });
+});
+
+test('native question accepts free text and cancel', () => {
+  const typed = codexAnswer(nativePrompt, { text: '电脑本机浏览器' });
+  const first = typed.next(state(nativeScreen));
+  assert.deepEqual(first, { kind: 'text', value: '电脑本机浏览器' });
+  assert.deepEqual(typed.next(state(nativeScreen, [first!])), { kind: 'key', value: 'enter' });
+  const cancelled = codexAnswer(nativePrompt, { cancel: true });
+  assert.deepEqual(cancelled.next(state(nativeScreen)), { kind: 'key', value: 'esc' });
+});
+
+test('next stops sending once the screen no longer shows the prompt', () => {
+  const execution = codexAnswer(noKeyApproval, { option: 0 });
+  assert.equal(execution.next(state('• Working (1s • esc to interrupt)')), undefined, 'a vanished prompt must not get blind keys');
+});
+
+test('an out-of-range option never throws and has no step', () => {
+  assert.equal(codexAnswer(approval, { option: 9 }).next(state(approvalScreen)), undefined);
+  assert.equal(codexAnswer({ ...nativePrompt, questions: [] }, { option: 0 }).next(state(nativeScreen)), undefined);
+});
+
+test('verify reports applied, pending and stale from before/after screens', () => {
+  assert.equal(codexVerify(approval, approvalScreen, approvalScreen), 'pending', 'the same fingerprint is still waiting');
+  assert.equal(codexVerify(approval, approvalScreen, '• Working (1s • esc to interrupt)'), 'applied', 'the prompt is gone');
+  const otherScreen = approvalScreen.replace('npm test', 'npm run build');
+  assert.equal(codexVerify(approval, approvalScreen, otherScreen), 'stale', 'another approval replaced it');
+  assert.equal(codexVerify(approval, approvalScreen, ''), 'pending', 'a blank/unavailable frame cannot confirm an answer');
+  assert.equal(codexVerify(approval, approvalScreen, '   \n '), 'pending');
+  assert.equal(codexVerify(nativePrompt, nativeScreen, nativeScreen), 'pending');
+  assert.equal(codexVerify(nativePrompt, nativeScreen, 'done'), 'applied');
+});
+
+test('verify treats a different approval as stale even between two prompts', () => {
+  const first = codexTerminalPrompt(approvalScreen, { agentStatus: 'queued', inputReady: false });
+  const second = codexTerminalPrompt(otherApprovalScreen(), { agentStatus: 'queued', inputReady: false });
+  assert.ok(first, 'first fixture parses');
+  assert.ok(second, 'second fixture parses');
+  assert.equal(codexVerify(first, approvalScreen, otherApprovalScreen()), 'stale');
+  assert.equal(codexVerify(second, otherApprovalScreen(), approvalScreen), 'stale');
+});
+
+function otherApprovalScreen(): string {
+  return approvalScreen.replace('Run the test suite to verify the adapter.', 'Delete the build directory.').replace('npm test', 'rm -rf build');
+}

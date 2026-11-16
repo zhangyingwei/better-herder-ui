@@ -558,6 +558,22 @@ details.cv-teammate > summary { cursor: pointer; }
 .cv-pending-notice { margin: 9px 0 0; color: #8a6a2f; font-size: var(--text-base); line-height: 1.6; }
 .cv-pending-retry { display: inline-flex; align-items: center; justify-content: center; height: 34px; margin-top: 8px; padding: 0 13px; border: 1px solid #e8dfcb; border-radius: var(--radius-lg); background: #fffdf9; color: #6f6450; font-size: var(--text-base); font-weight: 500; }
 .cv-pending-retry:hover:not(:disabled) { background: #f3ecdc; }
+/* Approval: the reason and the command carry the context, so the raw terminal screen
+   never becomes the card's body. Options are answers, so they stay compact and right
+   aligned on desktop; phones stack them into full-width touch rows. */
+.cv-pending-approval { padding: 14px 16px; }
+.cv-pending-approval-reason { margin: 10px 0 0; color: #5f584b; font-size: var(--text-lg); line-height: 1.6; overflow-wrap: anywhere; }
+.cv-pending-command { margin: 10px 0 0; padding: 10px 12px; max-width: 100%; max-height: 190px; overflow: auto; border: 1px solid #ece1cc; border-radius: var(--radius-lg); background: #f3eddd; color: #403b31; font: var(--text-base)/1.55 var(--cv-mono); white-space: pre; tab-size: 2; }
+.cv-pending-command code { font: inherit; }
+.cv-pending-approval-question { margin: 10px 0 0; color: #33302a; font-size: var(--text-xl); line-height: 1.55; overflow-wrap: anywhere; }
+.cv-pending-approval-options { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.cv-pending-approval-option { display: inline-flex; align-items: center; gap: 10px; min-height: 34px; max-width: 100%; padding: 6px 12px; border: 1px solid #e8dfcb; border-radius: var(--radius-lg); background: #fffdf9; color: #4b4232; text-align: left; }
+.cv-pending-approval-option:hover:not(:disabled) { background: #f3ecdc; }
+.cv-pending-approval-option.is-picked { background: #f7edda; }
+.cv-pending-approval-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.cv-pending-approval-label { display: inline-flex; align-items: center; gap: 6px; color: #33302a; font-size: calc(13.5px * var(--cv-text-scale)); font-weight: 600; overflow-wrap: anywhere; }
+.cv-pending-approval-desc { color: #857c6a; font-size: var(--text-base); line-height: 1.45; overflow-wrap: anywhere; }
+.cv-pending-key { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border: 1px solid #e2d6bd; border-radius: var(--radius-sm); background: #f7f1e3; color: #8a6a2f; font: 500 var(--text-sm)/1 var(--cv-mono); }
 /* Bottom chrome: a pending question that scrolled away gets a named pill beside "回到最新". */
 .cv-pending-jump { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; margin-right: 8px; padding: 0 13px; border: 1px solid #f0e7d5; border-radius: var(--radius-pill); background: #faf7f0; color: #6f6450; box-shadow: var(--shadow-float); font-size: var(--text-base); font-weight: 500; white-space: nowrap; }
 .cv-pending-jump svg { width: 13px; height: 13px; color: #a97c3b; }
@@ -632,6 +648,13 @@ details.cv-teammate > summary { cursor: pointer; }
   .cv-pending-jump { min-height: 44px; }
   .cv-pending { padding: 15px 14px; }
   .cv-pending-cancel { min-height: 40px; }
+  .cv-pending-approval { padding: 15px 14px; }
+  .cv-pending-approval-reason { font-size: var(--text-xl); }
+  .cv-pending-approval-options { flex-direction: column; align-items: stretch; }
+  .cv-pending-approval-option { width: 100%; min-height: 44px; justify-content: space-between; padding: 9px 12px; }
+  .cv-pending-approval-option .cv-pending-key { margin-left: auto; }
+  .cv-pending-approval-label { font-size: calc(14.5px * var(--cv-text-scale)); }
+  .cv-pending-command { max-height: 160px; }
   .cv-pending-q { font-size: var(--text-2xl); }
   .cv-pending-options button { padding: 12px; }
   .cv-pending-options strong { font-size: calc(14.5px * var(--cv-text-scale)); }

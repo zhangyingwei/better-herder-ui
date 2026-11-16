@@ -16,7 +16,7 @@
     "release:dry": "node scripts/release.mjs --dry-run",
     "start": "node build/server.mjs",
     "start:dev": "tsx server/main.ts",
-    "test": "node --import tsx --test server/*.test.ts tests/*.test.ts",
+    "test": "node --import tsx --test \"server/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "verify": "npm test && npm run build",
     "check": "tsc --noEmit"
   },

@@ -755,6 +755,14 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const [toggledOptions, setToggledOptions] = useState<string[]>([]);
   const trustInput = pendingInput.callId === 'pi-trust';
   const pendingQuestions = pendingInput.questions ?? [];
+  // The server normalizes each adapter's prompt into one of four shapes. An older server
+  // sends no kind, so fall back to what the payload itself can support: parsed questions,
+  // the legacy Pi trust call, or the terminal screen as the last resort.
+  const kind = pendingInput.kind ?? (trustInput ? 'trust' : pendingQuestions.length ? 'question' : 'terminal');
+  const isApproval = kind === 'approval';
+  const isTrust = kind === 'trust';
+  const structured = kind === 'question' || isTrust;
+  const isTerminal = kind === 'terminal';
   const pendingCallId = pendingInput.callId ?? '';
   // A multi-question AskUserQuestion renders one question per terminal screen; showing them all
   // made every click after the first land on the wrong menu. Prefer the server-identified
@@ -769,6 +777,12 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const viewIndex = activeQuestionIndex < 0 ? -1 : Math.min(questionView ?? activeQuestionIndex, questionCount - 1);
   const viewedQuestion = viewIndex >= 0 ? pendingQuestions[viewIndex] : undefined;
   const viewingActive = viewIndex === activeQuestionIndex;
+  // An approval is one command with a few direct answers; it never pages like AskUserQuestion.
+  const approvalIndex = activeQuestionIndex >= 0 ? activeQuestionIndex : 0;
+  const approvalQuestion = isApproval ? pendingQuestions[approvalIndex] : undefined;
+  const approvalAnswered = isApproval && answeredQuestions.includes(approvalIndex);
+  // A terminal fallback still accepts free text, but never pretends its screen is a question.
+  const showAnswerForm = !isApproval && !isTrust && (isTerminal || pendingQuestions.length === 0 || (!!viewedQuestion && viewedQuestion.custom !== false && !!activeQuestion && viewingActive));
   // Stay on the answered question instead of jumping ahead: a moving pointer would otherwise
   // hover-highlight the same slot on the next question and look like a carried-over selection.
   const markAnswered = (index: number) => { setAnsweredQuestions(list => list.includes(index) ? list : [...list, index]); setQuestionView(index); };
@@ -852,15 +866,33 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     void answer(attempt.input, attempt.marker, attempt.handlers);
   }
 
-  return <section className="cv-pending cv-pending-inline" aria-label="Agent 等待回答" ref={anchorRef}>
+  return <section className={`cv-pending cv-pending-inline cv-pending-${kind}`} aria-label={isApproval ? 'Agent 等待审批' : 'Agent 等待回答'} ref={anchorRef}>
     <div className="cv-pending-heading">
       <span className="cv-pending-dot" aria-hidden="true" />
-      <strong>{trustInput ? 'Pi 需要信任这个项目目录' : `${agentName} 正在等待你的回答`}</strong>
-      {questionCount > 1 && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
-      <button type="button" className="cv-pending-cancel" title={trustInput ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : '取消提问'}</button>
+      <strong>{isApproval ? `${agentName} 正在等待审批` : isTrust ? 'Pi 需要信任这个项目目录' : `${agentName} 正在等待你的回答`}</strong>
+      {questionCount > 1 && structured && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
+      <button type="button" className="cv-pending-cancel" title={isApproval ? '向 Agent 发送 Esc，拒绝这次审批' : isTrust ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : isApproval ? '取消审批' : '取消提问'}</button>
     </div>
     {pendingInput.uncertain && !answerNotice && <p className="cv-pending-notice">这道题可能已经失效；重新回答会先核对终端。</p>}
-    {viewedQuestion && <div className="cv-pending-question">
+    {isApproval && <>
+      {pendingInput.context?.reason && <p className="cv-pending-approval-reason">{pendingInput.context.reason}</p>}
+      {pendingInput.context?.command && <pre className="cv-pending-command" aria-label="待审批命令"><code>{pendingInput.context.command}</code></pre>}
+      {approvalQuestion?.question && approvalQuestion.question !== pendingInput.context?.reason && <p className="cv-pending-approval-question">{approvalQuestion.question}</p>}
+      {approvalQuestion && !approvalAnswered && <div className="cv-pending-approval-options" role="group" aria-label="审批选项">
+        {approvalQuestion.options.map((option, optionIndex) => {
+          const marker = `approval-${optionIndex}`;
+          const picked = answering === marker;
+          return <button type="button" key={option.label} className={`cv-pending-approval-option${picked ? ' is-picked' : ''}`} disabled={!connected || !!answering} onClick={() => void answer({ option: optionIndex, answered: approvalIndex }, marker, { delivered: () => markAnswered(approvalIndex) })}>
+            <span className="cv-pending-approval-copy">
+              <span className="cv-pending-approval-label">{picked && <span className="cv-spinner" />}{option.label}</span>
+              {option.description && <span className="cv-pending-approval-desc">{option.description}</span>}
+            </span>
+            {option.key && <kbd className="cv-pending-key">{option.key}</kbd>}
+          </button>;
+        })}
+      </div>}
+    </>}
+    {structured && viewedQuestion && <div className="cv-pending-question">
       <p className="cv-pending-q">{viewedQuestion.header && <span className="cv-pending-q-head">{viewedQuestion.header}</span>}{viewedQuestion.question}</p>
       {questionCount > 1 && <div className="cv-pending-nav">
         <button type="button" className="cv-pending-arrow" disabled={viewIndex <= 0 || !!answering} onClick={() => showQuestion(viewIndex - 1)}>‹ 上一题</button>
@@ -886,17 +918,17 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {viewedQuestion.multiSelect && <button type="button" className="cv-pending-submit" disabled={!connected || !!answering || !viewingActive} onClick={() => void answer({ submit: true, answered: viewIndex }, `submit-${viewIndex}`, { delivered: () => markAnswered(viewIndex) })}>{answering === `submit-${viewIndex}` ? <span className="cv-spinner" /> : '提交选择'}</button>}
       {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
     </div>}
-    {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
-    <TerminalFrame
+    {!isTerminal && pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
+    {!isApproval && <TerminalFrame
       text={pendingInput.text ?? ''}
-      keys={pendingInput.questions?.length ? [] : QUESTION_KEYS}
+      keys={structured ? [] : QUESTION_KEYS}
       busy={answering}
       disabled={!connected || !!answering}
       label="快捷回答"
       onKey={key => void answer({ keys: [key] }, key)}
-    />
-    {!trustInput && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
-    {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text', { delivered: () => { if (activeQuestion) markAnswered(activeQuestionIndex); } }); }}>
+    />}
+    {structured && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
+    {showAnswerForm && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text', { delivered: () => { if (activeQuestion) markAnswered(activeQuestionIndex); } }); }}>
       <input aria-label="回答内容" placeholder={mobileLayout ? '或输入文字回答，点发送回答按钮' : '或输入文字回答，Enter 发送'} value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} onKeyDown={event => {
         // Implicit form submission is the browser's default action for Enter here.
         if (!mobileLayout || event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;

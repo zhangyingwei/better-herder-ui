@@ -870,6 +870,49 @@ function lineOffsets(rows: object[]): number[] {
   return rows.map(row => { const at = offset; offset += Buffer.byteLength(`${JSON.stringify(row)}\n`, 'utf8'); return at; });
 }
 
+test('a migrated Claude fixture keeps the exact AgentTranscript shape', async t => {
+  const f = await fixture(t);
+  const rows = [
+    f.claude('user', { uuid: 'user-fixed', message: { role: 'user', content: 'hello' } }),
+    f.claude('assistant', { uuid: 'assistant-part', message: { id: 'assistant-fixed', role: 'assistant', model: 'claude-fixed', content: [{ type: 'thinking', thinking: 'plan' }, { type: 'text', text: 'hi' }] } }),
+  ];
+  await jsonl(f.claudePath(), rows);
+  const offsets = lineOffsets(rows);
+  // Fixed expectation: the row parsers moved into server/agents/*/parse.ts, but the
+  // published transcript must stay byte-for-byte identical to the pre-migration output.
+  assert.deepEqual(await f.read(f.input), {
+    messages: [
+      { id: 'user-fixed', panelId: 'panel', agentId: 'pane-agent', role: 'user', blocks: [{ type: 'text', text: 'hello' }], createdAt: TIME },
+      { id: 'assistant-fixed', panelId: 'panel', agentId: 'pane-agent', role: 'assistant', blocks: [{ type: 'thinking', text: 'plan' }, { type: 'text', text: 'hi' }], createdAt: TIME },
+    ],
+    model: 'claude-fixed',
+    reasoning: '',
+    background: [],
+    children: [],
+    source: 'native',
+    cursor: 0,
+    hasMore: false,
+    messageOffsets: { 'user-fixed': offsets[0], 'assistant-fixed': offsets[1] },
+  });
+});
+
+test('the reader keeps native adapter prompts alongside the message stream', async t => {
+  const f = await fixture(t);
+  await jsonl(f.codexPath(), [f.codexHeader, {
+    type: 'response_item', timestamp: TIME, payload: {
+      type: 'custom_tool_call', call_id: 'call-ask', name: 'request_user_input_async',
+      // Real rollouts write plain-string options.
+      input: JSON.stringify({ questions: [{ title: 'Pick one', options: ['A', 'B'] }] }),
+    },
+  }]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  const prompt = result.prompts?.find(item => item.id === 'call-ask');
+  assert.ok(prompt, 'the adapter prompt survives the transcript reader');
+  assert.equal(prompt.kind, 'question');
+  assert.deepEqual(prompt.questions[0]?.options.map(option => option.label), ['A', 'B']);
+});
+
 test('Claude messages carry the byte offset of their earliest record', async t => {
   const f = await fixture(t);
   const rows = [
