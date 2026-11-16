@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HerdrClient, HerdrClientError } from './herdr-client.js';
 import { expandHomePath, normalizeRelativePath, samePath } from './native-path.js';
-import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport } from './herdr-service.js';
+import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport, type TerminalMirrorProvider } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
@@ -32,6 +32,9 @@ import { checkedLabel, normalizeLine, parseQuestionMenu, parseScreen, reviewing,
 import { parseClaudeInput, pastePlaceholder, previewClaudeInput, sameClaudeInput, switchModelPrompt, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
 import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import { agentAdapter } from './agents/index.js';
+import { dispatchAnswer } from './agents/answer-dispatch.js';
+import type { AnswerChoice } from './agents/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
 import { isClaudePermissionMode, permissionModeArgs, type ClaudePermissionMode } from '../shared/permission-modes.js';
 function fail(message: string, statusCode = 400, code?: string): never { throw Object.assign(new Error(message), { statusCode, expose: true, ...(code ? { code } : {}) }); }
@@ -149,7 +152,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; /** Read-only observe mirrors for Agent terminal prompts; absent disables them. */ mirror?: TerminalMirrorProvider; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -2653,12 +2656,97 @@ export async function createApp(options: AppOptions) {
     }
     return 'unknown';
   }
+  /** The normalized choice the route parsed, or undefined when the adapter cannot express it. */
+  function choiceOf(parsed: ParsedAnswer, requestQuestionIndex: number | undefined, resolvedQuestionIndex: number | undefined): AnswerChoice | undefined {
+    const question = parsed.answered ?? requestQuestionIndex ?? resolvedQuestionIndex;
+    const at = question === undefined ? {} : { question };
+    if (parsed.cancel) return { cancel: true };
+    if (parsed.keys?.length) return { keys: parsed.keys };
+    // A toggle is a checkbox flip, not an answer: the adapter's verify cannot witness it.
+    if (parsed.option !== undefined && !parsed.toggle) return { option: parsed.option, ...at };
+    if (parsed.submit) return { submit: true, ...at };
+    if (parsed.text.trim()) return { text: parsed.text, ...at };
+    return undefined;
+  }
+  /** Keys that end a plain prompt; arrows and tab only move around it and stay on the legacy path. */
+  const completingKey = (key: string) => key === 'enter' || key === 'esc' || key === 'y' || key === 'n' || /^[0-9]$/.test(key);
+  /**
+   * Drive one answer through the Agent's `AnswerExecution`. Only a structured prompt whose
+   * identity the request just proved is eligible: the adapter plans one step at a time, the
+   * dispatcher re-reads the screen after each send, and an unconfirmed result stays retryable.
+   */
+  async function adapterAnswer(
+    target: { id: string; kind: AgentKind },
+    pending: PendingInput,
+    parsed: ParsedAnswer,
+    opts: { requestId: string; promptId?: string; questionIndex?: number },
+    beforeScreen: string,
+    expectedContentKey: string,
+    resolvedQuestionIndex: number | undefined,
+  ): Promise<AnswerResponse | undefined> {
+    const prompt = pending.prompt;
+    if (!prompt || prompt.kind === 'unknown' || !prompt.questions.length) return undefined;
+    // Pi's trust gate keeps its dedicated confirmation; Phase 2 owns moving it into the plan.
+    if (pending.callId === 'pi-trust') return undefined;
+    const adapter = agentAdapter(target.kind);
+    if (!adapter) return undefined;
+    const choice = choiceOf(parsed, opts.questionIndex, resolvedQuestionIndex);
+    if (!choice) return undefined;
+    if ('keys' in choice && !choice.keys.some(completingKey)) return undefined;
+    const execution = adapter.answer.begin(prompt, choice);
+    const dispatched = await dispatchAnswer({
+      execution,
+      paneId: target.id,
+      before: beforeScreen,
+      hooks: {
+        read: id => readVisibleScreen(id),
+        sendKeys: (id, keys) => transport.call('agent.send_keys', { target: id, keys }),
+        sendText: (id, value) => transport.call('pane.send_text', { pane_id: id, text: value }),
+      },
+      verifyMs: answerVerifyMs,
+      ...(opts.promptId ? { promptId: opts.promptId } : {}),
+      ...(resolvedQuestionIndex === undefined ? {} : { questionIndex: resolvedQuestionIndex }),
+    });
+    const marker = parsed.cancel ? 'all' : 'keys' in choice ? parsed.answered : parsed.answered ?? resolvedQuestionIndex;
+    const delivered = (): AnswerResponse => {
+      source.endAsking(target.id);
+      // Drop the blocked-screen cache so the next snapshot cannot revive the answered asking.
+      source.forgetTerminal(target.id);
+      if (marker !== undefined) source.markInputAnsweredFor(target.id, pending.callId ?? '', marker, expectedContentKey);
+      return { ok: true, outcome: 'delivered', requestId: opts.requestId, ...(dispatched.promptId ? { promptId: dispatched.promptId } : {}), ...(resolvedQuestionIndex === undefined ? {} : { questionIndex: resolvedQuestionIndex }) };
+    };
+    if (dispatched.outcome === 'applied' || (dispatched.outcome === 'stale' && dispatched.sent.length > 0)) {
+      // A screen that moved on *after* our keys is how Claude advances to the next question
+      // in a multi-question prompt; the legacy path also treats a changed asking as delivered.
+      return delivered();
+    }
+    if (dispatched.outcome === 'stale') {
+      // The asking was replaced before anything was sent: refuse instead of acting on it.
+      await source.refreshFresh();
+      fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
+    }
+    if (dispatched.sent.length > 0) {
+      // Claude can end a single-select answer on "Review your answers", which the current
+      // plans do not walk. Confirm that page only when a fresh read shows it; the adapter
+      // still planned every answering key above and the answer was not left pending.
+      const review = await reviewMenu(target.id);
+      if (review) {
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves((review.submit ?? review.current) - review.current), 'enter'] });
+        source.forgetTerminal(target.id);
+        if (await waitForAnswer(target.id, pending, expectedContentKey, 'completion') === 'delivered') return delivered();
+      }
+    }
+    // The keys may have landed. Retire this asking so a retry re-reads the terminal instead
+    // of pressing the same key onto a screen that already moved.
+    source.endAsking(target.id);
+    fail('无法确认回答是否生效，请检查对话内容后重试。', 502, 'answer_unknown');
+  }
   /**
    * Answer a pending terminal question. `newPath` (a requestId was supplied) adds identity
    * checks, a receipt, a per-Agent lock and post-send verification; without it every branch
    * keeps the legacy behaviour, including the immediate answered marker.
    */
-  async function answerQuestion(agentId: string, parsed: ParsedAnswer, opts: { newPath: boolean; promptId: string; requestId: string }): Promise<AnswerResponse | { ok: true }> {
+  async function answerQuestion(agentId: string, parsed: ParsedAnswer, opts: { newPath: boolean; promptId: string; requestId: string; contentKey: string; questionIndex?: number }): Promise<AnswerResponse | { ok: true }> {
     const { keys, text: answer, option, cancel = false, toggle = false, submit = false, answered: answeredIndex } = parsed;
     await ready(); await source.refreshFresh(); const target = agent(agentId);
     if (!target.pendingInput) fail('Agent 当前不在等待回答', 409, opts.newPath ? 'not_waiting' : undefined);
@@ -2669,8 +2757,10 @@ export async function createApp(options: AppOptions) {
     let currentPromptId = opts.promptId;
     let questionIndex = pending.questionIndex;
     let preShape: PromptShape | null = null;
+    let beforeScreen = '';
     if (opts.newPath) {
       const screen = await readVisibleScreen(target.id);
+      beforeScreen = screen;
       const identity = source.digestFor(target.id, screen, pending);
       expectedContentKey = identity.contentKey;
       preShape = identity.shape;
@@ -2683,8 +2773,26 @@ export async function createApp(options: AppOptions) {
         await source.refreshFresh();
         fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
       }
+      // AnswerRequestV2 carries the asking it was rendered from; a moved screen refuses the
+      // answer instead of acting on whatever the terminal shows now.
+      if (opts.contentKey && opts.contentKey !== identity.contentKey) {
+        await source.refreshFresh();
+        fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
+      }
+      if (opts.questionIndex !== undefined && identity.questionIndex !== undefined && opts.questionIndex !== identity.questionIndex) {
+        await source.refreshFresh();
+        fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
+      }
       currentPromptId = identity.promptId || opts.promptId;
     }
+    // A structured prompt whose identity still matches is answered by its adapter plan; the
+    // dispatcher re-reads the screen between steps. Raw terminal prompts and choices the
+    // adapter cannot confirm (toggle, bare navigation keys) keep the legacy route below.
+    if (opts.newPath) {
+      const exact = await adapterAnswer(target, pending, parsed, { requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(opts.questionIndex === undefined ? {} : { questionIndex: opts.questionIndex }) }, beforeScreen, expectedContentKey, questionIndex);
+      if (exact) return exact;
+    }
+
     // A delivered answer is hidden from the snapshot until Claude writes its tool result, so a
     // refresh or Agent switch cannot re-show a question whose terminal menu is already gone.
     let delivered: number | 'all' | undefined;
@@ -2896,6 +3004,13 @@ export async function createApp(options: AppOptions) {
     if (requestId && !/^[A-Za-z0-9._-]{8,128}$/.test(requestId)) fail('回答请求标识无效');
     const promptId = input.promptId === undefined ? '' : text(input.promptId, 64);
     if (promptId && !/^[a-f0-9]{16}$/.test(promptId)) fail('回答标识无效');
+    // AnswerRequestV2 also echoes the question's content key and the question it answers.
+    const contentKey = input.contentKey === undefined ? '' : text(input.contentKey, 64);
+    if (contentKey && !/^[a-f0-9]{16}$/.test(contentKey)) fail('回答内容标识无效');
+    const requestQuestionIndex = input.questionIndex;
+    if (requestQuestionIndex !== undefined && (!Number.isInteger(requestQuestionIndex) || (requestQuestionIndex as number) < 0)) fail('题目序号无效');
+    // `answered` is the pre-V2 spelling of the same field; two different indexes are ambiguous.
+    if (answeredIndex !== undefined && requestQuestionIndex !== undefined && answeredIndex !== requestQuestionIndex) fail('题目序号无效');
     const parsed: ParsedAnswer = {
       keys, text: answer,
       ...(option === undefined ? {} : { option: option as number }),
@@ -2926,9 +3041,9 @@ export async function createApp(options: AppOptions) {
         }
       }
     }
-    if (!requestId) return answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '' });
+    if (!requestId) return answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '', contentKey: '' });
     // ONE REQUEST ID, ONE PAYLOAD. A different payload under the same id is refused, never sent.
-    const digest = createHash('sha256').update(JSON.stringify([request.params.id, promptId, answeredIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify([request.params.id, promptId, contentKey, answeredIndex ?? null, requestQuestionIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
     for (const [id, value] of answers) if (value.expires <= Date.now()) answers.delete(id);
     const key = answerKey(request.params.id, requestId);
     const previous = answers.get(key);
@@ -2943,7 +3058,7 @@ export async function createApp(options: AppOptions) {
     }
     // Write the receipt before anything can reach the terminal.
     const submission: AnswerSubmission = { digest, expires: Date.now() + answerReceiptTtl, result: Promise.resolve({ ok: true } as const) };
-    const result = withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: true, promptId, requestId }));
+    const result = withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: true, promptId, requestId, contentKey, ...(requestQuestionIndex === undefined ? {} : { questionIndex: requestQuestionIndex as number }) }));
     submission.result = result;
     answers.set(key, submission);
     result.then(
