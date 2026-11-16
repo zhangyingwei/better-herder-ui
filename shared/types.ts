@@ -105,6 +105,10 @@ export interface AnswerRequest {
   cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number;
   requestId?: string;
   promptId?: string;
+  /** V2 asking identity; the server refuses an answer whose screen moved. */
+  contentKey?: string;
+  /** V2 question index, for multi-question prompts. */
+  questionIndex?: number;
   /** The failed message whose terminal frame these keys act on, when no question is pending. */
   pendingId?: string;
 }

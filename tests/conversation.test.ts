@@ -12,6 +12,9 @@ import { chromium } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
 import type { AgentCapability, AgentPrompt, AnswerRequest, SlashCommand } from '../shared/types.js';
 
+/** The answer route's V2 identity fields ride on `AnswerRequest` before the shared type catches up. */
+type AnswerPayload = AnswerRequest & { contentKey?: string; questionIndex?: number };
+
 const filename = fileURLToPath(new URL('../src/components/Conversation.tsx', import.meta.url));
 const compiled: { exports: Record<string, any> } = { exports: {} };
 if (existsSync(filename)) {
@@ -834,11 +837,11 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       });
       const show = (promptId: string, contentKey?: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: pending(promptId, contentKey) })})`);
       const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       const card = app.page.locator('.cv-pending-inline');
 
       // Submitting: the card stays, the clicked option spins, and the payload carries the identity.
-      await show('abcdef0123456789');
+      await show('abcdef0123456789', '1111111111111111');
       await card.waitFor();
       await queue({ outcome: 'delivered', delay: 250 });
       await card.locator('.cv-pending-options button').first().click();
@@ -847,12 +850,14 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
       const first = (await answers())[0];
       assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.contentKey, '1111111111111111', `${width}px: the payload echoes the asking it rendered`);
+      assert.equal(first.questionIndex, 0, `${width}px: the payload names the question it answers`);
       assert.equal(first.option, 0);
       assert.ok(first.requestId, 'every attempt carries its own request id');
       assert.match(first.requestId, /^[0-9a-f][0-9a-f-]{35}$/);
 
       // Unknown: the card and options stay, and retry sends the current prompt with a new id.
-      await show('fedcba9876543210');
+      await show('fedcba9876543210', '2222222222222222');
       await card.locator('.cv-pending-options button').nth(1).waitFor();
       await queue({ error: { message: '无法确认回答是否生效。', status: 502, code: 'answer_unknown' } });
       await card.locator('.cv-pending-options button').nth(1).click();
@@ -860,12 +865,14 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       assert.equal(await card.locator('.cv-pending-retry').count(), 1, `${width}px: unknown must offer a retry`);
       assert.equal(await card.locator('.cv-pending-options button').count(), 2, 'options remain after an unknown outcome');
       const beforeRetry = (await answers()).length;
-      await show('0123456789abcdef');
+      await show('0123456789abcdef', '2222222222222222');
       await queue({ outcome: 'delivered' });
       await card.locator('.cv-pending-retry').click();
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
       const retried = (await answers())[beforeRetry];
       assert.equal(retried.promptId, '0123456789abcdef', 'a retry reads the current prompt');
+      assert.equal(retried.contentKey, '2222222222222222', `${width}px: a retry carries the current asking`);
+      assert.equal(retried.questionIndex, 0, `${width}px: a retry keeps the question index`);
       assert.notEqual(retried.requestId, first.requestId, 'a retry is a new attempt');
 
       // Stale: explain the refresh without claiming the question was answered.
@@ -907,7 +914,7 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       const approval = (promptId: string) => ({
         ...props().agent, status: 'queued' as const, inputReady: false,
         pendingInput: {
-          kind: 'approval' as const, callId: 'codex-approval', promptId, contentKey: 'approval-content', questionIndex: 0, verified: true,
+          kind: 'approval' as const, callId: 'codex-approval', promptId, contentKey: 'aaaaaaaaaaaaaaaa', questionIndex: 0, verified: true,
           context: { reason: 'APPROVAL_REASON 需要写入构建产物。', command },
           questions: [{ question: 'APPROVAL_QUESTION 允许执行吗？', options: [
             { label: '允许一次', key: 'y' },
@@ -918,7 +925,7 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       });
       const show = (promptId: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: approval(promptId) })})`);
       const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       const card = app.page.locator('.cv-pending-inline');
 
       await show('abcdef0123456789');
@@ -952,6 +959,8 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       const first = (await answers())[0];
       assert.equal(first.option, 0, `${width}px: an approval sends the chosen option`);
       assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.contentKey, 'aaaaaaaaaaaaaaaa', `${width}px: an approval echoes its asking`);
+      assert.equal(first.questionIndex, 0, `${width}px: an approval names its question index`);
       assert.equal(first.answered, 0);
       assert.match(first.requestId ?? '', /^[0-9a-f][0-9a-f-]{35}$/);
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
@@ -968,6 +977,8 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       await app.page.keyboard.press('Enter');
       await app.page.waitForFunction('window.qa.answers.length === 3');
       assert.equal((await answers())[2].promptId, 'fedcba9876543210', `${width}px: the retry reads the current approval`);
+      assert.equal((await answers())[2].contentKey, 'aaaaaaaaaaaaaaaa', `${width}px: the retry keeps the asking identity`);
+      assert.equal((await answers())[2].questionIndex, 0, `${width}px: the retry keeps the question index`);
       assert.notEqual((await answers())[2].requestId, first.requestId, 'the retry is a new attempt');
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
@@ -984,7 +995,7 @@ test('a trust prompt is one readable choice on desktop and phone', { timeout: 90
       };
       const agent = {
         ...props().agent, kind: 'pi' as const, name: 'Pi', status: 'queued' as const, inputReady: false,
-        pendingInput: { kind: 'trust' as const, callId: 'pi-trust', promptId: 'trust-screen', contentKey: 'trust-content', questions, prompt },
+        pendingInput: { kind: 'trust' as const, callId: 'pi-trust', promptId: 'trust-screen', contentKey: 'cccccccccccccccc', questions, prompt },
       };
       await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
       const card = app.page.locator('.cv-pending-inline');
@@ -1004,10 +1015,12 @@ test('a trust prompt is one readable choice on desktop and phone', { timeout: 90
 
       await option.click();
       await app.page.waitForFunction('window.qa.answers.length === 1');
-      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerRequest[])[0]!;
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
       assert.equal(answer.option, 0, `${width}px: trust sends its only option`);
       assert.equal(answer.answered, 0);
       assert.equal(answer.promptId, 'trust-screen', `${width}px: the card echoes the verified prompt identity`);
+      assert.equal(answer.contentKey, 'cccccccccccccccc', `${width}px: the card echoes the asking it rendered`);
+      assert.equal(answer.questionIndex, undefined, `${width}px: no question index is invented when the server sent none`);
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
@@ -1026,7 +1039,7 @@ test('phones submit a free-text answer only from its button', { timeout: 60000 }
       const form = app.page.locator('.cv-pending-answer');
       await form.waitFor();
       const input = form.locator('input');
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       await input.fill('自由回答');
       await input.press('Enter');
       if (mobile) {

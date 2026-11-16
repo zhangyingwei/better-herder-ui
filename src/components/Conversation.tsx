@@ -831,8 +831,16 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     if (answering) return 'failed';
     setAnswering(marker); setAnswerError(''); setAnswerNotice(''); setRetry(null);
     // Every attempt gets a fresh id; a retry after an unknown outcome must re-read the question
-    // (the server refuses a stale promptId) instead of repeating a blind key press.
-    const payload: AnswerRequest = { ...input, requestId: createRequestId(), ...(pendingInput.promptId ? { promptId: pendingInput.promptId } : {}) };
+    // (the server refuses a stale promptId/contentKey) instead of repeating a blind key press.
+    // `contentKey` and `questionIndex` let the answer route prove it still acts on the asking the
+    // card rendered; the shared `AnswerRequest` type predates those V2 fields.
+    const payload: AnswerRequest & { contentKey?: string; questionIndex?: number } = {
+      ...input,
+      requestId: createRequestId(),
+      ...(pendingInput.promptId ? { promptId: pendingInput.promptId } : {}),
+      ...(pendingInput.contentKey ? { contentKey: pendingInput.contentKey } : {}),
+      ...(pendingInput.questionIndex !== undefined ? { questionIndex: pendingInput.questionIndex } : {}),
+    };
     const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
     let timer = 0;
     try {
