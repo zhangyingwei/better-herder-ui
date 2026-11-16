@@ -75,7 +75,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   get snapshotCalls() { return this.calls.filter(call => call.method === 'session.snapshot').length; }
 }
 
-async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => []) {
+async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }) {
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
@@ -110,7 +110,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
     return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
-  }, browserPaneDiscovery);
+  }, browserPaneDiscovery, codexSessions);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, transcriptCalls, readGates, unavailable, transient, missing };
 }
@@ -756,6 +756,57 @@ test('a Codex Agent without agent_session keeps its startup banner hidden until 
   assert.equal(snapshot.agents[0].historySource, 'terminal');
   assert.equal(snapshot.messages.length, 1);
   assert.match(JSON.stringify(snapshot.messages[0].blocks), /收到/, 'the terminal conversation is visible once the Agent was prompted');
+});
+
+test('a Codex Agent without agent_session adopts the one unambiguous native thread', async t => {
+  const session = '33333333-3333-4333-8333-333333333333';
+  const matches: Array<Record<string, unknown>> = [];
+  const f = await fixture(t, async () => [], {
+    active: async input => { matches.push({ ...input, exclude: [...(input.exclude ?? [])] }); return [{ id: session, path: '/codex/rollout' }]; },
+    match: async () => undefined,
+    children: async () => [],
+  });
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-fallback', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'working' }]);
+  f.history.set(initial.pane_id, transcript(initial.pane_id, initial.tab_id));
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].sessionId, session, 'the pane now names the native thread');
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(initial.pane_id, initial.tab_id));
+  assert.equal(f.transcriptCalls[0].session.value, session);
+  assert.equal(matches.length, 1);
+
+  // Herdr still reports nothing, but an idle pane keeps the thread it already adopted.
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'idle' }]);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].historySource, 'native');
+  assert.equal(f.service.snapshot().agents[0].sessionId, session);
+});
+
+test('an ambiguous Codex cwd stays on the terminal instead of borrowing another pane thread', async t => {
+  const f = await fixture(t, async () => [], {
+    active: async () => [
+      { id: '55555555-5555-4555-8555-555555555555', path: '/codex/one' },
+      { id: '66666666-6666-4666-8666-666666666666', path: '/codex/two' },
+    ],
+    match: async () => undefined,
+    children: async () => [],
+  });
+  const first = pane(f.cwd, 'native-workspace:tab-7:codex-amb-1', 'codex');
+  const second = pane(f.cwd, 'native-workspace:tab-7:codex-amb-2', 'codex');
+  const { agent_session: _a, ...one } = first;
+  const { agent_session: _b, ...two } = second;
+  f.api.native = nativeSnapshot([{ ...one, agent_status: 'working' }, { ...two, agent_status: 'working' }]);
+  f.api.terminal.set(first.pane_id, 'OpenAI Codex v0.169\n> 第一段\n完成\n');
+  f.api.terminal.set(second.pane_id, 'OpenAI Codex v0.169\n> 第二段\n完成\n');
+  f.service.markPrompted(first.pane_id);
+  f.service.markPrompted(second.pane_id);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.agents.map(agent => agent.sessionId), [undefined, undefined]);
+  assert.deepEqual(snapshot.agents.map(agent => agent.historySource), ['terminal', 'terminal']);
 });
 
 test('Pi trust is detected even when its session file exists but has no messages', async t => {

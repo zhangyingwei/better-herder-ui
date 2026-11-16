@@ -16,6 +16,9 @@ export interface ConfigPickerProps {
   /** Test-only opening aid; the composer uses the trigger. */
   defaultOpen?: boolean;
   onApply: (patch: ConfigPatch) => void;
+  /** Drops a change still queued behind the running turn; absent when there is nothing to drop. */
+  onCancel?: () => void | Promise<void>;
+  cancelling?: boolean;
 }
 
 /** Compact trigger label; the picker itself keeps the full name. */
@@ -50,7 +53,7 @@ export function levelHint(level: string): string {
   return LEVEL_HINTS[level] ?? '';
 }
 
-export function ConfigPicker({ capability, model, reasoning, pending, connected, busy, mobile, defaultOpen = false, onApply }: ConfigPickerProps) {
+export function ConfigPicker({ capability, model, reasoning, pending, connected, busy, mobile, defaultOpen = false, onApply, onCancel, cancelling = false }: ConfigPickerProps) {
   const displayModel = pending?.model !== undefined ? pending.model : model;
   const displayReasoning = pending?.reasoning !== undefined ? pending.reasoning : reasoning;
   const [open, setOpen] = useState(defaultOpen);
@@ -86,6 +89,10 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
       : pending?.state === 'queued' || busy
         ? '将在当前轮次结束后生效。'
         : '';
+  // Only a change still waiting for its turn can be dropped; one already being typed cannot.
+  const cancelControl = pending?.state === 'queued' && onCancel
+    ? <button type="button" className="cv-config-cancel" aria-busy={cancelling || undefined} disabled={cancelling} onClick={() => void onCancel()}>{cancelling ? '取消中…' : '取消切换'}</button>
+    : null;
 
   function show() {
     setDraftModel(displayModel);
@@ -140,8 +147,8 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     <SegmentedControl value={draftReasoning} onChange={chooseLevel} label="思考强度" size="sm" disabled={disabled} options={levels.map(level => ({ value: level, label: level }))} />
     <p className="cv-config-level-hint" aria-live="polite">{levelIndex >= 0 ? levelHint(draftReasoning) : '未选择时由 CLI 决定'}</p>
   </section></div>;
-  const statusDesktop = status ? <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status}</span>{retryMode && <button type="button" className="cv-config-apply" onClick={retry}>重试</button>}</footer> : null;
-  const statusMobile = status ? <div className="cv-config-sheet-status" role="status"><span>{status}</span>{retryMode && <button type="button" className="cv-config-sheet-retry" onClick={retry}>重试</button>}</div> : null;
+  const statusDesktop = status ? <footer className="cv-config-footer"><span className="cv-config-status" role="status">{status}</span>{cancelControl}{retryMode && <button type="button" className="cv-config-apply" onClick={retry}>重试</button>}</footer> : null;
+  const statusMobile = status ? <div className="cv-config-sheet-status" role="status"><span>{status}</span>{cancelControl}{retryMode && <button type="button" className="cv-config-sheet-retry" onClick={retry}>重试</button>}</div> : null;
 
   return <div className="cv-config">
     <button ref={triggerRef} type="button" className="cv-config-trigger" aria-label={triggerLabel} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => open ? close() : show()}>

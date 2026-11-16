@@ -4,6 +4,7 @@ import { api } from '../api';
 import { userErrorText } from '../error-copy';
 import { takeTerminalFrames } from '../terminal-frame-meter';
 import { InlineNotice } from './Notices';
+import { Icon } from '../ui';
 import './terminal-pane.css';
 
 /**
@@ -17,13 +18,28 @@ const GhosttyTerminal = lazy(() => import('@gkoreli/ghostty-vt-js/react').then(m
 
 type EngineState = 'loading' | 'ready' | 'error';
 
-export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile: boolean }) {
+export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: {
+  pane: Pick<TerminalPane, 'id'>;
+  mobile: boolean;
+  /** An Agent's CLI sits inside a conversation; this pill returns to the transcript. */
+  back?: { label: string; onBack: () => void };
+  label?: string;
+  /**
+   * The Agent TUIs draw with absolute cursor moves in the normal screen, so
+   * their viewport never grows terminal scrollback. They do understand
+   * PageUp/PageDown, so the wheel and a phone swipe are translated to those
+   * keys instead of moving an empty buffer. Plain terminals keep the engine's
+   * own scrollback and wheel scrolling.
+   */
+  scrollWithKeys?: boolean;
+}) {
   const [engine, setEngine] = useState<EngineState>('loading');
   const [engineError, setEngineError] = useState('');
   const [ticket, setTicket] = useState('');
   const [ticketError, setTicketError] = useState('');
   const [failure, setFailure] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const stageRef = useRef<HTMLDivElement>(null);
   // The overlay counts output frames that actually reached this pane. Ghostty's
   // render loop runs every rAF tick (120 on a ProMotion display) even with no
   // new content, so its own frame callback would overstate the update rate.
@@ -45,6 +61,109 @@ export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile:
     }, 500);
     return () => window.clearInterval(timer);
   }, [pane.id]);
+
+  // Phones have no wheel event, and an Agent TUI keeps its scroll in its own
+  // model instead of terminal scrollback. Translate a vertical swipe (and the
+  // desktop wheel for that view) into the keys the TUI already understands;
+  // a plain terminal turns the swipe into a wheel so Ghostty scrolls its
+  // scrollback. The listener sits on the stage, before Ghostty's host handler.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const host = () => stage.querySelector<HTMLElement>('.terminal-pane-host');
+    const pageKey = (key: 'PageUp' | 'PageDown') => {
+      const target = host();
+      if (!target) return;
+      (target.querySelector('textarea') ?? target).dispatchEvent(new KeyboardEvent('keydown', {
+        key, code: key, bubbles: true, cancelable: true,
+      }));
+    };
+    const wheelStep = 100;
+    const touchStep = 120;
+    let wheelAccumulator = 0;
+    let touchAccumulator = 0;
+    let tracking = false;
+    let scrolled = false;
+    let lastX = 0;
+    let lastY = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (!scrollWithKeys || event.ctrlKey) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      const delta = event.deltaY * unit;
+      if (!delta) return;
+      event.preventDefault();
+      event.stopPropagation();
+      wheelAccumulator += delta;
+      let sent = 0;
+      while (Math.abs(wheelAccumulator) >= wheelStep && sent < 3) {
+        pageKey(wheelAccumulator < 0 ? 'PageUp' : 'PageDown');
+        wheelAccumulator -= Math.sign(wheelAccumulator) * wheelStep;
+        sent += 1;
+      }
+      if (sent >= 3) wheelAccumulator = 0;
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) { tracking = false; return; }
+      const touch = event.touches[0]!;
+      lastX = touch.clientX; lastY = touch.clientY;
+      touchAccumulator = 0;
+      scrolled = false;
+      tracking = true;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (!tracking || event.touches.length !== 1) return;
+      const touch = event.touches[0]!;
+      const dy = lastY - touch.clientY;
+      const dx = lastX - touch.clientX;
+      // Keep taps working: only a deliberate vertical drag becomes a scroll.
+      if (Math.abs(dy) < 8) return;
+      // A horizontal drag belongs to the pane swipe, not to scrolling.
+      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+        lastX = touch.clientX; lastY = touch.clientY;
+        return;
+      }
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+      scrolled = true;
+      lastX = touch.clientX; lastY = touch.clientY;
+      const target = host();
+      if (!target) return;
+      if (scrollWithKeys) {
+        touchAccumulator += dy;
+        let sent = 0;
+        while (Math.abs(touchAccumulator) >= touchStep && sent < 2) {
+          pageKey(touchAccumulator > 0 ? 'PageDown' : 'PageUp');
+          touchAccumulator -= Math.sign(touchAccumulator) * touchStep;
+          sent += 1;
+        }
+        if (sent >= 2) touchAccumulator = 0;
+      } else {
+        target.dispatchEvent(new WheelEvent('wheel', {
+          deltaY: dy, deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+          bubbles: true, cancelable: true, clientX: touch.clientX, clientY: touch.clientY,
+        }));
+      }
+    };
+    // A swipe must not end as a synthetic click on a terminal link.
+    const onTouchEnd = (event: TouchEvent) => {
+      if (scrolled && event.cancelable) event.preventDefault();
+      tracking = false;
+      touchAccumulator = 0;
+      scrolled = false;
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    stage.addEventListener('touchstart', onTouchStart, { passive: true });
+    stage.addEventListener('touchmove', onTouchMove, { passive: false });
+    stage.addEventListener('touchend', onTouchEnd, { passive: false });
+    stage.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      stage.removeEventListener('wheel', onWheel, { capture: true });
+      stage.removeEventListener('touchstart', onTouchStart);
+      stage.removeEventListener('touchmove', onTouchMove);
+      stage.removeEventListener('touchend', onTouchEnd);
+      stage.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [pane.id, scrollWithKeys]);
 
   // The WASM is one static file; preflight it here so a missing asset is a
   // sentence in the pane instead of an unhandled rejection inside the widget.
@@ -88,8 +207,9 @@ export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile:
         ? { text: failure, retry: true }
         : undefined;
 
-  return <div className="terminal-pane" role="region" aria-label="终端分屏">
-    <div className="terminal-pane-stage">
+  return <div className="terminal-pane" role="region" aria-label={label || '终端分屏'}>
+    <div className="terminal-pane-stage" ref={stageRef}>
+      {back && <button type="button" className="terminal-pane-back" onClick={back.onBack}><Icon name="back" size={12} />{back.label}</button>}
       {engine === 'ready' && ticket && <Suspense fallback={<div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}>
         <GhosttyTerminal
           key={`${pane.id}:${attempt}`}
@@ -103,11 +223,16 @@ export function TerminalPaneView({ pane, mobile }: { pane: TerminalPane; mobile:
             // face (installed on this machine); "SFMono-Regular" is a PostScript
             // name Canvas cannot match, which silently fell through to Menlo.
             fontFamily: '"Symbols Nerd Font Mono", "JetBrains Mono", "Fira Code", Hack, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple Color Emoji", "Segoe UI Emoji", monospace',
-            fontSize: mobile ? 11 : 13,
+            // Phones read the transcript at 16px, so an 11px grid made the
+            // Agent's CLI look like a debug overlay. 14px keeps roughly 45
+            // columns on a 390pt screen; the pane reflows when we take control.
+            fontSize: mobile ? 14 : 13,
             lineHeight: 1.2,
             padding: 6,
             cursorBlink: true,
-            scrollback: 0,
+            // Keep enough history for the wheel/trackpad to move through a
+            // normal-screen TUI. 0 made every gesture a no-op.
+            scrollback: 5000,
             // The workbench is a warm light surface; the terminal uses the same
             // paper/ink tokens instead of a second dark theme. ANSI colours are
             // the warm equivalents of the danger, accent, warning and link tokens.

@@ -5,6 +5,7 @@ import {
   CLAUDE_INPUT_PREVIEW_CHARS,
   normalizeClaudeInput,
   parseClaudeInput,
+  pastePlaceholder,
   previewClaudeInput,
   sameClaudeInput,
   type ClaudeInputState,
@@ -102,6 +103,16 @@ test('a pasted-text or image placeholder is a draft that must be handled in the 
   assert.deepEqual(parseClaudeInput(frame('❯ [Image #1]')), {
     kind: 'draft', content: '[Image #1]', clearable: false, reason: 'placeholder',
   });
+});
+
+test('a paste placeholder keeps the row count the send path can compare', () => {
+  // `+3 lines` means four rows in all, matching a message plus its attachment references.
+  assert.deepEqual(pastePlaceholder('[Pasted text #1 +3 lines]'), { text: '[Pasted text #1 +3 lines]', lines: 4 });
+  // A one-row paste carries no count, and other rows are not a placeholder at all.
+  assert.deepEqual(pastePlaceholder('[Pasted text #2]'), { text: '[Pasted text #2]' });
+  assert.equal(pastePlaceholder('[Image #1]'), null);
+  assert.equal(pastePlaceholder('before [Pasted text #1 +3 lines] after'), null);
+  assert.equal(pastePlaceholder(''), null);
 });
 
 test('bash mode is never offered for clearing', () => {

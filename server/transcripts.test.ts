@@ -515,6 +515,83 @@ test('Codex event-only native messages have stable session-based IDs across read
   assert.deepEqual((await f.read({ ...f.input, kind: 'codex' })).messages[0], first.messages[0]);
 });
 
+test('Codex subagent rollouts become child agents with their own status and messages', async t => {
+  const f = await fixture(t);
+  const doneId = '33333333-3333-4333-8333-333333333333';
+  const liveId = '44444444-4444-4444-8444-444444444444';
+  const childPath = (started: string, id: string) => join(f.roots.codex, '2026', '10', '28', `rollout-2026-10-28T${started}-${id}.jsonl`);
+  await jsonl(f.codexPath(), [f.codexHeader]);
+  await jsonl(childPath('01-00-01', doneId), [
+    { type: 'session_meta', timestamp: TIME, payload: { id: doneId, cwd: f.cwd, thread_source: 'subagent', parent_thread_id: SESSION, agent_nickname: 'Cicero' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'child-user', role: 'user', content: [{ type: 'input_text', text: '只读审计' }] } },
+    { type: 'event_msg', timestamp: TIME, payload: { type: 'task_started' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'child-answer', role: 'assistant', content: [{ type: 'output_text', text: '审计完成' }] } },
+    { type: 'event_msg', timestamp: TIME, payload: { type: 'task_complete' } },
+  ]);
+  await jsonl(childPath('01-00-02', liveId), [
+    { type: 'session_meta', timestamp: TIME, payload: { id: liveId, cwd: f.cwd, thread_source: 'subagent', parent_thread_id: SESSION, agent_nickname: 'Parfit' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'child-live', role: 'user', content: [{ type: 'input_text', text: '继续检查' }] } },
+    { type: 'event_msg', timestamp: TIME, payload: { type: 'task_started' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'reasoning', id: 'child-thinking', summary: [{ type: 'summary_text', text: '还在工作' }] } },
+  ]);
+  // A child of another parent is never folded into this Agent.
+  await jsonl(childPath('01-00-03', OTHER), [
+    { type: 'session_meta', timestamp: TIME, payload: { id: OTHER, cwd: f.cwd, thread_source: 'subagent', parent_thread_id: '99999999-9999-4999-8999-999999999999', agent_nickname: '别家' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'other-child', role: 'assistant', content: [{ type: 'output_text', text: 'PRIVATE' }] } },
+  ]);
+
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages, [], 'a subagent never leaks into the parent conversation');
+  assert.deepEqual(result.children?.map(child => [child.agent.id, child.agent.name, child.agent.kind, child.agent.status]), [
+    [`pane-agent:subagent:${doneId}`, 'Cicero', 'codex', 'done'],
+    [`pane-agent:subagent:${liveId}`, 'Parfit', 'codex', 'running'],
+  ]);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE'));
+  const [done, live] = result.children!;
+  assert.equal(done.agent.parentAgentId, 'pane-agent');
+  assert.equal(done.agent.panelId, 'panel');
+  assert.equal(done.agent.inputReady, false);
+  assert.match(done.agent.readOnlyReason ?? '', /子代理/);
+  assert.deepEqual(done.messages.map(message => [message.id, message.agentId, message.role]), [
+    ['child-user', done.agent.id, 'user'], ['child-answer', done.agent.id, 'assistant'],
+  ]);
+  assert.deepEqual(done.messages.map(message => message.blocks), [
+    [{ type: 'text', text: '只读审计' }], [{ type: 'text', text: '审计完成' }],
+  ]);
+  assert.deepEqual(live.messages.map(message => message.blocks), [
+    [{ type: 'text', text: '继续检查' }], [{ type: 'thinking', text: '还在工作' }],
+  ]);
+  assert.deepEqual(Object.keys(done.window?.offsets ?? {}).sort(), ['child-answer', 'child-user']);
+  assert.match(done.window!.identity, /^pane-agent:subagent:[^:]+:/);
+});
+
+test('Codex child growth refreshes the parent cache while the parent log is unchanged', async t => {
+  const f = await fixture(t);
+  const childId = '33333333-3333-4333-8333-333333333333';
+  const child = join(f.roots.codex, '2026', '10', '28', `rollout-2026-10-28T01-00-01-${childId}.jsonl`);
+  await jsonl(f.codexPath(), [f.codexHeader]);
+  const rows = [
+    { type: 'session_meta', timestamp: TIME, payload: { id: childId, cwd: f.cwd, thread_source: 'subagent', parent_thread_id: SESSION, agent_nickname: 'Cicero' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'child-first', role: 'assistant', content: [{ type: 'output_text', text: '第一段' }] } },
+    { type: 'event_msg', timestamp: TIME, payload: { type: 'task_started' } },
+  ];
+  await jsonl(child, rows);
+  const first = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(first.children?.[0].agent.status, 'running');
+  assert.equal(first.children?.[0].messages.length, 1);
+
+  await appendFile(child, [
+    JSON.stringify({ type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'child-later', role: 'assistant', content: [{ type: 'output_text', text: '第二段' }] } }),
+    JSON.stringify({ type: 'event_msg', timestamp: TIME, payload: { type: 'task_complete' } }),
+  ].join('\n') + '\n');
+  const second = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(second.children?.[0].agent.status, 'done', 'the completion event lands without waiting for the parent log');
+  assert.deepEqual(second.children?.[0].messages.map(message => message.id), ['child-first', 'child-later']);
+  assert.notEqual(second.children?.[0].window?.identity, first.children?.[0].window?.identity, 'the child window identity follows its file stamp');
+  assert.deepEqual(second.messages, first.messages);
+});
+
 test('Pi exact path validates the header and projects only the active parentId branch', async t => {
   const f = await fixture(t);
   const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: TIME, message });

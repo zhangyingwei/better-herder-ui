@@ -68,6 +68,8 @@ export interface ConversationProps {
   /** Sends the draft already in the box first, then this message once that turn ends. */
   onPendingSubmitResend: (id: string) => Promise<void>;
   onConfigure: (patch: { model?: string; reasoning?: string }) => Promise<void>;
+  /** Drops a model/effort change still queued behind the running turn, so messages can go. */
+  onCancelConfig: () => Promise<void>;
   onOpenFile: (path: string, change?: FileChange) => void;
   /** Opens the tools rail on the background task tab and reveals this task. */
   onOpenBackgroundTask: (taskId: string) => void;
@@ -145,11 +147,14 @@ export interface TeammateMessage {
 export interface TeammateGroup { items: TeammateMessage[]; rest: string }
 
 const TEAMMATE_BLOCK = /<teammate-message([^>]*)>([\s\S]*?)<\/teammate-message>/g;
+/** Codex delivers a subagent's final report to the parent session in this envelope. */
+const SUBAGENT_BLOCK = /<subagent_notification>\s*(\{[\s\S]*?\})\s*<\/subagent_notification>/g;
 /** Claude Code's transport around a delivered message; none of it is the message. */
 const TEAMMATE_PREAMBLE = /^\s*Another Claude session sent a message:?\s*/i;
 const TEAMMATE_NOTICE = /^\s*This came from another Claude session\b[\s\S]*?(?=\n\s*\n|$)/m;
 const PASTED_SHELL = /^\s*<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>\s*$/;
 const TEAMMATE_KINDS: Record<string, string> = { idle_notification: '空闲通知', message: '消息' };
+const SUBAGENT_KINDS: Record<string, string> = { completed: '已完成', failed: '失败', error: '失败', cancelled: '已取消', canceled: '已取消', running: '进行中' };
 /** Muted versions of the colors Claude Code hands out, so marks sit in the warm palette. */
 const TEAMMATE_HUES: Record<string, string> = {
   blue: '#6c86ad', cyan: '#5f8f95', green: '#6f8b72', yellow: '#a39455',
@@ -184,10 +189,11 @@ function teammatePreview(body: string): string {
  * hands back whatever the user wrote around it.
  */
 export function parseTeammateMessages(raw: string): TeammateGroup | null {
-  if (!raw.includes('<teammate-message')) return null;
+  if (!raw.includes('<teammate-message') && !raw.includes('<subagent_notification')) return null;
   const text = raw.replace(PASTED_SHELL, '$1').trim();
   const blocks = [...text.matchAll(TEAMMATE_BLOCK)];
-  if (!blocks.length) return null;
+  const subagents = [...text.matchAll(SUBAGENT_BLOCK)];
+  if (!blocks.length && !subagents.length) return null;
   const items: TeammateMessage[] = [];
   for (const block of blocks) {
     const attrs = block[1] ?? '';
@@ -212,9 +218,23 @@ export function parseTeammateMessages(raw: string): TeammateGroup | null {
       time: envelope ? teammateField(envelope.timestamp) : '',
     });
   }
+  // Codex's envelope is `{ agent_path, status: { completed: "<report>" } }`; the report itself
+  // is the message, and the transport JSON is never shown as user text.
+  for (const block of subagents) {
+    let value: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(block[1] ?? '');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed as Record<string, unknown>;
+    } catch { value = null; }
+    const status = value && value.status && typeof value.status === 'object' ? value.status as Record<string, unknown> : null;
+    const entry = status ? Object.entries(status).find(([, body]) => typeof body === 'string' && body.trim()) : undefined;
+    if (!entry) continue;
+    const body = (entry[1] as string).trim();
+    items.push({ id: '子代理', color: '', kind: SUBAGENT_KINDS[entry[0]] ?? '消息', summary: teammatePreview(body), body, time: '' });
+  }
   if (!items.length) return null;
   let rest = text;
-  for (const block of blocks) rest = rest.split(block[0]).join('\n');
+  for (const block of [...blocks, ...subagents]) rest = rest.split(block[0]).join('\n');
   rest = rest.replace(TEAMMATE_PREAMBLE, '').replace(TEAMMATE_NOTICE, '').trim();
   return { items, rest };
 }
@@ -494,6 +514,55 @@ function Block({ block, project, user, changes, onOpenFile, onOpenBackgroundTask
 
 // Markdown parsing is not cached by react-markdown, so unchanged messages must not re-render:
 // a keystroke changes only the draft, and every other message keeps its object identity.
+/** Keys that answer a dialog the panel cannot parse: navigation, confirmation and digits. */
+const TERMINAL_KEYS: [string, string][] = [
+  ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→'],
+  ['enter', 'Enter'], ['esc', 'Esc'], ['tab', 'Tab'], ['space', '空格'],
+  ['y', 'y'], ['n', 'n'], ['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'],
+  ['4', '4'], ['5', '5'], ['6', '6'], ['7', '7'], ['8', '8'], ['9', '9'],
+];
+/** The smaller set a parsed question needs, so the card stays readable on a phone. */
+const QUESTION_KEYS: [string, string][] = [['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']];
+
+/**
+ * A terminal frame and the keys that act on it. Both surfaces that hand the terminal to the
+ * person use this one block: a parsed question, and a failed send whose screen could not be read.
+ */
+function TerminalFrame({ text, keys, busy, disabled, label = '快捷按键', onKey }: { text: string; keys: [string, string][]; busy: string; disabled: boolean; label?: string; onKey: (key: string) => void }) {
+  return <>
+    {!!text && <pre className="cv-pending-output" aria-label="终端当前画面">{text}</pre>}
+    {keys.length > 0 && <div className="cv-pending-keys" role="group" aria-label={label}>
+      {keys.map(([key, keyLabel]) => <button type="button" key={key} disabled={disabled || busy === key} onClick={() => onKey(key)}>{busy === key ? <span className="cv-spinner" /> : keyLabel}</button>)}
+    </div>}
+  </>;
+}
+
+/**
+ * A send failed because the terminal shows a dialog or picker the workbench cannot read. The
+ * failed message carries that frame, so the question card's own layout shows it inline and
+ * forwards the person's keys through the answer endpoint.
+ */
+function TerminalHelpCard({ item, connected, onKey, anchorRef }: { item: PendingMessage; connected: boolean; onKey: (key: string) => Promise<void>; anchorRef: RefObject<HTMLElement | null> }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  async function press(key: string) {
+    if (busy || !connected) return;
+    setBusy(key); setError('');
+    try { await onKey(key); }
+    catch (caught) { setError(userErrorText(caught)); }
+    finally { setBusy(''); }
+  }
+  return <section className="cv-pending cv-pending-inline" aria-label="终端需要处理" ref={anchorRef}>
+    <div className="cv-pending-heading">
+      <span className="cv-pending-dot" aria-hidden="true" />
+      <strong>终端里有一个需要你处理的画面</strong>
+    </div>
+    <p className="cv-pending-notice">用下面的按键处理弹窗或选择，处理好后回到消息重新发送。</p>
+    <TerminalFrame text={item.terminal ?? ''} keys={TERMINAL_KEYS} busy={busy} disabled={!connected} onKey={key => void press(key)} />
+    {error && <p className="cv-composer-error" role="alert">{error}</p>}
+  </section>;
+}
+
 const MessageView = memo(function MessageView({ message, agentName, project, onOpenFile, onOpenBackgroundTask, backgroundTasks, streaming, onMount, durationSeconds, mobile, onOpenSendMenu, onRetryDelivery, onReconcileDelivery, onDiscardDelivery, onSubmitDelivery, onClearDelivery, onClearResendDelivery, onSubmitResendDelivery }: {
   message: Message; agentName: string; project: Project; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[]; streaming: boolean; onMount: (id: string, node: HTMLElement | null) => void; durationSeconds?: number; mobile: boolean;
   onOpenSendMenu: (message: Message) => void; onRetryDelivery: (message: Message) => Promise<void>; onReconcileDelivery: (message: Message) => Promise<void>; onDiscardDelivery: (message: Message) => Promise<void>;
@@ -818,10 +887,14 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
     </div>}
     {pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
-    {pendingInput.text && <pre className="cv-pending-output">{pendingInput.text}</pre>}
-    {!pendingInput.questions?.length && <div className="cv-pending-keys" role="group" aria-label="快捷回答">
-      {[['up', '↑'], ['down', '↓'], ['enter', 'Enter'], ['esc', 'Esc'], ['y', 'y'], ['n', 'n']].map(([key, label]) => <button type="button" key={key} disabled={!connected || !!answering} onClick={() => void answer({ keys: [key] }, key)}>{answering === key ? <span className="cv-spinner" /> : label}</button>)}
-    </div>}
+    <TerminalFrame
+      text={pendingInput.text ?? ''}
+      keys={pendingInput.questions?.length ? [] : QUESTION_KEYS}
+      busy={answering}
+      disabled={!connected || !!answering}
+      label="快捷回答"
+      onKey={key => void answer({ keys: [key] }, key)}
+    />
     {!trustInput && viewedQuestion?.custom === false && viewingActive && <p className="cv-pending-lock">这个问题只能从选项中选择。</p>}
     {!trustInput && viewedQuestion?.custom !== false && (pendingQuestions.length ? !!activeQuestion && viewingActive : true) && <form className="cv-pending-answer" onSubmit={event => { event.preventDefault(); if (answerInput.trim()) void answer({ text: answerInput, ...(activeQuestionIndex >= 0 ? { answered: activeQuestionIndex } : {}) }, 'text', { delivered: () => { if (activeQuestion) markAnswered(activeQuestionIndex); } }); }}>
       <input aria-label="回答内容" placeholder={mobileLayout ? '或输入文字回答，点发送回答按钮' : '或输入文字回答，Enter 发送'} value={answerInput} disabled={!connected || !!answering} onChange={event => { setAnswerInput(event.currentTarget.value); setAnswerError(''); }} onKeyDown={event => {
@@ -837,7 +910,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   </section>;
 }
 
-export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'searchFiles' | 'listProjectFiles' | 'mentionTargets' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard' | 'onPendingSubmit' | 'onPendingClear'> & {
+export type ComposerProps = Pick<ConversationProps, 'agent' | 'capability' | 'draft' | 'connected' | 'offlineQueued' | 'draftSyncError' | 'keepKeyboardOpen' | 'onDraft' | 'onSend' | 'onUploadFile' | 'onStop' | 'onConfigure' | 'onCancelConfig' | 'searchFiles' | 'listProjectFiles' | 'mentionTargets' | 'listCommands' | 'pending' | 'onPendingSend' | 'onPendingReconcile' | 'onPendingDiscard' | 'onPendingSubmit' | 'onPendingClear'> & {
   activeRun?: Run;
   stopping?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -863,7 +936,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, searchFiles, listProjectFiles, mentionTargets = [], listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, onCancelConfig, searchFiles, listProjectFiles, mentionTargets = [], listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -1240,6 +1313,15 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       setQueueAction(null);
     }
   }
+  /** A model switch queued behind the running turn is the only thing holding its messages. */
+  const [configCancel, setConfigCancel] = useState(false);
+  async function cancelConfig() {
+    if (configCancel) return;
+    setConfigCancel(true); setSendError('');
+    try { await onCancelConfig(); }
+    catch (error) { setSendError(userErrorText(error)); }
+    finally { setConfigCancel(false); }
+  }
 
   async function send(confirm = false) {
     if (!canSend || composing.current || sendingRef.current || submittedRef.current === fingerprint) return;
@@ -1366,6 +1448,8 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
   // A busy Agent queues the change; the picker applies model and effort together.
   const configError = agent.pendingConfig?.state === 'error' ? agent.pendingConfig.error || '模型设置失败。' : '';
   const configPending = !!agent.pendingConfig && agent.pendingConfig.state !== 'error';
+  // Only a change still waiting for its turn can be dropped; one being typed cannot be recalled.
+  const configCancelable = agent.pendingConfig?.state === 'queued';
   // Only messages the Agent has not taken yet belong in the queue. Delivery outcomes live
   // beside the message bubble, as the rest of the conversation's send status does.
   const waiting = pending.filter(item => item.state === 'queued' || (item.state === 'sending' && queueAction?.id === item.id));
@@ -1399,6 +1483,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     {waiting.map(item => <li key={item.id} className={`cv-queue-item is-${item.state}`}>
       <span className="cv-queue-text" title={item.text}>{item.text}</span>
       <span className="cv-queue-state" role="status">{item.state === 'sending' && <span className="cv-spinner" />}{item.state === 'queued' ? configPending ? '等待模型设置生效' : '等待下一轮' : '发送中…'}</span>
+      {item.state === 'queued' && configPending && configCancelable && <button type="button" className="cv-queue-action" aria-busy={configCancel || undefined} disabled={!connected || configCancel} onClick={() => void cancelConfig()}>{configCancel ? <span className="cv-spinner" /> : '取消切换'}</button>}
       {item.state === 'queued' && !configPending && <button type="button" className="cv-queue-action" aria-busy={queueAction?.id === item.id && queueAction.action === 'send' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'send', () => onPendingSend(item.id))}>{queueAction?.id === item.id && queueAction.action === 'send' ? <span className="cv-spinner" /> : '立即发送'}</button>}
       {item.state !== 'sending' && <button type="button" className="cv-queue-discard" aria-label="删除排队消息" aria-busy={queueAction?.id === item.id && queueAction.action === 'discard' || undefined} disabled={!connected || !!queueAction} onClick={() => void runQueueAction(item.id, 'discard', () => onPendingDiscard(item.id))}>{queueAction?.id === item.id && queueAction.action === 'discard' ? <span className="cv-spinner" /> : <Icon name="close" />}</button>}
     </li>)}
@@ -1507,7 +1592,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
           </Popover>}
         </div>
         {mobileLayout && <button type="button" className="cv-icon-button" aria-label="输入历史" title="输入历史" aria-haspopup="dialog" onClick={() => { setHistory(loadPromptHistory(agent.id)); setHistoryOpen(true); textareaRef.current?.blur(); }}><Icon name="clock" /></button>}
-        {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onApply={patch => { setConfigApplyError(''); void onConfigure(patch).catch(error => setConfigApplyError(userErrorText(error))); }} />}
+        {caps && (caps.models.some(item => item.id) || caps.reasoning.some(Boolean)) && <ConfigPicker capability={caps} model={agent.model} reasoning={agent.reasoning} pending={agent.pendingConfig} connected={connected} busy={busy} mobile={mobileLayout} onCancel={configCancelable ? cancelConfig : undefined} cancelling={configCancel} onApply={patch => { setConfigApplyError(''); void onConfigure(patch).catch(error => setConfigApplyError(userErrorText(error))); }} />}
         <button type="submit" className="cv-send" aria-label="发送消息" title="发送消息" disabled={!canSend} onPointerDown={event => {
           // iOS dismisses the keyboard when a button takes focus. Keep it on the
           // textarea so the next message can be typed without tapping again.
@@ -1650,6 +1735,12 @@ function ConversationContent(props: ConversationProps) {
   const deliveryActions = useRef({ send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear, clearResend: props.onPendingClearResend, submitResend: props.onPendingSubmitResend });
   deliveryActions.current = { send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear, clearResend: props.onPendingClearResend, submitResend: props.onPendingSubmitResend };
   const openSendMenu = useCallback((message: Message) => { setSendMenuError(''); setSendMenuBusy(null); setSendMenuResolve(null); setSendMenu(message); }, []);
+  // The failed message's frame is rendered by the same inline card as a parsed question.
+  const helpItem = props.pending.findLast(item => item.state === 'error' && item.terminal !== undefined);
+  const pressHelpKey = useCallback(async (key: string) => {
+    if (!helpItem) return;
+    await props.onAnswer({ keys: [key], pendingId: helpItem.id });
+  }, [helpItem, props.onAnswer]);
   // The composer's own layout effect runs first (children commit before parents); settling here
   // moves the transcript with the input in a single frame, instead of squashing it then lifting it.
   const settleComposerGrow = useRef<(state: { wasAtBottom: boolean; topBefore: number }) => void>(() => {});
@@ -2092,7 +2183,10 @@ function ConversationContent(props: ConversationProps) {
 
   // A question arrives without a new message, so the message effect above never sees it.
   // Follow only when the reader is already at the bottom; otherwise the jump pill brings them back.
-  const pendingKey = agent.pendingInput ? `${agent.pendingInput.callId ?? ''}:${agent.pendingInput.questions?.length ?? 0}` : '';
+  // The failed message's terminal card and the question card share one mount point and one
+  // jump capsule; only one is ever shown, because a real question already owns the terminal.
+  const helpKey = !agent.pendingInput && helpItem ? `${helpItem.id}:${helpItem.terminal?.length ?? 0}` : '';
+  const pendingKey = agent.pendingInput ? `${agent.pendingInput.callId ?? ''}:${agent.pendingInput.questions?.length ?? 0}` : helpKey;
   useLayoutEffect(() => {
     if (!pendingKey) { pendingShown.current = ''; return; }
     if (pendingKey === pendingShown.current) return;
@@ -2344,15 +2438,17 @@ function ConversationContent(props: ConversationProps) {
           {row.runs.map(renderRun)}
         </Fragment>)}
       </div>
-      {agent.pendingInput && <PendingAnswer agentName={agent.name} pendingInput={agent.pendingInput} connected={props.connected} onAnswer={props.onAnswer} anchorRef={pendingRef} />}
+      {agent.pendingInput
+        ? <PendingAnswer agentName={agent.name} pendingInput={agent.pendingInput} connected={props.connected} onAnswer={props.onAnswer} anchorRef={pendingRef} />
+        : helpItem && <TerminalHelpCard item={helpItem} connected={props.connected} onKey={pressHelpKey} anchorRef={pendingRef} />}
     </div>
     {/* Bottom chrome: "back to latest" and the live run share one centered capsule row. */}
     <div className="cv-bottom-dock">
       <button type="button" className={`cv-latest${showLatest ? ' is-shown' : ''}${showDock ? ' is-compact' : ''}`} onClick={jumpToLatest} aria-label="回到最新" aria-hidden={showLatest ? undefined : true} tabIndex={showLatest ? 0 : -1}>
         <Icon name="down" /><span className="cv-latest-text">回到最新</span>
       </button>
-      {agent.pendingInput && pendingAway && <button type="button" className="cv-pending-jump" onClick={jumpToPending}>
-        <Icon name="up" />回答问题
+      {(agent.pendingInput || helpItem) && pendingAway && <button type="button" className="cv-pending-jump" onClick={jumpToPending}>
+        <Icon name="up" />{agent.pendingInput ? '回答问题' : '处理终端画面'}
       </button>}
       {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
         <div className="cv-running-pill">
@@ -2400,8 +2496,7 @@ function ConversationContent(props: ConversationProps) {
         <button type="button" role="menuitem" disabled={!!sendMenuBusy} onClick={() => void runSendMenuAction('discard')}>{sendMenuBusy === 'discard' ? <span className="cv-spinner" /> : '删除'}</button>
       </div>
     </Sheet>}
-    {fileDrag && !mobile && <div className="cv-drop-overlay" role="status" aria-live="polite">
-      <div className="cv-drop-card">
+    {fileDrag && !mobile && <div className="cv-drop-overlay" role="status" aria-live="polite">      <div className="cv-drop-card">
         <span className="cv-drop-icon" aria-hidden="true"><Icon name="upload" /></span>
         <span className="cv-drop-copy"><strong>松开以添加附件</strong><span>图片和文件会先上传，再随消息发送</span></span>
       </div>

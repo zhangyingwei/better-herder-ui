@@ -351,6 +351,10 @@ details.cv-teammate > summary { cursor: pointer; }
 .cv-config-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-mid); font-size: var(--text-sm); }
 .cv-config-apply { min-height: 30px; padding: 0 13px; border-radius: var(--radius-md); background: var(--color-action); color: var(--color-white); font-size: var(--text-md); }
 .cv-config-apply:hover { background: var(--color-action-hover); }
+/* Dropping a queued switch is a quiet escape hatch, not the panel's main action. */
+.cv-config-cancel { flex: none; min-height: 30px; padding: 0 10px; border: 1px solid #e2e2da; border-radius: var(--radius-md); background: var(--color-white); color: var(--color-muted-strong); font-size: var(--text-md); white-space: nowrap; }
+.cv-config-cancel:hover:not(:disabled) { border-color: #cfcfc5; color: var(--color-ink-secondary); }
+.cv-config-cancel:disabled { opacity: .6; }
 .cv-send { margin-left: auto; width: 33px; height: 33px; display: grid; place-items: center; flex: none; border-radius: var(--radius-circle); background: var(--color-action); color: var(--color-white); }
 .cv-send:hover:not(:disabled) { background: var(--color-action-hover); }
 .cv-send:disabled { background: #dcdcd5; color: var(--color-white); opacity: 1; }
@@ -737,6 +741,7 @@ details.cv-teammate > summary { cursor: pointer; }
   .cv-config-sheet .cv-config-level-hint { margin: 4px 2px 6px; font-size: var(--text-base); }
   .cv-config-sheet-status { display: flex; flex: none; align-items: center; justify-content: center; gap: 10px; margin: 0; padding: 10px 16px calc(var(--safe-bottom) + 12px); border-top: .5px solid var(--color-ios-separator-soft); color: var(--color-muted); font-size: var(--text-base); text-align: center; }
   .cv-config-sheet-retry { flex: none; min-height: 30px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-white); font-size: var(--text-base); font-weight: 600; }
+  .cv-config-sheet-status .cv-config-cancel { min-height: 30px; padding: 0 12px; font-size: var(--text-base); }
 }
 @keyframes cv-sheet-scrim-in { from { opacity: 0; } to { opacity: 1; } }
 
@@ -749,3 +754,4 @@ details.cv-teammate > summary { cursor: pointer; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
+

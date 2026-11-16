@@ -27,9 +27,15 @@ export interface ToolUiView {
    * browser selection behind.
    */
   activePaneId?: string;
+  /**
+   * Whether this view shows the selected Agent's real CLI instead of the
+   * transcript. It is per-view like the rail itself: another device looking at
+   * the transcript must not be moved into a terminal.
+   */
+  cliOpen?: boolean;
 }
 
-export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number; fileTreeWidth?: number };
+export type ToolUiInput = Partial<PanelUi> & { toolWidthRatio?: number; fileTreeWidth?: number; cliOpen?: boolean };
 
 export const TOOL_UI_KEY = 'better-herdr:tool-ui';
 /** Tab ids outlive their tab, so the stored map is bounded instead of growing forever. */
@@ -61,6 +67,7 @@ export function toolUiView(input: ToolUiInput): ToolUiView {
   // The empty string is a real value here: it clears a browser selection that
   // another device stored, so the fall back to this view's Agent is deliberate.
   if (typeof input.activePaneId === 'string') view.activePaneId = input.activePaneId.slice(0, 256);
+  if (typeof input.cliOpen === 'boolean') view.cliOpen = input.cliOpen;
   // Stored widths share the file tree constants so a damaged entry can never
   // render a column wider than any live drag would allow.
   if (typeof treeWidth === 'number' && Number.isFinite(treeWidth)) view.fileTreeWidth = clampFileTreeWidth(treeWidth, FILE_TREE_MAX_WIDTH + FILE_TREE_VIEWER_MIN_WIDTH);

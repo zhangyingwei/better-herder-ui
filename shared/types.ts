@@ -79,6 +79,8 @@ export interface AnswerRequest {
   cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number;
   requestId?: string;
   promptId?: string;
+  /** The failed message whose terminal frame these keys act on, when no question is pending. */
+  pendingId?: string;
 }
 export type AnswerOutcome = 'delivered' | 'applied' | 'stale' | 'not-waiting' | 'unknown' | 'failed';
 export interface AnswerResponse {
@@ -113,7 +115,7 @@ export interface UiState { activePanelId?: string; activeSessionId?: string; col
  * The checkout directory, Herdr's workspace label and Git never change.
  */ projectAliases?: Record<string, string> }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
-export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; createdAt: string }
+export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; /** The terminal frame this failed send could not read; the person resolves it with keys. */ terminal?: string; createdAt: string }
 export interface Snapshot { projects: Project[]; sessions: Session[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'sessions' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
 /**

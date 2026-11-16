@@ -259,6 +259,30 @@ export function parseClaudeInput(ansi: string): ClaudeInputState {
 }
 
 /**
+ * Claude asks before re-reading the whole conversation under a newly selected model. The modal
+ * hides the input box, so every read of the box answers `unreadable` until someone answers it.
+ * The first row ("Yes, switch") is the default, so a single Enter confirms the switch.
+ */
+export function switchModelPrompt(value: string): boolean {
+  const lines = value.split('\n').map(line => normalizeClaudeInput(line)).filter(Boolean);
+  const tailText = lines.slice(-14).join('\n');
+  return /Switch model\?/i.test(tailText) && /1\.\s*Yes,\s*switch/i.test(tailText);
+}
+
+/**
+ * Claude folds a pasted chunk into one placeholder row. A multi-row paste keeps its row count
+ * (`[Pasted text #1 +3 lines]`); the text itself lives in Claude's paste cache, off screen.
+ * Callers that sent a known multi-row prompt can compare that count as the only on-screen
+ * evidence of which paste this is.
+ */
+export function pastePlaceholder(value: string): { text: string; lines?: number } | null {
+  const content = normalizeClaudeInput(value);
+  const match = /^\[Pasted text #(\d+)(?: \+(\d+) lines?)?\]$/.exec(content);
+  if (!match) return null;
+  return { text: content, ...(match[2] === undefined ? {} : { lines: Number(match[2]) + 1 }) };
+}
+
+/**
  * The box text as the send path compares it: escapes gone, `❯` and the IDE pill dropped, NBSP as
  * a space, each row's spacing collapsed and trimmed, empty rows dropped, rows joined with `\n`.
  * Rows are kept apart on purpose: `sameClaudeInput` needs to know where the TUI wrapped.

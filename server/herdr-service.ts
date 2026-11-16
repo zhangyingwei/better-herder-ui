@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Session, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
-import { readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
+import { codexSessions as defaultCodexSessions, readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
+import type { CodexSessionIndex } from './codex-sessions.js';
+import { samePath } from './native-path.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
@@ -101,6 +103,12 @@ export class HerdrService extends EventEmitter {
   private blockedReads = new Map<string, { identity: string; text: string; at: number }>();
   /** Codex often has no agent_session; its footer is the only current-model source. */
   private footers = new Map<string, { identity: string; at: number; model?: string; reasoning?: string }>();
+  /**
+   * Codex panes whose session Herdr never reported. A fallback is only adopted when the
+   * cwd has exactly one recently active top-level thread; the mapping is kept while the
+   * pane lives so an idle Agent keeps its history.
+   */
+  private codexFallback = new Map<string, { session: string; cwd: string }>();
   /** Keep the last confirmed value while a turn hides the footer or the native log. */
   private lastKnown = new Map<string, { model?: string; reasoning?: string }>();
   /** Model/effort changes requested in the composer; applied after the current turn ends. */
@@ -145,7 +153,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery()) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions) {
     super();
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -617,10 +625,39 @@ export class HerdrService extends EventEmitter {
       // Agents (top-level or subagent) whose transport offsets were refreshed this round.
       const windowAgents = new Set<string>();
       const actualPanes = native.panes.map(pane => ({ ...pane, ...native.agents.find(a => a.pane_id === pane.pane_id) }));
+      // Herdr's Codex integration can omit agent_session. Adopt a native thread only when the
+      // cwd has exactly one recently active top-level rollout and no other pane already owns
+      // it; an ambiguous cwd stays on the terminal rather than showing another pane's turn.
+      const claimed = new Set(actualPanes.flatMap(pane => pane.agent_session?.value ? [pane.agent_session.value.toLowerCase()] : []));
+      const fallbackSessions = new Map<string, { agent: string; kind: 'id'; source: string; value: string }>();
+      for (const pane of actualPanes) {
+        if (pane.agent !== 'codex') continue;
+        if (pane.agent_session) { this.codexFallback.delete(pane.pane_id); continue; }
+        const cwd = pane.cwd || pane.foreground_cwd;
+        if (!cwd) continue;
+        const cached = this.codexFallback.get(pane.pane_id);
+        const active = await this.codexSessions.active({ cwd, exclude: claimed }).catch(() => []);
+        // Two live threads in one cwd belong to different panes; a cached link would pick a side.
+        if (active.length > 1) { this.codexFallback.delete(pane.pane_id); continue; }
+        if (active.length === 1) {
+          const hit = active[0];
+          if (claimed.has(hit.id.toLowerCase())) continue;
+          claimed.add(hit.id.toLowerCase());
+          this.codexFallback.set(pane.pane_id, { session: hit.id, cwd: resolve(cwd) });
+          fallbackSessions.set(pane.pane_id, { agent: 'codex', kind: 'id', source: 'codex:fallback', value: hit.id });
+          continue;
+        }
+        // No thread is writing right now, so an idle pane keeps the link it already adopted.
+        if (cached && !claimed.has(cached.session.toLowerCase()) && samePath(cached.cwd, resolve(cwd))) {
+          fallbackSessions.set(pane.pane_id, { agent: 'codex', kind: 'id', source: 'codex:fallback', value: cached.session });
+          claimed.add(cached.session.toLowerCase());
+        }
+      }
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
         const kind = actual.agent!;
-        const agent: Agent = { id: pane.pane_id, panelId: pane.tab_id, parentAgentId: null, kind: kind as Agent['kind'], name: agentName(actual, labels, kind), status: status(actual.agent_status), model: '', reasoning: '', sessionId: actual.agent_session?.value, source: 'herdr', inputReady: actual.interactive_ready !== false && !['blocked', 'unknown'].includes(actual.agent_status) };
+        const agentSession = actual.agent_session ?? fallbackSessions.get(pane.pane_id);
+        const agent: Agent = { id: pane.pane_id, panelId: pane.tab_id, parentAgentId: null, kind: kind as Agent['kind'], name: agentName(actual, labels, kind), status: status(actual.agent_status), model: '', reasoning: '', sessionId: agentSession?.value, source: 'herdr', inputReady: actual.interactive_ready !== false && !['blocked', 'unknown'].includes(actual.agent_status) };
         if (!agent.inputReady) agent.readOnlyReason = actual.agent_status === 'blocked' ? 'Agent 正在等待审批或回答，请在下方直接处理。' : '这个 Agent 暂时不能接收消息，请稍后重试。';
         if (agent.status === 'running') this.worked.add(agent.id);
         if (agent.status === 'done' && this.worked.has(agent.id)) this.finished.add(agent.id);
@@ -636,8 +673,8 @@ export class HerdrService extends EventEmitter {
             };
           }
         }
-        const transcriptInput: TranscriptInput | undefined = actual.agent_session && (actual.cwd || actual.foreground_cwd)
-          ? { kind, session: actual.agent_session, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
+        const transcriptInput: TranscriptInput | undefined = agentSession && (actual.cwd || actual.foreground_cwd)
+          ? { kind, session: agentSession, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
         if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
@@ -673,7 +710,7 @@ export class HerdrService extends EventEmitter {
           // Paging reads the native file directly; the snapshot only ever carries this tail
           // window, and every refresh restarts the cursor at that window instead of a paged one.
           if (transcriptInput && kind === 'claude' && history.cursor !== undefined) {
-            const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
+            const identity = JSON.stringify([kind, agentSession ?? null, actual.cwd || actual.foreground_cwd || null]);
             this.historyInputs.set(agent.id, { identity, input: transcriptInput });
             this.windowOffsets.set(agent.id, { identity, offsets: history.messageOffsets ?? {} });
             agent.history = { cursor: history.cursor, hasMore: Boolean(history.hasMore), identity };
@@ -693,7 +730,7 @@ export class HerdrService extends EventEmitter {
           // history so the client does not lose its paged depth, but only while the same session
           // is still on screen; a missing log, a changed kind/session/cwd, or an exited Agent
           // still clears it.
-          const historyIdentity = JSON.stringify([kind, actual.agent_session ?? null, actual.cwd || actual.foreground_cwd || null]);
+          const historyIdentity = JSON.stringify([kind, agentSession ?? null, actual.cwd || actual.foreground_cwd || null]);
           const previous = kind === 'claude' && history?.source === 'unavailable' && history.missing !== true
             ? this.view.agents.find(item => item.id === agent.id)?.history
             : undefined;
@@ -717,7 +754,7 @@ export class HerdrService extends EventEmitter {
             this.fallback.delete(agent.id);
           } else {
             terminalReadTried = true;
-            const identity = JSON.stringify([kind, actual.agent_session ?? null, actual.name ?? null]);
+            const identity = JSON.stringify([kind, agentSession ?? null, actual.name ?? null]);
             if (this.fallback.get(agent.id)?.identity !== identity) this.fallback.delete(agent.id);
             const old = this.fallback.get(agent.id);
             let output = old?.text ?? '';
@@ -761,7 +798,7 @@ export class HerdrService extends EventEmitter {
           // The transcript may be absent entirely (and a startup banner is deliberately not
           // shown). Read the visible footer without turning it into conversation content.
           // Cache briefly so the 750 ms refresh does not add RPCs.
-          const identity = JSON.stringify([actual.agent_session ?? null, actual.revision ?? 0, actual.name ?? null]);
+          const identity = JSON.stringify([agentSession ?? null, actual.revision ?? 0, actual.name ?? null]);
           const cached = this.footers.get(agent.id);
           if (cached && cached.identity === identity && Date.now() - cached.at < 2500) {
             footerModel = cached.model ?? ''; footerReasoning = cached.reasoning ?? '';
@@ -856,7 +893,7 @@ export class HerdrService extends EventEmitter {
         agents.push(agent);
         if (['running', 'queued'].includes(agent.status)) {
           const own = messages.filter(m => m.agentId === agent.id), lastUser = own.findLast(m => m.role === 'user');
-          const actorKey = hash([kind, actual.agent_session ?? null, actual.name ?? null]).slice(0, 12);
+          const actorKey = hash([kind, agentSession ?? null, actual.name ?? null]).slice(0, 12);
           runs.push({ id: `${agent.id}:herdr-run:${actorKey}:${actual.state_change_seq ?? (lastUser ? hash(lastUser.id).slice(0, 20) : 'current')}`, panelId: agent.panelId, agentId: agent.id, status: agent.status, startedAt: lastUser?.createdAt || this.seen(agent.id), steps: [{ id: 'herdr', label: agent.status === 'queued' ? 'Herdr 等待处理' : 'Herdr 正在工作', status: agent.status }], prompt: '', contexts: [], requestId: '', userMessageId: lastUser?.id ?? '' });
         }
       }));
@@ -866,6 +903,9 @@ export class HerdrService extends EventEmitter {
       for (const key of this.historyInputs.keys()) if (!historyAgents.has(key)) this.historyInputs.delete(key);
       // Offsets also cover subagents, whose ids are not pane ids, so this set is separate.
       for (const key of this.windowOffsets.keys()) if (!windowAgents.has(key)) this.windowOffsets.delete(key);
+      // A fallback belongs to the Codex pane that adopted it; an Agent that exited must not hand its session to a new pane.
+      const codexPanes = new Set(actualPanes.filter(pane => pane.agent === 'codex').map(pane => pane.pane_id));
+      for (const key of this.codexFallback.keys()) if (!codexPanes.has(key)) this.codexFallback.delete(key);
       const usedNames = new Map<string, number>();
       for (const agent of agents) {
         if (agent.parentAgentId) continue;

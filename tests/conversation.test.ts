@@ -32,7 +32,7 @@ function props(patch: Partial<ConversationProps> = {}): ConversationProps {
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
     onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),
     pending: [], onPendingSend: async () => {}, onPendingReconcile: async () => {}, onPendingDiscard: async () => {}, onPendingSubmit: async () => {}, onPendingClear: async () => {}, onPendingClearResend: async () => {}, onPendingSubmitResend: async () => {},
-    onConfigure: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
+    onConfigure: async () => {}, onCancelConfig: async () => {}, onOpenFile: () => {}, onOpenBackgroundTask: () => {}, backgroundTasks: [], searchFiles: async () => [], listProjectFiles: async () => [],
     suggestionsDismissed: false, onDismissSuggestions: () => {}, ...patch,
   };
 }
@@ -171,7 +171,10 @@ test('a queued message waits for a model change instead of offering a doomed sen
   const html = render({ agent, pending: [{ id: 'q', agentId: 'a', panelId: 'p', text: 'after switch', contexts: [], state: 'queued', createdAt: '' }] });
   assert.match(html, /等待模型设置生效/);
   assert.doesNotMatch(html, /立即发送/, 'send-now would fail while the model change owns the prompt surface');
+  assert.match(html, /取消切换/, 'the user can drop the change and let the message go');
   assert.match(html, /删除排队消息/);
+  const applying = render({ agent: { ...agent, pendingConfig: { model: 'sonnet', state: 'sending' as const } }, pending: [{ id: 'q', agentId: 'a', panelId: 'p', text: 'after switch', contexts: [], state: 'queued', createdAt: '' }] });
+  assert.doesNotMatch(applying, /取消切换/, 'a change already being typed into the terminal cannot be recalled');
 });
 
 test('delivery outcomes stay beside the bubble, not duplicated in the queue', () => {
@@ -201,6 +204,9 @@ test('delivery states stay actionable on desktop and phone', { timeout: 60000 },
       await app.page.locator('.cv-queue').waitFor();
       assert.match(await app.page.locator('.cv-queue').innerText(), /等待模型设置生效/);
       assert.equal(await app.page.getByRole('button', { name: '立即发送' }).count(), 0, 'send now is hidden while the model change is queued');
+      // Dropping the queued change is the way out: no waiting for the running turn.
+      await app.page.getByRole('button', { name: '取消切换', exact: true }).click();
+      await app.page.waitForFunction(`window.qa.configCancels.length === 1`);
       // Once the model change is gone the queued row is immediately sendable again.
       await app.page.evaluate(`window.qa.update({ agent: { ...window.qa.state.agent, pendingConfig: undefined } })`);
       await app.page.getByRole('button', { name: '立即发送', exact: true }).click();
@@ -359,6 +365,16 @@ test('a blocked Agent shows the terminal question and answer controls', () => {
   assert.match(html, /aria-label="回答内容"/);
   assert.match(html, /发送回答/);
   assert.doesNotMatch(render(), /aria-label="快捷回答"/);
+});
+
+test('a failed send with a captured terminal frame renders the shared inline card', () => {
+  const pending = [{ id: 'term', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'error' as const, error: '无法读取 Herdr 输入框，请稍后重试。', terminal: 'Switch model?\n❯ 1. Yes, switch', createdAt: '' }];
+  const html = render({ pending });
+  assert.match(html, /终端里有一个需要你处理的画面/);
+  assert.match(html, /Switch model\?/);
+  assert.match(html, /aria-label="终端当前画面"/);
+  assert.match(html, /aria-label="快捷按键"/);
+  assert.doesNotMatch(render({ pending: [{ ...pending[0]!, terminal: undefined }] }), /终端里有一个需要你处理的画面/, 'no card without a captured screen');
 });
 
 test('a pending question renders its options for direct answering', () => {
@@ -536,6 +552,26 @@ This came from another Claude session — not typed by your user, but very likel
   assert.match(short, /cv-teammate is-static/);
   assert.match(short, /<strong>完成<\/strong>/);
   assert.doesNotMatch(short, /cv-teammate-preview/);
+});
+
+test('a Codex subagent notification becomes a report card instead of raw JSON', () => {
+  const parse = compiled.exports.parseTeammateMessages;
+  const report = '## 结论\n\n只读审计完成，未修改文件。\n\n' + '- 功能矩阵与缺陷清单见正文。\n'.repeat(30);
+  const text = `<subagent_notification>\n${JSON.stringify({ agent_path: '01a1e222-c2c8-76f1-953a-934b7053a5d2', status: { completed: report } })}\n</subagent_notification>`;
+  const parsed = parse(text);
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].id, '子代理');
+  assert.equal(parsed.items[0].kind, '已完成');
+  assert.equal(parsed.items[0].body, report.trim());
+  assert.ok(parsed.items[0].summary.startsWith('结论 只读审计完成'));
+  assert.equal(parsed.rest, '', 'the transport envelope leaves no residue');
+  assert.equal(parse('hello'), null);
+
+  const html = render({ messages: [{ id: 'm', agentId: 'a', panelId: 'p', role: 'user', createdAt: '', blocks: [{ type: 'text', text }] }] });
+  assert.match(html, /class="cv-teammate"/);
+  assert.match(html, /子代理/);
+  assert.match(html, /已完成/);
+  assert.doesNotMatch(html, /subagent_notification|agent_path/, 'the transport JSON is gone');
 });
 
 
@@ -861,11 +897,12 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
       const root = createRoot(document.getElementById('root'));
       const state = ${JSON.stringify({ ...props(), ...patch })};
       const commands = ${JSON.stringify(commandFixtures)};
-      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', opened: [], sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], configs: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
+      const qa = window.qa = { state, draft: state.draft, calls: [], uploaded: '', opened: [], sends: [], retries: [], reconciles: [], discards: [], submits: [], clears: [], configs: [], configCancels: [], submitError: '', clearError: '', discardError: '', answers: [], answerQueue: [], update(patch) { Object.assign(state, patch); render(); } };
       Object.assign(state, {
         onOpenFile: path => { qa.opened.push(path); },
         onDraft: draft => { qa.draft = draft; state.draft = draft; render(); },
         onConfigure: async patch => { qa.configs.push(patch); },
+        onCancelConfig: async () => { qa.configCancels.push(true); },
         onSend: async confirm => { qa.sends.push({ confirm: !!confirm, text: state.draft.text }); },
         onPendingSend: async id => { qa.retries.push(id); },
         onPendingReconcile: async id => { qa.reconciles.push(id); },
@@ -1181,6 +1218,30 @@ test('a phone shows the sent bubble at once and retries from an action sheet', {
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
+
+test('a failed send shows its terminal frame inline and forwards keys on both layouts', { timeout: 90000 }, async () => {
+  for (const [width, height] of [[1200, 800], [390, 844]] as const) {
+    const pending = [{ id: 'term', agentId: 'a', panelId: 'p', text: 'hello', contexts: [], state: 'error' as const, error: '无法读取 Herdr 输入框，请稍后重试。', terminal: 'Switch model?\n❯ 1. Yes, switch', createdAt: '' }];
+    const message = { id: 'pending:term', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 'term', delivery: 'error' as const, deliveryError: '无法读取 Herdr 输入框，请稍后重试。', blocks: [{ type: 'text' as const, text: 'hello' }] };
+    const app = await openComposer(width, height, [], { messages: [message], pending });
+    try {
+      // The same inline card the question path uses, not a modal.
+      const card = app.page.getByRole('region', { name: '终端需要处理' });
+      await card.waitFor();
+      assert.match(await card.getByLabel('终端当前画面').innerText(), /Switch model\?/);
+      assert.equal(await app.page.getByRole('dialog').count(), 0, `${labelOf(width)}: the screen stays inline`);
+      await card.getByRole('button', { name: 'Enter', exact: true }).click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      assert.deepEqual(await app.page.evaluate('window.qa.answers'), [{ keys: ['enter'], pendingId: 'term' }]);
+      // The server clears the frame once the box is readable again; the card goes with it.
+      await app.page.evaluate(`window.qa.update({ pending: window.qa.state.pending.map(item => ({ ...item, terminal: undefined })) })`);
+      await card.waitFor({ state: 'detached' });
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+function labelOf(width: number) { return width < 959 ? 'mobile' : 'desktop'; }
 
 test('slash commands load into the composer and destructive ones ask first', { timeout: 30000 }, async () => {
   const commands: SlashCommand[] = [

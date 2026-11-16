@@ -33,6 +33,14 @@
 
 ### 当前边界
 
-Herdr 没有提供完整的结构化消息/子代理协议。工作台只读精确关联的原生记录。Claude 会话按尾部窗口分页读取，向上滚动继续加载更早的消息，因此不再因为整份日志超过 64 MiB／10,000 条而整段回退；Codex 和 Pi 尚未适配分页，仍受这两个上限约束并回退为真实终端。新建 Claude/Codex/Pi 尚未生成原生记录、或 Herdr 还没发布 `agent_session`，且不在等待终端交互时保持空对话，不把启动 banner 当作消息；已经读到过原生消息的 Agent 即使某次快照缺少 `agent_session` 也不会变空。Pi 的信任提示不改变原生 idle 状态，因此只在首轮前读取可见屏幕来判断，对话区保持空，输入区给出「信任此目录」确认（等同终端菜单的 Trust，其他选项仍需在 Herdr 中处理）；首轮之后的审批等交互仍回退真实终端。始终拿不到 `agent_session` 的 Agent（目前 Codex 会这样）在从工作台发送过消息或完成一轮后回退真实终端；Pi 被 Herdr 判为 `agent_not_ready`（名称未注册）时，改为向 TUI 输入同一段文字，原生日志随后接管。Claude 子代理从同一会话目录的 `subagents/agent-*.jsonl` 只读关联，只有解析出真实消息的子代理才显示在右栏，Codex/Pi 不推断或复制；审批与信任仍在原生 Agent 中处理。模型与推理可从输入区切换：工作台只发送原生 `/model`、`/effort`、`/thinking` 命令，选项限于本机 CLI 的本地声明，Agent 忙碌时排队到空闲；当前值从原生记录或 Codex 底栏读取，切换后以终端确认和下一次原生记录校验。
+Herdr 没有提供完整的结构化消息/子代理协议。工作台只读精确关联的原生记录。Claude 会话按尾部窗口分页读取，向上滚动继续加载更早的消息，因此不再因为整份日志超过 64 MiB／10,000 条而整段回退；Codex 和 Pi 尚未适配分页，仍受这两个上限约束并回退为真实终端。新建 Claude/Codex/Pi 尚未生成原生记录、或 Herdr 还没发布 `agent_session`，且不在等待终端交互时保持空对话，不把启动 banner 当作消息；已经读到过原生消息的 Agent 即使某次快照缺少 `agent_session` 也不会变空。Pi 的信任提示不改变原生 idle 状态，因此只在首轮前读取可见屏幕来判断，对话区保持空，输入区给出「信任此目录」确认（等同终端菜单的 Trust，其他选项仍需在 Herdr 中处理）；首轮之后的审批等交互仍回退真实终端。始终拿不到 `agent_session` 的 Codex Pane 只在所在目录恰好有一个最近仍在写入、且未被其他 Pane 占用的顶层 rollout 时才采用该会话；同目录有多个活跃会话时保持真实终端，不做猜测。Pi 被 Herdr 判为 `agent_not_ready`（名称未注册）时，改为向 TUI 输入同一段文字，原生日志随后接管。Claude 子代理从同一会话目录的 `subagents/agent-*.jsonl` 只读关联；Codex 子代理按其 rollout 的 `session_meta.parent_thread_id` 只读关联，只有解析出真实消息的子代理才显示在右栏；Pi 不推断或复制。审批与信任仍在原生 Agent 中处理。模型与推理可从输入区切换：工作台只发送原生 `/model`、`/effort`、`/thinking` 命令，选项限于本机 CLI 的本地声明，Agent 忙碌时排队到空闲；当前值从原生记录或 Codex 底栏读取，切换后以终端确认和下一次原生记录校验。
+
+#### 已知案例：Codex 为什么不报 `agent_session`
+
+Codex 0.169 把会话托管在共享的 `codex app-server --managed-daemon` 里。Herdr 的 SessionStart hook（`~/.codex/herdr-agent-state.sh`）在 daemon 上下文执行，而 daemon 环境没有 `HERDR_ENV`、`HERDR_PANE_ID`、`HERDR_SOCKET_PATH`，脚本第 20–22 行静默 `exit 0`；pane 里的 TUI 进程虽然有这些变量，但它只是连接到 daemon 的客户端。表现为 Codex 面板退回终端实时输出，子代理也不出现。
+
+排查顺序：`herdr agent get <pane>` 看缺不缺 `agent_session`；`herdr pane process-info --pane <pane>` 找 pane 内 Codex PID；`ps eww -p <pid>` 确认 TUI 有 `HERDR_*`；再从 `~/.codex/app-server-daemon/daemon.pid` 取 daemon PID，`ps eww` 确认它没有这些变量；`~/.codex/logs_2.sqlite` 里能看到 `rpc.method="thread/start"`、`rpc.transport="unix_socket"`。失败是静默的，不会写进 Codex/Herdr 日志，所以先查这里，不要先怀疑 transcript 解析器。
+
+上游正确修法应由 hook 在缺少 pane 环境时用 hook 输入的 `cwd` 查询 `pane.list`，唯一匹配 Codex pane 后再上报；`--no-daemon` 能让会话回到 pane 进程，但会失去共享 daemon 的队列与 resume 能力，不作为默认方案。工作台侧已有兜底：`server/herdr-service.ts` 的 `codexFallback` 按 cwd 选择唯一活跃顶层 rollout，存在歧义时保持终端。
 
 最终自动测试 316 项：314 通过、2 项 opt-in 真实 CLI 测试跳过；生产构建通过。模型/推理切换另在隔离 Herdr 会话中实测 Claude、Codex、Pi 的 `/model`、`/effort`、`/thinking`，并验证忙碌时排队到空闲后自动执行。真实 Herdr 发送、停止、外部变更、服务重启与图片预览另经 Computer use 完成。局域网 `0.0.0.0` 监听按用户明确要求保留。

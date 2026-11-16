@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Agent, BackgroundTask, FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock, Run, Status } from '../shared/types.js';
+import { createCodexSessionIndex, type CodexChildFile, type CodexSessionIndex } from './codex-sessions.js';
 import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from './diff.js';
 import { samePath } from './native-path.js';
 
@@ -53,6 +54,9 @@ const CLAUDE_HEAD_BYTES = 256 * 1024;
 /** Subagents live in <sessionId>/subagents/agent-<id>.jsonl; read a bounded tail of each. */
 const CLAUDE_CHILD_BYTES = 2 * 1024 * 1024;
 const CLAUDE_CHILD_RECORDS = 2_000;
+/** A Codex subagent is its own rollout file; the same tail bound keeps a huge child affordable. */
+const CODEX_CHILD_BYTES = 2 * 1024 * 1024;
+const CODEX_CHILD_RECORDS = 2_000;
 const MAX_CHILDREN = 20;
 const CHILD_META_BYTES = 64 * 1024;
 const CHILD_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
@@ -623,6 +627,57 @@ async function claudeChildren(root: string, files: ChildFile[], input: Transcrip
   return children;
 }
 
+/** Codex writes a turn's start and completion as event rows; the newest one decides whether the child is still working. */
+function codexChildStatus(records: RecordLine[]): Status {
+  for (let index = records.length - 1; index >= 0; index--) {
+    const data = records[index].data;
+    if (data.type !== 'event_msg') continue;
+    const type = text(object(data.payload).type);
+    if (type === 'task_complete' || type === 'turn_aborted') return 'done';
+    if (type === 'task_started') return 'running';
+  }
+  return 'running';
+}
+
+/** Codex subagents are sibling rollout files; each parse is independent so one bad child cannot hide its siblings. */
+async function codexChildren(root: string, files: CodexChildFile[], input: TranscriptInput): Promise<NonNullable<AgentTranscript['children']>> {
+  const children: NonNullable<AgentTranscript['children']> = [];
+  for (const file of files) {
+    try {
+      const identity = await inspect(root, file.path);
+      const end = identity.info.size;
+      if (end <= 0) continue;
+      const head = await readRange(identity, 0, Math.min(end, CHILD_META_BYTES), MAX_RECORDS);
+      const header = head.records[0];
+      if (!header || header.data.type !== 'session_meta') continue;
+      const meta = object(header.data.payload);
+      const session = text(meta.id);
+      if (!UUID.test(session) || text(meta.parent_thread_id).toLowerCase() !== input.session.value.toLowerCase()) continue;
+      if (meta.thread_source !== 'subagent' || !sameCwd(meta.cwd, input.cwd)) continue;
+      const start = Math.max(0, end - CODEX_CHILD_BYTES);
+      const { records } = await readRange(identity, start, end, CODEX_CHILD_RECORDS);
+      // The head provides session_meta once; a tail that includes it must not look like a duplicate.
+      const tail = records.filter(row => row.data.type !== 'session_meta');
+      const id = `${input.agentId}:subagent:${session}`;
+      const parsed = codex([header, ...tail], { ...input, agentId: id, session: { kind: 'id', value: session } });
+      if (!parsed.messages.length) continue;
+      children.push({
+        agent: {
+          id, panelId: input.panelId, parentAgentId: input.agentId, kind: 'codex',
+          name: (text(meta.agent_nickname) || file.name || '子代理').slice(0, 120),
+          status: codexChildStatus(tail),
+          model: parsed.model ?? '', reasoning: parsed.reasoning ?? '',
+          source: 'herdr', inputReady: false, readOnlyReason: '子代理仅供查看，不能直接发送消息。',
+        },
+        messages: parsed.messages, runs: [],
+        ...(parsed.messageOffsets ? { window: { identity: `${id}:${file.stamp}`, offsets: parsed.messageOffsets } } : {}),
+      });
+    } catch { /* One unreadable child must not hide the parent conversation or its siblings. */ }
+  }
+  children.sort((a, b) => (a.messages[0]?.createdAt ?? '').localeCompare(b.messages[0]?.createdAt ?? '') || a.agent.id.localeCompare(b.agent.id));
+  return children;
+}
+
 function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
   const header = records[0].data, meta = object(header.payload);
   if (header.type !== 'session_meta' || text(meta.id).toLowerCase() !== input.session.value.toLowerCase() || !sameCwd(meta.cwd, input.cwd)) fail('Codex session_meta 与 Herdr 会话 ID 或工作目录不一致');
@@ -673,7 +728,7 @@ function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript 
     } else unknown++;
   }
   if (unknown && !recognized) fail('无法识别 Codex 原生会话日志格式');
-  return { messages: out.messages(), model, reasoning };
+  return { messages: out.messages(), model, reasoning, messageOffsets: out.messageOffsets() };
 }
 
 function pi(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
@@ -725,8 +780,10 @@ function pi(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
 }
 
 /** All caches are bounded process memory. Every hit rechecks realpath, inode, mtime and size. */
-export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}): (input: TranscriptInput, page?: TranscriptPage) => Promise<AgentTranscript> {
+export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}, codexSessions?: CodexSessionIndex): (input: TranscriptInput, page?: TranscriptPage) => Promise<AgentTranscript> {
   const roots: TranscriptRoots = { claude: join(homedir(), '.claude', 'projects'), codex: join(homedir(), '.codex', 'sessions'), pi: join(homedir(), '.pi', 'agent', 'sessions'), ...overrides };
+  // Share the scanner with the service in production; a custom root (tests) gets its own index.
+  const codexIndex = codexSessions ?? createCodexSessionIndex(roots.codex);
   const cache = new Map<string, { stamp: string; result: AgentTranscript; bytes: number }>();
   const pending = new Map<string, Promise<AgentTranscript>>();
   let cachedBytes = 0;
@@ -738,7 +795,11 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
     const identity = await inspect(root, path);
     // Subagent logs change even while the parent log is waiting, so their stat stamps share the cache key.
     const subagents = input.kind === 'claude' ? await claudeSubagents(identity, input) : undefined;
-    const cacheStamp = `${identity.actual}:${identity.stamp}|${subagents?.files.map(file => file.stamp).join('|') ?? ''}`;
+    const codexFiles = input.kind === 'codex'
+      ? await codexIndex.children({ parentId: input.session.value, parentPath: path, cwd: input.cwd }).catch(() => [])
+      : [];
+    const childFiles: { stamp: string }[] = input.kind === 'codex' ? codexFiles : subagents?.files ?? [];
+    const cacheStamp = `${identity.actual}:${identity.stamp}|${childFiles.map(file => file.stamp).join('|')}`;
     const previous = cache.get(key);
     if (previous?.stamp === cacheStamp) {
       cache.delete(key); cache.set(key, previous); return previous.result;
@@ -765,10 +826,13 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
         if (records.length > MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
         const parsed = input.kind === 'codex' ? codex(records, input) : pi(records, input);
         result = { messages: parsed.messages, model: parsed.model, reasoning: parsed.reasoning, children: [], source: 'native' };
+        if (input.kind === 'codex' && codexFiles.length) result.children = await codexChildren(root, codexFiles, input).catch(() => []);
       } catch (error) { result = unavailable(error); }
     }
     const after = await inspect(root, path).catch(() => undefined);
-    const childBytes = subagents?.files.reduce((sum, file) => sum + Math.min(file.size, CLAUDE_CHILD_BYTES), 0) ?? 0;
+    const childBytes = input.kind === 'codex'
+      ? codexFiles.reduce((sum, file) => sum + Math.min(file.size, CODEX_CHILD_BYTES), 0)
+      : subagents?.files.reduce((sum, file) => sum + Math.min(file.size, CLAUDE_CHILD_BYTES), 0) ?? 0;
     const bytes = input.kind === 'claude' ? Math.min(identity.info.size, CLAUDE_PAGE_BYTES) + childBytes : identity.info.size;
     if (after && after.stamp === identity.stamp) {
       cache.set(key, { stamp: cacheStamp, result, bytes }); cachedBytes += bytes;
@@ -792,4 +856,6 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {})
   };
 }
 
-export const readAgentTranscript = createTranscriptReader();
+/** The process-wide Codex index; the workbench shares it with the transcript reader. */
+export const codexSessions = createCodexSessionIndex();
+export const readAgentTranscript = createTranscriptReader({}, codexSessions);

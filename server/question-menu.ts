@@ -146,7 +146,7 @@ function textHead(screen: string): string {
     .join('\n');
 }
 
-function checkedLabel(label: string): boolean {
+export function checkedLabel(label: string): boolean {
   return /^\s*\[[✔✓xX]\]/.test(label) || /^\s*[✔✓☑]/.test(label);
 }
 

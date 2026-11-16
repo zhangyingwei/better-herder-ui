@@ -79,3 +79,12 @@ test('the remembered browser pane is a view choice that can be cleared', () => {
   saveToolUi({ tab: { ...closed, activePaneId: 'w1Z:p16' } }, store);
   assert.equal(loadToolUi(store).tab?.activePaneId, 'w1Z:p16');
 });
+
+test('the CLI switch is a view choice that survives reloads', () => {
+  assert.equal(toolUiView({}).cliOpen, undefined, 'a view starts on the transcript');
+  assert.equal(toolUiView({ cliOpen: true }).cliOpen, true);
+  assert.equal(toolUiView({ cliOpen: false }).cliOpen, false, 'closing the CLI is remembered, not dropped');
+  const store = storage();
+  saveToolUi({ tab: { ...closed, cliOpen: true } }, store);
+  assert.equal(loadToolUi(store).tab?.cliOpen, true);
+});

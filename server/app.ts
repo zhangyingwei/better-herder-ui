@@ -28,8 +28,8 @@ import { listLocations } from './locations.js';
 import { addTrustedRoot, canonicalDirectory, canonicalRoots, isTrusted, isWithinRoot, parseRootList, removeTrustedRoot } from './trust.js';
 import { readTaskOutput, TaskOutputError } from './task-output.js';
 import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushService, PushService } from './push.js';
-import { parseQuestionMenu, promptShape, reviewing, type Menu, type PromptShape } from './question-menu.js';
-import { parseClaudeInput, previewClaudeInput, sameClaudeInput, type ClaudeInputState } from './claude-input.js';
+import { checkedLabel, normalizeLine, parseQuestionMenu, parseScreen, reviewing, type Menu, type MenuRow, type ParsedScreen, type PromptShape } from './question-menu.js';
+import { parseClaudeInput, pastePlaceholder, previewClaudeInput, sameClaudeInput, switchModelPrompt, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
 import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { DEFAULT_PANEL_UI } from '../shared/types.js';
@@ -444,6 +444,19 @@ export async function createApp(options: AppOptions) {
   const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
   const claudeBoxMatches = (draft: string, item: PendingMessage) =>
     sameClaudeInput(draft, promptText(item)) || sameClaudeInput(draft, item.text);
+  /**
+   * Claude folds a multi-row prompt (the message plus its attachment references) into one
+   * `[Pasted text #1 +3 lines]` row. The text is in Claude's paste cache, not on screen, so the
+   * row count is the only proof this placeholder is the prompt we just typed: it counts the
+   * prompt's own rows. Only a multi-row prompt is folded, so a bare placeholder never matches.
+   */
+  const claudePlaceholderMatches = (draft: string, item: PendingMessage) => {
+    const placeholder = pastePlaceholder(draft);
+    if (!placeholder?.lines || placeholder.lines < 2) return false;
+    return promptText(item).split('\n').length === placeholder.lines;
+  };
+  const claudeDraftMatches = (draft: string, item: PendingMessage) =>
+    claudeBoxMatches(draft, item) || claudePlaceholderMatches(draft, item);
   async function readClaudeBox(targetId: string): Promise<ClaudeBox> {
     const read = async () => screenText(await transport.call<any>('agent.read', {
       target: targetId, source: 'visible', format: 'ansi', strip_ansi: false,
@@ -468,10 +481,32 @@ export async function createApp(options: AppOptions) {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .find(item => claudeBoxMatches(draft, item));
   }
+  /**
+   * A model switch can leave Claude's "Switch model?" confirmation open. That modal hides the
+   * input box, so the send gate reads nothing and refuses every message. The workbench asked
+   * for that switch, so confirm its default row and wait for the box to come back.
+   */
+  async function resolveSwitchModelPrompt(target: { id: string; kind?: string }): Promise<boolean> {
+    if (target.kind !== 'claude') return false;
+    const read = async () => screenText(await transport.call<any>('agent.read', { target: target.id, source: 'visible', format: 'ansi', strip_ansi: false }, 2000));
+    const raw = await read().catch(() => '');
+    if (!switchModelPrompt(raw)) return false;
+    await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await pause(attempt ? 250 : 200);
+      const box = await readClaudeBox(target.id);
+      if (box.state.kind !== 'unreadable' && box.state.kind !== 'none') return true;
+    }
+    return false;
+  }
   /** A non-empty box blocks the send; it never authorizes clearing text we cannot identify. */
   async function claudeSendGate(target: { id: string; kind?: string }, item: PendingMessage): Promise<ClaudeGateBlock | null> {
     if (target.kind !== 'claude') return null;
-    const { state } = await readClaudeBox(target.id);
+    let { state } = await readClaudeBox(target.id);
+    if (state.kind === 'unreadable' || state.kind === 'none') {
+      // The model-switch modal is the one unreadable screen the workbench itself can clear.
+      if (await resolveSwitchModelPrompt(target)) ({ state } = await readClaudeBox(target.id));
+    }
     if (state.kind === 'empty' || state.kind === 'suggestion') return null;
     // A completely blank visible frame can be a TUI redraw or a pane that has not drawn yet.
     // Treat it like an unreadable box: never type into a screen we cannot identify.
@@ -480,24 +515,35 @@ export async function createApp(options: AppOptions) {
     // A retry can find its own text from an earlier attempt that Herdr failed to confirm. That
     // is not a foreign draft: expose it as typed so the bubble offers 补发/清空 instead of a
     // dead-end error whose only actions would type the same text again.
-    if (claudeBoxMatches(state.content, item)) {
+    if (claudeDraftMatches(state.content, item)) {
       return { code: 'input_draft', message: '这条消息的文本已在输入框中，请补发或清空。', draft, self: true };
     }
     const owner = claudeDraftOwner(target.id, state.content, item.id);
     if (owner) return { code: 'input_draft', message: 'Herdr 输入框里还有上一条未发送的内容，请先补发或清空。', draft, ownerId: owner.id };
-    return { code: 'input_draft', message: 'Herdr 输入框里有未发送的内容，请先在 Herdr 中处理。', draft };
+    return {
+      code: 'input_draft',
+      // A single-row draft can be replaced by the send itself; the ones the clear keys cannot
+      // remove (multi-line, paste placeholders) must be dealt with in the terminal.
+      message: state.clearable
+        ? 'Herdr 输入框里有未发送的内容，请先在 Herdr 中处理。'
+        : 'Herdr 输入框里有多行或附件草稿，无法自动清空，请先在 Herdr 中处理。',
+      draft,
+    };
   }
   /**
    * After a failed prompt, prove whether the text is still in the box. A stalled call usually
    * means the text was typed but Enter was not consumed; that is a distinct, actionable state.
    */
-  async function claudeTypedAfterFailure(targetId: string, item: PendingMessage): Promise<string | null> {
+  async function claudeTypedAfterFailure(targetId: string, item: PendingMessage, trusted = false): Promise<string | null> {
     let matched = false;
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt) await pause(200);
       const { state } = await readClaudeBox(targetId);
       if (state.kind === 'draft') {
-        if (!claudeBoxMatches(state.content, item)) return null;
+        // `trusted` means the box was empty right before this send typed into it: whatever
+        // draft is there now came from our own attempt, even when Claude folded it into a
+        // paste placeholder whose summary cannot be compared with the original text.
+        if (!trusted && !claudeDraftMatches(state.content, item)) return null;
         // Require two consecutive frames. A single torn redraw can still show the pre-submit
         // box while the turn is already starting; a real leftover draft persists.
         if (matched) return previewClaudeInput(state.content);
@@ -515,10 +561,10 @@ export async function createApp(options: AppOptions) {
    * draft — never agent.prompt again, which would append a second copy — and read the box back
    * to prove the key was consumed.
    */
-  async function enterClaudeDraft(target: { id: string; kind?: string }, item: PendingMessage) {
+  async function enterClaudeDraft(target: { id: string; kind?: string }, item: PendingMessage, trusted = false) {
     if (target.kind !== 'claude') return false;
     const box = await readClaudeBox(target.id);
-    if (box.state.kind !== 'draft' || !claudeBoxMatches(box.state.content, item)) return false;
+    if (box.state.kind !== 'draft' || (!trusted && !claudeDraftMatches(box.state.content, item))) return false;
     await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
     for (let attempt = 0; attempt < 4; attempt++) {
       await pause(attempt ? 250 : 150);
@@ -805,7 +851,7 @@ export async function createApp(options: AppOptions) {
     }
     // A failed send recorded what was sitting in the box; only that exact text may be cleared.
     const failedDraft = item.draft;
-    item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
+    item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; delete item.terminal; publishPending();
     showProvisional(item);
     let gate: ClaudeGateBlock | null = null;
     let typedDraft: string | null = null;
@@ -818,19 +864,28 @@ export async function createApp(options: AppOptions) {
         // A change requested in the composer owns the prompt surface until it is applied.
         if (configBlocking(target.id)) throw Object.assign(new Error('模型设置正在应用，请稍后发送。'), { requeue: true });
         gate = await claudeSendGate(target, item);
-        if (gate?.code === 'input_draft' && options.clearForeignDraft) {
-          // The user explicitly asked to replace the draft, but only the text this message
-          // reported failing on may be destroyed; anything typed since then is theirs again.
+        if (gate?.code === 'input_draft') {
           const box = await readClaudeBox(target.id);
           if (box.state.kind !== 'draft') {
             // Already cleared or submitted in the TUI; just re-evaluate the empty box.
             gate = await claudeSendGate(target, item);
           } else {
             const current = previewClaudeInput(box.state.content);
-            if (failedDraft === undefined || current !== failedDraft) {
-              const message = 'Herdr 输入框内容和发送失败时不一致，请在终端中确认后再试。';
-              gate = { ...gate, message, draft: current };
-              throw Object.assign(new Error(message), { claudeGate: gate });
+            // 清空并重发 replaces only the exact text this message reported failing on. A plain
+            // send replaces any stale single-line draft nobody owns: the box is treated as
+            // "the user's latest words", and sending from the workbench wins. Text belonging
+            // to a still-queued message, or this send's own text, keeps its precise actions.
+            const replaceable = options.clearForeignDraft
+              ? failedDraft !== undefined && current === failedDraft
+              : !gate.self && !gate.ownerId && box.state.clearable;
+            if (!replaceable) {
+              // 清空并重发 refuses anything but the exact text it reported; a plain send keeps
+              // the precise gate (own text → 补发, older queued message → its own actions).
+              if (options.clearForeignDraft) {
+                const message = 'Herdr 输入框内容和发送失败时不一致，请在终端中确认后再试。';
+                gate = { ...gate, message, draft: current };
+                throw Object.assign(new Error(message), { claudeGate: gate });
+              }
             } else if (!box.state.clearable) {
               const message = '输入框里的草稿包含多行或附件，请在 Herdr 中处理。';
               gate = { ...gate, message, draft: current };
@@ -852,14 +907,14 @@ export async function createApp(options: AppOptions) {
         } catch (error) {
           // A failed call may still have typed the text. Read before classifying so a stall
           // becomes an actionable "补发/清空" state instead of a failed message that gets retyped.
-          if (target.kind === 'claude') typedDraft = await claudeTypedAfterFailure(target.id, item);
+          if (target.kind === 'claude') typedDraft = await claudeTypedAfterFailure(target.id, item, currentGate() === null);
           throw error;
         }
       });
     } catch (error) {
       if ((error as { requeue?: boolean }).requeue) {
         dropProvisional(item);
-        item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; publishPending();
+        item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; delete item.terminal; publishPending();
         return 'requeue';
       }
       const blocked = currentGate();
@@ -873,7 +928,14 @@ export async function createApp(options: AppOptions) {
           return 'typed';
         }
         // Never clear someone else's draft, and never type the new message over it. The new
-        // message becomes an error the user can retry after resolving the older one.
+        // message becomes an error the user can retry after resolving the older one. When the
+        // screen cannot be read at all (a dialog owns it), keep the frame on the item so the
+        // same terminal card that renders a question can show it and forward keys.
+        if (blocked.code === 'input_unreadable') {
+          const frame = await readAgentScreen(target.id, 'visible').catch(() => '');
+          const screen = frame.replace(/\s+$/, '').split('\n').slice(-40).join('\n');
+          if (screen) item.terminal = screen; else delete item.terminal;
+        }
         item.state = 'error'; item.error = blocked.message;
         if (blocked.draft !== undefined) item.draft = blocked.draft; else delete item.draft;
         if (blocked.ownerId) item.blockedBy = blocked.ownerId; else delete item.blockedBy;
@@ -886,7 +948,7 @@ export async function createApp(options: AppOptions) {
         // once and continue as a normal send when the transcript confirms it; otherwise leave
         // the actionable typed warning for the user.
         let submitted = false;
-        try { submitted = await withAgentLock(target.id, () => enterClaudeDraft(target, item)); }
+        try { submitted = await withAgentLock(target.id, () => enterClaudeDraft(target, item, true)); }
         catch { /* An unreadable box or a failed key press falls back to the typed warning. */ }
         if (submitted && await waitForTranscriptLanding(item)) {
           // Recovered; fall through to the sent state below.
@@ -943,6 +1005,7 @@ export async function createApp(options: AppOptions) {
   /** Poll the native log first, then the terminal, for the exact model/effort we asked for. */
   async function verifyConfig(target: { id: string; kind: string }, requested: AgentConfigPatch, resolved: { model?: string; reasoning?: string }, commands: string[]): Promise<{ confirmed: boolean; error?: string }> {
     const deadline = Date.now() + 2500;
+    let switchConfirmed = false;
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 200));
       let screen = '';
@@ -950,6 +1013,18 @@ export async function createApp(options: AppOptions) {
       // frame tells whether *this* command opened a picker. A stale "No matching models" line
       // used to make a valid switch look failed, and the Esc below then aborted it.
       try { screen = await readAgentScreen(target.id, target.kind === 'pi' ? 'visible' : 'recent_unwrapped'); } catch { /* Keep polling the source. */ }
+      // Switching models in a long conversation asks for confirmation, and that modal hides
+      // the input box. Confirm it once (the default row is "Yes, switch"), or the Agent stays
+      // blocked behind it and every later send reads an unreadable box.
+      if (target.kind === 'claude' && !switchConfirmed) {
+        const visible = await readAgentScreen(target.id, 'visible').catch(() => '');
+        if (switchModelPrompt(visible)) {
+          try { await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }); } catch { /* It may already be gone. */ }
+          switchConfirmed = true;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          continue;
+        }
+      }
       const parsed = parseConfigScreen(target.kind as 'claude' | 'codex' | 'pi', screen);
       if (parsed.status === 'error') {
         // Pi's invalid-model path opens a picker; always leave the TUI usable again.
@@ -1401,6 +1476,8 @@ export async function createApp(options: AppOptions) {
       for (const [key, entry] of terminalTickets) if (entry.paneId === pane.id) terminalTickets.delete(key);
     }
     for (const item of current.agents.filter(entry => tabIds.has(entry.panelId))) {
+      terminalSessions.close(item.id);
+      for (const [key, entry] of terminalTickets) if (entry.paneId === item.id) terminalTickets.delete(key);
       source.clearAgentConfig(item.id);
       for (const message of pending.get(item.id) ?? []) sentAt.delete(message.id);
       if (pending.delete(item.id)) dropped = true;
@@ -2031,6 +2108,17 @@ export async function createApp(options: AppOptions) {
     if (!result.ok) fail(result.error || '设置未应用', 409);
     return result;
   });
+  app.delete<{ Params: { id: string } }>('/api/agents/:id/config', async request => {
+    await ready(); const target = agent(request.params.id);
+    const config = source.pendingConfig(target.id);
+    if (!config) return { ok: true, cancelled: false };
+    // A change already being typed into the terminal cannot be recalled safely.
+    if (config.state === 'sending') fail('模型设置正在切换，请稍后再试。', 409);
+    source.setPendingConfig(target.id, null);
+    // Messages queued behind this change were waiting on it; let them move on now.
+    void drainPending();
+    return { ok: true, cancelled: true };
+  });
   app.delete<{ Params: { id: string } }>('/api/agents/:id', async request => {
     await ready(); const target = agent(request.params.id);
     const peers = snapshot().agents.filter(item => item.panelId === target.panelId && !item.parentAgentId);
@@ -2040,6 +2128,8 @@ export async function createApp(options: AppOptions) {
     if (peers.length <= 1) fail('这是对话的最后一个 Agent，关闭会删除整个对话，请改为关闭对话', 409);
     if (['running', 'queued'].includes(target.status) && object(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
     await transport.call('pane.close', { pane_id: target.id });
+    terminalSessions.close(target.id);
+    for (const [key, entry] of terminalTickets) if (entry.paneId === target.id) terminalTickets.delete(key);
     source.clearAgentConfig(target.id);
     for (const item of pending.get(target.id) ?? []) sentAt.delete(item.id);
     if (pending.delete(target.id)) publishPending();
@@ -2187,7 +2277,8 @@ export async function createApp(options: AppOptions) {
     await source.refreshFresh();
     return { ok: true, state: outcome, queued: outcome === 'unconfirmed' };
   });
-  // Resend the text that is already in the box: Enter only, never agent.prompt (which would type it twice).
+  // Send the failed message again: Enter for whatever the box already holds, or the original
+  // text when the box is empty. Never a blind second copy and never a text-match dead end.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/submit', async request => {
     await ready(); const target = agent(request.params.id);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
@@ -2195,13 +2286,21 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'sent') return { ok: true, state: 'sent' as const };
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state !== 'typed_not_submitted') fail('这条消息不在输入框中，不能补发。', 409);
-    await withAgentLock(target.id, async () => {
+    const outcome = await withAgentLock(target.id, async (): Promise<'submitted' | 'redeliver'> => {
       // Two clients can click 补发 together; the first Enter moves the item out of typed.
       if (!allPending().includes(item)) fail('消息不在队列中', 404);
       if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
       const box = await readClaudeBox(target.id);
-      if (box.state.kind === 'unreadable') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
-      if (box.state.kind !== 'draft' || !claudeBoxMatches(box.state.content, item)) fail('Herdr 输入框内容已变化，请在终端中确认。', 409);
+      if (box.state.kind === 'unreadable' || box.state.kind === 'none') fail('无法读取 Herdr 输入框，请稍后重试。', 502);
+      if (box.state.kind !== 'draft') {
+        // The text left the box on its own (submitted or cleared in the TUI). The transcript
+        // decides whether it landed; if not, the message is sent again from its own text.
+        // `sending` keeps the queue from picking the item up while that decision is pending.
+        item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; delete item.terminal; publishPending();
+        return 'redeliver';
+      }
+      // Whatever the box holds came from this message's failed attempt (the box was empty right
+      // before it): press Enter instead of comparing text Claude may have folded into a chip.
       await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] }, 5000);
       for (let attempt = 0; attempt < 4; attempt++) {
         await pause(attempt ? 250 : 150);
@@ -2210,14 +2309,30 @@ export async function createApp(options: AppOptions) {
           // The Enter was consumed; the transcript is still the authority on whether a turn started.
           item.state = 'unconfirmed'; item.error = '补发后等待确认；请稍后检查状态。';
           delete item.draft; delete item.blockedBy; publishPending(); markProvisionalUnconfirmed(item);
-          return;
+          return 'submitted';
         }
-        if (after.state.kind === 'unreadable') continue;
-        if (after.state.kind === 'draft' && claudeBoxMatches(after.state.content, item)) continue;
+        if (after.state.kind === 'unreadable' || after.state.kind === 'draft') continue;
         fail('Herdr 输入框内容已变化，请在终端中确认。', 409);
       }
       fail('补发后内容仍在输入框，请先在 Herdr 中查看。', 409);
     });
+    if (outcome === 'redeliver') {
+      if (await waitForTranscriptLanding(item)) {
+        item.state = 'sent'; delete item.error; delete item.draft; delete item.blockedBy; sentAt.set(item.id, Date.now());
+        publishPending(); markProvisionalSent(item);
+        await source.refreshFresh();
+        return { ok: true, state: 'sent' as const };
+      }
+      const delivered = await deliver(target, item);
+      if (delivered === 'requeue') {
+        await source.refreshFresh();
+        return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
+      }
+      if (delivered === 'typed') fail('消息已填入输入框但未发送，请补发或清空。', 409, 'typed_not_submitted');
+      if (delivered === 'error') fail(`消息未发送：${item.error || '发送失败'}`, 502);
+      await source.refreshFresh();
+      return { ok: true, state: delivered === 'sent' ? 'sent' as const : 'unconfirmed' as const, queued: delivered === 'unconfirmed' };
+    }
     await source.refreshFresh();
     return { ok: true, state: 'unconfirmed' as const };
   });
@@ -2326,6 +2441,20 @@ export async function createApp(options: AppOptions) {
       publishPending(); markProvisionalSent(item);
       return { ok: true, state: 'sent' as const };
     }
+    // The transcript lagging is not the only reason a send stays unconfirmed: Claude can hold
+    // the prompt in its box when the typed Enter was lost. The message then never left, so
+    // offer 补发 instead of the same dead end. No text comparison: the box was empty right
+    // before this send typed into it, so whatever draft is there belongs to this message.
+    let box = await readClaudeBox(target.id);
+    if ((box.state.kind === 'unreadable' || box.state.kind === 'none') && switchModelPrompt(box.raw)) {
+      if (await resolveSwitchModelPrompt(target)) box = await readClaudeBox(target.id);
+    }
+    if (box.state.kind === 'draft') {
+      item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR;
+      item.draft = previewClaudeInput(box.state.content); delete item.blockedBy;
+      publishPending(); markProvisionalTyped(item);
+      return { ok: true, state: 'typed_not_submitted' as const, message: TYPED_NOT_SUBMITTED_ERROR };
+    }
     item.error = '仍未确认送达；请先在 Herdr 中查看，避免重复发送。';
     publishPending(); markProvisionalUnconfirmed(item);
     return { ok: true, state: 'unconfirmed' as const, message: item.error };
@@ -2353,23 +2482,75 @@ export async function createApp(options: AppOptions) {
     publishPending(); return { ok: true };
   });
   // Blocked Agents only accept terminal input; agent.prompt is rejected with agent_blocked.
-  const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
   /**
-   * The visible screen can be caught mid-redraw, which used to turn a valid click into a 409.
-   * Retrying briefly absorbs that without pretending a genuinely gone menu is still there.
+   * Keys a question answer may carry. The same whitelist serves a screen the workbench cannot
+   * parse, where a key-only answer acts on the failed message's captured terminal frame.
    */
-  async function questionMenu(paneId: string): Promise<Menu | null> {
+  const answerKeys = new Set(['enter', 'esc', 'tab', 'space', 'backspace', 'up', 'down', 'left', 'right', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  /** Keep a bounded trail so a click that could not be delivered can be diagnosed from the log. */
+  function warnNoMenu(paneId: string, screen: string) {
+    console.warn(`[better-herdr] no question menu for ${paneId}:\n${screen.trimEnd().split('\n').slice(-30).join('\n')}`);
+  }
+  /** The card's option list for the question the client just answered. */
+  function expectedOptions(pending: PendingInput, answered?: number, questionIndex?: number): { label: string }[] {
+    return pending.questions?.[answered ?? questionIndex ?? 0]?.options ?? [];
+  }
+  /**
+   * A narrow pane wraps every option, which makes the question block taller than the viewport;
+   * Claude's highlighted row then scrolls out of view and the menu parser (which needs `❯`) sees
+   * only plain numbered rows. Those rows are still absolute and still name the question, so they
+   * can answer it: the numbers say which option each row is, and the visible label is the first
+   * wrapped line of that option's label. Any row that belongs to a different question refuses.
+   */
+  function optionRowsMatch(parsed: ParsedScreen | null, options: { label: string }[]): boolean {
+    if (!parsed || !options.length) return false;
+    const visible = parsed.block.filter(row => row.index < options.length);
+    if (!visible.length) return false;
+    return visible.every(row => {
+      const shown = normalizeLine(row.label);
+      const full = normalizeLine(options[row.index]?.label ?? '');
+      return Boolean(shown && full) && (full.startsWith(shown) || shown.startsWith(full));
+    });
+  }
+  /** The numbered rows that identify a clipped menu, kept for the post-send confirmation. */
+  function visibleRows(parsed: ParsedScreen | null, optionCount: number): MenuRow[] | undefined {
+    const rows = parsed?.block
+      .filter(row => row.index < optionCount)
+      .map(row => ({ ...row, label: normalizeLine(row.label) }));
+    return rows?.length ? rows : undefined;
+  }
+  /** Does the screen still show the same clipped asking? A missing or different block means it left. */
+  function questionRowsRemain(parsed: ParsedScreen | null, rows: MenuRow[]): boolean {
+    if (!parsed) return false;
+    return rows.some(row => parsed.block.some(next => {
+      const shown = normalizeLine(next.label);
+      return next.index === row.index && Boolean(shown) && (shown.startsWith(row.label) || row.label.startsWith(shown));
+    }));
+  }
+  /** The Submit row's absolute 0-based row, including a clipped block whose top scrolled away. */
+  function submitRowOf(parsed: ParsedScreen | null): number | undefined {
+    return parsed && parsed.submit !== undefined ? parsed.base + parsed.submit : undefined;
+  }
+  /**
+   * Claude's selection list clamps at the first row, so enough Up presses always land on option 1.
+   * Anchoring there makes the answer independent of where the (possibly invisible) cursor was.
+   */
+  const anchorToFirst = (count: number) => Array.from({ length: Math.max(4, count + 3) }, () => 'up');
+  /**
+   * Read the question menu, keeping the last frame that showed numbered rows. A clipped menu
+   * (the highlighted row is above the viewport) has no `promptId`, so the answer path needs the
+   * rows themselves to prove which question is on screen.
+   */
+  async function locateMenu(paneId: string): Promise<{ menu: Menu | null; parsed: ParsedScreen | null; screen: string }> {
+    let parsed: ParsedScreen | null = null;
     let screen = '';
     for (let attempt = 0; ; attempt++) {
-      const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
-      screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+      screen = await readVisibleScreen(paneId);
       const menu = parseQuestionMenu(screen);
-      if (menu) return menu;
-      if (attempt >= 2) {
-        // Keep a bounded trail so a click that could not be delivered can be diagnosed from the log.
-        console.warn(`[better-herdr] no question menu for ${paneId}:\n${screen.trimEnd().split('\n').slice(-30).join('\n')}`);
-        return null;
-      }
+      const frame = parseScreen(screen);
+      if (frame?.block.length) parsed = frame;
+      if (menu) return { menu, parsed: frame, screen };
+      if (attempt >= 2) return { menu: null, parsed, screen };
       await new Promise(resolve => setTimeout(resolve, 150));
     }
   }
@@ -2413,10 +2594,12 @@ export async function createApp(options: AppOptions) {
     if (review) await transport.call('agent.send_keys', { target: paneId, keys: [...moves((review.submit ?? review.current) - review.current), 'enter'] });
   }
   /** Cancelling sends Esc only while a highlighted native menu is still on screen; blind keys would land in the Agent's composer. */
-  async function menuOnScreen(paneId: string): Promise<boolean> {
+  async function menuOnScreen(paneId: string, options: { label: string }[] = []): Promise<boolean> {
     const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
     const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
-    return /^\s*[❯›]\s+\S/m.test(screen) || /^\s*[❯›>]\s*\d+\.\s+\S/m.test(screen);
+    if (/^\s*[❯›]\s+\S/m.test(screen) || /^\s*[❯›>]\s*\d+\.\s+\S/m.test(screen)) return true;
+    // A narrow terminal can hide the highlighted row; matching numbered rows still prove the asking.
+    return optionRowsMatch(parseScreen(screen), options);
   }
   /** A fresh visible-screen read; answer checks must never reuse a cached frame. */
   async function readVisibleScreen(agentId: string): Promise<string> {
@@ -2436,6 +2619,7 @@ export async function createApp(options: AppOptions) {
     mode: 'completion' | 'toggle',
     optionIndex?: number,
     checkedBefore?: boolean,
+    clippedRows?: MenuRow[],
   ): Promise<'delivered' | 'applied' | 'unknown'> {
     const deadline = Date.now() + answerVerifyMs;
     let nextTranscriptCheck = 0;
@@ -2444,8 +2628,14 @@ export async function createApp(options: AppOptions) {
       try { screen = await readVisibleScreen(agentId); } catch { screen = null; }
       if (screen !== null) {
         if (mode === 'toggle') {
-          const row = optionIndex === undefined ? undefined : promptShape(screen, pending)?.rows[optionIndex];
-          if (row && checkedBefore !== undefined && row.checked !== checkedBefore) return 'applied';
+          // Checkboxes are read from the numbered rows themselves: a clipped menu has no
+          // prompt shape, but the visible row still flips.
+          const parsed = parseScreen(screen);
+          const row = optionIndex === undefined ? undefined : parsed?.block.find(item => item.index === optionIndex);
+          if (row && checkedBefore !== undefined && checkedLabel(row.label) !== checkedBefore) return 'applied';
+        } else if (clippedRows?.length) {
+          // A clipped asking captures no content key; its numbered rows are the witness instead.
+          if (!questionRowsRemain(parseScreen(screen), clippedRows)) return 'delivered';
         } else {
           const current = source.digestFor(agentId, screen, pending);
           // A review screen is still part of the answer flow; confirmReview runs before this.
@@ -2502,12 +2692,14 @@ export async function createApp(options: AppOptions) {
     let toggleOnly = false;
     let navigationOnly = false;
     let checkedBefore: boolean | undefined;
+    /** Numbered rows of a clipped menu, used as the post-send witness instead of a content key. */
+    let clippedRows: MenuRow[] | undefined;
     let markerIndex: number | 'all' | undefined = answeredIndex;
     try {
       if (cancel) {
         // Esc closes a native menu ("No"/"取消"), but only send it while that menu is really on
         // screen: otherwise the key lands in the Agent's composer and may interrupt real work.
-        if (target.pendingInput.callId === 'pi-trust' || await menuOnScreen(target.id)) {
+        if (target.pendingInput.callId === 'pi-trust' || await menuOnScreen(target.id, expectedOptions(pending, answeredIndex, questionIndex))) {
           await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] });
           source.forgetTerminal(target.id);
           completion = true; markerIndex = 'all';
@@ -2530,17 +2722,29 @@ export async function createApp(options: AppOptions) {
       } else if (option !== undefined) {
         const optionIndex = option as number;
         if (toggle) checkedBefore = preShape?.rows[optionIndex]?.checked;
-        const menu = await questionMenu(target.id);
-        if (!menu) {
+        const located = await locateMenu(target.id);
+        const expected = expectedOptions(pending, answeredIndex, questionIndex);
+        // A menu whose highlighted row scrolled above a narrow viewport still lists its options.
+        const clipped = !located.menu && optionRowsMatch(located.parsed, expected);
+        if (!located.menu && !clipped) {
           // The screen moved on after the snapshot was taken: sync once more so the
           // stale question disappears, then report why the answer was not delivered.
+          warnNoMenu(target.id, located.screen);
           await source.refreshFresh();
           if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
           fail('没有定位到等待回答的选项，请在终端中处理', 409, opts.newPath ? 'prompt_changed' : undefined);
         }
-        if (optionIndex >= menu.count) fail('选项超出范围');
+        const count = located.menu?.count ?? expected.length;
+        if (optionIndex >= count) fail('选项超出范围');
+        if (clipped) {
+          const row = located.parsed?.block.find(item => item.index === optionIndex);
+          checkedBefore = row ? checkedLabel(row.label) : undefined;
+        }
         // Multi-select rows toggle with space; a plain enter would submit the cursor row instead.
-        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(optionIndex - menu.current), toggle ? 'space' : 'enter'] });
+        await transport.call('agent.send_keys', { target: target.id, keys: located.menu
+          ? [...moves(optionIndex - located.menu.current), toggle ? 'space' : 'enter']
+          : [...anchorToFirst(expected.length), ...moves(optionIndex), toggle ? 'space' : 'enter'] });
+        if (clipped) clippedRows = visibleRows(located.parsed, expected.length);
         // Selecting an option can be the last answer of a multi-question flow.
         if (toggle) toggleOnly = true;
         else {
@@ -2551,16 +2755,24 @@ export async function createApp(options: AppOptions) {
       } else if (submit) {
         // Multi-select commits through a Submit row when the terminal shows one; otherwise enter
         // confirms the current cursor. Never guess with a horizontal key, which does nothing there.
-        const screen = await readVisibleScreen(target.id);
-        const menu = parseQuestionMenu(screen) ?? await questionMenu(target.id);
-        if (!menu) {
+        const located = await locateMenu(target.id);
+        const screen = located.screen;
+        const menu = located.menu;
+        const expected = expectedOptions(pending, answeredIndex, questionIndex);
+        const parsed = located.parsed;
+        const clippedSubmit = menu ? undefined : submitRowOf(parsed);
+        if (!menu && (clippedSubmit === undefined || !optionRowsMatch(parsed, expected))) {
+          warnNoMenu(target.id, screen);
           await source.refreshFresh();
           if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
           fail('没有定位到等待回答的菜单，请在终端中处理', 409, opts.newPath ? 'prompt_changed' : undefined);
         }
-        const targetRow = menu.submit ?? menu.current;
+        const targetRow = menu ? (menu.submit ?? menu.current) : clippedSubmit!;
         const wasReview = reviewing(screen);
-        await transport.call('agent.send_keys', { target: target.id, keys: [...moves(targetRow - menu.current), 'enter'] });
+        await transport.call('agent.send_keys', { target: target.id, keys: menu
+          ? [...moves(targetRow - menu.current), 'enter']
+          : [...anchorToFirst(expected.length), ...moves(targetRow), 'enter'] });
+        if (!menu) clippedRows = visibleRows(parsed, expected.length);
         // The Submit row only opens Claude's review screen; an unconfirmed review leaves the
         // Agent blocked even though the panel already marked the question answered.
         if (!wasReview) await confirmReview(target.id);
@@ -2570,8 +2782,13 @@ export async function createApp(options: AppOptions) {
         // The custom row is an inline text field: it takes focus as soon as the cursor lands on
         // it. Enter there does not "open" it — on an empty draft Claude declines the question,
         // and in a multi-select list it toggles the row back off.
-        const menu = await questionMenu(target.id);
-        const custom = menu?.custom;
+        const located = await locateMenu(target.id);
+        const expected = expectedOptions(pending, answeredIndex, questionIndex);
+        // The custom row follows the question's options, even when the wrapped menu hides its
+        // "Type something." label above the viewport.
+        const clipped = !located.menu && optionRowsMatch(located.parsed, expected);
+        const menu = located.menu;
+        const custom = menu?.custom ?? (clipped ? expected.length : undefined);
         if (menu && custom === undefined) {
           // Preview questions have no custom row at all; typing into their menu does nothing and
           // the trailing Enter would answer whichever option is highlighted.
@@ -2579,24 +2796,32 @@ export async function createApp(options: AppOptions) {
           if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
           fail('这个提问没有可填写的自定义选项，请在 Herdr 中直接回答', 409, opts.newPath ? 'prompt_changed' : undefined);
         }
-        if (menu && custom !== undefined) {
-          if (custom !== menu.current) await transport.call('agent.send_keys', { target: target.id, keys: moves(custom - menu.current) });
+        if (custom !== undefined) {
+          if (menu) {
+            if (custom !== menu.current) await transport.call('agent.send_keys', { target: target.id, keys: moves(custom - menu.current) });
+          } else await transport.call('agent.send_keys', { target: target.id, keys: [...anchorToFirst(expected.length), ...moves(custom)] });
           // A retried answer keeps the previous draft in the row.
           await transport.call('agent.send_keys', { target: target.id, keys: ['ctrl+k', 'ctrl+u'] });
         }
         await transport.call('pane.send_text', { pane_id: target.id, text: answer });
-        const question = answeredIndex === undefined ? undefined : pending.questions?.[answeredIndex as number];
-        if (!menu) {
+        const question = pending.questions?.[answeredIndex ?? questionIndex ?? 0];
+        if (!menu && !clipped) {
           // A plain terminal prompt has no numbered menu; the typed text is the answer itself.
           await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
         } else if (question?.multiSelect) {
-          // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
-          const submitMenu = await typedMenu(target.id);
-          if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409, opts.newPath ? 'prompt_changed' : undefined);
-          await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
+          if (!menu) {
+            // Clipped multi-select: Submit sits directly below the custom row.
+            await transport.call('agent.send_keys', { target: target.id, keys: ['down', 'enter'] });
+          } else {
+            // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
+            const submitMenu = await typedMenu(target.id);
+            if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409, opts.newPath ? 'prompt_changed' : undefined);
+            await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
+          }
         } else {
           await transport.call('agent.send_keys', { target: target.id, keys: ['enter'] });
         }
+        if (clipped) clippedRows = visibleRows(located.parsed, expected.length);
         // A typed answer to the last question also lands on the review screen.
         await confirmReview(target.id);
         completion = true;
@@ -2625,14 +2850,14 @@ export async function createApp(options: AppOptions) {
       return { ok: true, outcome: 'applied', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
     }
     if (toggleOnly) {
-      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'toggle', option as number, checkedBefore);
+      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'toggle', option as number, checkedBefore, clippedRows);
       await source.refreshFresh();
       if (outcome === 'applied') return { ok: true, outcome: 'applied', requestId: opts.requestId, ...(currentPromptId ? { promptId: currentPromptId } : {}), ...(questionIndex === undefined ? {} : { questionIndex }) };
       fail('无法确认勾选是否生效，请重试。', 502, 'answer_unknown');
     }
     if (completion) {
       source.endAsking(target.id);
-      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'completion');
+      const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'completion', undefined, undefined, clippedRows);
       await source.refreshFresh();
       if (outcome === 'delivered') {
         if (markerIndex !== undefined) source.markInputAnsweredFor(target.id, pending.callId ?? '', markerIndex, expectedContentKey);
@@ -2675,6 +2900,28 @@ export async function createApp(options: AppOptions) {
       ...(submit ? { submit: true } : {}),
       ...(answeredIndex === undefined ? {} : { answered: answeredIndex as number }),
     };
+    // A key press can target a screen no question describes (a model-switch dialog, a picker):
+    // the failed message carries its frame, and the same card that renders a question shows it.
+    if (keys.length && !answer.trim() && option === undefined && !cancel && !toggle && !submit) {
+      await ready(); await source.refreshFresh();
+      const target = agent(request.params.id);
+      if (!snapshot().agents.find(entry => entry.id === target.id)?.pendingInput) {
+        const pendingId = input.pendingId === undefined ? '' : text(input.pendingId, 64);
+        const item = pendingId ? (pending.get(target.id) ?? []).find(entry => entry.id === pendingId) : undefined;
+        if (item?.terminal !== undefined) {
+          await withAgentLock(target.id, () => transport.call('agent.send_keys', { target: target.id, keys }, 5000));
+          await new Promise(resolve => setTimeout(resolve, 180));
+          const frame = await readAgentScreen(target.id, 'visible').catch(() => '');
+          const screen = frame.replace(/\s+$/, '').split('\n').slice(-40).join('\n');
+          // A readable box means the dialog is gone; the failed message keeps its own actions.
+          const box = await readClaudeBox(target.id).catch(() => null);
+          const resolved = box !== null && (box.state.kind === 'empty' || box.state.kind === 'suggestion' || box.state.kind === 'draft');
+          if (resolved) delete item.terminal; else item.terminal = screen;
+          publishPending();
+          return { ok: true, outcome: 'delivered' as const, requestId: '' };
+        }
+      }
+    }
     if (!requestId) return answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '' });
     // ONE REQUEST ID, ONE PAYLOAD. A different payload under the same id is refused, never sent.
     const digest = createHash('sha256').update(JSON.stringify([request.params.id, promptId, answeredIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
@@ -2822,10 +3069,13 @@ export async function createApp(options: AppOptions) {
   });
   // A terminal socket may reconnect after a network blip, so unlike the mirror
   // ticket this one is reusable within its short lifetime. It is still bound to
-  // one pane and minted only for an authenticated, same-origin client.
+  // one pane and minted only for an authenticated, same-origin client. An Agent
+  // pane uses the same stream: its tab's CLI is a real Herdr terminal.
   app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-ticket', async request => {
-    const pane = snapshot().terminalPanes.find(item => item.id === request.params.paneId);
-    if (!pane) fail('终端分屏不存在或已关闭', 404);
+    const current = snapshot();
+    const pane = current.terminalPanes.find(item => item.id === request.params.paneId)
+      ?? current.agents.find(item => item.id === request.params.paneId && !item.parentAgentId);
+    if (!pane) fail('终端不存在或已关闭', 404);
     for (const [key, entry] of terminalTickets) if (entry.expires <= Date.now()) terminalTickets.delete(key);
     if (terminalTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
     const ticket = randomBytes(24).toString('hex');
@@ -2995,9 +3245,9 @@ export async function createApp(options: AppOptions) {
       const entry = terminalTickets.get(ticket);
       let paneId = '';
       try { paneId = decodeURIComponent(terminalLive[1]); } catch { reject(); return; }
-      const pane = entry && entry.expires > Date.now() && entry.paneId === paneId
-        ? source.snapshot().terminalPanes.find(item => item.id === paneId)
-        : undefined;
+      const current = entry && entry.expires > Date.now() && entry.paneId === paneId ? source.snapshot() : undefined;
+      const pane = current?.terminalPanes.find(item => item.id === paneId)
+        ?? current?.agents.find(item => item.id === paneId && !item.parentAgentId);
       if (!pane) { reject(); return; }
       terminalWss.handleUpgrade(request, socket, head, peer => {
         browserAlive.set(peer, true);
@@ -3056,6 +3306,8 @@ export async function createApp(options: AppOptions) {
     const liveAgents = new Set(current.agents.map(item => item.id));
     for (const agent of previousSnapshot.agents) {
       if (liveAgents.has(agent.id)) continue;
+      terminalSessions.close(agent.id);
+      for (const [key, entry] of terminalTickets) if (entry.paneId === agent.id) terminalTickets.delete(key);
       source.clearAgentConfig(agent.id);
       for (const item of pending.get(agent.id) ?? []) { sentAt.delete(item.id); admittedIdentities.delete(item.id); }
       if (pending.delete(agent.id)) dropped = true;
