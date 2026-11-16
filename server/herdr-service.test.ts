@@ -42,6 +42,21 @@ class FakeMirrors implements TerminalMirrorProvider {
   stats() { return { panes: this.attached.length, max: 12 }; }
 }
 
+/** Same real call, but with an explicit answer payload instead of the delivery receipt. */
+function codexAnsweredTranscript(f: { cwd: string }, session: string) {
+  const rows = [
+    { type: 'session_meta', timestamp: createdAt, payload: { id: session, cwd: f.cwd } },
+    { type: 'response_item', timestamp: createdAt, payload: {
+      type: 'function_call', name: 'request_user_input_async', call_id: 'call-answered',
+      arguments: JSON.stringify({ questions: [{ title: 'Pick a path', options: ['Fast', 'Safe'] }] }),
+    } },
+    { type: 'response_item', timestamp: createdAt, payload: { type: 'function_call_output', call_id: 'call-answered', output: JSON.stringify({ answers: { 'Pick a path': 'Fast' } }) } },
+  ];
+  return parseCodexTranscript(rows.map((data, index) => ({ data, line: index + 1, offset: index })), {
+    kind: 'codex', session: { kind: 'id', value: session }, cwd: f.cwd, agentId: 'pane', panelId: 'panel',
+  });
+}
+
 const capabilities: AgentCapability[] = (['claude', 'codex', 'pi'] as const).map(kind => ({
   kind, name: kind, available: true, models: [], reasoning: [], commands: [], supportsSubagents: false,
 }));
@@ -491,6 +506,21 @@ test('quoted question text above an unrelated menu does not attach the old promp
   const agent = f.service.snapshot().agents[0];
   assert.equal(agent.status, 'running');
   assert.equal(agent.pendingInput?.callId, undefined, 'output text above a menu is not the live question');
+});
+
+test('an explicitly answered native Codex prompt is history, never pending', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAnsweredTranscript(f, '33333333-3333-4333-8333-333333333333');
+  assert.ok(parsed.messages.flatMap(message => message.blocks).some(block => block.type === 'interaction' && block.answered),
+    'the answered prompt is a read-only history block');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, 'Pick a path\n› 1. Fast\n  2. Safe\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.pendingInput, undefined, 'an answered prompt never resurfaces as a card');
 });
 
 test('a native Codex question without a visible screen is not resurrected', async t => {
