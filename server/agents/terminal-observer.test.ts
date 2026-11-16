@@ -408,3 +408,28 @@ test('parseObserveRecord accepts real herdr observe frames and rejects garbage',
   assert.equal(parseObserveRecord(JSON.stringify({ type: 'terminal.frame', bytes: '====' })), undefined);
   assert.equal(parseObserveRecord('   '), undefined);
 });
+
+test('sync caps at 12 without spawning or killing wanted panes on repeated passes', () => {
+  const fake = fakeSpawner();
+  const runtime = new MirrorRuntime({ spawn: fake.spawn, sweepIntervalMs: 0 });
+  try {
+    const wanted = Array.from({ length: 15 }, (_, index) => `pane-${index}`);
+    runtime.sync(wanted);
+    assert.equal(fake.calls.length, 12, 'only the first 12 wanted panes get an observe child');
+    assert.equal(runtime.stats().attached, 12);
+
+    const spawned = fake.calls.length;
+    const killed = [...fake.children.values()].filter(child => child.killed).length;
+    runtime.sync(wanted);
+    assert.equal(fake.calls.length, spawned, 'a repeated pass never respawns a wanted pane');
+    assert.equal([...fake.children.values()].filter(child => child.killed).length, killed,
+      'a repeated pass never kills a wanted pane just to make room');
+
+    runtime.sync(wanted.slice(0, 5));
+    assert.equal(runtime.stats().attached, 5, 'panes outside the wanted set are detached');
+    assert.equal([...fake.children.values()].filter(child => child.killed).length, killed + 7,
+      'only panes that left the wanted set are killed');
+  } finally {
+    runtime.stopAll();
+  }
+});

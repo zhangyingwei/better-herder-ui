@@ -23,6 +23,8 @@ export interface HerdrTransport extends EventEmitter { call<T = any>(method: str
 export interface TerminalMirrorProvider {
   attach(paneId: string): void;
   detach(paneId: string): void;
+  /** Reconcile the complete wanted set in one pass so a capped pool never churns. */
+  sync?(paneIds: string[]): void;
   snapshot(paneId: string): Promise<string | null>;
   stats(): unknown;
   stopAll?(): void;
@@ -672,6 +674,7 @@ export class HerdrService extends EventEmitter {
           claimed.add(cached.session.toLowerCase());
         }
       }
+      const mirrorWanted: { id: string; priority: number }[] = [];
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
         const kind = actual.agent!;
@@ -724,12 +727,14 @@ export class HerdrService extends EventEmitter {
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
         // Codex/Pi prompts live on the terminal; mirror only the panes that may need a
-        // stable frame (blocked/running, or a native prompt in the rollout). Everything else
-        // is detached so the LRU cap stays available for the active panes.
+        // stable frame. The complete wanted set is synchronized after the loop so a capped
+        // pool never evicts a pane that is still active just to attach another one.
         if (this.mirrors && (kind === 'codex' || kind === 'pi')) {
           const wantsMirror = agent.status === 'queued' || agent.status === 'running' || Boolean(history?.prompts?.length);
-          if (wantsMirror) this.mirrors.attach(agent.id);
-          else this.mirrors.detach(agent.id);
+          if (wantsMirror) mirrorWanted.push({
+            id: agent.id,
+            priority: agent.pendingInput || agent.status === 'queued' ? 0 : history?.prompts?.length ? 1 : 2,
+          });
         }
         if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
         let terminalOutput = '', terminalReadTried = false;
@@ -1008,6 +1013,11 @@ export class HerdrService extends EventEmitter {
           runs.push({ id: `${agent.id}:herdr-run:${actorKey}:${actual.state_change_seq ?? (lastUser ? hash(lastUser.id).slice(0, 20) : 'current')}`, panelId: agent.panelId, agentId: agent.id, status: agent.status, startedAt: lastUser?.createdAt || this.seen(agent.id), steps: [{ id: 'herdr', label: agent.status === 'queued' ? 'Herdr 等待处理' : 'Herdr 正在工作', status: agent.status }], prompt: '', contexts: [], requestId: '', userMessageId: lastUser?.id ?? '' });
         }
       }));
+      if (this.mirrors) {
+        const wanted = [...mirrorWanted].sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id)).map(item => item.id);
+        if (this.mirrors.sync) this.mirrors.sync(wanted);
+        else for (const id of wanted) this.mirrors.attach(id);
+      }
       agents.sort((a, b) => a.panelId.localeCompare(b.panelId) || a.id.localeCompare(b.id));
       // An exited Agent can leave its Herdr pane behind as a plain terminal, which the
       // pane-presence sweep cannot see; drop every input no top-level Agent still owns.

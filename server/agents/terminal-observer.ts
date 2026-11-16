@@ -175,6 +175,30 @@ export class MirrorRuntime {
     this.start(paneId);
   }
 
+  /**
+   * Reconcile the complete wanted set in one pass.
+   *
+   * A capped pool must not evict a pane that is still wanted just to mirror another one:
+   * that would spawn and kill an observe child on every refresh. Panes outside the set are
+   * detached; missing wanted panes are attached in order until the cap is reached.
+   */
+  sync(paneIds: string[]): void {
+    const wanted = [...new Set((Array.isArray(paneIds) ? paneIds : []).filter(Boolean))];
+    const keep = new Set(wanted);
+    for (const [paneId, stream] of [...this.streams]) {
+      if (!keep.has(paneId)) this.drop(stream);
+    }
+    for (const paneId of wanted) {
+      const existing = this.streams.get(paneId);
+      if (existing) {
+        existing.lastUsed = this.now();
+        continue;
+      }
+      if (this.streams.size >= this.maxMirrors) break;
+      this.start(paneId);
+    }
+  }
+
   /** Stop observing a pane and discard its mirror. Safe when not attached. */
   detach(paneId: string): void {
     const stream = this.streams.get(paneId);

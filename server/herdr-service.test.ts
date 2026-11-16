@@ -35,9 +35,16 @@ const emptyCodexSessions = { active: async () => [], match: async () => undefine
 class FakeMirrors implements TerminalMirrorProvider {
   attached: string[] = [];
   detached: string[] = [];
+  synced: string[][] = [];
   constructor(private readonly screen: string | null) {}
   attach(paneId: string) { if (!this.attached.includes(paneId)) this.attached.push(paneId); }
   detach(paneId: string) { this.detached.push(paneId); }
+  sync(paneIds: string[]) {
+    this.synced.push([...paneIds]);
+    const keep = new Set(paneIds);
+    this.detached.push(...this.attached.filter(id => !keep.has(id)));
+    this.attached = [...paneIds];
+  }
   async snapshot() { return this.screen; }
   stats() { return { panes: this.attached.length, max: 12 }; }
 }
@@ -382,6 +389,17 @@ test('a blocked pane falls back to the observe mirror when agent.read fails', as
   assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the mirror keeps the blocked card readable');
   assert.equal(agent.pendingInput?.kind, 'terminal');
   assert.deepEqual(mirror.attached, [native.pane_id], 'a blocked Codex pane is mirrored');
+});
+
+test('one refresh reconciles the complete mirror wanted set once', async t => {
+  const mirror = new FakeMirrors(null);
+  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
+  const panes = Array.from({ length: 15 }, (_, index) => ({ ...pane(f.cwd, `native-workspace:tab-7:pane-${index}`), agent_status: 'working' }));
+  f.api.native = nativeSnapshot(panes);
+  await f.service.refresh();
+  assert.equal(mirror.synced.length, 1, 'all panes are reconciled in one pass');
+  assert.equal(mirror.synced[0].length, 15, 'the complete wanted set is passed to the runtime');
+  assert.deepEqual([...mirror.synced[0]].sort(), panes.map(item => item.pane_id).sort());
 });
 
 test('the mirror attaches for running Codex panes and detaches when done', async t => {
