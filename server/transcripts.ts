@@ -263,7 +263,10 @@ function argumentsOf(value: unknown): Wire {
   try { return object(JSON.parse(value)); } catch { return {}; }
 }
 function targetOf(input: Wire): string {
-  return text(input.file_path || input.path || input.command || input.cmd || input.query || input.pattern || input.description || input.url);
+  // Codex's collaboration tools use `target` / `task_name` / `title`; the question
+  // prompt itself is the only useful target a request_user_input call carries.
+  return text(input.file_path || input.path || input.command || input.cmd || input.query || input.pattern || input.description || input.url
+    || input.target || input.task_name || input.title || object(array(input.questions)[0]).title || object(array(input.questions)[0]).question);
 }
 function questionsOf(input: Wire): InteractionQuestion[] | undefined {
   const questions = array(input.questions).map(raw => {
@@ -678,6 +681,57 @@ async function codexChildren(root: string, files: CodexChildFile[], input: Trans
   return children;
 }
 
+/** Decode the escapes Codex leaves in a raw JS tool argument before it becomes a label. */
+function decodeJs(value: string): string {
+  return value.replace(/\\(["'`\\nrt])/g, (_match, char: string) => char === 'n' ? '\n' : char === 'r' ? '\r' : char === 't' ? '\t' : char);
+}
+const EXEC_CALL = /tools\.exec_command\(\{\s*(?:cmd|command)\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g;
+const PATCH_CALL = /tools\.apply_patch\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
+/**
+ * Codex's `exec` tool is a JS cell, not JSON: the command lives inside
+ * `tools.exec_command({cmd:"..."})`. Without lifting it out every call renders as a
+ * bare `exec`, indistinguishable from the next one.
+ */
+function codexExecSummary(source: string): string {
+  const commands = [...source.matchAll(EXEC_CALL)]
+    .map(match => decodeJs(match[1] ?? match[2] ?? match[3] ?? '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (commands.length) {
+    const first = commands[0].length > 120 ? `${commands[0].slice(0, 120)}…` : commands[0];
+    return commands.length > 1 ? `${first} +${commands.length - 1}` : first;
+  }
+  const patch = PATCH_CALL.exec(source);
+  if (patch) {
+    const files = [...decodeJs(patch[1] ?? patch[2] ?? '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim());
+    if (files.length) return files.length > 1 ? `${files[0]} +${files.length - 1}` : files[0];
+  }
+  const image = /tools\.view_image\(\{\s*path\s*:\s*"([^"]+)"\s*[,}]/.exec(source)?.[1];
+  if (image) return image;
+  const stdin = /tools\.write_stdin\(\{[^}]*?session_id\s*:\s*(\d+)/.exec(source)?.[1];
+  if (stdin) return `session ${stdin}`;
+  // An unrecognized JS cell stays unnamed rather than echoing a line of code.
+  return '';
+}
+
+/** Normalize a Codex tool call's raw input into the fields the shared collector reads. */
+function codexCallInput(name: string, raw: unknown): Wire {
+  const parsed = argumentsOf(raw);
+  if (typeof raw !== 'string') return parsed;
+  if (name === 'exec') {
+    const summary = codexExecSummary(raw);
+    return summary ? { ...parsed, command: summary } : parsed;
+  }
+  if (name === 'wait') {
+    const cell = text(parsed.cell_id);
+    return cell ? { ...parsed, command: `cell ${cell}` } : parsed;
+  }
+  if (name === 'wait_agent') {
+    const timeout = Number(parsed.timeout_ms);
+    return { ...parsed, command: Number.isFinite(timeout) && timeout > 0 ? `等待 ${timeout}ms` : '等待子代理' };
+  }
+  return parsed;
+}
+
 function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript {
   const header = records[0].data, meta = object(header.payload);
   if (header.type !== 'session_meta' || text(meta.id).toLowerCase() !== input.session.value.toLowerCase() || !sameCwd(meta.cwd, input.cwd)) fail('Codex session_meta 与 Herdr 会话 ID 或工作目录不一致');
@@ -705,8 +759,9 @@ function codex(records: RecordLine[], input: TranscriptInput): ParsedTranscript 
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         recognized++;
         // `custom_tool_call` carries the patch as raw input; `function_call` wraps it in JSON arguments.
-        const callArgs = argumentsOf(payload.arguments || payload.input);
-        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, payload.arguments || payload.input, text(payload.input) || text(callArgs.input), text(payload.status));
+        const rawInput = payload.arguments || payload.input;
+        const callArgs = codexCallInput(text(payload.name), rawInput);
+        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, callArgs, text(payload.input) || text(callArgs.input), text(payload.status));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         recognized++;
         const output = text(payload.output), metadata = argumentsOf(payload.output);

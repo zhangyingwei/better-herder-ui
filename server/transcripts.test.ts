@@ -592,6 +592,31 @@ test('Codex child growth refreshes the parent cache while the parent log is unch
   assert.deepEqual(second.messages, first.messages);
 });
 
+test('Codex exec, wait and collaboration calls expose a readable target', async t => {
+  const f = await fixture(t);
+  await jsonl(f.codexPath(), [f.codexHeader,
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-1', call_id: 'call-1', name: 'exec', status: 'completed', input: `const results = await Promise.allSettled([
+  tools.exec_command({cmd:"rg --files",max_output_tokens:100}),
+  tools.exec_command({cmd:"git status --short"})
+]);` } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-2', call_id: 'call-2', name: 'exec', status: 'completed', input: `tools.exec_command({cmd:"rg -n \\"a11y\\" ."})` } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-3', call_id: 'call-3', name: 'exec', status: 'completed', input: `tools.apply_patch("*** Begin Patch\\n*** Update File: src/a.ts\\n@@\\n-old\\n+new\\n*** End Patch")` } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-4', call_id: 'call-4', name: 'wait', status: 'completed', input: '{"cell_id":"39","yield_time_ms":1000}' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-5', call_id: 'call-5', name: 'wait_agent', status: 'completed', input: '{"timeout_ms":1280}' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'custom_tool_call', id: 'ctc-6', call_id: 'call-6', name: 'send_message', status: 'completed', input: '{"target":"/root/identifiers","message":"go"}' } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  const tools = result.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool');
+  assert.deepEqual(tools.map(block => [block.name, block.target]), [
+    ['exec', 'rg --files +1'],
+    ['exec', 'rg -n "a11y" .'],
+    ['exec', 'src/a.ts'],
+    ['wait', 'cell 39'],
+    ['wait_agent', '等待 1280ms'],
+    ['send_message', '/root/identifiers'],
+  ], 'a Codex tool row never degrades to a bare name');
+});
+
 test('Pi exact path validates the header and projects only the active parentId branch', async t => {
   const f = await fixture(t);
   const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: TIME, message });
@@ -952,7 +977,7 @@ test('Codex exec turns a static view_image literal into an image block', async t
   const f = await fixture(t);
   const blocks = await codexExec(f, 'const r=await tools.view_image({path:"/tmp/a.png"}); text(tools.output(r));');
   assert.deepEqual(blocks, [
-    { type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'done' },
+    { type: 'tool', id: 'exec-1', name: 'exec', target: '/tmp/a.png', status: 'done' },
     { type: 'image', path: '/tmp/a.png', toolId: 'exec-1' },
   ]);
 });
@@ -972,7 +997,7 @@ test('Codex exec never presents a template-string interpolated path as a picture
 test('a Codex exec that reports a failed status keeps no image block', async t => {
   const f = await fixture(t);
   const blocks = await codexExec(f, 'await tools.view_image({path:"/tmp/a.png"});', 'failed');
-  assert.deepEqual(blocks, [{ type: 'tool', id: 'exec-1', name: 'exec', target: '', status: 'error' }]);
+  assert.deepEqual(blocks, [{ type: 'tool', id: 'exec-1', name: 'exec', target: '/tmp/a.png', status: 'error' }]);
 });
 
 test('one Codex exec shows at most eight pictures', async t => {
