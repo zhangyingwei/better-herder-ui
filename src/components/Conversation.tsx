@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, HistoryAnchor, Message, MessageBlock, PendingInput, PendingMessage, Project, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, AgentPrompt, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, HistoryAnchor, Message, MessageBlock, PendingInput, PendingMessage, Project, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
@@ -740,6 +740,18 @@ function withoutKeyHint(label: string, key?: string): string {
   return label.replace(new RegExp(`\\s*\\(${escaped}\\)\\s*$`, 'i'), '');
 }
 
+/**
+ * Pick the card shape from the adapter's normalized prompt. An unparsed prompt keeps the raw
+ * terminal card; a plan still answers through the question card. Only a payload without a
+ * prompt (an older server) falls back to its flattened kind or the questions it carries.
+ */
+function cardKind(promptKind: AgentPrompt['kind'] | undefined, pendingKind: PendingInput['kind'], questionCount: number): 'question' | 'approval' | 'trust' | 'terminal' {
+  if (!promptKind) return pendingKind ?? (questionCount ? 'question' : 'terminal');
+  if (promptKind === 'unknown') return 'terminal';
+  if (promptKind === 'approval' || promptKind === 'trust') return promptKind;
+  return 'question';
+}
+
 function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef }: {
   agentName: string;
   pendingInput: PendingInput;
@@ -763,12 +775,9 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const [questionView, setQuestionView] = useState<number | null>(null);
   // Left/right arrows browse the other questions without answering them out of order.
   const [toggledOptions, setToggledOptions] = useState<string[]>([]);
-  const trustInput = pendingInput.callId === 'pi-trust';
   const pendingQuestions = pendingInput.questions ?? [];
-  // The server normalizes each adapter's prompt into one of four shapes. An older server
-  // sends no kind, so fall back to what the payload itself can support: parsed questions,
-  // the legacy Pi trust call, or the terminal screen as the last resort.
-  const kind = pendingInput.kind ?? (trustInput ? 'trust' : pendingQuestions.length ? 'question' : 'terminal');
+  // The normalized prompt is the contract; an Agent kind or a legacy wire id never picks the shape.
+  const kind = cardKind(pendingInput.prompt?.kind, pendingInput.kind, pendingQuestions.length);
   const isApproval = kind === 'approval';
   const isTrust = kind === 'trust';
   const structured = kind === 'question' || isTrust;

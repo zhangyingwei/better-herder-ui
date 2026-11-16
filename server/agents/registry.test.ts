@@ -135,6 +135,7 @@ test('promptToPendingInput labels cards and exposes the normalized prompt', () =
   };
   assert.deepEqual(promptToPendingInput(question), {
     callId: 'ask',
+    kind: 'question',
     questions: [{ question: 'Pick one', options: [{ label: 'Yes', key: 'y' }] }],
     prompt: question,
   });
@@ -170,9 +171,15 @@ test('promptToPendingInput labels cards and exposes the normalized prompt', () =
     prompt: fallback,
   });
 
+  // Every structured kind names its card; a question no longer relies on "kind absent" meaning question.
+  for (const [promptKind, cardKind] of [['question', 'question'], ['plan', 'question'], ['approval', 'approval'], ['trust', 'trust'], ['unknown', 'terminal']] as const) {
+    assert.equal(promptToPendingInput({ ...question, kind: promptKind }).kind, cardKind, `${promptKind} becomes an explicit ${cardKind} card`);
+  }
+
   // Identity fields are added only when the caller resolved the current screen.
   assert.deepEqual(promptToPendingInput(question, { promptId: 'p1', contentKey: 'c1', questionIndex: 0 }), {
     callId: 'ask',
+    kind: 'question',
     questions: [{ question: 'Pick one', options: [{ label: 'Yes', key: 'y' }] }],
     promptId: 'p1', verified: true, contentKey: 'c1', questionIndex: 0,
     prompt: question,

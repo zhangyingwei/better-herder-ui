@@ -1,10 +1,11 @@
 /**
  * The single seam from the adapter-level `AgentPrompt` to today's wire-level `PendingInput`.
  *
- * Native questions keep their existing wire shape (`callId` + `questions` + optional
- * identity); terminal fallbacks keep `text`; Pi trust keeps `callId: 'pi-trust'`. The card
- * fields `kind` / `context` are added only where the UI needs a different shape
- * (approval, trust, terminal), so existing question snapshots do not change.
+ * Every structured prompt carries an explicit card kind (`question` / `approval` / `trust` /
+ * `terminal`) plus the normalized `prompt`, so the client never has to infer a shape from the
+ * Agent identity or a legacy call id. Native questions keep their existing wire shape
+ * (`callId` + `questions` + optional identity) and terminal fallbacks keep `text`; Pi trust
+ * keeps `callId: 'pi-trust'` for the old answer route, but the card no longer depends on it.
  */
 import type { InteractionOption, InteractionQuestion, PendingInput } from '../../../shared/types.js';
 import type { AgentPrompt } from '../types.js';
@@ -59,15 +60,13 @@ export function promptToPendingInput(prompt: AgentPrompt, identity: PromptIdenti
     return { kind: 'terminal', text: prompt.context?.text ?? '', prompt };
   }
   const questions = interactionQuestions(prompt);
-  const base: PendingInput = { callId: options.callId ?? prompt.id, ...(questions ? { questions } : {}), prompt };
+  // A plan still answers through the question card; everything else names its own shape.
+  const kind: PendingInput['kind'] = prompt.kind === 'approval' ? 'approval' : prompt.kind === 'trust' ? 'trust' : 'question';
+  const base: PendingInput = { callId: options.callId ?? prompt.id, ...(questions ? { questions } : {}), kind, prompt };
   if (prompt.kind === 'approval') {
-    base.kind = 'approval';
     const reason = prompt.context?.reason, command = prompt.context?.command;
     if (reason || command) base.context = { ...(reason ? { reason } : {}), ...(command ? { command } : {}) };
-  } else if (prompt.kind === 'trust') {
-    base.kind = 'trust';
   }
-  // A native question keeps today's card shape (no `kind`) until the UI switches wholesale.
   if (!identity.promptId) return base;
   return {
     ...base,
