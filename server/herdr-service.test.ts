@@ -322,6 +322,27 @@ test('blocked Agents expose the terminal question until they are unblocked', asy
   assert.equal(agent.inputReady, true);
 });
 
+test('a Codex queued follow-up footer is work, not a question', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminal.set(native.pane_id, [
+    '• Working (20m 30s • esc to interrupt)',
+    '',
+    '• Queued follow-up inputs',
+    '  ? 1 question',
+    '    ⇧← to answer',
+    '',
+    '» Ask Codex to do anything',
+  ].join('\n'));
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.pendingInput, undefined, 'the queue footer never becomes an answer card');
+  assert.equal(agent.status, 'running', 'the turn is still running');
+  assert.equal(agent.inputReady, true, 'another follow-up can still be queued');
+  assert.equal(agent.readOnlyReason, undefined);
+});
+
 test('an unanswered native question surfaces as pendingInput until its tool result arrives', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd);

@@ -18,6 +18,15 @@ export interface HerdrTransport extends EventEmitter { call<T = any>(method: str
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
+/**
+ * Codex shows a "Queued follow-up inputs" footer while it is still working and the
+ * person has queued another message. Its title can read Action Required, but the
+ * screen is not a question and must not become an answer card.
+ */
+function codexQueueFooter(screen: string): boolean {
+  const tail = screen.trimEnd().split('\n').slice(-20).join('\n');
+  return /Queued follow-up inputs/i.test(tail) && /Working\s*\([^)]*esc to interrupt\)/i.test(tail);
+}
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
 const numericLabel = /^\d+$/;
@@ -663,7 +672,14 @@ export class HerdrService extends EventEmitter {
         if (agent.status === 'done' && this.worked.has(agent.id)) this.finished.add(agent.id);
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
-          if (text) {
+          if (text && kind === 'codex' && codexQueueFooter(text)) {
+            // The queued-input footer is shown while the turn is still running. Treat it as
+            // work, not as a question: the composer stays available for another queued message.
+            agent.status = 'running';
+            agent.inputReady = true;
+            delete agent.readOnlyReason;
+            this.worked.add(agent.id);
+          } else if (text) {
             const identity = this.identityFor(agent.id, text, { text });
             agent.pendingInput = {
               text,
