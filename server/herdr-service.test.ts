@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DEFAULT_PANEL_UI, type Agent, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
-import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
+import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot, type TerminalMirrorProvider } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
 import { parseCodexTranscript } from './agents/codex/parse.js';
@@ -28,6 +28,18 @@ function codexAskTranscript(f: { cwd: string }, session: string) {
   return parseCodexTranscript(rows.map((data, index) => ({ data, line: index + 1, offset: index })), {
     kind: 'codex', session: { kind: 'id', value: session }, cwd: f.cwd, agentId: 'pane', panelId: 'panel',
   });
+}
+
+const emptyCodexSessions = { active: async () => [], match: async () => undefined, children: async () => [] };
+
+class FakeMirrors implements TerminalMirrorProvider {
+  attached: string[] = [];
+  detached: string[] = [];
+  constructor(private readonly screen: string | null) {}
+  attach(paneId: string) { if (!this.attached.includes(paneId)) this.attached.push(paneId); }
+  detach(paneId: string) { this.detached.push(paneId); }
+  async snapshot() { return this.screen; }
+  stats() { return { panes: this.attached.length, max: 12 }; }
 }
 
 const capabilities: AgentCapability[] = (['claude', 'codex', 'pi'] as const).map(kind => ({
@@ -95,7 +107,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   get snapshotCalls() { return this.calls.filter(call => call.method === 'session.snapshot').length; }
 }
 
-async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }) {
+async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }, mirrors?: ConstructorParameters<typeof HerdrService>[6]) {
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
@@ -131,7 +143,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
     return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
-  }, browserPaneDiscovery, codexSessions);
+  }, browserPaneDiscovery, codexSessions, mirrors);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
 }
@@ -342,6 +354,33 @@ test('blocked Agents expose the terminal question until they are unblocked', asy
   agent = f.service.snapshot().agents[0];
   assert.equal(agent.pendingInput, undefined);
   assert.equal(agent.inputReady, true);
+});
+
+test('a blocked pane falls back to the observe mirror when agent.read fails', async t => {
+  const mirror = new FakeMirrors('Do you want to proceed?\n  1. Yes\n  2. No');
+  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.api.terminalFailures.add(native.pane_id);
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the mirror keeps the blocked card readable');
+  assert.equal(agent.pendingInput?.kind, 'terminal');
+  assert.deepEqual(mirror.attached, [native.pane_id], 'a blocked Codex pane is mirrored');
+});
+
+test('the mirror attaches for running Codex panes and detaches when done', async t => {
+  const mirror = new FakeMirrors(null);
+  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
+  const native = pane(f.cwd);
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  await f.service.refresh();
+  assert.deepEqual(mirror.attached, [native.pane_id]);
+  assert.deepEqual(f.service.mirrorStats(), { panes: 1, max: 12 });
+
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'done' }]);
+  await f.service.refresh();
+  assert.ok(mirror.detached.includes(native.pane_id), 'an idle pane stops observing');
 });
 
 test('a Codex queued follow-up footer is work, not a question', async t => {

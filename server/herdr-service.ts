@@ -19,6 +19,13 @@ import { pendingPrompt, promptRecords } from './agents/prompt-lifecycle.js';
 import { promptToPendingInput, terminalFallbackPrompt } from './agents/shared/pending.js';
 const exec = promisify(execFile);
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
+/** The read-only observe mirror, injected so tests and the CLI can choose their own runtime. */
+export interface TerminalMirrorProvider {
+  attach(paneId: string): void;
+  detach(paneId: string): void;
+  snapshot(paneId: string): Promise<string | null>;
+  stats(): unknown;
+}
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
@@ -157,7 +164,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private mirrors?: TerminalMirrorProvider) {
     super();
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -179,6 +186,8 @@ export class HerdrService extends EventEmitter {
     return projectSnapshot(value, this.windowOffsets, limits, childLimits);
   }
   get raw() { return this.native; }
+  /** Read-only mirror counters for diagnostics; absent when no mirror runtime is injected. */
+  mirrorStats() { return this.mirrors?.stats(); }
   /**
    * The panel delivered an answer, but the native transcript only marks the question answered
    * when its tool result lands. Until then a refresh or Agent switch used to re-show the same
@@ -271,7 +280,8 @@ export class HerdrService extends EventEmitter {
       return text;
     } catch {
       this.promptReads.delete(pane.pane_id);
-      return '';
+      const mirrored = await this.mirrors?.snapshot(pane.pane_id);
+      return mirrored ?? '';
     }
   }
   /**
@@ -477,7 +487,11 @@ export class HerdrService extends EventEmitter {
       return tail;
     } catch {
       this.blockedReads.delete(pane.pane_id);
-      return '';
+      const mirrored = await this.mirrors?.snapshot(pane.pane_id);
+      if (!mirrored) return '';
+      const tail = mirrored.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
+      this.blockedReads.set(pane.pane_id, { identity, text: tail, at: Date.now() });
+      return tail;
     }
   }
   async start() { await this.refresh(); this.timer = setInterval(() => void this.refresh(), 750); this.timer.unref(); }
@@ -709,6 +723,14 @@ export class HerdrService extends EventEmitter {
           ? { kind, session: agentSession, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
+        // Codex/Pi prompts live on the terminal; mirror only the panes that may need a
+        // stable frame (blocked/running, or a native prompt in the rollout). Everything else
+        // is detached so the LRU cap stays available for the active panes.
+        if (this.mirrors && (kind === 'codex' || kind === 'pi')) {
+          const wantsMirror = agent.status === 'queued' || agent.status === 'running' || Boolean(history?.prompts?.length);
+          if (wantsMirror) this.mirrors.attach(agent.id);
+          else this.mirrors.detach(agent.id);
+        }
         if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
         let terminalOutput = '', terminalReadTried = false;
         // Pi's session file can exist with no messages while its trust menu is still waiting, so
