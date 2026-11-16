@@ -434,6 +434,26 @@ test('an answered single native question does not revive after its screen cache 
   assert.equal(pending?.questions, undefined, 'no stale question options are resurrected');
 });
 
+test('quoted question text above an unrelated menu does not attach the old prompt', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, [
+    'You asked: Pick a path',
+    'Here is the summary of the previous answer.',
+    'Select an action',
+    '› 1. Proceed',
+    '  2. Cancel',
+  ].join('\n'));
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'running');
+  assert.equal(agent.pendingInput?.callId, undefined, 'output text above a menu is not the live question');
+});
+
 test('a native Codex question without a visible screen is not resurrected', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd);

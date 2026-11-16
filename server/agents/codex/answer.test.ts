@@ -180,6 +180,41 @@ test('an ambiguous multi-question screen sends nothing', () => {
   assert.equal(codexAnswer(ambiguous, { option: 0, question: 1 }).next(state(screen)), undefined);
 });
 
+test('quoted question text above an unrelated menu does not attach the old prompt', () => {
+  const screen = [
+    'You asked: Pick a path',
+    'Here is the summary of the previous answer.',
+    'Select an action',
+    '› 1. Proceed',
+    '  2. Cancel',
+  ].join('\n');
+  assert.equal(codexAnswer(nativePrompt, { option: 0 }).next(state(screen)), undefined,
+    'the menu head is Select an action; the old question text is only output above it');
+});
+
+test('a wrapped question still matches through its final visible line', () => {
+  const wrapped: AgentPrompt = codexNativePrompts([{
+    type: 'response_item',
+    payload: {
+      type: 'function_call',
+      name: 'request_user_input_async',
+      call_id: 'call_wrapped',
+      arguments: JSON.stringify({ questions: [{
+        title: 'This is a long question that wraps across the terminal and ends with a final choice?',
+        options: ['One', 'Two'],
+      }] }),
+    },
+  }])[0];
+  assert.ok(wrapped, 'wrapped fixture must parse');
+  const screen = [
+    'This is a long question that wraps across the',
+    'terminal and ends with a final choice?',
+    '› 1. One',
+    '  2. Two',
+  ].join('\n');
+  assert.deepEqual(codexAnswer(wrapped, { option: 0 }).next(state(screen)), { kind: 'key', value: '1' });
+});
+
 test('next stops sending once the screen no longer shows the prompt', () => {
   const execution = codexAnswer(noKeyApproval, { option: 0 });
   assert.equal(execution.next(state('• Working (1s • esc to interrupt)')), undefined, 'a vanished prompt must not get blind keys');

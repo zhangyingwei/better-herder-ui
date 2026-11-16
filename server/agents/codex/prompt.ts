@@ -494,11 +494,16 @@ export function codexScreenShowsQuestion(screen: string, prompt: AgentPrompt, in
     // Multi-question prompts are identified by a unique head/label match; an ambiguous
     // screen matches no question, so the answer plan sends nothing rather than the wrong key.
     if (prompt.questions.length > 1) return matchQuestionIndex(shape, prompt.questions) === index;
-    // A single question still needs its own text on screen. Shared option labels alone
-    // are not evidence: an unrelated menu can offer exactly the same two labels.
+    // A single question is identified by the head immediately above the active menu. The
+    // question text may also appear in ordinary output above an unrelated menu, so this
+    // must not search the whole bottom window: only the menu's own prompt line counts.
+    const head = shape.head.replace(/\s+/g, ' ').trim();
+    const text = question.question.replace(/\s+/g, ' ').trim();
+    if (head.length >= 4 && text && (head.includes(text) || text.includes(head))) return true;
+    // Only a question too short to identify (e.g. "选哪个？") falls back to labels. This
+    // still requires the exact option set, never a shared label subset.
     const anchor = flatten(question.question);
-    if (anchor.length >= 6) return flatten(tailOf(screen, 20).join('\n')).includes(anchor);
-    // Only a question too short to identify (e.g. "选哪个？") falls back to labels.
+    if (anchor.length >= 6) return false;
     const labels = question.options.map(option => flatten(option.label)).filter(Boolean);
     const shown = shape.labels.map(flatten).filter(Boolean);
     return labels.length >= 2 && shown.length === labels.length && labels.every(label => shown.includes(label));
