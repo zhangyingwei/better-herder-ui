@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
@@ -843,6 +844,7 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       // Submitting: the card stays, the clicked option spins, and the payload carries the identity.
       await show('abcdef0123456789', '1111111111111111');
       await card.waitFor();
+      await captureCard(card, width === 390 ? 'question-mobile.png' : 'question-desktop.png');
       await queue({ outcome: 'delivered', delay: 250 });
       await card.locator('.cv-pending-options button').first().click();
       await card.locator('.cv-spinner').first().waitFor({ timeout: 2000 });
@@ -930,6 +932,7 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
 
       await show('abcdef0123456789');
       await card.waitFor();
+      await captureCard(card, mobile ? 'approval-mobile.png' : 'approval-desktop.png');
       assert.match(await card.innerText(), /APPROVAL_REASON/);
       assert.match(await card.innerText(), /APPROVAL_QUESTION/);
       assert.equal(await card.locator('.cv-pending-key').count(), 2, `${width}px: every option shows its direct key`);
@@ -1121,6 +1124,96 @@ test('the composer @ list groups conversations above files and inserts a pane re
 });
 
 /** Serve the real composer so the add menu, picker and uploads run in a browser. */
+/** `CAPTURE_PROMPT_EVIDENCE=1` regenerates the documented card screenshots. */
+const evidenceDir = process.env.CAPTURE_PROMPT_EVIDENCE
+  ? fileURLToPath(new URL('../docs/evidence/phase2-prompt-kinds/', import.meta.url))
+  : null;
+async function captureCard(card: import('playwright').Locator, name: string) {
+  if (!evidenceDir) return;
+  mkdirSync(evidenceDir, { recursive: true });
+  await card.screenshot({ path: join(evidenceDir, name) });
+}
+
+test("Claude's safety check keeps both explicit choices on desktop and phone", { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const questions = [{ header: 'Claude Code', question: 'Quick safety check: Is this a project you created or one you trust?', custom: false, options: [
+        { label: 'No, exit', description: '退出这次启动' },
+        { label: 'Yes, I trust this folder', description: '信任这个项目目录' },
+      ] }];
+      const prompt: AgentPrompt = {
+        id: 'claude-safety', kind: 'trust', title: 'Claude Code 安全确认', questions, allowCancel: false, source: 'terminal', confidence: 'parsed',
+      };
+      const agent = {
+        ...props().agent, kind: 'claude' as const, name: 'Claude Code', status: 'queued' as const, inputReady: false,
+        pendingInput: { kind: 'trust' as const, callId: 'claude-safety', promptId: 'claude-safety', contentKey: 'dddddddddddddddd', questions, prompt, text: 'Do you trust the files in this folder?\nRAW_SAFETY_SCREEN_SHOULD_NOT_RENDER' },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const card = app.page.locator('.cv-pending-inline');
+      await card.waitFor();
+      assert.match(await card.innerText(), /Claude Code 安全确认/, `${width}px: the safety heading is readable`);
+      assert.match(await card.innerText(), /No, exit/, `${width}px: the safe exit stays visible`);
+      assert.match(await card.innerText(), /Yes, I trust this folder/, `${width}px: the trust choice keeps the CLI wording`);
+      assert.equal(await card.getByText('RAW_SAFETY_SCREEN_SHOULD_NOT_RENDER').count(), 0, `${width}px: the raw safety screen stays out of the card`);
+      assert.equal(await card.locator('.cv-pending-answer').count(), 0, `${width}px: trust never accepts free text`);
+      assert.equal(await card.locator('.cv-pending-key').count(), 0, `${width}px: trust has no approval shortcut badges`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the card stays inside the viewport`);
+      assert.equal(await card.locator('.cv-pending-options button').count(), 2, `${width}px: both CLI choices render`);
+      for (const option of await card.locator('.cv-pending-options button').all()) {
+        const box = (await option.boundingBox())!;
+        assert.ok(box.width > 0 && box.height >= (mobile ? 44 : 34), `${width}px: each choice keeps a readable target (${box.height}px)`);
+        assert.ok(await option.evaluate(node => node.scrollWidth <= node.clientWidth), `${width}px: the choice label is not clipped`);
+      }
+      await captureCard(card, mobile ? 'trust-mobile.png' : 'trust-desktop.png');
+
+      await card.locator('.cv-pending-options button').nth(1).click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
+      assert.equal(answer.option, 1, `${width}px: the second choice is the trust option`);
+      assert.equal(answer.promptId, 'claude-safety', `${width}px: the card echoes the verified prompt identity`);
+      assert.equal(answer.contentKey, 'dddddddddddddddd', `${width}px: the card echoes the asking it rendered`);
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a terminal-kind prompt keeps its screen and keys usable on desktop and phone', { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const agent = {
+        ...props().agent, kind: 'claude' as const, name: 'Claude Code', status: 'queued' as const, inputReady: false,
+        pendingInput: { kind: 'terminal' as const, text: 'Pick a model:\n❯ 1. Fast\n  2. Careful\nTERMINAL_ONLY_SCREEN' },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const card = app.page.locator('.cv-pending-inline');
+      await card.waitFor();
+      assert.match(await card.innerText(), /TERMINAL_ONLY_SCREEN/, `${width}px: the unparsed screen stays readable`);
+      assert.equal(await card.locator('.cv-pending-approval').count(), 0, `${width}px: a terminal card is never dressed up as approval`);
+      assert.equal(await card.locator('.cv-pending-options').count(), 0, `${width}px: no options are invented`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the screen stays inside the viewport`);
+      const keys = card.locator('[aria-label="快捷回答"] button');
+      assert.equal(await keys.count(), 6, `${width}px: every quick key is available`);
+      if (mobile) {
+        const box = (await keys.first().boundingBox())!;
+        assert.ok(box.height >= 40, `phone keys stay thumb sized (${box.height}px)`);
+      }
+      await captureCard(card, mobile ? 'terminal-mobile.png' : 'terminal-desktop.png');
+
+      await keys.filter({ hasText: '↓' }).click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
+      assert.deepEqual(answer.keys, ['down'], `${width}px: the quick key sends the CLI key, not text`);
+      assert.equal(answer.promptId, undefined, `${width}px: an unparsed screen has no prompt identity to echo`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
 async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}) {
   const bundle = await build({
     stdin: { contents: `

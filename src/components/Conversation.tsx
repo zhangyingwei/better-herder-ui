@@ -896,7 +896,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   return <section className={`cv-pending cv-pending-inline cv-pending-${kind}`} aria-label={isApproval ? 'Agent 等待审批' : 'Agent 等待回答'} ref={anchorRef}>
     <div className="cv-pending-heading">
       <span className="cv-pending-dot" aria-hidden="true" />
-      <strong>{isApproval ? `${agentName} 正在等待审批` : isTrust ? 'Pi 需要信任这个项目目录' : `${agentName} 正在等待你的回答`}</strong>
+      <strong>{isApproval ? `${agentName} 正在等待审批` : isTrust ? pendingInput.prompt?.title ?? `${agentName} 需要确认项目目录信任` : `${agentName} 正在等待你的回答`}</strong>
       {questionCount > 1 && structured && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
       <button type="button" className="cv-pending-cancel" title={isApproval ? '向 Agent 发送 Esc，拒绝这次审批' : isTrust ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : isApproval ? '取消审批' : '取消提问'}</button>
     </div>
@@ -946,7 +946,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
     </div>}
     {!isTerminal && pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
-    {!isApproval && <TerminalFrame
+    {!isApproval && !isTrust && <TerminalFrame
       text={pendingInput.text ?? ''}
       keys={structured ? [] : QUESTION_KEYS}
       busy={answering}
