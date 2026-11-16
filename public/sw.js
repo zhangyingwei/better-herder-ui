@@ -8,7 +8,7 @@
  * There is no build step and no caching library here on purpose: this file is
  * plain JavaScript served from /sw.js with `Cache-Control: no-cache`.
  */
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE_PREFIX = 'better-herdr-';
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `${CACHE_PREFIX}assets-${CACHE_VERSION}`;

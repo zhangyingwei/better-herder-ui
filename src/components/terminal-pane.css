@@ -1,3 +1,15 @@
+/* The terminal's Latin face: Maple Mono, subsetted to Latin, box drawing,
+   arrows and common symbols (74 KB woff2). The unicode-range deliberately
+   stops before CJK: Chinese must fall through to the transcript's own face
+   (MiSans on desktop, PingFang on phones) so the terminal and conversation
+   render the same Chinese. Nerd Font PUA glyphs stay with the symbols face
+   below; the full source and OFL licence are in /licenses/Maple-Mono.txt. */
+@font-face{
+  font-family:"Maple Mono Terminal";
+  src:url("/fonts/maple-mono-7.9/MapleMonoNF-CN-Latin-subset.woff2") format("woff2");
+  font-weight:400;font-style:normal;font-display:block;
+  unicode-range:U+0000-2E7F,U+FE00-FE0F,U+FFF0-FFFF;
+}
 /* Prompt icons (git branches, language logos) live in the Nerd Fonts private
    use area. The symbols-only face leads the terminal stack but covers only the
    PUA, so ASCII keeps the text font's metrics. */

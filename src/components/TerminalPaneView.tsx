@@ -5,6 +5,9 @@ import { userErrorText } from '../error-copy';
 import { takeTerminalFrames } from '../terminal-frame-meter';
 import { InlineNotice } from './Notices';
 import { Icon } from '../ui';
+import { installTerminalCjkFont, installTerminalSupersampling } from './terminal-cjk-font';
+import { installTerminalImeAnchor } from './terminal-ime';
+import { TERMINAL_CJK_SAMPLE } from './terminal-cjk-sample';
 import './terminal-pane.css';
 
 /**
@@ -173,18 +176,41 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
     setEngineError('');
     // The glyph atlas is filled on first paint. A Nerd Font that arrives later
     // would leave permanent tofu in the atlas, so load it before init/mount.
+    // MiSans is sliced by unicode-range for the DOM; Canvas does not ask the
+    // CSS slices for text on its own, so warm every slice a GB2312 character
+    // can reach before the terminal paints. "MiSans Terminal" is 250 and its
+    // Bold alias is 450: Canvas's grayscale antialiasing looks heavier than
+    // DOM text at the transcript's 400/600, and the renderer's `bold` (700) is
+    // too heavy at 14px. Phones keep the native PingFang face and never pay
+    // for the MiSans download.
+    installTerminalCjkFont();
+    // 14px CJK on a 1x display is rasterized at 1x; thin strokes look jagged.
+    // Supersample the canvas at 2x and let the compositor downscale it. Retina
+    // displays already have a ratio >= 2 and are unchanged.
+    const releaseSupersampling = installTerminalSupersampling();
     const fonts = typeof document !== 'undefined' && document.fonts
-      ? Promise.all([document.fonts.load('13px "Symbols Nerd Font Mono"'), document.fonts.load('11px "Symbols Nerd Font Mono"'), document.fonts.ready]).catch(() => undefined)
+      ? Promise.all([
+        document.fonts.load('14px "Maple Mono Terminal"'),
+        document.fonts.load('14px "Symbols Nerd Font Mono"'),
+        mobile ? Promise.resolve() : Promise.all([
+          document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
+          document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
+        ]),
+        document.fonts.ready,
+      ]).catch(() => undefined)
       : Promise.resolve();
-    void Promise.all([import('@gkoreli/ghostty-vt-js/browser-terminal').then(module => module.init()), fonts])
+    void Promise.all([import('@gkoreli/ghostty-vt-js/browser-terminal').then(module => {
+      installTerminalImeAnchor(module.Terminal);
+      return module.init();
+    }), fonts])
       .then(() => { if (active) setEngine('ready'); })
       .catch(error => {
         if (!active) return;
         setEngine('error');
         setEngineError(error instanceof Error ? error.message : String(error));
       });
-    return () => { active = false; };
-  }, [attempt]);
+    return () => { active = false; releaseSupersampling(); };
+  }, [attempt, mobile]);
 
   useEffect(() => {
     let active = true;
@@ -199,6 +225,12 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
 
   const retry = () => setAttempt(value => value + 1);
   const url = ticket ? `/api/panes/${encodeURIComponent(pane.id)}/terminal?ticket=${encodeURIComponent(ticket)}` : '';
+  // The terminal's Latin cells are Maple Mono; Chinese must fall through to
+  // the transcript's own family (MiSans on desktop, PingFang on phones) instead
+  // of Maple's CJK, so both panes share one Chinese typeface. MiSans Terminal
+  // is the same MiSans slices with Canvas-calibrated weights (250 normal, 450
+  // bold through the fillText patch).
+  const cjkFallback = mobile ? '"PingFang SC"' : '"MiSans Terminal", "MiSans VF", "PingFang SC"';
   const notice = ticketError
     ? { text: ticketError, retry: true }
     : engine === 'error'
@@ -218,17 +250,18 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
           className="terminal-pane-host"
           reconnectDelayMs={1500}
           options={{
-            // The bundled symbols face goes first but covers only the private use
-            // area, so it never sizes a cell. JetBrains Mono is the preferred text
-            // face (installed on this machine); "SFMono-Regular" is a PostScript
-            // name Canvas cannot match, which silently fell through to Menlo.
-            fontFamily: '"Symbols Nerd Font Mono", "JetBrains Mono", "Fira Code", Hack, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple Color Emoji", "Segoe UI Emoji", monospace',
-            // Phones read the transcript at 16px, so an 11px grid made the
-            // Agent's CLI look like a debug overlay. 14px keeps roughly 45
-            // columns on a 390pt screen; the pane reflows when we take control.
-            fontSize: mobile ? 14 : 13,
-            lineHeight: 1.2,
-            padding: 6,
+            // Maple Mono is the terminal's Latin face. Its @font-face stops
+            // before CJK (see terminal-pane.css); terminal-cjk-font.ts gives
+            // CJK cells a single-family MiSans draw (250 normal / 450 bold)
+            // so WebKit cannot fall through to PingFang and bold never asks
+            // for 700. Symbols covers only Nerd Font PUA.
+            fontFamily: `"Maple Mono Terminal", "Symbols Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, ${cjkFallback}, "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple Color Emoji", "Segoe UI Emoji", monospace`,
+            // 14px matches the transcript's monospace on both layouts. Phones
+            // get a touch more leading and padding for CJK without losing a
+            // column; 1.3 keeps the TUI's box glyphs connected on desktop.
+            fontSize: 14,
+            lineHeight: mobile ? 1.34 : 1.3,
+            padding: mobile ? 9 : 8,
             cursorBlink: true,
             // Keep enough history for the wheel/trackpad to move through a
             // normal-screen TUI. 0 made every gesture a no-op.

@@ -89,8 +89,10 @@ export function SettingsPage({ connected, capabilities, runningCount, refreshing
         },
         {
           id: 'terminal', title: '终端',
-          hint: '终端分屏由 Ghostty 的 libghostty-vt 在浏览器中直接渲染，输入会发回 Herdr 的原生终端。',
+          hint: '终端分屏由 Ghostty 的 libghostty-vt 在浏览器中直接渲染。西文使用内置的 Maple Mono 等宽字体（OFL），中文与对话正文同族（桌面 MiSans，手机 PingFang），并按 Canvas 渲染校准字重。输入会发回 Herdr 的原生终端。',
           body: <div className="settings-card">
+            <ListRow as="div" className="settings-row is-static" title="Maple Mono" detail="OFL · 终端西文与符号子集" trailing={<a className="settings-inline-action" href="/licenses/Maple-Mono.txt" target="_blank" rel="noreferrer">查看许可</a>} />
+            <ListRow as="div" className="settings-row is-static" title="MiSans Terminal" detail="终端中文字重 250/450 · 2x 超采样 · 输入法跟随" trailing={<a className="settings-inline-action" href="/licenses/MiSans.txt" target="_blank" rel="noreferrer">查看许可</a>} />
             <ListRow as="div" className="settings-row is-static" title="Ghostty VT" detail="MIT · WebAssembly 终端渲染" trailing={<a className="settings-inline-action" href="/licenses/Ghostty-WASM.txt" target="_blank" rel="noreferrer">查看许可</a>} />
           </div>,
         },
