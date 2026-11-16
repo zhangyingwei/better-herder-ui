@@ -21,7 +21,7 @@ export interface PromptRecord {
   createdAt: string;
   lastSeenAt: string;
   status: 'pending' | 'answered' | 'expired' | 'cancelled';
-  evidence: { terminalSeenAt?: string; nativeResultSeen?: boolean };
+  evidence: { terminalSeenAt?: string };
 }
 
 export type AnswerChoice =
