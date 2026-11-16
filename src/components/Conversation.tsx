@@ -730,6 +730,16 @@ type AnswerHandlers = { delivered?: () => void; applied?: () => void };
  * It used to sit above the composer, where a long question covered the conversation the
  * answer depends on; here the reader scrolls the reply and the options in one stream.
  */
+/**
+ * Terminal approvals repeat the direct key at the end of the label, e.g. "Yes, proceed (y)".
+ * The card already renders that key as a badge, so drop the duplicate suffix for display.
+ */
+function withoutKeyHint(label: string, key?: string): string {
+  if (!key) return label;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return label.replace(new RegExp(`\\s*\\(${escaped}\\)\\s*$`, 'i'), '');
+}
+
 function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef }: {
   agentName: string;
   pendingInput: PendingInput;
@@ -884,7 +894,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
           const picked = answering === marker;
           return <button type="button" key={option.label} className={`cv-pending-approval-option${picked ? ' is-picked' : ''}`} disabled={!connected || !!answering} onClick={() => void answer({ option: optionIndex, answered: approvalIndex }, marker, { delivered: () => markAnswered(approvalIndex) })}>
             <span className="cv-pending-approval-copy">
-              <span className="cv-pending-approval-label">{picked && <span className="cv-spinner" />}{option.label}</span>
+              <span className="cv-pending-approval-label">{picked && <span className="cv-spinner" />}{withoutKeyHint(option.label, option.key)}</span>
               {option.description && <span className="cv-pending-approval-desc">{option.description}</span>}
             </span>
             {option.key && <kbd className="cv-pending-key">{option.key}</kbd>}
