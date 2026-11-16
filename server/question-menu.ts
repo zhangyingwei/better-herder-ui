@@ -171,12 +171,19 @@ export function promptShape(screen: string, pending?: PromptContext): PromptShap
       rows,
     };
   }
-  if (/^\s*[→❯›>]\s*Trust\s*$/m.test(screen)) {
+  // Pi's trust menu and Claude's safety check both use arrow rows rather than a
+  // numbered menu. Their highlighted row is the only answerable position.
+  const trustScreen = /^\s*[→❯›>]\s*(?:Trust|No, exit)\s*$/m.test(screen)
+    && /(?:Trust project folder|Quick safety check|I trust this folder)/i.test(screen);
+  if (trustScreen) {
     const lines = screen.split('\n').map(line => line.trim()).filter(Boolean);
+    const labels = lines
+      .map(normalizeLine)
+      .filter(line => /^(?:Trust|No, exit|Yes, I trust this folder|Trust parent folder|Do not trust)$/i.test(line));
     return {
       kind: 'trust',
-      head: lines.find(line => /Trust project folder/i.test(line)) ?? lines.slice(-3).join(' '),
-      labels: ['Trust'],
+      head: lines.find(line => /Trust project folder|Quick safety check/i.test(line)) ?? lines.slice(-3).join(' '),
+      labels: labels.length ? labels : ['Trust'],
       custom: false,
       submit: false,
       rows: [],

@@ -92,6 +92,24 @@ test('a trust screen has its own shape and match index', () => {
   assert.equal(matchQuestionIndex(shape, [{ question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录' }] }]), 0);
 });
 
+test('the Claude safety check arrow rows are a trust shape', () => {
+  const screen = [
+    ' Accessing workspace:',
+    ' /tmp/project',
+    '',
+    ' Quick safety check: Is this a project you created or one you trust?',
+    '',
+    ' ❯ No, exit',
+    '   Yes, I trust this folder',
+    '',
+    ' Enter to confirm · Esc to cancel',
+  ].join('\n');
+  const shape = promptShape(screen)!;
+  assert.equal(shape.kind, 'trust');
+  assert.match(shape.head, /Quick safety check/);
+  assert.deepEqual(shape.labels, ['No, exit', 'Yes, I trust this folder']);
+});
+
 test('a plain blocked prompt without a cursor still has a content shape', () => {
   const shape = promptShape('Do you want to proceed?\n  1. Yes\n  2. No', { text: 'Do you want to proceed?\n  1. Yes\n  2. No' })!;
   assert.equal(shape.kind, 'text');

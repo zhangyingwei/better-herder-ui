@@ -617,7 +617,7 @@ test('a delivered native Codex answer marker hides the remaining questions', asy
   assert.equal(pending?.questions, undefined, 'no question options are resurrected');
 });
 
-test('the Claude 2.1.325 safety check stays a raw terminal card', async t => {
+test('the Claude 2.1.325 safety check is an explicit trust card', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd, 'native-workspace:tab-7:claude-trust', 'claude');
   f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
@@ -635,12 +635,12 @@ test('the Claude 2.1.325 safety check stays a raw terminal card', async t => {
   ].join('\n'));
   await f.service.refresh();
   const agent = f.service.snapshot().agents[0];
-  // The arrow-row trust prompt is recognized, but the option answer route only understands
-  // numbered menus; until AnswerExecution owns it the raw frame (and its keys) is the card.
-  assert.equal(agent.pendingInput?.kind, 'terminal');
-  assert.equal(agent.pendingInput?.questions, undefined, 'no dead trust card is offered');
-  assert.match(agent.pendingInput?.text ?? '', /Quick safety check/);
-  assert.match(agent.pendingInput?.text ?? '', /Yes, I trust this folder/);
+  // The adapter understands the arrow rows; AnswerExecution can walk from the default
+  // "No, exit" to an explicit "Yes, I trust this folder" without a blind Enter.
+  assert.equal(agent.pendingInput?.kind, 'trust');
+  assert.equal(agent.pendingInput?.prompt?.kind, 'trust');
+  assert.deepEqual(agent.pendingInput?.questions?.[0]?.options.map(option => option.label), ['No, exit', 'Yes, I trust this folder']);
+  assert.ok(agent.pendingInput?.promptId, 'the trust card carries a verified screen identity');
 });
 
 test('an unanswered native question surfaces as pendingInput until its tool result arrives', async t => {

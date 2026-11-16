@@ -703,8 +703,7 @@ export class HerdrService extends EventEmitter {
             // answer route cannot confirm a click yet. Until AnswerExecution owns that flow,
             // keep it as the raw terminal card with its keys instead of a dead trust card.
             // Pi's trust card keeps its own `pi-trust` path below.
-            const structured = detected && detected.questions.length
-              && !(kind === 'claude' && detected.kind === 'trust');
+            const structured = detected && detected.questions.length;
             // Pi's trust card is answered by the dedicated `pi-trust` route. A blocked pane
             // reaches this branch before the idle-screen branch below, so keep the wire id
             // here as well; otherwise the card would fall into the numbered-menu option path.
