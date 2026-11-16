@@ -1,4 +1,4 @@
-import type { AgentKind, AgentCapability, AnswerResponse, Message, MessageBlock, Status } from '../../shared/types.js';
+import type { AgentKind, AgentCapability, AgentPrompt, AnswerResponse, Message, MessageBlock, Status } from '../../shared/types.js';
 import type { AgentTranscript, TranscriptInput, TranscriptPage } from '../transcripts.js';
 
 /**
@@ -6,42 +6,10 @@ import type { AgentTranscript, TranscriptInput, TranscriptPage } from '../transc
  *
  * Adapters are pure: they receive decoded transcript rows or terminal text and
  * return normalized data. IO, caching, Herdr state and HTTP routes stay outside.
+ * Prompt shapes live in `shared/types.ts` so the client can render them without
+ * importing server code; this module re-exports them for adapter callers.
  */
-export type PromptKind = 'question' | 'approval' | 'trust' | 'queue' | 'plan' | 'unknown';
-export type PromptSource = 'native' | 'terminal' | 'synthetic';
-export type PromptConfidence = 'exact' | 'parsed' | 'fallback';
-
-export interface AgentPromptOption {
-  label: string;
-  description?: string;
-  /** Direct key the Agent accepts, e.g. "y", "p", "esc". */
-  key?: string;
-}
-
-export interface AgentPromptQuestion {
-  header?: string;
-  question: string;
-  options: AgentPromptOption[];
-  multiSelect?: boolean;
-  /** False when this question allows only its options; absent means free text is available. */
-  custom?: boolean;
-}
-
-export interface AgentPrompt {
-  /** Native call id, or a stable screen fingerprint. */
-  id: string;
-  kind: PromptKind;
-  title: string;
-  /** Approval context: why, and which command. */
-  context?: { reason?: string; command?: string; text?: string };
-  questions: AgentPromptQuestion[];
-  allowCancel: boolean;
-  source: PromptSource;
-  confidence: PromptConfidence;
-  promptId?: string;
-  contentKey?: string;
-  questionIndex?: number;
-}
+export type { AgentPrompt, AgentPromptOption, AgentPromptQuestion, PromptConfidence, PromptKind, PromptSource } from '../../shared/types.js';
 
 /**
  * A prompt read from a transcript is history until it is proven to be the

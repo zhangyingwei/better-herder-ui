@@ -56,10 +56,10 @@ export function promptToPendingInput(prompt: AgentPrompt, identity: PromptIdenti
   // A terminal fallback has no structured options; it stays the raw screen text and tells
   // the card to render it as the unparsed terminal frame.
   if (prompt.kind === 'unknown') {
-    return { kind: 'terminal', text: prompt.context?.text ?? '' };
+    return { kind: 'terminal', text: prompt.context?.text ?? '', prompt };
   }
   const questions = interactionQuestions(prompt);
-  const base: PendingInput = { callId: options.callId ?? prompt.id, ...(questions ? { questions } : {}) };
+  const base: PendingInput = { callId: options.callId ?? prompt.id, ...(questions ? { questions } : {}), prompt };
   if (prompt.kind === 'approval') {
     base.kind = 'approval';
     const reason = prompt.context?.reason, command = prompt.context?.command;
