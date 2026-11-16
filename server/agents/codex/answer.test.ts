@@ -139,6 +139,47 @@ test('a multi-question plan refuses a screen that is not an active menu', () => 
     'numbered rows without a highlighted row are not an answerable question UI');
 });
 
+test('shared option labels never identify the wrong question', () => {
+  const shared: AgentPrompt = codexNativePrompts([{
+    type: 'response_item',
+    payload: {
+      type: 'function_call',
+      name: 'request_user_input_async',
+      call_id: 'call_shared',
+      arguments: JSON.stringify({ questions: [
+        { title: 'First question', options: ['Allow this command', 'Deny and explain'] },
+        { title: 'Second question', options: ['Allow this command', 'Deny and explain'] },
+      ] }),
+    },
+  }])[0];
+  assert.ok(shared, 'shared-label fixture must parse');
+  // The head identifies question 2, but its labels are also question 1's labels. The
+  // question-1 plan must not send a key into question 2.
+  const second = 'Second question\n› 1. Allow this command\n  2. Deny and explain';
+  assert.equal(codexAnswer(shared, { option: 0, question: 0 }).next(state(second)), undefined);
+  assert.deepEqual(codexAnswer(shared, { option: 0, question: 1 }).next(state(second)), { kind: 'key', value: '1' },
+    'the unique head still identifies question 2');
+});
+
+test('an ambiguous multi-question screen sends nothing', () => {
+  const ambiguous: AgentPrompt = codexNativePrompts([{
+    type: 'response_item',
+    payload: {
+      type: 'function_call',
+      name: 'request_user_input_async',
+      call_id: 'call_ambiguous',
+      arguments: JSON.stringify({ questions: [
+        { title: 'Which deployment target should this session use?', options: ['One', 'Two'] },
+        { title: 'Which deployment target should this session use for the final run?', options: ['One', 'Two'] },
+      ] }),
+    },
+  }])[0];
+  assert.ok(ambiguous, 'ambiguous fixture must parse');
+  const screen = 'Which deployment target\n› 1. One\n  2. Two';
+  assert.equal(codexAnswer(ambiguous, { option: 0, question: 0 }).next(state(screen)), undefined);
+  assert.equal(codexAnswer(ambiguous, { option: 0, question: 1 }).next(state(screen)), undefined);
+});
+
 test('next stops sending once the screen no longer shows the prompt', () => {
   const execution = codexAnswer(noKeyApproval, { option: 0 });
   assert.equal(execution.next(state('• Working (1s • esc to interrupt)')), undefined, 'a vanished prompt must not get blind keys');

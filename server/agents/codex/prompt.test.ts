@@ -274,6 +274,67 @@ test('the real Codex 0.165 approval screen parses reason, command and shortcut l
   assert.equal(codexIsNoise(realApprovalScreen), false, 'the approval must never be treated as status noise');
 });
 
+test('a narrow pane wraps the approval body and options without truncating them', () => {
+  // Captured from the live fixture pane at its narrower width: the header sits 16 lines
+  // above the bottom and every option label wraps mid-word.
+  const screen = [
+    '  Would you like to run the following command?',
+    '',
+    '  Environment: local',
+    '',
+    '  Reason: 沙箱内无法连接代理 127.0.0.1:6152，是否',
+    '允许在沙箱外运行 curl -I https://example.net？',
+    '',
+    '  $ curl -I https://example.net',
+    '',
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for commands that st",
+    'art with `curl -I https://example.net` (p)',
+    '  3. No, and tell Codex what to do differently (es',
+    'c)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ].join('\n');
+  const prompt = codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false });
+  assert.ok(prompt, 'wrapped rows still describe the live approval');
+  assert.equal(prompt.context.reason, '沙箱内无法连接代理 127.0.0.1:6152，是否允许在沙箱外运行 curl -I https://example.net？',
+    'a hard-wrapped reason is rejoined without an inserted space');
+  assert.equal(prompt.context.command, 'curl -I https://example.net');
+  assert.deepEqual(prompt.questions[0].options.map(option => option.label), [
+    'Yes, proceed (y)',
+    "Yes, and don't ask again for commands that start with `curl -I https://example.net` (p)",
+    'No, and tell Codex what to do differently (esc)',
+  ]);
+  assert.deepEqual(prompt.questions[0].options.map(option => option.key), ['y', 'p', 'esc']);
+});
+
+test('word-wrapped option labels keep the space the terminal dropped', () => {
+  const screen = [
+    'Would you like to run the following command?',
+    'Environment: local',
+    'Reason: 只读确认一次性诊断进程已退出。',
+    '$ herdr pane process-info w3N:p4',
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for commands that",
+    '     start with `herdr pane process-info w3N:p4`',
+    '     (p)',
+    '  3. No, and tell Codex what to do differently',
+    '     (esc)',
+    '',
+    'Press enter to confirm or esc to cancel',
+  ].join('\n');
+  const prompt = codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false });
+  assert.ok(prompt, 'word-wrapped rows parse');
+  assert.deepEqual(prompt.questions[0].options.map(option => option.label), [
+    'Yes, proceed (y)',
+    "Yes, and don't ask again for commands that start with `herdr pane process-info w3N:p4` (p)",
+    'No, and tell Codex what to do differently (esc)',
+  ]);
+  assert.deepEqual(prompt.questions[0].options.map(option => option.key), ['y', 'p', 'esc']);
+});
+
 test('a wrapped multi-line reason is joined and environment lines stay out of the command', () => {
   const screen = [
     'Would you like to run the following command?',
@@ -287,7 +348,7 @@ test('a wrapped multi-line reason is joined and environment lines stay out of th
   ].join('\n');
   const prompt = codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false });
   assert.ok(prompt, 'the wrapped-reason screen must parse');
-  assert.equal(prompt.context.reason, '第一次尝试无法连接代理， 因此需要在沙箱外执行该命令。');
+  assert.equal(prompt.context.reason, '第一次尝试无法连接代理，因此需要在沙箱外执行该命令。', 'the wrapped Chinese reason is rejoined without a space');
   assert.equal(prompt.context.command, 'curl -I https://example.org');
 });
 

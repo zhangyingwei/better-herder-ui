@@ -401,6 +401,39 @@ test('a visible native Codex question surfaces even while the Agent reports work
   assert.ok(agent.pendingInput?.promptId, 'the card still carries the verified screen identity');
 });
 
+test('a same-label unrelated menu does not inherit a historical native question', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  // The rollout question is "Pick a path" with Fast/Safe; this menu is a different asking
+  // that happens to use the same labels. Labels alone must never attach the question.
+  f.api.terminal.set(native.pane_id, 'Select an action\n› 1. Fast\n  2. Safe\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'running');
+  assert.equal(agent.pendingInput?.callId, undefined, 'the question is not attached to an unrelated menu');
+});
+
+test('an answered single native question does not revive after its screen cache expires', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, 'Select an action\n› 1. Fast\n  2. Safe\n');
+  // The answer was delivered for the single question (answered={0}, not `all`).
+  f.service.markInputAnswered(native.pane_id, 'call-ask', 0);
+  f.service.forgetTerminal(native.pane_id);
+  await f.service.refresh();
+  const pending = f.service.snapshot().agents[0].pendingInput;
+  assert.equal(pending?.callId, undefined, 'a fully answered native prompt is never re-projected');
+  assert.equal(pending?.questions, undefined, 'no stale question options are resurrected');
+});
+
 test('a native Codex question without a visible screen is not resurrected', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Status } from '../../../shared/types.js';
+import { matchQuestionIndex, promptShape } from '../../question-menu.js';
 import type { AgentPrompt, AgentPromptOption, PromptRecord, TerminalPromptContext } from '../types.js';
 
 /**
@@ -44,6 +45,20 @@ const stripFrame = (line: string): string => line
   .replace(/[\s│|┃║┌┐└┘─━]+$/, '');
 
 const flatten = (value: string): string => value.replace(/\s+/g, '');
+
+/**
+ * Rejoin a wrapped line. A continuation that keeps the option's hanging indent wrapped
+ * at a word boundary, so the dropped space comes back. A continuation at column 0 is a
+ * hard cut through a token (`start` → `st` + `art`) and must join without a space.
+ */
+function joinWrapped(left: string, right: string, indented: boolean): string {
+  if (!left) return right;
+  const cjk = /[　-鿿豈-﫿]/;
+  const last = left.slice(-1), first = right.slice(0, 1);
+  if (cjk.test(last) || cjk.test(first)) return left + right;
+  if (!indented && /[A-Za-z0-9`'"()]$/.test(left) && /^[A-Za-z0-9`'"()]/.test(right)) return left + right;
+  return `${left} ${right}`;
+}
 
 /** The tool call whose rows must render as a prompt card instead of a tool line. */
 export function isCodexPromptCall(name: string): boolean {
@@ -236,11 +251,24 @@ export function codexPendingNativePrompts(records: unknown[], context: CodexNati
  * shapes are accepted; a numbered option block after the header is still required.
  */
 const HEADER = /^(?:\[\s*[!.]\s*\]\s*)?Action Required$|^(?:Would you like to (?:run|make|continue|allow)\b.*\?)$/i;
-/** The live overlay sits at the bottom; a stale header above another menu must not match. */
-const HEADER_WINDOW = 16;
+/** Bound the search window; the structural rules below reject an old header. */
+const HEADER_WINDOW = 32;
+/** A reason/command can wrap, but a header above an unrelated screen has more body. */
+const MAX_BODY_LINES = 24;
+/** Option labels wrap on narrow panes; keep a small bound so unrelated text is not absorbed. */
+const MAX_WRAPPED_LINES = 4;
+/** The live option block ends at the bottom; only the instruction footer follows. */
+const MAX_FOOTER_LINES = 6;
 const OPTION_ROW = /^([❯›>])?\s*(\d+)[.)]\s+(.+?)$/;
 const OPTION_KEY = /\((esc|y|p|n|a|d)\)$/i;
 const INSTRUCTION = /^(?:Press\s+.*\b(?:confirm|cancel)|esc\s+to\s+cancel|enter\s+to\s+confirm|↑|↓|\/\s*to\s)/i;
+
+interface OptionDraft {
+  label: string;
+  line: number;
+  highlighted: boolean;
+  wraps: number;
+}
 
 export interface CodexApprovalPrompt extends AgentPrompt {
   kind: 'approval';
@@ -259,10 +287,11 @@ interface LabelBlock { value: string; end: number }
  * Read `Reason: …` / `Command: …`, including wrapped continuation lines.
  * The command keeps its newlines; a reason is joined into one sentence.
  */
-function readLabel(lines: string[], start: number, label: 'Reason' | 'Command', until: number): LabelBlock {
+function readLabel(lines: string[], rawLines: string[], start: number, label: 'Reason' | 'Command', until: number): LabelBlock {
   const first = new RegExp(`^${label}\\s*:\\s*(.*)$`, 'i').exec(lines[start]);
   if (!first) return { value: '', end: start };
   const values = [first[1].trim()].filter(Boolean);
+  const indents = [false];
   let index = start + 1;
   for (; index < until; index++) {
     const line = lines[index];
@@ -271,8 +300,11 @@ function readLabel(lines: string[], start: number, label: 'Reason' | 'Command', 
     if (OPTION_ROW.test(clean) || INSTRUCTION.test(clean)) break;
     if (/^(?:Reason|Command)\s*:/i.test(clean) || /^\$\s+/.test(clean)) break;
     values.push(clean);
+    indents.push(/^[ \t]/.test(rawLines[index] ?? ''));
   }
-  return { value: values.join(label === 'Command' ? '\n' : ' '), end: index };
+  let value = values[0] ?? '';
+  for (let at = 1; at < values.length; at++) value = joinWrapped(value, values[at], indents[at] ?? false);
+  return { value: label === 'Command' ? values.join('\n') : value, end: index };
 }
 
 /**
@@ -284,46 +316,84 @@ function readLabel(lines: string[], start: number, label: 'Reason' | 'Command', 
 export function codexTerminalPrompt(screen: string, _context: TerminalPromptContext): CodexApprovalPrompt | null {
   try {
     if (!screen || !screen.trim()) return null;
-    const lines = tailOf(screen).map(line => stripFrame(line));
+    const rawLines = tailOf(screen);
+    const lines = rawLines.map(line => stripFrame(line));
     const header = lines.map((line, index) => HEADER.test(line) ? index : -1).filter(index => index >= 0).pop();
     if (header === undefined || header < lines.length - HEADER_WINDOW) return null;
 
-    const options: AgentPromptOption[] = [];
+    const drafts: OptionDraft[] = [];
     const optionLines = new Set<number>();
-    let firstOption = -1;
-    let lastOption = -1;
+    let current: OptionDraft | null = null;
     let seenOption = false;
-    let highlighted = false;
+    let labelBody = false;
+    // Before the first option only approval body is allowed. Without this, a stale header
+    // followed by arbitrary old output would absorb a later model picker's numbered rows.
+    let bodyQuestion = false;
     for (let index = header + 1; index < lines.length; index++) {
-      const row = OPTION_ROW.exec(lines[index]);
-      if (!row) {
-        // The live option block is contiguous. A later numbered list (a model picker, a
-        // markdown list under an old approval) must not be folded into this prompt.
+      const line = lines[index];
+      if (!line) {
         if (seenOption) break;
+        labelBody = false;
         continue;
       }
-      const raw = row[3].trim();
-      if (!raw || INSTRUCTION.test(raw)) continue;
-      const keyMatch = OPTION_KEY.exec(raw);
+      const row = OPTION_ROW.exec(line);
+      if (row) {
+        const raw = row[3].trim();
+        if (!raw || INSTRUCTION.test(raw)) {
+          if (seenOption) break;
+          continue;
+        }
+        current = { label: raw, line: index, highlighted: Boolean(row[1]), wraps: 0 };
+        drafts.push(current);
+        optionLines.add(index);
+        seenOption = true;
+        continue;
+      }
+      if (seenOption) {
+        // Narrow panes wrap long labels and their shortcut onto the following rows.
+        if (INSTRUCTION.test(line) || HEADER.test(line)) break;
+        if (current && current.wraps < MAX_WRAPPED_LINES) {
+          current.label = joinWrapped(current.label, line, /^[ \t]/.test(rawLines[index] ?? ''));
+          current.wraps++;
+          optionLines.add(index);
+          continue;
+        }
+        break;
+      }
+      if (/^(?:Environment|Reason|Command)\s*:/i.test(line) || /^\$\s*/.test(line)) {
+        labelBody = true;
+        continue;
+      }
+      if (INSTRUCTION.test(line)) continue;
+      // A wrapped reason/command continuation is plain text after its label.
+      if (labelBody) continue;
+      // Some generations put the question itself right under the header.
+      if (!bodyQuestion && index === header + 1) {
+        bodyQuestion = true;
+        continue;
+      }
+      return null;
+    }
+    // The option block is the live overlay at the bottom, not an old approval higher up.
+    if (drafts.length && lines.length - 1 - drafts[drafts.length - 1].line > MAX_FOOTER_LINES) return null;
+    if (drafts.length && drafts[0].line - header > MAX_BODY_LINES) return null;
+
+    const options: AgentPromptOption[] = drafts.map(draft => {
+      const keyMatch = OPTION_KEY.exec(draft.label);
       // Keep the label exactly as drawn: the shared menu matcher compares screen rows
       // against these labels, so stripping "(y)" would make the card and screen disagree.
-      const label = raw;
-      const key = keyMatch?.[1]?.toLowerCase();
-      options.push({ label, ...(key ? { key } : {}) });
-      optionLines.add(index);
-      if (row[1]) highlighted = true;
-      seenOption = true;
-      if (firstOption < 0) firstOption = index;
-      lastOption = index;
-    }
+      return { label: draft.label, ...(keyMatch?.[1] ? { key: keyMatch[1].toLowerCase() } : {}) };
+    });
+    const firstOption = drafts[0]?.line ?? -1;
+    const lastOption = drafts[drafts.length - 1]?.line ?? -1;
     // A markdown numbered list is not an interactive approval: one row must be selected.
-    if (!options.length || !highlighted) return null;
+    if (!options.length || !drafts.some(draft => draft.highlighted)) return null;
 
     const until = firstOption >= 0 ? firstOption : lines.length;
     const reasonIndex = lines.findIndex((line, index) => index > header && index < until && /^Reason\s*:/i.test(line));
     const commandIndex = lines.findIndex((line, index) => index > header && index < until && /^Command\s*:/i.test(line));
-    const reason = reasonIndex >= 0 ? readLabel(lines, reasonIndex, 'Reason', until).value : '';
-    let command = commandIndex >= 0 ? readLabel(lines, commandIndex, 'Command', until).value : '';
+    const reason = reasonIndex >= 0 ? readLabel(lines, rawLines, reasonIndex, 'Reason', until).value : '';
+    let command = commandIndex >= 0 ? readLabel(lines, rawLines, commandIndex, 'Command', until).value : '';
     if (!command) {
       const dollar = lines.findIndex((line, index) => index > header && index < until && /^\$\s+\S/.test(line));
       if (dollar >= 0) {
@@ -418,13 +488,20 @@ export function codexScreenShowsQuestion(screen: string, prompt: AgentPrompt, in
   try {
     const question = prompt?.questions?.[index];
     if (!screen || !question) return false;
-    const bottom = flatten(tailOf(screen, 20).join('\n'));
-    const anchor = flatten(question.question).slice(0, 24);
-    if (anchor.length >= 6 && bottom.includes(anchor)) return true;
-    const labels = question.options.map(option => flatten(option.label)).filter(label => label.length >= 4);
-    if (!labels.length) return false;
-    const hits = labels.filter(label => bottom.includes(label)).length;
-    return hits >= Math.min(2, labels.length);
+    // The screen must be an active menu, not ordinary output that quotes the question.
+    const shape = promptShape(screen, { questions: prompt.questions, callId: prompt.id });
+    if (!shape) return false;
+    // Multi-question prompts are identified by a unique head/label match; an ambiguous
+    // screen matches no question, so the answer plan sends nothing rather than the wrong key.
+    if (prompt.questions.length > 1) return matchQuestionIndex(shape, prompt.questions) === index;
+    // A single question still needs its own text on screen. Shared option labels alone
+    // are not evidence: an unrelated menu can offer exactly the same two labels.
+    const anchor = flatten(question.question);
+    if (anchor.length >= 6) return flatten(tailOf(screen, 20).join('\n')).includes(anchor);
+    // Only a question too short to identify (e.g. "选哪个？") falls back to labels.
+    const labels = question.options.map(option => flatten(option.label)).filter(Boolean);
+    const shown = shape.labels.map(flatten).filter(Boolean);
+    return labels.length >= 2 && shown.length === labels.length && labels.every(label => shown.includes(label));
   } catch {
     return false;
   }

@@ -405,7 +405,7 @@ export class HerdrService extends EventEmitter {
     return '';
   }
   /** Drop cached terminal text so the next refresh reads the screen after an interactive answer. */
-  forgetTerminal(agentId: string) { this.fallback.delete(agentId); this.blockedReads.delete(agentId); }
+  forgetTerminal(agentId: string) { this.fallback.delete(agentId); this.blockedReads.delete(agentId); this.promptReads.delete(agentId); }
   /** The workbench handed this Agent a prompt, so its terminal now holds a conversation, not a banner. */
   markPrompted(agentId: string) { this.prompted.add(agentId); }
   /** Replace the capability list after a fresh local CLI probe. */
@@ -899,9 +899,19 @@ export class HerdrService extends EventEmitter {
           for (const message of history.messages) for (const block of message.blocks) {
             if (block.type === 'interaction' && block.answered) resolved.add(block.id);
           }
+          // A delivered answer marks only the question it answered. For a single-question
+          // native prompt that already means the whole prompt; checking only `all` would
+          // let the historical card resurface after the screen cache expires.
+          const answeredCompletely = (prompt: AgentPrompt): boolean => {
+            const marker = this.answeredInputs.get(`${agent.id}\u0000${prompt.id}`);
+            if (!marker) return false;
+            if (marker.all) return true;
+            const answered = [...marker.answered].filter(index => index >= 0 && index < prompt.questions.length);
+            return answered.length >= prompt.questions.length;
+          };
           const native = [...(history.prompts ?? [])].reverse().find(prompt => prompt.kind === 'question'
             && !resolved.has(prompt.id)
-            && !this.answeredInputs.get(`${agent.id}\u0000${prompt.id}`)?.all);
+            && !answeredCompletely(prompt));
           if (native) {
             const base = promptToPendingInput(native);
             const screen = await this.visiblePromptText(actual);
