@@ -215,6 +215,45 @@ test('a wrapped question still matches through its final visible line', () => {
   assert.deepEqual(codexAnswer(wrapped, { option: 0 }).next(state(screen)), { kind: 'key', value: '1' });
 });
 
+test('a wrapped question ending in a one-character line still matches', () => {
+  const wrapped: AgentPrompt = codexNativePrompts([{
+    type: 'response_item',
+    payload: {
+      type: 'function_call',
+      name: 'request_user_input_async',
+      call_id: 'call_short_tail',
+      arguments: JSON.stringify({ questions: [{
+        title: '我需要确认你是否同意由我继续负责外部整合与最终验收？',
+        options: ['One', 'Two'],
+      }] }),
+    },
+  }])[0];
+  assert.ok(wrapped, 'short-tail fixture must parse');
+  const screen = [
+    '我需要确认你是否同意由我继续负责外',
+    '部整合与最终验收',
+    '？',
+    '› 1. One',
+    '  2. Two',
+  ].join('\n');
+  assert.deepEqual(codexAnswer(wrapped, { option: 0 }).next(state(screen)), { kind: 'key', value: '1' });
+});
+
+test('a counter or numeric head is not question evidence', () => {
+  const numeric: AgentPrompt = codexNativePrompts([{
+    type: 'response_item',
+    payload: {
+      type: 'function_call',
+      name: 'request_user_input_async',
+      call_id: 'call_numeric',
+      arguments: JSON.stringify({ questions: [{ title: 'Choose option 1 or 2?', options: ['One', 'Two'] }] }),
+    },
+  }])[0];
+  assert.ok(numeric, 'numeric fixture must parse');
+  assert.equal(codexAnswer(numeric, { option: 0 }).next(state('Question 1/1\n› 1. One\n  2. Two')), undefined);
+  assert.equal(codexAnswer(numeric, { option: 0 }).next(state('1\n› 1. One\n  2. Two')), undefined);
+});
+
 test('next stops sending once the screen no longer shows the prompt', () => {
   const execution = codexAnswer(noKeyApproval, { option: 0 });
   assert.equal(execution.next(state('• Working (1s • esc to interrupt)')), undefined, 'a vanished prompt must not get blind keys');

@@ -497,9 +497,12 @@ export function codexScreenShowsQuestion(screen: string, prompt: AgentPrompt, in
     // A single question is identified by the head immediately above the active menu. The
     // question text may also appear in ordinary output above an unrelated menu, so this
     // must not search the whole bottom window: only the menu's own prompt line counts.
+    // A wrapped question can end in a one-character line ("？"), so no minimum length:
+    // any head that is part of the question text is evidence. Counter/number rows are not.
     const head = shape.head.replace(/\s+/g, ' ').trim();
     const text = question.question.replace(/\s+/g, ' ').trim();
-    if (head.length >= 4 && text && (head.includes(text) || text.includes(head))) return true;
+    const counter = /^(?:Question\s+)?\d+\s*\/\s*\d+$/i.test(head) || /^\d+[.)]?$/.test(head);
+    if (head && text && !counter && (head.includes(text) || text.includes(head))) return true;
     // Only a question too short to identify (e.g. "选哪个？") falls back to labels. This
     // still requires the exact option set, never a shared label subset.
     const anchor = flatten(question.question);
