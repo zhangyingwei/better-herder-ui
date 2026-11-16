@@ -383,6 +383,29 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
   noNativeMutation(f.herdr);
 });
 
+test('runtime mirrors report counters, disable cleanly, and stop on shutdown', async t => {
+  const stats = { panes: 2, max: 12, attached: 3, frames: 5, bytes: 10, failures: 0 };
+  let stops = 0;
+  const mirror: NonNullable<AppOptions['mirror']> = {
+    attach() {},
+    detach() {},
+    async snapshot() { return null; },
+    stats() { return stats; },
+    stopAll() { stops++; },
+  };
+  const f = await setup(t, false, undefined, { mirror });
+  const response = await f.call('GET', '/api/runtime/mirrors');
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json(), { mirror: stats });
+  await f.server.app.close();
+  assert.ok(stops >= 1, 'shutdown stops every observe stream');
+
+  const disabled = await setup(t);
+  const off = await disabled.call('GET', '/api/runtime/mirrors');
+  assert.equal(off.statusCode, 200, off.body);
+  assert.deepEqual(off.json(), { mirror: null }, 'an absent runtime is reported, not invented');
+});
+
 test('the public root certificate downloads without a bearer token', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'bh-ca-')));
   const caPath = join(root, 'ca.crt');
