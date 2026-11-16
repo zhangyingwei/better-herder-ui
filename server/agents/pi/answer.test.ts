@@ -29,6 +29,8 @@ test('Pi trust confirms the default row with exactly one Enter', () => {
   const prompt = trustPrompt();
   const execution = piAnswer(prompt, { option: 0 });
   assert.deepEqual(execution.next(state(trustScreen)), { kind: 'key', value: 'enter' }, 'the default row takes one Enter');
+  assert.equal(execution.next(state('Trust project folder?\n→ Do not trust\n  Trust\n')), undefined,
+    'a cursor moved off the default Trust row sends nothing');
   assert.equal(execution.next(state(trustScreen, [{ kind: 'key', value: 'enter' }])), undefined, 'the confirmation is never repeated');
   assert.equal(execution.expect.fingerprint?.length, 16, 'the expectation carries a stable fingerprint');
 });

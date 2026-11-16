@@ -79,7 +79,7 @@ test('Claude native prompts come from AskUserQuestion rows', () => {
   assert.equal(block.answered, false);
 });
 
-test('Codex exposes request_user_input_async as a native prompt without changing the tool row', () => {
+test('Codex exposes request_user_input_async as a native prompt without a duplicate tool row', () => {
   const adapter = agentAdapter('codex')!;
   const rows = [
     { type: 'session_meta', timestamp: TIME, payload: { id: SESSION, cwd: CWD } },
@@ -95,10 +95,9 @@ test('Codex exposes request_user_input_async as a native prompt without changing
   assert.equal(prompt.kind, 'question');
   assert.equal(prompt.title, 'Pick one');
   assert.deepEqual(prompt.questions[0]?.options, [{ label: 'A' }, { label: 'B', description: 'Second' }]);
-  // Phase 1 will replace the tool row with a question card; Phase 0 keeps today's flow.
-  const block = parsed.transcript.messages[0]?.blocks[0];
-  assert.ok(block && block.type === 'tool', 'the message stream still carries the tool call');
-  assert.equal(block.name, 'request_user_input_async');
+  // The question is rendered as a card from `prompts`; a tool row would duplicate it.
+  assert.deepEqual(parsed.transcript.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool'), [],
+    'the message stream does not also carry the question call as a tool');
 });
 
 test('the Codex queued follow-up footer is noise, not a prompt', () => {

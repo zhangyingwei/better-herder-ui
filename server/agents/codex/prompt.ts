@@ -236,6 +236,8 @@ export function codexPendingNativePrompts(records: unknown[], context: CodexNati
  * shapes are accepted; a numbered option block after the header is still required.
  */
 const HEADER = /^(?:\[\s*[!.]\s*\]\s*)?Action Required$|^(?:Would you like to (?:run|make|continue|allow)\b.*\?)$/i;
+/** The live overlay sits at the bottom; a stale header above another menu must not match. */
+const HEADER_WINDOW = 16;
 const OPTION_ROW = /^([❯›>])?\s*(\d+)[.)]\s+(.+?)$/;
 const OPTION_KEY = /\((esc|y|p|n|a|d)\)$/i;
 const INSTRUCTION = /^(?:Press\s+.*\b(?:confirm|cancel)|esc\s+to\s+cancel|enter\s+to\s+confirm|↑|↓|\/\s*to\s)/i;
@@ -284,15 +286,22 @@ export function codexTerminalPrompt(screen: string, _context: TerminalPromptCont
     if (!screen || !screen.trim()) return null;
     const lines = tailOf(screen).map(line => stripFrame(line));
     const header = lines.map((line, index) => HEADER.test(line) ? index : -1).filter(index => index >= 0).pop();
-    if (header === undefined) return null;
+    if (header === undefined || header < lines.length - HEADER_WINDOW) return null;
 
     const options: AgentPromptOption[] = [];
     const optionLines = new Set<number>();
     let firstOption = -1;
     let lastOption = -1;
+    let seenOption = false;
+    let highlighted = false;
     for (let index = header + 1; index < lines.length; index++) {
       const row = OPTION_ROW.exec(lines[index]);
-      if (!row) continue;
+      if (!row) {
+        // The live option block is contiguous. A later numbered list (a model picker, a
+        // markdown list under an old approval) must not be folded into this prompt.
+        if (seenOption) break;
+        continue;
+      }
       const raw = row[3].trim();
       if (!raw || INSTRUCTION.test(raw)) continue;
       const keyMatch = OPTION_KEY.exec(raw);
@@ -302,10 +311,13 @@ export function codexTerminalPrompt(screen: string, _context: TerminalPromptCont
       const key = keyMatch?.[1]?.toLowerCase();
       options.push({ label, ...(key ? { key } : {}) });
       optionLines.add(index);
+      if (row[1]) highlighted = true;
+      seenOption = true;
       if (firstOption < 0) firstOption = index;
       lastOption = index;
     }
-    if (!options.length) return null;
+    // A markdown numbered list is not an interactive approval: one row must be selected.
+    if (!options.length || !highlighted) return null;
 
     const until = firstOption >= 0 ? firstOption : lines.length;
     const reasonIndex = lines.findIndex((line, index) => index > header && index < until && /^Reason\s*:/i.test(line));
@@ -390,15 +402,29 @@ export function codexScreenShowsPrompt(screen: string, prompt: AgentPrompt): boo
       const parsed = codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false });
       return Boolean(parsed && parsed.id === prompt.id);
     }
+    return prompt.questions.some((_, index) => codexScreenShowsQuestion(screen, prompt, index));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Does the screen show one specific question of a (possibly multi-question) native prompt?
+ * Answer plans must use this instead of `codexScreenShowsPrompt`: after the first question
+ * is selected Codex advances to the next one, and an "any question visible" check would
+ * send the remaining Enter into the wrong question.
+ */
+export function codexScreenShowsQuestion(screen: string, prompt: AgentPrompt, index: number): boolean {
+  try {
+    const question = prompt?.questions?.[index];
+    if (!screen || !question) return false;
     const bottom = flatten(tailOf(screen, 20).join('\n'));
-    return prompt.questions.some(question => {
-      const anchor = flatten(question.question).slice(0, 24);
-      if (anchor.length >= 6 && bottom.includes(anchor)) return true;
-      const labels = question.options.map(option => flatten(option.label)).filter(label => label.length >= 4);
-      if (!labels.length) return false;
-      const hits = labels.filter(label => bottom.includes(label)).length;
-      return hits >= Math.min(2, labels.length);
-    });
+    const anchor = flatten(question.question).slice(0, 24);
+    if (anchor.length >= 6 && bottom.includes(anchor)) return true;
+    const labels = question.options.map(option => flatten(option.label)).filter(label => label.length >= 4);
+    if (!labels.length) return false;
+    const hits = labels.filter(label => bottom.includes(label)).length;
+    return hits >= Math.min(2, labels.length);
   } catch {
     return false;
   }

@@ -1,5 +1,6 @@
 import type { AgentPrompt, AnswerChoice, AnswerExecution, AnswerExecutionState, AnswerStep } from '../types.js';
-import { codexScreenShowsPrompt, codexTerminalPrompt } from './prompt.js';
+import { parseQuestionMenu } from '../../question-menu.js';
+import { codexScreenShowsPrompt, codexScreenShowsQuestion, codexTerminalPrompt } from './prompt.js';
 
 /**
  * Answer plans for Codex.
@@ -87,14 +88,22 @@ export function codexVerify(prompt: AgentPrompt, before: string, after: string):
 
 export function codexAnswer(prompt: AgentPrompt, choice: AnswerChoice): AnswerExecution {
   const steps = plan(prompt, choice);
+  const questionIndex = QUESTION_INDEX(prompt, 'question' in choice ? choice.question : undefined);
+  // A native question is answerable only while the screen is an active menu showing that
+  // exact question. Once Codex advances to the next question, the remaining Enter must not
+  // be sent: it would submit a question the person has not seen yet.
+  const sameQuestion = (screen: string): boolean => prompt.kind === 'approval'
+    ? codexScreenShowsPrompt(screen, prompt)
+    : Boolean(parseQuestionMenu(screen)) && codexScreenShowsQuestion(screen, prompt, questionIndex);
   const maxSteps = Math.max(steps.length, 1);
   return {
     next(state: AnswerExecutionState): AnswerStep | undefined {
       const index = state.sent.length;
       if (index >= steps.length) return undefined;
       // A terminal-sourced prompt exists only while its screen does; never send blind.
-      // Native prompts may not be mirrored yet, so only later steps get this guard.
-      if (state.current && (index > 0 || prompt.source === 'terminal') && !codexScreenShowsPrompt(state.current, prompt)) return undefined;
+      // Native prompts may not be mirrored yet, so an absent frame is still allowed, but a
+      // frame that shows a different question blocks every step (including the first).
+      if (state.current && (index > 0 || prompt.source === 'terminal' || prompt.kind !== 'approval') && !sameQuestion(state.current)) return undefined;
       const step = steps[index];
       return { ...step };
     },

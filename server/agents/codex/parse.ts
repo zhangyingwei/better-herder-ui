@@ -44,9 +44,8 @@ function codexPromptQuestions(input: Wire): AgentPromptQuestion[] {
 
 /**
  * `request_user_input_async` is already written to the rollout as
- * `response_item / custom_tool_call`. Phase 1 renders it as a question card; until the
- * Codex adapter switches presentation, the message stream keeps the tool row and this
- * list exposes the native prompt to the coordinator.
+ * `response_item / custom_tool_call`. The adapter renders it as a question card, so the
+ * message stream must not also carry the raw tool row.
  */
 function requestUserInputPrompt(callId: string, raw: unknown): AgentPrompt | null {
   if (!callId) return null;
@@ -97,11 +96,15 @@ export function parseCodexTranscript(records: RecordLine[], input: TranscriptInp
         recognized++;
         // `custom_tool_call` carries the patch as raw input; `function_call` wraps it in JSON arguments.
         const rawInput = payload.arguments || payload.input;
-        const callArgs = codexCallInput(text(payload.name), rawInput);
-        out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, callArgs, text(payload.input) || text(callArgs.input), text(payload.status));
         if (text(payload.name) === 'request_user_input_async') {
+          // This call is the question card, not a tool execution: emitting a tool block here
+          // puts a redundant `request_user_input_async` row next to the card. Its output row
+          // still flows through `out.result`, which is a no-op without a tool block.
           const prompt = requestUserInputPrompt(text(payload.call_id || payload.id), rawInput);
           if (prompt) prompts.push(prompt);
+        } else {
+          const callArgs = codexCallInput(text(payload.name), rawInput);
+          out.tool(row, payload.id || payload.call_id, payload.call_id, payload.name, callArgs, text(payload.input) || text(callArgs.input), text(payload.status));
         }
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         recognized++;

@@ -19,8 +19,8 @@ const approvalScreen = [
   'Action Required',
   'Reason: Run the tests.',
   'Command: npm test',
-  '1. Yes, proceed (y)',
-  '2. No (esc)',
+  '› 1. Yes, proceed (y)',
+  '  2. No (esc)',
 ].join('\n');
 
 test('the adapter exposes the Codex terminal and answer parsers', () => {

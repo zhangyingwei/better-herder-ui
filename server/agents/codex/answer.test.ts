@@ -25,8 +25,8 @@ const noKeyScreen = [
   'Action Required',
   'Reason: Rebuild the server bundle.',
   'Command: npm run build',
-  '1. Yes, proceed',
-  '2. No',
+  '› 1. Yes, proceed',
+  '  2. No',
   'Press enter to confirm or esc to cancel',
 ].join('\n');
 const noKeyApproval = codexTerminalPrompt(noKeyScreen, { agentStatus: 'queued', inputReady: false });
@@ -54,6 +54,23 @@ const nativeScreen = [
 ].join('\n');
 
 const state = (current: string, sent: AnswerExecutionState['sent'] = [], before = current): AnswerExecutionState => ({ before, sent, attempt: 0, current });
+
+const multiPrompt: AgentPrompt = codexNativePrompts([{
+  type: 'response_item',
+  payload: {
+    type: 'function_call',
+    name: 'request_user_input_async',
+    call_id: 'call_multi',
+    arguments: JSON.stringify({ questions: [
+      { title: 'Pick a path', options: ['Fast', 'Safe'] },
+      { title: 'Pick a color', options: ['Red', 'Blue'] },
+    ] }),
+  },
+}])[0];
+assert.ok(multiPrompt, 'fixture multi-question prompt must parse');
+
+const firstQuestionScreen = 'Question 1/2\nPick a path\n› 1. Fast\n  2. Safe';
+const secondQuestionScreen = 'Question 2/2\nPick a color\n› 1. Red\n  2. Blue';
 
 test('approval option uses the advertised direct key', () => {
   const execution = codexAnswer(approval, { option: 0 });
@@ -102,6 +119,24 @@ test('native question accepts free text and cancel', () => {
   assert.deepEqual(typed.next(state(nativeScreen, [first!])), { kind: 'key', value: 'enter' });
   const cancelled = codexAnswer(nativePrompt, { cancel: true });
   assert.deepEqual(cancelled.next(state(nativeScreen)), { kind: 'key', value: 'esc' });
+});
+
+test('a multi-question native plan never sends Enter into the next question', () => {
+  const first = codexAnswer(multiPrompt, { option: 0, question: 0 });
+  // Step 0 also needs the screen to show this question, not merely another one.
+  assert.equal(first.next(state(secondQuestionScreen)), undefined, 'the first question is not on screen');
+  const digit = first.next(state(firstQuestionScreen));
+  assert.deepEqual(digit, { kind: 'key', value: '1' });
+  assert.equal(first.next(state(secondQuestionScreen, [digit!])), undefined,
+    'after Codex advances to question 2, the pending Enter is suppressed');
+  assert.deepEqual(first.next(state(firstQuestionScreen, [digit!])), { kind: 'key', value: 'enter' },
+    'the same question still on screen accepts its confirmation');
+});
+
+test('a multi-question plan refuses a screen that is not an active menu', () => {
+  const execution = codexAnswer(multiPrompt, { option: 0, question: 0 });
+  assert.equal(execution.next(state('Pick a path\n  1. Fast\n  2. Safe')), undefined,
+    'numbered rows without a highlighted row are not an answerable question UI');
 });
 
 test('next stops sending once the screen no longer shows the prompt', () => {

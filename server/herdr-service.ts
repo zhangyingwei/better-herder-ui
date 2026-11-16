@@ -887,18 +887,16 @@ export class HerdrService extends EventEmitter {
           }
         }
         // Codex's structured question lives in the rollout as `request_user_input_async`, not
-        // as an interaction block. When the pane is blocked on input and the screen is not a
-        // terminal approval, the newest native question is a candidate; it only becomes the
-        // pending card when the current screen still shows it (`identityFor` gives a promptId).
-        // Otherwise the blocked branch's terminal fallback stays as-is: never resurrect an old
-        // question just because the rollout still contains it (§7.1).
-        if (kind === 'codex' && agent.status === 'queued' && history?.source === 'native' && terminalPrompt?.kind !== 'approval') {
+        // as an interaction block. The newest native question is a candidate whenever the
+        // rollout still carries it; it only becomes the pending card when the current screen
+        // still shows that exact question (`showsPrompt`) and is an active menu
+        // (`identityFor` gives a promptId). The screen, not `agent_status`, is the authority:
+        // async questions may leave Codex `working` while it waits. Otherwise the blocked
+        // branch's terminal fallback stays as-is: never resurrect an old question just
+        // because the rollout still contains it (§7.1).
+        if (kind === 'codex' && history?.source === 'native' && terminalPrompt?.kind !== 'approval') {
           const resolved = new Set<string>();
           for (const message of history.messages) for (const block of message.blocks) {
-            // `request_user_input_async` records `{"accepted":true}` as its tool output as
-            // soon as the question is delivered; that is not the person's answer. The real
-            // answer arrives later as a user message, so the tool result proves nothing.
-            if (block.type === 'tool' && block.id && block.status === 'done' && block.name !== 'request_user_input_async') resolved.add(block.id);
             if (block.type === 'interaction' && block.answered) resolved.add(block.id);
           }
           const native = [...(history.prompts ?? [])].reverse().find(prompt => prompt.kind === 'question'
@@ -908,7 +906,11 @@ export class HerdrService extends EventEmitter {
             const base = promptToPendingInput(native);
             const screen = await this.visiblePromptText(actual);
             const identity = screen ? this.identityFor(agent.id, screen, base) : null;
-            if (identity?.promptId) agent.pendingInput = promptToPendingInput(native, identity);
+            // A prompt-shaped menu is not proof that this native question is the one on
+            // screen: a model picker or another dialog can also produce a promptId. Ask the
+            // adapter to match the actual question text/options before taking over the card.
+            const shows = screen && agentAdapter(kind)?.terminal.showsPrompt?.(screen, native) !== false;
+            if (identity?.promptId && shows) agent.pendingInput = promptToPendingInput(native, identity);
           }
         }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed

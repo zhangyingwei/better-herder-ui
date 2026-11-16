@@ -30,6 +30,8 @@ test('string options in the real request_user_input_async payload keep their lab
   assert.equal(parsed.prompts[0].questions.length, 2);
   assert.deepEqual(parsed.prompts[0].questions[0].options.map(option => option.label), questions[0].options);
   assert.deepEqual(parsed.prompts[0].questions[1].options.map(option => option.label), questions[1].options);
+  assert.deepEqual(parsed.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool'), [],
+    'the question call must not also render as a tool row');
 });
 
 test('object options with labels still parse', () => {

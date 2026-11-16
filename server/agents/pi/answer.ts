@@ -29,6 +29,9 @@ export function piAnswer(prompt: AgentPrompt, choice: AnswerChoice): AnswerExecu
           : typeof state.before === 'string' ? state.before : '';
         if ('cancel' in choice && choice.cancel === true) return sent.length ? undefined : key('esc');
         if (prompt.kind === 'trust') {
+          // The default row must still be the selected one; a moved cursor is not a
+          // confirmation and a blind Enter would trust the wrong choice.
+          if (state.current && !/^\s*[→❯›>]\s*Trust\s*$/m.test(state.current)) return undefined;
           // Default row + Enter; a non-Enter key could move the cursor off "Trust".
           return sent.some(step => step?.kind === 'key') ? undefined : key('enter');
         }

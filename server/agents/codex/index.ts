@@ -6,7 +6,7 @@ import type {
   TranscriptParseInput,
 } from '../types.js';
 import { codexAnswer } from './answer.js';
-import { codexIsNoise, codexNativePrompts, codexTerminalPrompt } from './prompt.js';
+import { codexIsNoise, codexNativePrompts, codexScreenShowsPrompt, codexTerminalPrompt } from './prompt.js';
 
 /**
  * Codex adapter: native questions and terminal approval prompts.
@@ -99,6 +99,9 @@ export const codexAdapter: AgentAdapter = {
     },
     isNoise(screen) {
       return codexIsNoise(screen);
+    },
+    showsPrompt(screen, prompt) {
+      return codexScreenShowsPrompt(screen, prompt);
     },
   },
 

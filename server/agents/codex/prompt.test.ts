@@ -291,6 +291,36 @@ test('a wrapped multi-line reason is joined and environment lines stay out of th
   assert.equal(prompt.context.command, 'curl -I https://example.org');
 });
 
+test('a stale approval header does not absorb a later numbered list', () => {
+  const staleHeader = [
+    'Would you like to run the following command?',
+    'Reason: old approval',
+    '$ curl -I https://example.org',
+    '› 1. Yes, proceed (y)',
+    '  2. No, and tell Codex what to do differently (esc)',
+    'Press enter to confirm or esc to cancel',
+  ];
+  const laterMenu = [
+    'Pick a model',
+    '› 1. GPT-6',
+    '  2. Claude',
+    '  3. Something else',
+  ];
+  const screen = [...staleHeader, '', ...Array.from({ length: 12 }, (_, index) => `old output ${index}`), '', ...laterMenu].join('\n');
+  assert.equal(codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false }), null,
+    'a header far above the live menu is stale');
+});
+
+test('a markdown numbered list without a selected row is not an approval', () => {
+  const screen = [
+    'Would you like to run the following command?',
+    'Reason: old approval',
+    '1. 先读取日志',
+    '2. 再修复解析',
+  ].join('\n');
+  assert.equal(codexTerminalPrompt(screen, { agentStatus: 'queued', inputReady: false }), null);
+});
+
 test('queue footer and working line are noise, never a prompt', () => {
   assert.equal(codexQueueFooter(queueFooterScreen), true);
   assert.equal(codexIsNoise(queueFooterScreen), true);

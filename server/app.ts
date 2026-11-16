@@ -2843,6 +2843,7 @@ export async function createApp(options: AppOptions) {
     }
     if (!opts.newPath) {
       if (delivered !== undefined) source.markInputAnswered(target.id, target.pendingInput.callId ?? '', delivered);
+      source.forgetTerminal(target.id);
       await source.refreshFresh(); return { ok: true };
     }
     if (navigationOnly) {
@@ -2857,6 +2858,9 @@ export async function createApp(options: AppOptions) {
     }
     if (completion) {
       source.endAsking(target.id);
+      // The answer was sent; drop the blocked-screen cache so the next snapshot cannot
+      // resurrect the just-answered approval for its 2.5s cache lifetime.
+      source.forgetTerminal(target.id);
       const outcome = await waitForAnswer(target.id, pending, expectedContentKey, 'completion', undefined, undefined, clippedRows);
       await source.refreshFresh();
       if (outcome === 'delivered') {

@@ -370,8 +370,8 @@ test('a native Codex question whose screen is visible becomes the pending card',
   const native = pane(f.cwd);
   const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
   assert.ok(parsed.prompts.some(prompt => prompt.id === 'call-ask'), 'the real parser keeps the question');
-  assert.deepEqual(parsed.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool').map(block => [block.id, block.status]),
-    [['call-ask', 'done']], 'the accepted output marks the tool call done, which is not an answer');
+  assert.deepEqual(parsed.messages.flatMap(message => message.blocks).filter(block => block.type === 'tool'), [],
+    'the question call is a card, not a tool row; the accepted output is not an answer');
   f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
   f.history.set(native.pane_id, parsed.messages);
   f.prompts.set(native.pane_id, parsed.prompts);
@@ -382,6 +382,23 @@ test('a native Codex question whose screen is visible becomes the pending card',
   assert.equal(agent.pendingInput?.callId, 'call-ask', 'the visible native question becomes the pending card');
   assert.deepEqual(agent.pendingInput?.questions?.[0]?.options.map(option => option.label), ['Fast', 'Safe']);
   assert.ok(agent.pendingInput?.promptId, 'the card carries the verified screen identity');
+});
+
+test('a visible native Codex question surfaces even while the Agent reports working', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  // Async questions let Codex keep working, so Herdr may report `working` while the
+  // question overlay waits. The screen must decide, not the status.
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  f.api.terminal.set(native.pane_id, 'Pick a path\n› 1. Fast\n  2. Safe\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'running');
+  assert.equal(agent.pendingInput?.callId, 'call-ask', 'the visible question becomes the pending card');
+  assert.ok(agent.pendingInput?.promptId, 'the card still carries the verified screen identity');
 });
 
 test('a native Codex question without a visible screen is not resurrected', async t => {
@@ -411,6 +428,24 @@ test('with no readable screen a native Codex question stays hidden', async t => 
   f.prompts.set(native.pane_id, parsed.prompts);
   await f.service.refresh();
   assert.equal(f.service.snapshot().agents[0].pendingInput, undefined, 'no screen evidence, no card');
+});
+
+test('a native Codex question never inherits an unrelated visible menu', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd);
+  const parsed = codexAskTranscript(f, '33333333-3333-4333-8333-333333333333');
+  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
+  f.history.set(native.pane_id, parsed.messages);
+  f.prompts.set(native.pane_id, parsed.prompts);
+  // A prompt-shaped menu (model picker) is not the question: its labels do not match.
+  f.api.terminal.set(native.pane_id, 'Pick a model\n› 1. GPT-6\n  2. Claude\n');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.equal(agent.pendingInput?.kind, 'terminal', 'the unrelated menu stays a terminal card');
+  assert.match(agent.pendingInput?.text ?? '', /Pick a model/);
+  assert.equal(agent.pendingInput?.callId, undefined, 'the old native question is not attached');
+  assert.equal(agent.pendingInput?.questions, undefined);
 });
 
 test('a visible Codex approval screen becomes an approval card with its context', async t => {

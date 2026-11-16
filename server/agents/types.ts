@@ -149,6 +149,12 @@ export interface AgentAdapter {
      * even though `detectPrompt` returns null. Absent means "no such state".
      */
     blocksInput?(screen: string): boolean;
+    /**
+     * Does this screen still show the exact native prompt? A generic menu/card shape is not
+     * enough: a model picker can look like a question and must not inherit an old prompt.
+     * Absent means "the caller has no agent-specific matcher"; callers keep their old rule.
+     */
+    showsPrompt?(screen: string, prompt: AgentPrompt): boolean;
   };
 
   answer: {
