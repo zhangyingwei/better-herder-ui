@@ -2688,8 +2688,6 @@ export async function createApp(options: AppOptions) {
   ): Promise<AnswerResponse | undefined> {
     const prompt = pending.prompt;
     if (!prompt || prompt.kind === 'unknown' || !prompt.questions.length) return undefined;
-    // Pi's trust gate keeps its dedicated confirmation; Phase 2 owns moving it into the plan.
-    if (pending.callId === 'pi-trust') return undefined;
     const adapter = agentAdapter(target.kind);
     if (!adapter) return undefined;
     const choice = choiceOf(parsed, opts.questionIndex, resolvedQuestionIndex);
@@ -3011,8 +3009,6 @@ export async function createApp(options: AppOptions) {
     if (contentKey && !/^[a-f0-9]{16}$/.test(contentKey)) fail('回答内容标识无效');
     const requestQuestionIndex = input.questionIndex;
     if (requestQuestionIndex !== undefined && (!Number.isInteger(requestQuestionIndex) || (requestQuestionIndex as number) < 0)) fail('题目序号无效');
-    // `answered` is the pre-V2 spelling of the same field; two different indexes are ambiguous.
-    if (answeredIndex !== undefined && requestQuestionIndex !== undefined && answeredIndex !== requestQuestionIndex) fail('题目序号无效');
     const parsed: ParsedAnswer = {
       keys, text: answer,
       ...(option === undefined ? {} : { option: option as number }),

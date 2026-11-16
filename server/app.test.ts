@@ -19,6 +19,7 @@ import { projectIdForPath, type HerdrPane, type HerdrTransport, type NativeSnaps
 import type { Agent, AgentCapability, AgentPrompt, ArchivedProject, LocationsResponse, Message, Panel, Project, Session, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
 import { TerminalPaneSessions } from './terminal-sessions.js';
 import { codexTerminalPrompt } from './agents/codex/prompt.js';
+import { piTrustPrompt } from './agents/pi/prompt.js';
 import { applyEvent } from '../src/state.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
@@ -970,6 +971,67 @@ test('Pi trust can be confirmed from the workbench only while Trust is the selec
   const moved = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
   assert.equal(moved.statusCode, 409);
   assert.equal(f.herdr.callsFor('agent.send_keys').length, 1);
+});
+
+// ── Pi trust through the adapter plan (new-path requests) ───────────────────────────
+const piTrustMenu = 'Trust project folder?\n/workspace\n\n→ Trust\n  Trust parent folder\n  Do not trust\n\n↑↓ navigate  enter select';
+
+/** A Pi pane whose snapshot still carries the trust card, as the service would expose it. */
+async function pinPiTrust(t: TestContext) {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 400 });
+  const pane = f.herdr.native.panes[0];
+  Object.assign(pane, { agent: 'pi', agent_session: { agent: 'pi', kind: 'id', source: 'fixture', value: 'fixture-pi-session' } });
+  await f.server.source.refreshFresh();
+  const prompt = piTrustPrompt(piTrustMenu);
+  assert.ok(prompt, 'the fixture menu must parse as Pi trust');
+  pinPending(t, f, { questions: prompt.questions, callId: 'pi-trust', prompt, kind: 'trust' });
+  f.herdr.output.set(A1, piTrustMenu);
+  return { f, prompt };
+}
+
+test('Pi trust option 0 is confirmed once by the Pi plan through the dispatcher', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, 'Pi is ready'); };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, requestId: 'answer-pi-trust-01', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']],
+    'the Pi trust plan is exactly one Enter on the default row');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'pi-trust', 0]]);
+});
+
+test('Pi trust keys ["enter"] are confirmed once by the Pi plan', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  let enters = 0;
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) { enters += 1; f.herdr.output.set(A1, 'Pi is ready'); } };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-pi-trust-02', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.equal(enters, 1, 'the plan sends Enter once and stops');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']]);
+});
+
+test('a non-default Pi trust option sends no key and stays retryable', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, requestId: 'answer-pi-trust-03', promptId });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'an unsupported trust choice must not press Enter');
+});
+
+test('a Pi trust menu whose cursor moved sends no key and stays retryable', async t => {
+  const { f } = await pinPiTrust(t);
+  f.herdr.output.set(A1, 'Trust project folder?\n  Trust\n→ Do not trust\n');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, requestId: 'answer-pi-trust-04' });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a moved cursor must not be confirmed by a blind Enter');
 });
 
 test('a Codex Agent without agent_session shows its terminal once the workbench sends a prompt', async t => {

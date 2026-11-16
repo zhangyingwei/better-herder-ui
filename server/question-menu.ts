@@ -173,7 +173,7 @@ export function promptShape(screen: string, pending?: PromptContext): PromptShap
   }
   // Pi's trust menu and Claude's safety check both use arrow rows rather than a
   // numbered menu. Their highlighted row is the only answerable position.
-  const trustScreen = /^\s*[→❯›>]\s*(?:Trust|No, exit)\s*$/m.test(screen)
+  const trustScreen = /^\s*[→❯›>]\s*(?:Trust|No, exit|Yes, I trust this folder)\s*$/m.test(screen)
     && /(?:Trust project folder|Quick safety check|I trust this folder)/i.test(screen);
   if (trustScreen) {
     const lines = screen.split('\n').map(line => line.trim()).filter(Boolean);
