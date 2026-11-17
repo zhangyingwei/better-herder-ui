@@ -324,9 +324,23 @@ export class HerdrService extends EventEmitter {
     return text;
   }
 
-  private async readScreen(paneId: string, source: 'recent_unwrapped' | 'visible'): Promise<string> {
+  private async readScreen(paneId: string, source: 'recent_unwrapped' | 'visible' | 'detection'): Promise<string> {
     const read = await this.api.call<any>('agent.read', { target: paneId, source, lines: 400, format: 'text', strip_ansi: true });
     return String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+  }
+
+  /**
+   * Recognition fallback when a live read fails: Herdr's own detection snapshot is the
+   * bottom buffer its screen detector uses, so it has the same provenance as the status
+   * the adapter is reacting to. It can identify a prompt, never prove an answer applied.
+   * The observe mirror stays last for older Herdr builds; it is deleted with that runtime.
+   */
+  private async fallbackPromptScreen(paneId: string): Promise<string> {
+    try {
+      const detected = await this.readScreen(paneId, 'detection');
+      if (detected) return detected;
+    } catch { /* Older Herdr does not expose detection; keep the legacy fallback. */ }
+    return (await this.mirrors?.snapshot(paneId)) ?? '';
   }
 
   /** Read one screen-matched rollout from the store its pane's Codex process actually uses. */
@@ -439,10 +453,9 @@ export class HerdrService extends EventEmitter {
     } catch {
       this.promptReads.delete(pane.pane_id);
       // Recognition fallback only: a failed live read cannot prove the prompt is still
-      // there, and mirror frames can lag the screen. It may identify a prompt, never
-      // prove that an answer was applied.
-      const mirrored = await this.mirrors?.snapshot(pane.pane_id);
-      return mirrored ?? '';
+      // there, and a detection snapshot can lag the screen. It may identify a prompt,
+      // never prove that an answer was applied.
+      return this.fallbackPromptScreen(pane.pane_id);
     }
   }
   /**
@@ -649,10 +662,10 @@ export class HerdrService extends EventEmitter {
     } catch {
       this.blockedReads.delete(pane.pane_id);
       // Recognition fallback only; see `visiblePromptText`. Answer verification always
-      // reads the live screen, never this cached mirror.
-      const mirrored = await this.mirrors?.snapshot(pane.pane_id);
-      if (!mirrored) return '';
-      const tail = mirrored.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
+      // reads the live screen, never this cached detection snapshot.
+      const fallback = await this.fallbackPromptScreen(pane.pane_id);
+      if (!fallback) return '';
+      const tail = fallback.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
       this.blockedReads.set(pane.pane_id, { identity, text: tail, at: Date.now() });
       return tail;
     }

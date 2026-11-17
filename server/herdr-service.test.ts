@@ -121,8 +121,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   calls: { method: string; params: Record<string, unknown> }[] = [];
   labels = new Map<string, string>();
   terminal = new Map<string, string>();
+  detection = new Map<string, string>();
   processes = new Map<string, { pid: number; argv?: string[] }[]>();
   terminalFailures = new Set<string>();
+  /** Fail only the live visible read, leaving the detection fallback available. */
+  visibleFailures = new Set<string>();
   snapshotGate?: () => Promise<void>;
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
     this.calls.push({ method, params: structuredClone(params) });
@@ -134,8 +137,10 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
     }
     if (method === 'agent.read') {
       if (!['visible', 'recent', 'recent_unwrapped', 'detection'].includes(String(params.source))) throw new Error(`unknown variant \`${String(params.source)}\``);
-      if (this.terminalFailures.has(String(params.target))) throw new Error('fake agent.read failure');
-      return { read: { text: this.terminal.get(String(params.target)) ?? '' } } as T;
+      const target = String(params.target);
+      if (this.terminalFailures.has(target) || (params.source === 'visible' && this.visibleFailures.has(target))) throw new Error('fake agent.read failure');
+      const text = params.source === 'detection' ? this.detection.get(target) ?? '' : this.terminal.get(target) ?? '';
+      return { read: { text } } as T;
     }
     if (method === 'pane.process_info') return { process_info: { foreground_processes: this.processes.get(String(params.pane_id)) ?? [] } } as T;
     if (method === 'pane.list') return { panes: this.native.panes.map(pane => ({ ...pane, label: this.labels.get(pane.pane_id) })) } as T;
@@ -419,6 +424,22 @@ test('a blocked pane falls back to the observe mirror when agent.read fails', as
   assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the mirror keeps the blocked card readable');
   assert.equal(agent.pendingInput?.kind, 'terminal');
   assert.deepEqual(mirror.attached, [native.pane_id], 'a blocked Codex pane is mirrored');
+});
+
+
+test('a blocked pane falls back to Herdr detection when the visible read fails', async t => {
+  const f = await fixture(t);
+  const native = pane(f.cwd, 'native-workspace:tab-7:codex-detection', 'codex');
+  const { agent_session: _session, ...starting } = native;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'blocked', interactive_ready: false }]);
+  f.api.visibleFailures.add(native.pane_id);
+  f.api.detection.set(native.pane_id, 'Do you want to proceed?\n  1. Yes\n  2. No');
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.status, 'queued');
+  assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the detection snapshot keeps the blocked card readable');
+  assert.ok(f.api.calls.some(call => call.method === 'agent.read' && call.params.target === native.pane_id && call.params.source === 'detection'));
+  assert.ok(!f.api.calls.some(call => call.method === 'agent.read' && call.params.target === native.pane_id && call.params.source === 'detection' && call.params.lines !== 400), 'detection reads stay bounded');
 });
 
 test('one refresh reconciles the complete mirror wanted set once', async t => {
