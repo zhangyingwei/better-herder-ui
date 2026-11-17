@@ -30,6 +30,19 @@ function codexAskTranscript(f: { cwd: string }, session: string) {
   });
 }
 
+
+/** A rendered Codex turn as the TUI shows it; answers may be hard-wrapped. */
+function codexScreen(user: string, answer: string): string {
+  return ['>_ OpenAI Codex (v0.169.0)', `› ${user}`, '', `• ${answer}`, '', '  Worked for 1s • 22:27', ''].join('\n');
+}
+
+function transcriptFor(agentId: string, panelId: string, user: string, assistant: string): Message[] {
+  return [
+    { id: `${agentId}:user`, panelId, agentId, role: 'user', createdAt, blocks: [{ type: 'text', text: user }] },
+    { id: `${agentId}:assistant`, panelId, agentId, role: 'assistant', createdAt, blocks: [{ type: 'text', text: assistant }] },
+  ];
+}
+
 const emptyCodexSessions = { active: async () => [], match: async () => undefined, children: async () => [] };
 
 class FakeMirrors implements TerminalMirrorProvider {
@@ -108,6 +121,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   calls: { method: string; params: Record<string, unknown> }[] = [];
   labels = new Map<string, string>();
   terminal = new Map<string, string>();
+  processes = new Map<string, { pid: number; argv?: string[] }[]>();
   terminalFailures = new Set<string>();
   snapshotGate?: () => Promise<void>;
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
@@ -119,9 +133,11 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
       return { snapshot } as T;
     }
     if (method === 'agent.read') {
+      if (!['visible', 'recent', 'recent_unwrapped', 'detection'].includes(String(params.source))) throw new Error(`unknown variant \`${String(params.source)}\``);
       if (this.terminalFailures.has(String(params.target))) throw new Error('fake agent.read failure');
       return { read: { text: this.terminal.get(String(params.target)) ?? '' } } as T;
     }
+    if (method === 'pane.process_info') return { process_info: { foreground_processes: this.processes.get(String(params.pane_id)) ?? [] } } as T;
     if (method === 'pane.list') return { panes: this.native.panes.map(pane => ({ ...pane, label: this.labels.get(pane.pane_id) })) } as T;
     throw new Error(`Unexpected mutating or unsupported Herdr call: ${method}`);
   }
@@ -129,7 +145,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   get snapshotCalls() { return this.calls.filter(call => call.method === 'session.snapshot').length; }
 }
 
-async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }, mirrors?: ConstructorParameters<typeof HerdrService>[6]) {
+async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }, mirrors?: ConstructorParameters<typeof HerdrService>[6], codexDeps?: ConstructorParameters<typeof HerdrService>[7]) {
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
@@ -139,6 +155,8 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   await preferences.load();
   const api = new FakeHerdr();
   const history = new Map<string, Message[]>();
+  /** Rollout-path/id keyed messages used by screen-matched Codex candidates. */
+  const sessionHistory = new Map<string, Message[]>();
   const paging = new Map<string, { cursor: number; hasMore: boolean; older: Message[] }>();
   /** Native message byte offsets returned with a successful Claude read. */
   const offsets = new Map<string, Record<string, number>>();
@@ -158,16 +176,16 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     await readGates.get(input.agentId)?.();
     if (missing.has(input.agentId)) return { source: 'unavailable' as const, missing: true, messages: [], children: [] };
     if (unavailable.has(input.agentId)) throw new Error('native transcript unavailable');
-    const messages = structuredClone(history.get(input.agentId) ?? transcript(input.agentId, input.panelId));
+    const messages = structuredClone(sessionHistory.get(input.session.value) ?? history.get(input.agentId) ?? transcript(input.agentId, input.panelId));
     // A paged read returns a synthetic older window; the native window is only the default read.
     if (page?.before !== undefined) return { source: 'native' as const, messages: structuredClone(paging.get(input.agentId)?.older ?? []), children: [], cursor: 0, hasMore: false };
     if (transient.has(input.agentId)) return { source: 'unavailable' as const, messages: [], children: [] };
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
     return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
-  }, browserPaneDiscovery, codexSessions, mirrors);
+  }, browserPaneDiscovery, codexSessions, mirrors, codexDeps);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
+  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, sessionHistory, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -1170,6 +1188,164 @@ test('an ambiguous Codex cwd stays on the terminal instead of borrowing another 
   const snapshot = f.service.snapshot();
   assert.deepEqual(snapshot.agents.map(agent => agent.sessionId), [undefined, undefined]);
   assert.deepEqual(snapshot.agents.map(agent => agent.historySource), ['terminal', 'terminal']);
+});
+
+
+test('a Codex pane without agent_session claims the thread its own screen shows', async t => {
+  const first = { id: '55555555-5555-4555-8555-555555555555', path: '/codex/one', createdAtMs: 1000 };
+  const second = { id: '66666666-6666-4666-8666-666666666666', path: '/codex/two', createdAtMs: 2000 };
+  const byPath = new Map<string, Message[]>();
+  const f = await fixture(t, async () => [], {
+    active: async () => [first, second],
+    match: async () => undefined,
+    children: async () => [],
+  }, undefined, {
+    processes: async () => [{ pid: 4242, argv: ['codex'] }],
+    home: async () => '/codex-home',
+    threads: () => [first, second],
+    transcript: async (_home, thread) => ({ source: 'native', messages: structuredClone(byPath.get(thread.path) ?? []), children: [] }),
+  });
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-screen-one', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'working' }]);
+  // The TUI hard-wraps the short answer, so only a whitespace-insensitive match finds it.
+  f.api.terminal.set(initial.pane_id, codexScreen('问我一个问题', '你现在最想解决、却一直没抽出时间处理的一件事是什\n  么？'));
+  const firstMessages = transcriptFor(initial.pane_id, initial.tab_id, '问我一个问题', '你现在最想解决、却一直没抽出时间处理的一件事是什么？');
+  const secondMessages = transcriptFor(initial.pane_id, initial.tab_id, '另一个问题', '另一种回答');
+  byPath.set(first.path, firstMessages);
+  f.sessionHistory.set(first.id, firstMessages);
+  f.sessionHistory.set(second.id, secondMessages);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents[0].sessionId, first.id, 'the screen names the first rollout, not the newest');
+  assert.equal(snapshot.agents[0].historySource, 'native');
+  assert.deepEqual(snapshot.messages, firstMessages);
+  assert.ok(f.transcriptCalls.some(input => input.session.kind === 'id' && input.session.value === first.id), 'the adopted id drives the visible history');
+});
+
+
+test('an idle Codex pane restores a thread its screen names without reading the rollout', async t => {
+  const prompt = '帮我对整个系统和文档，做一下完整的审计，重点看功能完整性和设计缺陷';
+  const thread = { id: '77777777-7777-4777-8777-777777777777', path: '/codex/idle', firstUser: prompt, createdAtMs: 1000 };
+  const f = await fixture(t, async () => [], {
+    active: async () => [],
+    match: async () => undefined,
+    children: async () => [],
+  }, undefined, {
+    processes: async () => [{ pid: 4343, argv: ['codex'] }],
+    home: async () => '/codex-home',
+    threads: () => [thread],
+    transcript: async () => { throw new Error('an exact prompt match must not parse the rollout'); },
+  });
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-idle-screen', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'done' }]);
+  f.api.terminal.set(initial.pane_id, codexScreen(prompt, '审计完成'));
+  const messages = transcriptFor(initial.pane_id, initial.tab_id, prompt, '审计完成');
+  f.sessionHistory.set(thread.id, messages);
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.sessionId, thread.id);
+  assert.equal(agent.historySource, 'native');
+  assert.deepEqual(f.service.snapshot().messages, messages);
+  assert.ok(f.api.calls.some(call => call.method === 'agent.read' && call.params.source === 'recent_unwrapped'), 'the protocol source is snake_case');
+});
+
+test('a Codex pane whose screen another same-cwd pane already shows stays on the terminal', async t => {
+  const first = { id: '55555555-5555-4555-8555-555555555555', path: '/codex/one', createdAtMs: 1000 };
+  const second = { id: '66666666-6666-4666-8666-666666666666', path: '/codex/two', createdAtMs: 2000 };
+  const byPath = new Map<string, Message[]>();
+  const f = await fixture(t, async () => [], {
+    active: async () => [first, second],
+    match: async () => undefined,
+    children: async () => [],
+  }, undefined, {
+    processes: async () => [{ pid: 4242, argv: ['codex'] }],
+    home: async () => '/codex-home',
+    threads: () => [first, second],
+    transcript: async (_home, thread) => ({ source: 'native', messages: structuredClone(byPath.get(thread.path) ?? []), children: [] }),
+  });
+  const one = pane(f.cwd, 'native-workspace:tab-7:codex-peer-1', 'codex');
+  const two = pane(f.cwd, 'native-workspace:tab-7:codex-peer-2', 'codex');
+  const { agent_session: _a, ...firstPane } = one;
+  const { agent_session: _b, ...secondPane } = two;
+  f.api.native = nativeSnapshot([{ ...firstPane, agent_status: 'working' }, { ...secondPane, agent_status: 'working' }]);
+  const screen = codexScreen('问我一个问题', '你现在最想解决、却一直没抽出时间处理的一件事是什么？');
+  f.api.terminal.set(one.pane_id, screen);
+  f.api.terminal.set(two.pane_id, screen);
+  const messages = transcriptFor(one.pane_id, one.tab_id, '问我一个问题', '你现在最想解决、却一直没抽出时间处理的一件事是什么？');
+  byPath.set(first.path, messages);
+  f.sessionHistory.set(first.id, messages);
+  const other = transcriptFor(one.pane_id, one.tab_id, '另一个问题', '另一种回答');
+  byPath.set(second.path, other);
+  f.sessionHistory.set(second.id, other);
+  f.service.markPrompted(one.pane_id);
+  f.service.markPrompted(two.pane_id);
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  assert.deepEqual(snapshot.agents.map(agent => agent.sessionId), [undefined, undefined], 'a shared screen is not proof for either pane');
+  assert.deepEqual(snapshot.agents.map(agent => agent.historySource), ['terminal', 'terminal']);
+});
+
+
+test('a Codex pane that ran /new does not keep the screen binding of its old thread', async t => {
+  const oldPrompt = '请帮我把这个模块的问题分析清楚';
+  const oldThread = { id: '88888888-8888-4888-8888-888888888888', path: '/codex/old', firstUser: oldPrompt, createdAtMs: 1000 };
+  const newThread = { id: '99999999-9999-4999-8999-999999999999', path: '/codex/new', firstUser: '新问题', createdAtMs: Date.now() + 60_000 };
+  const threads = [oldThread];
+  const f = await fixture(t, async () => [], {
+    active: async () => [oldThread, newThread],
+    match: async () => undefined,
+    children: async () => [],
+  }, undefined, {
+    processes: async () => [{ pid: 4545, argv: ['codex'] }],
+    home: async () => '/codex-home',
+    threads: () => threads,
+    transcript: async (_home, thread) => ({ source: 'native', messages: thread.id === oldThread.id ? transcriptFor('p', 't', oldPrompt, '旧回答') : [], children: [] }),
+  });
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-new-thread', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'working' }]);
+  f.api.terminal.set(initial.pane_id, codexScreen(oldPrompt, '旧回答'));
+  f.sessionHistory.set(oldThread.id, transcriptFor(initial.pane_id, initial.tab_id, oldPrompt, '旧回答'));
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0].sessionId, oldThread.id, 'the first screen binds the old thread');
+
+  // The user runs /new: a newer thread exists and the screen no longer shows the old turn.
+  threads.unshift(newThread);
+  f.api.terminal.set(initial.pane_id, '>_ OpenAI Codex (v0.169.0)\n» Ask Codex to do anything\n');
+  await new Promise(resolve => setTimeout(resolve, 2600));
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.sessionId, undefined, 'a newer thread invalidates the old binding');
+  assert.equal(agent.historySource, 'terminal');
+});
+
+test('a Codex screen that matches no rollout keeps the terminal', async t => {
+  const first = { id: '55555555-5555-4555-8555-555555555555', path: '/codex/one', createdAtMs: 1000 };
+  const second = { id: '66666666-6666-4666-8666-666666666666', path: '/codex/two', createdAtMs: 2000 };
+  const byPath = new Map<string, Message[]>();
+  const f = await fixture(t, async () => [], {
+    active: async () => [first, second],
+    match: async () => undefined,
+    children: async () => [],
+  }, undefined, {
+    processes: async () => [{ pid: 4242, argv: ['codex'] }],
+    home: async () => '/codex-home',
+    threads: () => [first, second],
+    transcript: async (_home, thread) => ({ source: 'native', messages: structuredClone(byPath.get(thread.path) ?? []), children: [] }),
+  });
+  const initial = pane(f.cwd, 'native-workspace:tab-7:codex-screen-none', 'codex');
+  const { agent_session: _session, ...starting } = initial;
+  f.api.native = nativeSnapshot([{ ...starting, agent_status: 'working' }]);
+  f.api.terminal.set(initial.pane_id, codexScreen('别的问题', '完全不同的回答'));
+  byPath.set(first.path, transcriptFor(initial.pane_id, initial.tab_id, '问我一个问题', '第一段回答'));
+  byPath.set(second.path, transcriptFor(initial.pane_id, initial.tab_id, '另一个问题', '另一种回答'));
+  f.service.markPrompted(initial.pane_id);
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0];
+  assert.equal(agent.sessionId, undefined);
+  assert.equal(agent.historySource, 'terminal');
 });
 
 test('Pi trust is detected even when its session file exists but has no messages', async t => {

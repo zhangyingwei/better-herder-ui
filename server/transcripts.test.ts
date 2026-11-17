@@ -471,6 +471,22 @@ test('Codex locates only a filename UUID, validates session_meta and reads nativ
   assert.ok(!JSON.stringify(result).includes('RESULT_NOT_USER'));
 });
 
+test('Codex reads a rollout by path when a shared-daemon pane has no session id', async t => {
+  const f = await fixture(t);
+  const path = f.codexPath();
+  await jsonl(path, [
+    f.codexHeader,
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'user-1', role: 'user', content: [{ type: 'input_text', text: '问我一个问题' }] } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'answer-1', role: 'assistant', content: [{ type: 'output_text', text: '一件小事' }] } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex', session: { kind: 'path', value: path } });
+  assert.equal(result.source, 'native', (result as { reason?: string }).reason);
+  assert.deepEqual(result.messages.map(message => [message.role, message.blocks]), [
+    ['user', [{ type: 'text', text: '问我一个问题' }]],
+    ['assistant', [{ type: 'text', text: '一件小事' }]],
+  ]);
+});
+
 test('Codex tool call results produce applied file blocks only from explicit successful patches', async t => {
   const f = await fixture(t);
   await jsonl(f.codexPath(), [f.codexHeader,

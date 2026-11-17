@@ -213,6 +213,8 @@ export interface CollectorOptions {
    * the shared collector must not know which CLI spells it `AskUserQuestion`.
    */
   questionTool?: string;
+  /** Agent-owned synthetic user context (AGENTS.md, environment) that is not a chat turn. */
+  userContextOnly?: (text: string) => boolean;
 }
 
 export function collector(input: TranscriptInput, sessionId: string, headerTime = '', options: CollectorOptions = {}) {
@@ -323,8 +325,13 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
     if (block) block.answered = true;
   }
   function content(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, value: unknown) {
-    if (typeof value === 'string') { if (value) message(row, role, nativeId, [{ type: 'text', text: value }]); return; }
+    const synthetic = role === 'user' ? options.userContextOnly : undefined;
+    if (typeof value === 'string') {
+      if (value && !synthetic?.(value)) message(row, role, nativeId, [{ type: 'text', text: value }]);
+      return;
+    }
     for (const block of array(value)) {
+      if (synthetic && ['text', 'input_text'].includes(text(block.type)) && typeof block.text === 'string' && synthetic(block.text)) continue;
       if (['text', 'input_text', 'output_text'].includes(text(block.type)) && typeof block.text === 'string' && block.text) message(row, role, nativeId, [{ type: 'text', text: block.text }]);
       if (role === 'assistant' && block.type === 'thinking' && !block.redacted && text(block.thinking || block.text)) message(row, role, nativeId, [{ type: 'thinking', text: text(block.thinking || block.text) }]);
       if (role === 'assistant' && (block.type === 'tool_use' || block.type === 'toolCall')) {

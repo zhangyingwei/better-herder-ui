@@ -109,3 +109,50 @@ test('declined and cancelled outputs are explicit answers', () => {
   }
 });
 
+
+test('AGENTS.md and environment context never become user messages', () => {
+  const synthetic = '# AGENTS.md instructions\n\n<INSTRUCTIONS>\n- rule\n</INSTRUCTIONS>\n<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>';
+  const parsed = parseCodexTranscript(records(
+    { type: 'response_item', payload: { type: 'message', id: 'm1', role: 'user', content: [{ type: 'input_text', text: synthetic }] } },
+    { type: 'response_item', payload: { type: 'message', id: 'm2', role: 'user', content: [{ type: 'input_text', text: '问我一个问题' }] } },
+    { type: 'response_item', payload: { type: 'message', id: 'm3', role: 'assistant', content: [{ type: 'output_text', text: '你现在最想解决什么？' }] } },
+  ), input);
+  assert.deepEqual(parsed.messages.map(message => ({ role: message.role, text: message.blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('') })), [
+    { role: 'user', text: '问我一个问题' },
+    { role: 'assistant', text: '你现在最想解决什么？' },
+  ]);
+});
+
+test('a mixed user message keeps its real text while dropping only the injected part', () => {
+  const parsed = parseCodexTranscript(records(
+    { type: 'response_item', payload: { type: 'message', id: 'm1', role: 'user', content: [
+      { type: 'input_text', text: '<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>' },
+      { type: 'input_text', text: 'Fix chat' },
+    ] } },
+  ), input);
+  assert.equal(parsed.messages.length, 1);
+  assert.deepEqual(parsed.messages[0]?.blocks, [{ type: 'text', text: 'Fix chat' }]);
+});
+
+test('incomplete or user-extended AGENTS text is still shown', () => {
+  for (const text of [
+    '# AGENTS.md instructions\nExplain this',
+    '# AGENTS.md instructions for /tmp/project\n<INSTRUCTIONS>rule</INSTRUCTIONS>\nPlease explain.',
+  ]) {
+    const parsed = parseCodexTranscript(records({
+      type: 'response_item', payload: { type: 'message', id: 'm1', role: 'user', content: [{ type: 'input_text', text }] },
+    }), input);
+    assert.equal(parsed.messages.length, 1, text);
+    assert.deepEqual(parsed.messages[0]?.blocks, [{ type: 'text', text }]);
+  }
+});
+
+test('a synthetic event_msg user_message is filtered too', () => {
+  const synthetic = '<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>';
+  const parsed = parseCodexTranscript(records(
+    { type: 'event_msg', payload: { type: 'user_message', message: synthetic } },
+    { type: 'event_msg', payload: { type: 'user_message', message: '真实问题' } },
+    { type: 'response_item', payload: { type: 'message', id: 'm1', role: 'assistant', content: [{ type: 'output_text', text: '回答' }] } },
+  ), input);
+  assert.deepEqual(parsed.messages.map(message => message.blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('')), ['真实问题', '回答']);
+});

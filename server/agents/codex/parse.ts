@@ -135,6 +135,17 @@ function requestUserInputPrompt(callId: string, raw: unknown): AgentPrompt | nul
   };
 }
 
+/**
+ * Codex injects AGENTS.md instructions and an environment snapshot as a synthetic user
+ * message. They are model context, not something the person typed. Filter whole envelopes
+ * and individual content parts; a real prompt in the same message must survive.
+ */
+export function codexContextOnly(text: string): boolean {
+  const value = text.trim();
+  return /^# AGENTS\.md instructions(?: for [^\r\n]+)?\r?\n\s*<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>(?:\s*<environment_context>[\s\S]*<\/environment_context>)?$/.test(value)
+    || /^<(environment_context|permissions instructions|turn_aborted|subagent_notification)>[\s\S]*<\/\1>$/.test(value);
+}
+
 function parseJson(raw: unknown): Wire {
   if (typeof raw !== 'string') return {};
   try { return object(JSON.parse(raw)); } catch { return {}; }
@@ -182,7 +193,7 @@ function answeredPromptCalls(records: RecordLine[]): Set<string> {
 export function parseCodexTranscript(records: RecordLine[], input: TranscriptInput): AgentParseResult {
   const header = records[0].data, meta = object(header.payload);
   if (header.type !== 'session_meta' || text(meta.id).toLowerCase() !== input.session.value.toLowerCase() || !sameCwd(meta.cwd, input.cwd)) fail('Codex session_meta 与 Herdr 会话 ID 或工作目录不一致');
-  const out = collector(input, text(meta.id), timestamp(header.timestamp), { imagePaths: codexImagePaths });
+  const out = collector(input, text(meta.id), timestamp(header.timestamp), { imagePaths: codexImagePaths, userContextOnly: codexContextOnly });
   const answeredCalls = answeredPromptCalls(records);
   const nativeRoles = new Set(records.filter(r => r.data.type === 'response_item' && object(r.data.payload).type === 'message').map(r => text(object(r.data.payload).role)));
   const nativeReasoning = records.some(r => r.data.type === 'response_item' && object(r.data.payload).type === 'reasoning');
@@ -241,7 +252,9 @@ export function parseCodexTranscript(records: RecordLine[], input: TranscriptInp
         const role = type === 'user_message' ? 'user' : 'assistant';
         if (type === 'agent_reasoning' ? nativeReasoning : nativeRoles.has(role)) continue;
         const value = text(payload.message || payload.text);
-        if (value) out.message(row, role, payload.id || data.uuid, [{ type: type === 'agent_reasoning' ? 'thinking' : 'text', text: value }]);
+        if (value && !(role === 'user' && codexContextOnly(value))) {
+          out.message(row, role, payload.id || data.uuid, [{ type: type === 'agent_reasoning' ? 'thinking' : 'text', text: value }]);
+        }
       } else if (['task_started', 'task_complete', 'turn_aborted', 'token_count', 'context_compacted', 'warning', 'error'].includes(type)) recognized++;
       else unknown++;
     } else unknown++;
