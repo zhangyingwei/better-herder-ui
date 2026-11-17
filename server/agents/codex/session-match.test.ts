@@ -81,6 +81,30 @@ test('a scrolled conversation matches a unique long prompt without the header', 
   assert.equal(matchCodexScreen(scrolled, [first, second]), '/tmp/a.jsonl');
 });
 
+
+test('a Codex-collapsed long prompt still matches by its unique prefix', () => {
+  const prompt = '帮我对整个系统和文档，做一下完整的审计，审计需要关注： 1. 功能的完整性 2. 是否有过渡设计 3. 是否有缺陷';
+  const first = codexScreenCandidate('/tmp/a.jsonl', [
+    message('u1', 'user', prompt),
+    message('a1', 'assistant', '第一段回答'),
+  ]);
+  const second = codexScreenCandidate('/tmp/b.jsonl', [
+    message('u1', 'user', '另一个完全不同的问题'),
+    message('a1', 'assistant', '另一种回答'),
+  ]);
+  assert.ok(first && second);
+  const collapsed = `› ${prompt.slice(0, 30)}…\n\n• 正在处理\n`;
+  assert.equal(matchCodexScreen(collapsed, [first, second]), '/tmp/a.jsonl');
+
+  // A prefix shared by two rollouts is not enough to choose either.
+  const clone = codexScreenCandidate('/tmp/c.jsonl', [
+    message('u1', 'user', `${prompt}（副本）`),
+    message('a1', 'assistant', '第三段回答'),
+  ]);
+  assert.ok(clone);
+  assert.equal(matchCodexScreen(collapsed, [first, clone]), null);
+});
+
 test('a prompt shared by two candidates stays ambiguous, and a short prompt is ignored', () => {
   const prompt = '帮我对整个系统和文档，做一下完整的审计';
   const a = codexScreenCandidate('/tmp/a.jsonl', [message('u1', 'user', prompt), message('a1', 'assistant', '回答')]);

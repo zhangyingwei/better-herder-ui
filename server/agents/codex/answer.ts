@@ -71,7 +71,7 @@ function plan(prompt: AgentPrompt, choice: AnswerChoice): AnswerStep[] {
  */
 export function codexVerify(prompt: AgentPrompt, before: string, after: string): CodexVerification {
   try {
-    // An unavailable/blank mirror frame proves nothing: keep the prompt retryable
+    // An unavailable/blank screen snapshot proves nothing: keep the prompt retryable
     // instead of reporting a successful answer the screen never confirmed.
     if (!after || !after.trim()) return 'pending';
     if (codexScreenShowsPrompt(after, prompt)) return 'pending';
@@ -101,8 +101,8 @@ export function codexAnswer(prompt: AgentPrompt, choice: AnswerChoice): AnswerEx
       const index = state.sent.length;
       if (index >= steps.length) return undefined;
       // A terminal-sourced prompt exists only while its screen does; never send blind.
-      // Native prompts may not be mirrored yet, so an absent frame is still allowed, but a
-      // frame that shows a different question blocks every step (including the first).
+      // Native prompts may not be on screen yet, so an absent snapshot is still allowed, but a
+      // snapshot that shows a different question blocks every step (including the first).
       if (state.current && (index > 0 || prompt.source === 'terminal' || prompt.kind !== 'approval') && !sameQuestion(state.current)) return undefined;
       const step = steps[index];
       return { ...step };

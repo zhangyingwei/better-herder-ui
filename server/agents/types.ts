@@ -70,7 +70,7 @@ export interface AnswerRequestV2 {
 export interface TerminalPromptContext {
   agentStatus: Status;
   inputReady: boolean;
-  /** The previous fixed-screen text, when the caller has one. */
+  /** The previous screen snapshot, when the caller has one. */
   before?: string;
   /** Known native prompt, if any; lets the terminal parser confirm or supersede it. */
   native?: AgentPrompt | null;
@@ -107,7 +107,7 @@ export interface AgentAdapter {
   };
 
   terminal: {
-    /** Parse a fixed-size screen; return null when it is not a prompt. */
+    /** Parse a screen snapshot; return null when it is not a prompt. */
     detectPrompt(screen: string, context: TerminalPromptContext): AgentPrompt | null;
     /** Known non-prompts: status lines, queued follow-up footer, working spinner. */
     isNoise(screen: string): boolean;

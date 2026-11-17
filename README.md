@@ -156,7 +156,6 @@ Claude 会话按尾部窗口分页读取，向上滚动会继续加载更早的�
 | `BETTER_HERDR_VAPID_SUBJECT` | `mailto:better-herdr@example.com` | Web Push VAPID 联系地址；必须是 `mailto:` 或 `https:` URL。Apple 会拒绝 `@localhost` 地址，生产环境应配置真实可联系地址 |
 | `BETTER_HERDR_PUSH_HOSTS` | 空 | 追加允许的 Web Push 提供商域名（逗号分隔）；默认只允许 FCM、Mozilla、Apple、Windows 和 Samsung 的推送主机 |
 | `BETTER_HERDR_PUSH_PROXY` | 空 | 推送发送专用的 HTTP 代理（如 `http://127.0.0.1:6152`），走 CONNECT 隧道；不设置时回退到 `HTTPS_PROXY`。只影响推送，其他出站请求不受影响。设置页「通知 → 推送代理」保存的值优先于此变量，并在进程内立即生效 |
-| `BETTER_HERDR_MIRROR` | 空（启用） | 设为 `0` 时关闭 Codex/Pi 的只读终端镜像（每 pane 一个 `herdr terminal session observe` 子进程，LRU 上限 12）；关闭后问答识别仍走原有读屏路径。`/api/runtime/mirrors` 可查看镜像计数 |
 
 本文中的 `.better-herdr` 指数据目录：开发默认是启动目录下的 `.better-herdr`，生产/二进制默认是 `~/.better-herdr`；设置 `BETTER_HERDR_DATA` 时以该变量为准。
 

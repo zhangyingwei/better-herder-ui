@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mirrorsEnabled, resolveRuntimeConfig } from './runtime-config.js';
+import { resolveRuntimeConfig } from './runtime-config.js';
 
 async function temp(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'bh-runtime-'));
@@ -120,11 +120,4 @@ test('production defaults to 5525 while development keeps 4310', async t => {
   assert.equal(resolveRuntimeConfig({}, cwd).port, 4310);
   assert.equal(resolveRuntimeConfig({}, cwd, { production: true, home }).port, 5525);
   assert.equal(resolveRuntimeConfig({ PORT: '6001' }, cwd, { production: true, home }).port, 6001);
-});
-
-test('only an explicit BETTER_HERDR_MIRROR=0 disables observe mirrors', () => {
-  assert.equal(mirrorsEnabled({}), true, 'unset keeps mirrors on');
-  assert.equal(mirrorsEnabled({ BETTER_HERDR_MIRROR: '1' }), true);
-  assert.equal(mirrorsEnabled({ BETTER_HERDR_MIRROR: '0' }), false);
-  assert.equal(mirrorsEnabled({ BETTER_HERDR_MIRROR: 'off' }), true, 'unknown values keep the default');
 });

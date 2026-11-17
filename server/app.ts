@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HerdrClient, HerdrClientError } from './herdr-client.js';
 import { expandHomePath, normalizeRelativePath, samePath } from './native-path.js';
-import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport, type TerminalMirrorProvider } from './herdr-service.js';
+import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserService } from './browser.js';
@@ -152,7 +152,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; /** Read-only observe mirrors for Agent terminal prompts; absent disables them. */ mirror?: TerminalMirrorProvider; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -227,7 +227,7 @@ export async function createApp(options: AppOptions) {
   // are discovered per project on demand (they depend on the cwd and its command files).
   let capabilities = discovered.map(cap => ({ ...cap, commands: [], supportsSubagents: false }));
   const canRediscover = !options.capabilities;
-  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript, options.browserPaneDiscovery, undefined, options.mirror);
+  const source = new HerdrService(transport, preferences, capabilities, options.readTranscript, options.browserPaneDiscovery, undefined);
   // Command files change rarely; the menu asks once a minute at most. Sending reads the same cache
   // so a typed terminal-only command cannot slip past the guard while the browser is closed.
   const commandCache = new Map<string, { at: number; commands: SlashCommand[] }>();
@@ -1358,7 +1358,6 @@ export async function createApp(options: AppOptions) {
     return { capabilities, runtime: snapshot().runtime };
   });
   /** Read-only observe mirror counters; null means the runtime was disabled for this server. */
-  app.get('/api/runtime/mirrors', async () => ({ mirror: options.mirror?.stats() ?? null }));
   app.get('/api/workspaces', async () => { await source.refreshFresh(); return { workspaces: source.workspaces() }; });
   // Browsing is unrestricted; the picker's sidebar asks /api/locations for
   // places, drives and volumes, and the trusted roots separately.
@@ -3502,8 +3501,8 @@ export async function createApp(options: AppOptions) {
     const address = app.server.address();
     if (address && typeof address === 'object') browsers.blockPort(address.port);
   });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); options.mirror?.stopAll?.(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); options.mirror?.stopAll?.(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

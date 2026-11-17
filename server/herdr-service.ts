@@ -12,7 +12,7 @@ import type { CodexSessionIndex } from './codex-sessions.js';
 import { samePath } from './native-path.js';
 import { codexHomeForProcess } from './codex-home.js';
 import { codexThreadsForCwd, defaultCodexHome, type CodexThreadRef } from './codex-threads.js';
-import { codexScreenCandidate, displayedPrompts, matchCodexScreen, normalizeDisplay, type CodexScreenCandidate } from './agents/codex/session-match.js';
+import { codexScreenCandidate, matchCodexScreen, normalizeDisplay, promptMatchesScreenAnchor, screenPromptAnchors, type CodexScreenCandidate } from './agents/codex/session-match.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
@@ -24,16 +24,6 @@ const exec = promisify(execFile);
 /** Bound rollout parsing per pane; an older thread beyond it stays on the terminal. */
 const MAX_SCREEN_CANDIDATES = 8;
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
-/** The read-only observe mirror, injected so tests and the CLI can choose their own runtime. */
-export interface TerminalMirrorProvider {
-  attach(paneId: string): void;
-  detach(paneId: string): void;
-  /** Reconcile the complete wanted set in one pass so a capped pool never churns. */
-  sync?(paneIds: string[]): void;
-  snapshot(paneId: string): Promise<string | null>;
-  stats(): unknown;
-  stopAll?(): void;
-}
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
@@ -189,7 +179,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private mirrors?: TerminalMirrorProvider, private codexDeps?: CodexScreenDeps) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private codexDeps?: CodexScreenDeps) {
     super();
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -211,8 +201,6 @@ export class HerdrService extends EventEmitter {
     return projectSnapshot(value, this.windowOffsets, limits, childLimits);
   }
   get raw() { return this.native; }
-  /** Read-only mirror counters for diagnostics; absent when no mirror runtime is injected. */
-  mirrorStats() { return this.mirrors?.stats(); }
   /**
    * The panel delivered an answer, but the native transcript only marks the question answered
    * when its tool result lands. Until then a refresh or Agent switch used to re-show the same
@@ -333,14 +321,10 @@ export class HerdrService extends EventEmitter {
    * Recognition fallback when a live read fails: Herdr's own detection snapshot is the
    * bottom buffer its screen detector uses, so it has the same provenance as the status
    * the adapter is reacting to. It can identify a prompt, never prove an answer applied.
-   * The observe mirror stays last for older Herdr builds; it is deleted with that runtime.
+   * An older Herdr without detection simply yields no prompt instead of inventing one.
    */
   private async fallbackPromptScreen(paneId: string): Promise<string> {
-    try {
-      const detected = await this.readScreen(paneId, 'detection');
-      if (detected) return detected;
-    } catch { /* Older Herdr does not expose detection; keep the legacy fallback. */ }
-    return (await this.mirrors?.snapshot(paneId)) ?? '';
+    try { return await this.readScreen(paneId, 'detection'); } catch { return ''; }
   }
 
   /** Read one screen-matched rollout from the store its pane's Codex process actually uses. */
@@ -394,14 +378,12 @@ export class HerdrService extends EventEmitter {
     // SQLite already holds each thread's first user message. A unique match to a prompt on
     // this screen identifies the thread without reading any rollout, which keeps a cwd with
     // many old conversations cheap.
-    const shownPrompts = displayedPrompts(screen).flatMap(prompt => {
-      const anchor = normalizeDisplay(prompt);
-      return anchor.length >= 8 ? [anchor] : [];
-    });
+    const shownPrompts = screenPromptAnchors(screen);
     const peerPrompts = peerScreens.map(peer => normalizeDisplay(peer));
     const byPrompt = shownPrompts.length ? threads.filter(thread => {
-      const anchor = normalizeDisplay(thread.firstUser ?? '');
-      return anchor.length >= 8 && shownPrompts.includes(anchor) && !peerPrompts.some(peer => peer.includes(anchor));
+      const prompt = thread.firstUser ?? '';
+      return shownPrompts.some(anchor => promptMatchesScreenAnchor(prompt, anchor))
+        && !shownPrompts.some(anchor => peerPrompts.some(peer => peer.includes(anchor.text)));
     }) : [];
     let hit: { session: string; path: string } | null = byPrompt.length === 1
       ? { session: byPrompt[0]!.id, path: byPrompt[0]!.path }
@@ -865,7 +847,6 @@ export class HerdrService extends EventEmitter {
           claimed.add(cached.session.toLowerCase());
         }
       }
-      const mirrorWanted: { id: string; priority: number }[] = [];
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
         const kind = actual.agent!;
@@ -917,16 +898,6 @@ export class HerdrService extends EventEmitter {
           ? { kind, session: agentSession, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
-        // Codex/Pi prompts live on the terminal; mirror only the panes that may need a
-        // stable frame. The complete wanted set is synchronized after the loop so a capped
-        // pool never evicts a pane that is still active just to attach another one.
-        if (this.mirrors && (kind === 'codex' || kind === 'pi')) {
-          const wantsMirror = agent.status === 'queued' || agent.status === 'running' || Boolean(history?.prompts?.length);
-          if (wantsMirror) mirrorWanted.push({
-            id: agent.id,
-            priority: agent.pendingInput || agent.status === 'queued' ? 0 : history?.prompts?.length ? 1 : 2,
-          });
-        }
         if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
         let terminalOutput = '', terminalReadTried = false;
         // Pi's session file can exist with no messages while its trust menu is still waiting, so
@@ -1211,11 +1182,6 @@ export class HerdrService extends EventEmitter {
           runs.push({ id: `${agent.id}:herdr-run:${actorKey}:${actual.state_change_seq ?? (lastUser ? hash(lastUser.id).slice(0, 20) : 'current')}`, panelId: agent.panelId, agentId: agent.id, status: agent.status, startedAt: lastUser?.createdAt || this.seen(agent.id), steps: [{ id: 'herdr', label: agent.status === 'queued' ? 'Herdr 等待处理' : 'Herdr 正在工作', status: agent.status }], prompt: '', contexts: [], requestId: '', userMessageId: lastUser?.id ?? '' });
         }
       }));
-      if (this.mirrors) {
-        const wanted = [...mirrorWanted].sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id)).map(item => item.id);
-        if (this.mirrors.sync) this.mirrors.sync(wanted);
-        else for (const id of wanted) this.mirrors.attach(id);
-      }
       agents.sort((a, b) => a.panelId.localeCompare(b.panelId) || a.id.localeCompare(b.id));
       // An exited Agent can leave its Herdr pane behind as a plain terminal, which the
       // pane-presence sweep cannot see; drop every input no top-level Agent still owns.

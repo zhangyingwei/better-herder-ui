@@ -107,10 +107,28 @@ export function displayedPrompts(screen: string): string[] {
   return prompts;
 }
 
-/** A prompt long enough that finding it on one pane's screen is unlikely to be coincidence. */
-function promptAnchor(text: string): string | null {
-  const anchor = normalizeDisplay(text);
-  return anchor.length >= 8 ? anchor : null;
+/** A visible prompt reduced to letters/digits, with whether Codex collapsed its tail. */
+export interface ScreenPromptAnchor {
+  text: string;
+  truncated: boolean;
+}
+
+/** Prompts long enough to be pane-specific. A collapsed prompt needs more prefix to stay safe. */
+export function screenPromptAnchors(screen: string): ScreenPromptAnchor[] {
+  return displayedPrompts(screen).flatMap(prompt => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return [];
+    const truncated = /(?:…|\.\.\.)$/.test(trimmed);
+    const text = normalizeDisplay(trimmed);
+    return text.length >= (truncated ? 16 : 8) ? [{ text, truncated }] : [];
+  });
+}
+
+/** Does a rollout prompt explain this visible prompt? A collapsed tail is a unique prefix. */
+export function promptMatchesScreenAnchor(prompt: string, anchor: ScreenPromptAnchor): boolean {
+  const value = normalizeDisplay(prompt);
+  if (value.length < 8) return false;
+  return anchor.truncated ? value.startsWith(anchor.text) : value === anchor.text;
 }
 
 /**
@@ -164,14 +182,9 @@ export function matchCodexScreen(
   if (first.length > 1) return null;
   // A long conversation can scroll its first exchange away; a visible long prompt is still
   // pane-specific. Only a unique candidate may claim it, or two panes could swap histories.
-  const shownPrompts = displayedPrompts(screen).flatMap(prompt => {
-    const anchor = promptAnchor(prompt);
-    return anchor === null ? [] : [anchor];
-  });
+  const shownPrompts = screenPromptAnchors(screen);
   if (!shownPrompts.length) return null;
-  const byPrompt = available.filter(candidate => candidate.prompts.some(prompt => {
-    const anchor = promptAnchor(prompt);
-    return anchor !== null && shownPrompts.includes(anchor);
-  }));
+  const byPrompt = available.filter(candidate => candidate.prompts.some(prompt =>
+    shownPrompts.some(anchor => promptMatchesScreenAnchor(prompt, anchor))));
   return byPrompt.length === 1 ? byPrompt[0]!.path : null;
 }

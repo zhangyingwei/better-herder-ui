@@ -7,7 +7,7 @@ import type { AgentPrompt, AgentPromptOption, TerminalPromptContext } from '../t
  * `Action Required` approval screen.
  *
  * Everything here is pure: rows are already-decoded JSONL objects and `screen` is
- * fixed-size plain text. Failures return `null` / an empty list rather than throw.
+ * plain text from Herdr's visible or detection snapshot. Failures return `null` / an empty list rather than throw.
  */
 
 const PROMPT_CALL = 'request_user_input_async';

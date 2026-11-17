@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DEFAULT_PANEL_UI, type Agent, type AgentCapability, type Message, type Snapshot } from '../shared/types.js';
-import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot, type TerminalMirrorProvider } from './herdr-service.js';
+import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
 import { parseCodexTranscript } from './agents/codex/parse.js';
@@ -44,23 +44,6 @@ function transcriptFor(agentId: string, panelId: string, user: string, assistant
 }
 
 const emptyCodexSessions = { active: async () => [], match: async () => undefined, children: async () => [] };
-
-class FakeMirrors implements TerminalMirrorProvider {
-  attached: string[] = [];
-  detached: string[] = [];
-  synced: string[][] = [];
-  constructor(private readonly screen: string | null) {}
-  attach(paneId: string) { if (!this.attached.includes(paneId)) this.attached.push(paneId); }
-  detach(paneId: string) { this.detached.push(paneId); }
-  sync(paneIds: string[]) {
-    this.synced.push([...paneIds]);
-    const keep = new Set(paneIds);
-    this.detached.push(...this.attached.filter(id => !keep.has(id)));
-    this.attached = [...paneIds];
-  }
-  async snapshot() { return this.screen; }
-  stats() { return { panes: this.attached.length, max: 12 }; }
-}
 
 /** Same real call, but with an explicit answer payload instead of the delivery receipt. */
 function codexAnsweredTranscript(f: { cwd: string }, session: string) {
@@ -150,7 +133,7 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   get snapshotCalls() { return this.calls.filter(call => call.method === 'session.snapshot').length; }
 }
 
-async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }, mirrors?: ConstructorParameters<typeof HerdrService>[6], codexDeps?: ConstructorParameters<typeof HerdrService>[7]) {
+async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParameters<typeof HerdrService>[4] = async () => [], codexSessions: ConstructorParameters<typeof HerdrService>[5] = { active: async () => [], match: async () => undefined, children: async () => [] }, codexDeps?: ConstructorParameters<typeof HerdrService>[6]) {
   const root = await mkdtemp(join(tmpdir(), 'herdr-service-test-'));
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
@@ -188,7 +171,7 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
     return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
-  }, browserPaneDiscovery, codexSessions, mirrors, codexDeps);
+  }, browserPaneDiscovery, codexSessions, codexDeps);
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, sessionHistory, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
 }
@@ -413,20 +396,6 @@ test('blocked Agents expose the terminal question until they are unblocked', asy
   assert.equal(agent.inputReady, true);
 });
 
-test('a blocked pane falls back to the observe mirror when agent.read fails', async t => {
-  const mirror = new FakeMirrors('Do you want to proceed?\n  1. Yes\n  2. No');
-  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
-  const native = pane(f.cwd);
-  f.api.native = nativeSnapshot([{ ...native, agent_status: 'blocked' }]);
-  f.api.terminalFailures.add(native.pane_id);
-  await f.service.refresh();
-  const agent = f.service.snapshot().agents[0];
-  assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the mirror keeps the blocked card readable');
-  assert.equal(agent.pendingInput?.kind, 'terminal');
-  assert.deepEqual(mirror.attached, [native.pane_id], 'a blocked Codex pane is mirrored');
-});
-
-
 test('a blocked pane falls back to Herdr detection when the visible read fails', async t => {
   const f = await fixture(t);
   const native = pane(f.cwd, 'native-workspace:tab-7:codex-detection', 'codex');
@@ -440,31 +409,6 @@ test('a blocked pane falls back to Herdr detection when the visible read fails',
   assert.match(agent.pendingInput?.text ?? '', /Do you want to proceed\?/, 'the detection snapshot keeps the blocked card readable');
   assert.ok(f.api.calls.some(call => call.method === 'agent.read' && call.params.target === native.pane_id && call.params.source === 'detection'));
   assert.ok(!f.api.calls.some(call => call.method === 'agent.read' && call.params.target === native.pane_id && call.params.source === 'detection' && call.params.lines !== 400), 'detection reads stay bounded');
-});
-
-test('one refresh reconciles the complete mirror wanted set once', async t => {
-  const mirror = new FakeMirrors(null);
-  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
-  const panes = Array.from({ length: 15 }, (_, index) => ({ ...pane(f.cwd, `native-workspace:tab-7:pane-${index}`), agent_status: 'working' }));
-  f.api.native = nativeSnapshot(panes);
-  await f.service.refresh();
-  assert.equal(mirror.synced.length, 1, 'all panes are reconciled in one pass');
-  assert.equal(mirror.synced[0].length, 15, 'the complete wanted set is passed to the runtime');
-  assert.deepEqual([...mirror.synced[0]].sort(), panes.map(item => item.pane_id).sort());
-});
-
-test('the mirror attaches for running Codex panes and detaches when done', async t => {
-  const mirror = new FakeMirrors(null);
-  const f = await fixture(t, async () => [], emptyCodexSessions, mirror);
-  const native = pane(f.cwd);
-  f.api.native = nativeSnapshot([{ ...native, agent_status: 'working' }]);
-  await f.service.refresh();
-  assert.deepEqual(mirror.attached, [native.pane_id]);
-  assert.deepEqual(f.service.mirrorStats(), { panes: 1, max: 12 });
-
-  f.api.native = nativeSnapshot([{ ...native, agent_status: 'done' }]);
-  await f.service.refresh();
-  assert.ok(mirror.detached.includes(native.pane_id), 'an idle pane stops observing');
 });
 
 test('a Codex queued follow-up footer is work, not a question', async t => {
@@ -1220,7 +1164,7 @@ test('a Codex pane without agent_session claims the thread its own screen shows'
     active: async () => [first, second],
     match: async () => undefined,
     children: async () => [],
-  }, undefined, {
+  }, {
     processes: async () => [{ pid: 4242, argv: ['codex'] }],
     home: async () => '/codex-home',
     threads: () => [first, second],
@@ -1252,7 +1196,7 @@ test('an idle Codex pane restores a thread its screen names without reading the 
     active: async () => [],
     match: async () => undefined,
     children: async () => [],
-  }, undefined, {
+  }, {
     processes: async () => [{ pid: 4343, argv: ['codex'] }],
     home: async () => '/codex-home',
     threads: () => [thread],
@@ -1280,7 +1224,7 @@ test('a Codex pane whose screen another same-cwd pane already shows stays on the
     active: async () => [first, second],
     match: async () => undefined,
     children: async () => [],
-  }, undefined, {
+  }, {
     processes: async () => [{ pid: 4242, argv: ['codex'] }],
     home: async () => '/codex-home',
     threads: () => [first, second],
@@ -1318,7 +1262,7 @@ test('a Codex pane that ran /new does not keep the screen binding of its old thr
     active: async () => [oldThread, newThread],
     match: async () => undefined,
     children: async () => [],
-  }, undefined, {
+  }, {
     processes: async () => [{ pid: 4545, argv: ['codex'] }],
     home: async () => '/codex-home',
     threads: () => threads,
@@ -1350,7 +1294,7 @@ test('a Codex screen that matches no rollout keeps the terminal', async t => {
     active: async () => [first, second],
     match: async () => undefined,
     children: async () => [],
-  }, undefined, {
+  }, {
     processes: async () => [{ pid: 4242, argv: ['codex'] }],
     home: async () => '/codex-home',
     threads: () => [first, second],
