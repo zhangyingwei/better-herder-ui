@@ -18,6 +18,8 @@ import { loadToolUi, saveToolUi, toolUiView, type ToolUiInput, type ToolUiView }
 import { attentionAgents, countProjectUnread, countUnread, isUnread, needsAttention } from './unread';
 import { sessionActivity, type SessionActivity } from './session-activity';
 import { archiveMeta, restoreOutcomeNotice, type RestoreOutcomeNotice } from './archive';
+import { buildAgentInbox } from './agent-inbox';
+import { timeAgo } from './time-ago';
 import { childrenOf } from './subagents';
 import { modalClassNames, useIsMobile, useMediaQuery } from './modal';
 import { AlertDialog, Button, Icon, ListRow, Overlay, Popover, SegmentedControl, Sheet, StateView, useOverlayOpen, type IconName } from './ui';
@@ -62,10 +64,11 @@ import { NoticeStack, useNotices } from './components/Notices';
 import { RestoreNotice } from './components/RestoreNotice';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
 import { Conversation } from './components/Conversation';
+import { AgentInbox } from './components/AgentInbox';
 const Tools = lazy(() => import('./components/Tools').then(module => ({ default: module.Tools })));
 
 type Draft = { text: string; contexts: string[] };
-type SidebarView = 'projects' | 'archive';
+type SidebarView = 'projects' | 'agents' | 'archive';
 const emptyDraft: Draft = { text: '', contexts: [] };
 /**
  * App's 15 line icons now render from the shared registry. The local names and
@@ -90,16 +93,6 @@ function projectTone(index: number) {
   return `tone-${(index % 3) + 1}`;
 }
 /** Project rows only need a rough sense of recency; exact clock times live on sessions. */
-function timeAgo(timestamp: number) {
-  if (!timestamp) return '';
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  return days < 7 ? `${days} 天前` : new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
-}
 const IOS_PAGE_PUSH = { duration: MOTION_DURATION.pane, ease: MOTION_EASE.pane };
 /** Keep the phone navigation stack and the CSS push transition on the same curve. */
 const PANE_EASE = cssEase(MOTION_EASE.pane);
@@ -741,6 +734,7 @@ export default function App() {
   const archivingWorktrees = shownArchiving?.worktree && !shownArchiving.worktree.isLinked
     ? (state?.projects ?? []).filter(item => item.worktree?.isLinked && item.worktree.repoKey === shownArchiving.worktree!.repoKey)
     : [];
+  const archivingProjectIds = new Set([shownArchiving?.id ?? '', ...archivingWorktrees.map(item => item.id)]);
   // The panel/agent confirmations keep their subject while animating out.
   const shownClosingPanel = useRetained(closingPanel);
   const shownClosingSession = useRetained(closingSession);
@@ -886,6 +880,20 @@ export default function App() {
   const attentionSeen = state?.ui.attentionSeen ?? {};
   const waiting = attentionAgents(state?.agents ?? [], attentionSeen).filter(item => visiblePanelIds.has(item.panelId));
   const unreadCount = (state?.agents ?? []).filter(item => !item.parentAgentId && visiblePanelIds.has(item.panelId) && isUnread(item, completionSeen)).length;
+  // One grouped list feeds both shells; subagents and archived projects stay out.
+  const inbox = useMemo(() => buildAgentInbox({
+    agents: (state?.agents ?? []).filter(agentItem => visiblePanelIds.has(agentItem.panelId)),
+    panels: visiblePanels,
+    sessions: visibleSessions,
+    projects: visibleProjects,
+    messages: state?.messages ?? [],
+    runs: state?.runs ?? [],
+    completionSeen: state?.ui.completionSeen ?? {},
+    attentionSeen: state?.ui.attentionSeen ?? {},
+  }), [state?.agents, state?.messages, state?.runs, state?.ui.completionSeen, state?.ui.attentionSeen, visiblePanels, visibleSessions, visibleProjects, visiblePanelIds]);
+  const inboxCount = inbox.reduce((total, section) => total + section.rows.length, 0);
+  const inboxRunning = inbox.find(section => section.key === 'running')?.rows.length ?? 0;
+  const inboxWaiting = inbox.find(section => section.key === 'waiting')?.rows.length ?? 0;
   const currentStats = sessionStats(
     sessionPanels,
     state?.agents ?? [],
@@ -1411,12 +1419,12 @@ export default function App() {
       setPurgeAcknowledged(false);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
-  /** Archiving only hides the group in this workbench; Herdr and its Agents keep running. */
+  /** Archiving closes the group's workspaces; the record lets restore recreate them. */
   async function archiveProject() {
     if (!archivingProject || busy) return;
     setBusy(true);
     try {
-      await api(`/api/projects/${archivingProject.id}/archive`, { method: 'POST', body: '{}' });
+      await api(`/api/projects/${archivingProject.id}/archive`, { method: 'POST', body: JSON.stringify({ force: true }) });
       setArchivingProject(undefined);
     } catch (e) { reportError(userErrorText(e)); } finally { setBusy(false); }
   }
@@ -2091,8 +2099,21 @@ export default function App() {
   );
   const viewSwitch = <SegmentedControl
     size="md"
-    label="项目与归档视图"
+    label="项目、Agents 与归档视图"
     value={sidebarView}
+    onChange={changeSidebarView}
+    options={[
+      { value: 'projects' as const, label: `项目 ${projectGroups.length}` },
+      { value: 'agents' as const, label: `Agents ${inboxCount}` },
+      { value: 'archive' as const, label: `归档 ${archivedProjects.length}` },
+    ]}
+  />;
+  // The phone's bottom bar already switches between projects and Agents, so its
+  // header keeps the two project-page views only; archives stay one tap away.
+  const mobileViewSwitch = <SegmentedControl
+    size="md"
+    label="项目与归档视图"
+    value={sidebarView === 'archive' ? 'archive' : 'projects'}
     onChange={changeSidebarView}
     options={[
       { value: 'projects' as const, label: `项目 ${projectGroups.length}` },
@@ -2123,21 +2144,32 @@ export default function App() {
       {mobile
         ? <div className="list-heading">
             <div className="list-title-row">
-              <h1>{sidebarView === 'archive' ? '归档' : '项目'}</h1>
+              <h1>{sidebarView === 'archive' ? '归档' : sidebarView === 'agents' ? 'Agents' : '项目'}</h1>
               {sidebarView === 'projects' && <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>}
             </div>
             <p>{sidebarView === 'archive'
               ? `${archivedProjects.length} 个已归档项目`
-              : <>{projectGroups.length} 个项目 · {visibleSessions.length} 个工作区{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
-            <div className="list-view-switch">{viewSwitch}</div>
+              : sidebarView === 'agents'
+                ? <>{inboxCount} 个 Agent{inboxRunning > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{inboxRunning} 个进行中</span></>}{inboxWaiting > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{inboxWaiting} 个等待处理</span></>}</>
+                : <>{projectGroups.length} 个项目 · {visibleSessions.length} 个工作区{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
+            {sidebarView !== 'agents' && <div className="list-view-switch">{mobileViewSwitch}</div>}
           </div>
         : <div className="brand-line"><Wordmark /></div>}
       {!mobile && <button className="new-project" onClick={() => { setError(''); setCreateOpen(true); }}><span className="new-project-icon"><Glyph name="plus" /></span><span>新建项目</span><kbd>本地项目</kbd></button>}
       {!mobile && <div className="sidebar-view-switch">{viewSwitch}</div>}
       {!mobile && (sidebarView === 'archive'
         ? <div className="threads-heading"><span>已归档项目</span><span className="archive-heading-note">最近归档在前</span></div>
-        : <div className="threads-heading"><span>项目</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>)}
-      <nav ref={projectListRef} className="project-list" aria-label={sidebarView === 'archive' ? '归档项目列表' : '项目列表'}>
+        : sidebarView === 'agents'
+          ? <div className="threads-heading"><span>Agents</span>{inboxRunning > 0 && <span className="running-summary"><i />{inboxRunning} 进行中</span>}{inboxWaiting > 0 && <span className="waiting-summary"><i />{inboxWaiting} 等待</span>}</div>
+          : <div className="threads-heading"><span>项目</span>{running.length > 0 && <span className="running-summary"><i />{running.length} 进行中</span>}{waitingRuns.length > 0 && <span className="waiting-summary"><i />{waitingRuns.length} 等待</span>}</div>)}
+      <nav ref={projectListRef} className={`project-list${sidebarView === 'agents' ? ' is-inbox' : ''}`} aria-label={sidebarView === 'archive' ? '归档项目列表' : sidebarView === 'agents' ? 'Agent 列表' : '项目列表'}>
+        {sidebarView === 'agents' && <AgentInbox
+          sections={inbox}
+          mobile={mobile}
+          activePanelId={mobile ? undefined : panel?.id}
+          activeAgentId={mobile ? undefined : agent?.id}
+          onOpen={row => { jumpToAgent(row.agent); }}
+        />}
         {sidebarView === 'projects' && restoreNotice && (
           <RestoreNotice notice={restoreNotice} onDismiss={() => setRestoreNotice(undefined)} />
         )}
@@ -2251,6 +2283,20 @@ export default function App() {
             <button type="button" className="list-settings-link" onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"><Glyph name="gear" size={15} /><span>设置</span></button>
           </div>
         : connectionStatus}
+      {mobile && <div className="mobile-tabbar-scrim" aria-hidden="true" />}
+      {mobile && <nav className="mobile-tabbar" aria-label="主要页面">
+        <button type="button" className={sidebarView === 'agents' ? '' : 'is-active'} aria-current={sidebarView === 'agents' ? undefined : 'page'} onClick={() => changeSidebarView('projects')}>
+          <span className="mobile-tabbar-icon"><Icon name="folder" size={21} strokeWidth={sidebarView === 'agents' ? 1.55 : 1.8} /></span>
+          <span>项目</span>
+        </button>
+        <button type="button" className={sidebarView === 'agents' ? 'is-active' : ''} aria-current={sidebarView === 'agents' ? 'page' : undefined} aria-label={inboxRunning + inboxWaiting > 0 ? `Agents，${inboxRunning} 个进行中，${inboxWaiting} 个等待你处理` : 'Agents'} onClick={() => changeSidebarView('agents')}>
+          <span className="mobile-tabbar-icon">
+            <Icon name="agents" size={21} strokeWidth={sidebarView === 'agents' ? 1.8 : 1.55} />
+            {(inboxRunning > 0 || inboxWaiting > 0) && <i className={`mobile-tabbar-dot${inboxWaiting > 0 ? ' is-waiting' : ''}`} aria-hidden="true" />}
+          </span>
+          <span>Agents</span>
+        </button>
+      </nav>}
       {mobile && <div ref={listDimRef} className="mobile-list-dim" aria-hidden="true" />}
     </aside>
     <main className={`main-workspace${mobile ? ' mobile-conversation-page' : ''}`} ref={mainRef} tabIndex={mobile ? -1 : undefined} inert={mobile && mobilePane === 'list'} aria-hidden={mobile && mobilePane === 'list' ? true : undefined}>
@@ -2369,12 +2415,14 @@ export default function App() {
       onClose={() => setArchivingProject(undefined)}
       message={<div className="alert-confirm-copy">
         <p>{archivingWorktrees.length > 0
-          ? <>将「{shownArchiving?.name}」及其 {archivingWorktrees.length} 个 Worktree 移到归档，不再显示在项目列表。工作区和 Agent 会继续运行，随时可以恢复。</>
-          : <>将「{shownArchiving?.name}」移到归档，不再显示在项目列表。工作区和 Agent 会继续运行，随时可以恢复。</>}</p>
+          ? <>将关闭「{shownArchiving?.name}」和它的 {archivingWorktrees.length} 个 Worktree 的全部工作区、终端和 Agent，然后移到归档。</>
+          : <>将关闭「{shownArchiving?.name}」的全部工作区、终端和 Agent，然后移到归档。</>}</p>
+        <p>磁盘上的文件和分支会保留。恢复时会按会话标题重新创建工作区，但不会重新启动 Agent 或接回原来的对话。</p>
+        {liveRuns.some(r => state?.panels.some(p => p.id === r.panelId && archivingProjectIds.has(p.projectId))) && <p className="inline-warning">归档会立即终止仍在运行的 Agent。</p>}
       </div>}
       actions={[
         { label: '取消', tone: 'cancel' as const, onSelect: () => setArchivingProject(undefined) },
-        { label: busy ? '处理中…' : '归档项目', busy, onSelect: () => void archiveProject() },
+        { label: busy ? '处理中…' : '归档项目', tone: 'destructive' as const, busy, onSelect: () => void archiveProject() },
       ]}
     />
     <AlertDialog

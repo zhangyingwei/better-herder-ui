@@ -1499,6 +1499,23 @@ export async function createApp(options: AppOptions) {
     if (!repoKey) return [owner];
     return [owner, ...snapshot().projects.filter(item => item.id !== owner.id && item.worktree?.repoKey === repoKey && item.worktree.isLinked)];
   }
+  /**
+   * Close every workspace the sidebar treats as one project. A group with linked
+   * Worktrees must close in one Herdr call; otherwise each session closes alone,
+   * which is also the scope a plain project close has always used.
+   */
+  async function closeProjectWorkspaces(owner: Project, targets: Set<string>, group: boolean) {
+    if (group) {
+      const members = snapshot().projects.filter(item => targets.has(item.id));
+      const anchorProject = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
+      const anchor = worktreeAnchor(anchorProject.id, 'source');
+      if (!anchor) fail('项目下没有可用的工作区', 409);
+      await closeWorkspaceGroup(anchor.id, true);
+      return;
+    }
+    // A session close must not silently widen to the repository group.
+    for (const item of snapshot().sessions.filter(s => targets.has(s.projectId))) await closeWorkspaceGroup(item.id, false);
+  }
   async function ready() { await source.refreshFresh(); if (snapshot().runtime.status !== 'ready') fail('Herdr 尚未连接，请确认 Herdr 正在运行', 503); }
   /**
    * Queue admission never talks to Herdr: delivery runs later in `drainPending`. Waiting for a
@@ -1768,18 +1785,9 @@ export async function createApp(options: AppOptions) {
         if (!purgeTargets.includes(directory)) purgeTargets.push(directory);
       }
     }
-    if (group) {
-      // Only an explicit group close uses close_group; it closes the worktree group but
-      // never deletes a checkout. Anchor on the source checkout when the group has one.
-      const members = snapshot().projects.filter(item => targets.has(item.id));
-      const anchorProject = members.find(item => item.worktree && !item.worktree.isLinked) ?? owner;
-      const anchor = worktreeAnchor(anchorProject.id, 'source');
-      if (!anchor) fail('项目下没有可用的工作区', 409);
-      await closeWorkspaceGroup(anchor.id, true);
-    } else {
-      // A session close must not silently widen to the repository group.
-      for (const item of snapshot().sessions.filter(s => targets.has(s.projectId))) await closeWorkspaceGroup(item.id, false);
-    }
+    // Only an explicit group close uses close_group; it closes the worktree group but
+    // never deletes a checkout. A session close never widens to the repository group.
+    await closeProjectWorkspaces(owner, targets, group);
     await closePanels(tabIds);
     // A purge must not stop one step short: the workspaces are already closed,
     // so a slow snapshot should not leave the files behind with no row to retry.
@@ -1800,17 +1808,23 @@ export async function createApp(options: AppOptions) {
     return { ok: true };
   });
   /**
-   * Archiving is a sidebar-level hide: the Herdr workspace and its running Agents stay
-   * alive, and only an archive record is written. Restoring simply drops that record.
+   * Archiving closes the project's whole workspace group and keeps a record of
+   * what was open. Files stay on disk; restore recreates the workspaces from the
+   * record instead of resuming the Agents that were terminated here.
    */
   app.post<{ Params: { id: string } }>('/api/projects/:id/archive', async request => {
     await ready();
     const owner = project(request.params.id);
+    const body = plainObject(request.body);
     if (owner.worktree?.isLinked) fail('请归档主项目', 409);
     if (!owner.path) fail('项目没有可用目录，无法归档', 409);
     const members = projectGroup(owner);
     const targets = new Set(members.map(item => item.id));
+    const group = members.some(item => item.worktree?.isLinked);
     const tabIds = new Set(snapshot().panels.filter(item => targets.has(item.projectId)).map(item => item.id));
+    if (snapshot().agents.some(a => tabIds.has(a.panelId) && ['running', 'queued'].includes(a.status)) && body.force !== true) {
+      fail('归档会关闭项目中的工作区并终止正在运行的 Agent，请先确认', 409);
+    }
     // Sessions are recorded per checkout: the main checkout plus every linked Worktree.
     // Titles are ordered by creation (then id) so a stale restore recreates them in a
     // stable order even when several sessions share a title.
@@ -1823,19 +1837,32 @@ export async function createApp(options: AppOptions) {
       id: randomUUID(), name: owner.name, path: owner.path, archivedAt: new Date().toISOString(),
       // Legacy `sessions` stays the tab count; new clients read `sessionCount`.
       sessions: tabIds.size,
-      sessionCount: checkoutGroups.reduce((count, group) => count + group.sessions.length, 0),
-      checkouts: checkoutGroups.map(group => ({ path: group.project.path, sessions: group.sessions })),
-      worktrees: checkoutGroups.filter(group => group.project.id !== owner.id).map(group => ({
-        path: group.project.path, name: group.project.name, sessions: group.sessions,
+      sessionCount: checkoutGroups.reduce((count, groupSize) => count + groupSize.sessions.length, 0),
+      checkouts: checkoutGroups.map(groupSize => ({ path: groupSize.project.path, sessions: groupSize.sessions })),
+      worktrees: checkoutGroups.filter(groupSize => groupSize.project.id !== owner.id).map(groupSize => ({
+        path: groupSize.project.path, name: groupSize.project.name, sessions: groupSize.sessions,
       })),
     };
-    // The newest record goes first; one path can only be archived once. Nothing in
-    // Herdr changes, so a failed preference write leaves the project fully usable.
-    const archivedProjects = [record, ...preferences.ui.archivedProjects.filter(item => !samePath(item.path, record.path))];
-    await source.updateUi({ archivedProjects });
+    // Record first: it is what lets restore recreate the sessions once they are
+    // closed below. A failed close rolls the preference back so a running
+    // project is never hidden by an archive that did not happen.
+    const previous = preferences.ui.archivedProjects;
+    const replaced = previous.find(item => samePath(item.path, record.path));
+    await source.updateUi({ archivedProjects: [record, ...previous.filter(item => !samePath(item.path, record.path))] });
+    try {
+      await closeProjectWorkspaces(owner, targets, group);
+    } catch (error) {
+      const rollback = preferences.ui.archivedProjects.flatMap(item => item.id === record.id ? (replaced ? [replaced] : []) : [item]);
+      await source.updateUi({ archivedProjects: rollback }).catch(() => undefined);
+      throw error;
+    }
+    await closePanels(tabIds);
+    // The workspaces are gone; a slow snapshot must not turn a completed archive
+    // into an error the user would try to repeat on a row that no longer exists.
+    await source.refreshFresh().catch(() => undefined);
     return { archived: record };
   });
-  /** Restore a logical archive; recreate the workspace only if it disappeared externally. */
+  /** Restore reuses a still-open workspace (legacy records) or recreates the recorded sessions. */
   app.post<{ Params: { id: string } }>('/api/archive/:id/restore', async request => {
     // Look the record up before any refresh so a restore always starts from a real record.
     const record = source.snapshot().ui.archivedProjects.find(item => item.id === request.params.id);
@@ -1844,7 +1871,7 @@ export async function createApp(options: AppOptions) {
     restoringArchives.add(record.id);
     try {
       await ready();
-      // The normal case: the workspace was never closed. Unhide it without touching Herdr.
+      // Legacy records left the workspace running: unhide it without touching Herdr.
       const existing = projectForPath(record.path);
       if (existing) {
         const ownerSession = recentSession(existing.id);

@@ -1,0 +1,102 @@
+/* Agents view: desktop keeps the compact workbench rail; phones trade density
+   for the grouped iOS cards the rest of the list page uses. */
+.agent-inbox { padding: 2px 0 8px; }
+.agent-inbox-group + .agent-inbox-group { margin-top: 12px; }
+.agent-inbox-heading { display: flex; align-items: center; gap: 6px; margin: 14px 10px 6px; font-size: var(--text-xs); font-weight: 600; letter-spacing: .1em; color: #8a8a80; }
+.agent-inbox-count { margin-left: auto; font: 400 var(--text-sm) var(--font-mono); letter-spacing: 0; color: #a9a99e; }
+.agent-inbox-rows { display: flex; flex-direction: column; }
+.agent-inbox-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 5px 7px; border-radius: var(--radius-sm); text-align: left; color: inherit; }
+.agent-inbox-row:hover { background: var(--color-fill-strong); }
+.agent-inbox-row.is-current { background: var(--color-fill-selected); }
+.agent-inbox-tile { width: 26px; height: 26px; border-radius: 8px; }
+.agent-inbox-tile svg { width: 12px; height: 12px; }
+.agent-inbox-main { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 1px; }
+.agent-inbox-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); font-weight: 500; color: #3a3a34; }
+.agent-inbox-row.is-unread .agent-inbox-title { font-weight: 600; }
+.agent-inbox-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--color-muted-mid); }
+.agent-inbox-end { display: flex; flex: none; align-items: center; gap: 6px; }
+.agent-inbox-time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-muted-faint); white-space: nowrap; }
+.agent-inbox-chevron { display: none; }
+.agent-inbox-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 56px 28px; text-align: center; color: var(--color-muted); }
+.agent-inbox-empty svg { margin-bottom: 8px; color: #8c9c8e; }
+.agent-inbox-empty strong { font-size: var(--text-xl); font-weight: 600; color: var(--color-ink); }
+.agent-inbox-empty p { margin: 0; font-size: var(--text-base); line-height: 1.6; }
+
+@media (max-width: 959px) {
+  .agent-inbox { padding: 0; }
+  .agent-inbox-group { margin: 0 16px 12px; }
+  .agent-inbox-heading { margin: 16px 6px 7px; font-size: var(--text-md); letter-spacing: .07em; }
+  .agent-inbox-rows { overflow: hidden; border-radius: var(--radius-lg); background: var(--color-white); box-shadow: 0 .5px 1px rgba(0, 0, 0, .04); }
+  .agent-inbox-row { position: relative; min-height: 64px; padding: 10px 12px; gap: 11px; border-radius: 0; }
+  .agent-inbox-row:hover { background: transparent; }
+  .agent-inbox-row:active:not(:disabled) { background: var(--color-chrome); transform: none; }
+  .agent-inbox-row + .agent-inbox-row::before { content: ''; position: absolute; top: 0; right: 12px; left: 62px; height: .5px; background: rgba(85, 85, 75, .18); }
+  .agent-inbox-tile { width: 40px; height: 40px; border-radius: var(--radius-lg); }
+  .agent-inbox-tile svg { width: 18px; height: 18px; }
+  .agent-inbox-title { font-size: var(--text-3xl); font-weight: 560; letter-spacing: -.2px; }
+  .agent-inbox-sub { font-size: var(--text-base); }
+  .agent-inbox-end { gap: 7px; }
+  .agent-inbox-time { font-size: var(--text-base); }
+  .agent-inbox-chevron { display: block; color: #c3c3b8; }
+  .agent-inbox-empty { min-height: 100%; padding: 0 32px 96px; }
+  .agent-inbox-empty strong { font-size: var(--text-4xl); }
+  .agent-inbox-empty p { font-size: var(--text-xl); }
+}
+
+/* The phone's primary switch. It floats above the footer line, inside the list
+   page, so opening a conversation carries it away with the page instead of
+   leaving it over the composer. */
+.mobile-tabbar, .mobile-tabbar-scrim { display: none; }
+@media (max-width: 959px) {
+  /* A short fade above the footer keeps card text from showing through the glass. */
+  .mobile-tabbar-scrim {
+    display: block; position: fixed; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 48px); z-index: 3;
+    height: 96px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(246, 246, 243, 0) 0%, rgba(246, 246, 243, .55) 34%, rgba(246, 246, 243, .93) 68%, #f6f6f3 100%);
+  }
+  .mobile-tabbar {
+    position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 56px); z-index: 4;
+    display: flex; width: 284px; height: 60px; padding: 5px; gap: 2px;
+    border-radius: 30px;
+    border: .5px solid rgba(120, 120, 110, .14);
+    background: linear-gradient(180deg, rgba(252, 252, 249, .74), rgba(248, 248, 244, .67));
+    box-shadow:
+      0 18px 38px -18px rgba(38, 38, 36, .48),
+      0 5px 14px -8px rgba(38, 38, 36, .2),
+      inset 0 .5px 0 rgba(255, 255, 255, .9),
+      inset 0 -1px 0 rgba(120, 120, 110, .05);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    transform: translateX(-50%);
+  }
+  .mobile-tabbar button {
+    position: relative; display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    border-radius: 25px; color: #8d8d82;
+    font-size: calc(10.5px * var(--ui-text-scale)); font-weight: 550; line-height: 1; letter-spacing: .015em;
+    transition: color .16s ease, background-color .16s ease, box-shadow .16s ease;
+  }
+  .mobile-tabbar-icon { position: relative; display: grid; place-items: center; }
+  .mobile-tabbar-icon svg { width: 21px; height: 21px; transition: transform .16s ease; }
+  .mobile-tabbar button.is-active {
+    color: var(--color-accent-ink);
+    background: linear-gradient(180deg, #f4f8f2, #e3ede1);
+    box-shadow:
+      inset 0 .5px 0 rgba(255, 255, 255, .9),
+      inset 0 0 0 .5px rgba(93, 129, 103, .08),
+      inset 0 -1px 1px rgba(93, 129, 103, .06),
+      0 2px 6px -3px rgba(60, 90, 70, .26);
+    font-weight: 600;
+  }
+  .mobile-tabbar button.is-active .mobile-tabbar-icon svg { transform: translateY(-.5px); }
+  .mobile-tabbar button:active:not(:disabled) { transform: none; background: rgba(120, 120, 110, .06); }
+  .mobile-tabbar button.is-active:active:not(:disabled) { background: linear-gradient(180deg, #eff5ed, #dee9dc); }
+  .mobile-tabbar button:active:not(:disabled) .mobile-tabbar-icon svg { transform: scale(.93); }
+  .mobile-tabbar button.is-active:active:not(:disabled) .mobile-tabbar-icon svg { transform: translateY(-.5px) scale(.93); }
+  .mobile-tabbar-dot {
+    position: absolute; top: -1px; right: -4px; width: 7px; height: 7px; border-radius: var(--radius-circle);
+    background: #6f9a7b; box-shadow: 0 0 0 2px rgba(251, 251, 248, .95);
+  }
+  .mobile-tabbar-dot.is-waiting { background: #c08a3e; }
+  /* Rows scroll clear of the floating switch instead of running under it. */
+  .sidebar.mobile-list-page .project-list { padding-bottom: 76px; }
+}

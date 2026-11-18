@@ -266,32 +266,35 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
             // Keep enough history for the wheel/trackpad to move through a
             // normal-screen TUI. 0 made every gesture a no-op.
             scrollback: 5000,
-            // The workbench is a warm light surface; the terminal uses the same
-            // paper/ink tokens instead of a second dark theme. ANSI colours are
-            // the warm equivalents of the danger, accent, warning and link tokens.
+            // The workbench is a warm light surface, so the terminal keeps the
+            // paper background instead of introducing a second dark theme.
+            // ANSI colours follow GitHub Light: its red/green/blue stay
+            // distinguishable on a light background, while the "bright" set is
+            // darker rather than lighter so emphasis text does not wash out.
+            // Body contrast is 15.1:1; the lowest palette pair is 4.7:1.
             theme: {
               background: '#fafaf7',
-              foreground: '#262622',
-              cursor: '#3f7254',
+              foreground: '#1f2328',
+              cursor: '#0969da',
               cursorAccent: '#fafaf7',
-              selectionBackground: '#d5e3d6',
-              selectionForeground: '#262622',
-              black: '#2e2e28',
-              red: '#a64f44',
-              green: '#3f7254',
-              yellow: '#8a6420',
-              blue: '#55719a',
-              magenta: '#7a5a8a',
-              cyan: '#3f7a7a',
-              white: '#6b6b63',
-              brightBlack: '#8c8c83',
-              brightRed: '#b96a5c',
-              brightGreen: '#4f8a66',
-              brightYellow: '#b08a3a',
-              brightBlue: '#6d89ad',
-              brightMagenta: '#946fa3',
-              brightCyan: '#4f9494',
-              brightWhite: '#44443d',
+              selectionBackground: '#d9e6f7',
+              selectionForeground: '#1f2328',
+              black: '#1f2328',
+              red: '#cf222e',
+              green: '#116329',
+              yellow: '#9a6700',
+              blue: '#0969da',
+              magenta: '#8250df',
+              cyan: '#1b7c83',
+              white: '#646c76',
+              brightBlack: '#57606a',
+              brightRed: '#a40e26',
+              brightGreen: '#0a4a1f',
+              brightYellow: '#7d4e00',
+              brightBlue: '#0550ae',
+              brightMagenta: '#6639ba',
+              brightCyan: '#0f5f66',
+              brightWhite: '#1f2328',
             },
           }}
           onError={message => setFailure(message || '终端连接失败。')}

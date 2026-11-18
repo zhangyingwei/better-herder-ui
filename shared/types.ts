@@ -6,7 +6,7 @@ export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: 
 export interface ArchivedCheckout { path: string; sessions: string[] }
 /** One Worktree that was open when its project group was archived; restore reopens it by path. */
 export interface ArchivedWorktree { path: string; name: string; /** Session titles that were open on this checkout; absent on old records. */ sessions?: string[] }
-/** A closed project group kept for later restore; disk contents are never touched. */
+/** A project group archived by closing its workspaces; disk contents are never touched, and restore recreates the recorded sessions. */
 export interface ArchivedProject { id: string; name: string; path: string; archivedAt: string; /** Legacy tab count; new records also carry sessionCount. */ sessions: number; /** Number of sessions (workspaces) at archive time; absent on old records. */ sessionCount?: number; /** Per-checkout session titles; absent on old records. */ checkouts?: ArchivedCheckout[]; worktrees: ArchivedWorktree[] }
 /** Restore always returns the main workspace; Worktrees that could not reopen are reported, not fatal. */
 export interface RestoredArchive { project: Project; panel?: Panel; failedWorktrees: { name: string; path: string; error: string }[]; /** Sessions recreated from a stale archive; absent on a normal zero-create restore. */ sessions?: Session[]; /** Checkouts that could not be recreated, when the archive carried per-checkout data. */ failedCheckouts?: { path: string; error: string }[] }
