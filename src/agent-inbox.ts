@@ -31,13 +31,17 @@ export interface AgentInboxInput {
   runs: Run[];
   completionSeen: Record<string, number>;
   attentionSeen: Record<string, number>;
+  /** Clock for the day cutoff; tests pin it. */
+  now?: number;
 }
+
+const DAY_MS = 86_400_000;
 
 const SECTIONS: { key: AgentInboxKey; label: string }[] = [
   { key: 'waiting', label: '等待你处理' },
   { key: 'running', label: '进行中' },
   // Only unread completions earn their own group; read ones settle into idle.
-  { key: 'unread', label: '已完成未读' },
+  { key: 'unread', label: '已完成' },
   { key: 'idle', label: '空闲' },
 ];
 
@@ -77,6 +81,7 @@ export function buildAgentInbox(input: AgentInboxInput): AgentInboxSection[] {
   const tones = projectTones(input.projects);
   const activity = latestActivity(input.messages, input.runs, input.panels);
   const sections = new Map<AgentInboxKey, AgentInboxRow[]>(SECTIONS.map(section => [section.key, []]));
+  const now = input.now ?? Date.now();
   const agentsPerPanel = new Map<string, number>();
   const agentPosition = new Map<string, number>();
   input.agents.forEach(agent => {
@@ -100,6 +105,11 @@ export function buildAgentInbox(input: AgentInboxInput): AgentInboxSection[] {
         : agent.status === 'done' && unread ? 'unread'
           : 'idle';
     const lastActivity = activity.get(panel.id) || Date.parse(session?.updatedAt ?? panel.updatedAt) || 0;
+    // A conversation untouched for a day is archive noise, not a current Agent;
+    // waiting and running ones stay visible because hiding an actionable Agent
+    // would be worse than showing an old timestamp.
+    const stale = !lastActivity || now - lastActivity > DAY_MS;
+    if (stale && key !== 'waiting' && key !== 'running') continue;
     sections.get(key)!.push({
       agent,
       panel,
