@@ -471,6 +471,22 @@ test('Codex locates only a filename UUID, validates session_meta and reads nativ
   assert.ok(!JSON.stringify(result).includes('RESULT_NOT_USER'));
 });
 
+test('Codex reads a rollout by path when a shared-daemon pane has no session id', async t => {
+  const f = await fixture(t);
+  const path = f.codexPath();
+  await jsonl(path, [
+    f.codexHeader,
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'user-1', role: 'user', content: [{ type: 'input_text', text: '问我一个问题' }] } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'answer-1', role: 'assistant', content: [{ type: 'output_text', text: '一件小事' }] } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex', session: { kind: 'path', value: path } });
+  assert.equal(result.source, 'native', (result as { reason?: string }).reason);
+  assert.deepEqual(result.messages.map(message => [message.role, message.blocks]), [
+    ['user', [{ type: 'text', text: '问我一个问题' }]],
+    ['assistant', [{ type: 'text', text: '一件小事' }]],
+  ]);
+});
+
 test('Codex tool call results produce applied file blocks only from explicit successful patches', async t => {
   const f = await fixture(t);
   await jsonl(f.codexPath(), [f.codexHeader,
@@ -911,6 +927,49 @@ test('the reader keeps native adapter prompts alongside the message stream', asy
   assert.ok(prompt, 'the adapter prompt survives the transcript reader');
   assert.equal(prompt.kind, 'question');
   assert.deepEqual(prompt.questions[0]?.options.map(option => option.label), ['A', 'B']);
+});
+
+test('an answered Codex async prompt becomes a read-only interaction in the message stream', async t => {
+  const f = await fixture(t);
+  // The question row is the real rollout shape (string options); the answer row is constructed
+  // from Codex's async output contract because no captured rollout on this machine has one yet.
+  await jsonl(f.codexPath(), [
+    f.codexHeader,
+    { type: 'response_item', timestamp: TIME, payload: {
+      type: 'function_call', status: 'completed', name: 'request_user_input_async', call_id: 'call-ask',
+      arguments: JSON.stringify({ questions: [{ title: 'Pick a path', options: ['Fast', 'Safe'] }] }),
+    } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'function_call_output', call_id: 'call-ask', output: '{"accepted":true}' } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'function_call_output', call_id: 'call-ask', output: JSON.stringify({ answers: { 'Pick a path': ['Fast'] } }) } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'message', id: 'msg-after', role: 'assistant', content: [{ type: 'output_text', text: '继续' }] } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages.map(message => message.id), ['call-ask', 'msg-after'], 'the history block keeps its place before the next answer');
+  const block = result.messages[0].blocks[0];
+  assert.ok(block && block.type === 'interaction', 'the answered prompt is an interaction block');
+  assert.equal(block.answered, true, 'the block is history, not a pending card');
+  assert.deepEqual(block.questions.map(question => question.question), ['Pick a path']);
+  assert.deepEqual(block.questions[0].options.map(option => option.label), ['Fast', 'Safe']);
+  assert.deepEqual(result.messages.flatMap(message => message.blocks).filter(item => item.type === 'tool'), [],
+    'the question call never doubles as a tool row');
+  assert.deepEqual(result.prompts?.map(item => item.id), ['call-ask'], 'the prompt is exposed once');
+});
+
+test('an accepted-only Codex async output leaves the prompt pending and adds no history', async t => {
+  const f = await fixture(t);
+  await jsonl(f.codexPath(), [
+    f.codexHeader,
+    { type: 'response_item', timestamp: TIME, payload: {
+      type: 'function_call', status: 'completed', name: 'request_user_input_async', call_id: 'call-ask',
+      arguments: JSON.stringify({ questions: [{ title: 'Pick a path', options: ['Fast', 'Safe'] }] }),
+    } },
+    { type: 'response_item', timestamp: TIME, payload: { type: 'function_call_output', call_id: 'call-ask', output: '{"accepted":true}' } },
+  ]);
+  const result = await f.read({ ...f.input, kind: 'codex' });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages, [], 'delivery alone is not a conversation turn');
+  assert.deepEqual(result.prompts?.map(item => item.id), ['call-ask'], 'the prompt stays a pending candidate');
 });
 
 test('Claude messages carry the byte offset of their earliest record', async t => {

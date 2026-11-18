@@ -1,7 +1,7 @@
 import { constants, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Agent, AgentKind, BackgroundTask, Message, Run, Status } from '../shared/types.js';
 import { createCodexSessionIndex, type CodexChildFile, type CodexSessionIndex } from './codex-sessions.js';
 import { agentAdapter } from './agents/index.js';
@@ -82,7 +82,9 @@ function validate(input: TranscriptInput): void {
   if (!input.session || !['id', 'path'].includes(input.session.kind) || typeof input.session.value !== 'string' || !input.session.value || input.session.value.includes('\0')) fail('Herdr 会话关联无效');
   if (typeof input.agentId !== 'string' || !input.agentId || typeof input.panelId !== 'string' || !input.panelId) fail('Herdr 代理或面板关联无效');
   if (input.session.kind === 'path') {
-    if (input.kind !== 'pi' || !isAbsolute(input.session.value) || !input.session.value.endsWith('.jsonl')) fail('此代理需要精确的原生会话 ID');
+    // Codex accepts a rollout path because a shared-daemon pane can lose its session id;
+    // the reader still proves the path is inside its store and the header names that id.
+    if (!['codex', 'pi'].includes(input.kind) || !isAbsolute(input.session.value) || !input.session.value.endsWith('.jsonl')) fail('此代理需要精确的原生会话路径');
   } else if (input.kind === 'pi' ? !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(input.session.value) : !UUID.test(input.session.value)) {
     fail('原生会话 ID 无效');
   }
@@ -331,6 +333,16 @@ async function codexChildren(root: string, files: CodexChildFile[], input: Trans
   return children;
 }
 
+/** The session id a Codex rollout's own header names; a path read trusts the file, not a Herdr id. */
+async function codexSessionId(identity: FileIdentity): Promise<string> {
+  const { records } = await readRange(identity, 0, Math.min(identity.info.size, 256 * 1024), MAX_RECORDS);
+  const header = records[0];
+  if (!header || header.data.type !== 'session_meta') fail('Codex 原生日志缺少会话头');
+  const id = text(object(header.data.payload).id);
+  if (!UUID.test(id) || !basename(identity.path).includes(id)) fail('Codex 原生日志的会话 ID 无效');
+  return id;
+}
+
 /** All caches are bounded process memory. Every hit rechecks realpath, inode, mtime and size. */
 export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}, codexSessions?: CodexSessionIndex): (input: TranscriptInput, page?: TranscriptPage) => Promise<AgentTranscript> {
   const roots: TranscriptRoots = { claude: join(homedir(), '.claude', 'projects'), codex: join(homedir(), '.codex', 'sessions'), pi: join(homedir(), '.pi', 'agent', 'sessions'), ...overrides };
@@ -345,10 +357,16 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
       ? join(root, resolve(input.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${input.session.value}.jsonl`)
       : input.session.kind === 'path' ? input.session.value : await findSession(root, input.session.value, input.kind);
     const identity = await inspect(root, path);
+    // A screen-matched rollout is addressed by path. Codex's parser validates the header's
+    // own session id, so derive it from the file instead of passing the path as an id.
+    const codexId = input.kind === 'codex' && input.session.kind === 'path'
+      ? await codexSessionId(identity)
+      : input.session.value;
+    const parseInput = codexId === input.session.value ? input : { ...input, session: { kind: 'id' as const, value: codexId } };
     // Subagent logs change even while the parent log is waiting, so their stat stamps share the cache key.
     const subagents = input.kind === 'claude' ? await claudeSubagents(identity, input) : undefined;
     const codexFiles = input.kind === 'codex'
-      ? await codexIndex.children({ parentId: input.session.value, parentPath: path, cwd: input.cwd }).catch(() => [])
+      ? await codexIndex.children({ parentId: codexId, parentPath: path, cwd: input.cwd }).catch(() => [])
       : [];
     const childFiles: { stamp: string }[] = input.kind === 'codex' ? codexFiles : subagents?.files ?? [];
     const cacheStamp = `${identity.actual}:${identity.stamp}|${childFiles.map(file => file.stamp).join('|')}`;
@@ -378,11 +396,11 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
         if (identity.info.size > MAX_BYTES) fail('原生会话日志超过 64 MiB 上限');
         const { records } = await readRange(identity, 0, identity.info.size, MAX_RECORDS + 1);
         if (records.length > MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
-        const { transcript: parsed, prompts } = parseRows(input.kind as AgentKind, records, input);
+        const { transcript: parsed, prompts } = parseRows(input.kind as AgentKind, records, parseInput);
         result = parsed.source === 'native'
           ? { messages: parsed.messages, model: parsed.model ?? '', reasoning: parsed.reasoning ?? '', children: [], source: 'native', ...(prompts.length ? { prompts } : {}) }
           : { ...parsed, children: [] };
-        if (input.kind === 'codex' && codexFiles.length) result.children = await codexChildren(root, codexFiles, input).catch(() => []);
+        if (input.kind === 'codex' && codexFiles.length) result.children = await codexChildren(root, codexFiles, parseInput).catch(() => []);
       } catch (error) { result = unavailable(error); }
     }
     const after = await inspect(root, path).catch(() => undefined);

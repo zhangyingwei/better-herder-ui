@@ -16,8 +16,10 @@ import { normalizeRelativePath } from './native-path.js';
 import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
 import { projectIdForPath, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
-import type { Agent, AgentCapability, ArchivedProject, LocationsResponse, Message, Panel, Project, Session, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
+import type { Agent, AgentCapability, AgentPrompt, ArchivedProject, LocationsResponse, Message, Panel, Project, Session, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
 import { TerminalPaneSessions } from './terminal-sessions.js';
+import { codexTerminalPrompt } from './agents/codex/prompt.js';
+import { piTrustPrompt } from './agents/pi/prompt.js';
 import { applyEvent } from '../src/state.js';
 
 // Push fixtures use a placeholder provider host; keep it explicitly allowed.
@@ -969,6 +971,67 @@ test('Pi trust can be confirmed from the workbench only while Trust is the selec
   const moved = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
   assert.equal(moved.statusCode, 409);
   assert.equal(f.herdr.callsFor('agent.send_keys').length, 1);
+});
+
+// ── Pi trust through the adapter plan (new-path requests) ───────────────────────────
+const piTrustMenu = 'Trust project folder?\n/workspace\n\n→ Trust\n  Trust parent folder\n  Do not trust\n\n↑↓ navigate  enter select';
+
+/** A Pi pane whose snapshot still carries the trust card, as the service would expose it. */
+async function pinPiTrust(t: TestContext) {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 400 });
+  const pane = f.herdr.native.panes[0];
+  Object.assign(pane, { agent: 'pi', agent_session: { agent: 'pi', kind: 'id', source: 'fixture', value: 'fixture-pi-session' } });
+  await f.server.source.refreshFresh();
+  const prompt = piTrustPrompt(piTrustMenu);
+  assert.ok(prompt, 'the fixture menu must parse as Pi trust');
+  pinPending(t, f, { questions: prompt.questions, callId: 'pi-trust', prompt, kind: 'trust' });
+  f.herdr.output.set(A1, piTrustMenu);
+  return { f, prompt };
+}
+
+test('Pi trust option 0 is confirmed once by the Pi plan through the dispatcher', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, 'Pi is ready'); };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, requestId: 'answer-pi-trust-01', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']],
+    'the Pi trust plan is exactly one Enter on the default row');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'pi-trust', 0]]);
+});
+
+test('Pi trust keys ["enter"] are confirmed once by the Pi plan', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  let enters = 0;
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) { enters += 1; f.herdr.output.set(A1, 'Pi is ready'); } };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-pi-trust-02', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.equal(enters, 1, 'the plan sends Enter once and stops');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']]);
+});
+
+test('a non-default Pi trust option sends no key and stays retryable', async t => {
+  const { f } = await pinPiTrust(t);
+  const promptId = await promptIdFor(f, piTrustMenu);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, requestId: 'answer-pi-trust-03', promptId });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'an unsupported trust choice must not press Enter');
+});
+
+test('a Pi trust menu whose cursor moved sends no key and stays retryable', async t => {
+  const { f } = await pinPiTrust(t);
+  f.herdr.output.set(A1, 'Trust project folder?\n  Trust\n→ Do not trust\n');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, requestId: 'answer-pi-trust-04' });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a moved cursor must not be confirmed by a blind Enter');
 });
 
 test('a Codex Agent without agent_session shows its terminal once the workbench sends a prompt', async t => {
@@ -2063,6 +2126,228 @@ test('a terminal-only prompt gets a content prompt id and refuses a changed scre
   const changed = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-textonly-02', promptId });
   assert.equal(changed.statusCode, 409, changed.body);
   assert.equal(changed.json().code, 'prompt_changed');
+});
+
+// ── Adapter-driven answers: a structured prompt is planned one step at a time ────────
+const adapterPrompt: AgentPrompt = {
+  id: 'ask', kind: 'question', title: 'Pick a path',
+  questions: [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }],
+  allowCancel: true, source: 'native', confidence: 'exact',
+};
+/** What the pane shows once the answer landed. An empty read counts as unreadable, not answered. */
+const answeredScreen = 'All tests passed.\n✻ Worked for 3s';
+
+test('a structured prompt is answered by its adapter plan, one key per fresh read', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const moved = 'Pick a path\n  1. Fast\n❯ 2. Safe\n';
+  f.herdr.onSendKeys = params => {
+    const keys = params.keys as string[];
+    if (keys.includes('down')) f.herdr.output.set(A1, moved);
+    if (keys.includes('enter')) f.herdr.output.set(A1, answeredScreen);
+  };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-adapter-01', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.equal(response.json().promptId, promptId, 'the validated asking identity is echoed back');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down'], ['enter']],
+    'the adapter plans one key at a time instead of a fixed key script');
+  assert.ok(f.herdr.callsFor('agent.read').length >= 3, 'the screen is re-read between steps');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]]);
+});
+
+test('an adapter answer that ends on Claude review confirms the review page', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 300 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const review = 'Review your answers\n● Pick a path\n   → Fast\n\nReady to submit your answers?\n\n❯ 1. Submit answers\n';
+  let enters = 0;
+  f.herdr.onSendKeys = params => {
+    if (!(params.keys as string[]).includes('enter')) return;
+    enters += 1;
+    f.herdr.output.set(A1, enters === 1 ? review : answeredScreen);
+  };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-adapter-review', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.equal(enters, 2, 'the review page needs its own Enter after the adapter answer');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]]);
+});
+
+test('an adapter cancel marks the whole prompt answered', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('esc')) f.herdr.output.set(A1, answeredScreen); };
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { cancel: true, requestId: 'answer-adapter-cancel', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['esc']], 'cancel is one Escape from the plan');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 'all']]);
+});
+
+test('a Codex approval is planned by the Codex adapter, not the Claude one', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  f.herdr.native.panes[0].agent = 'codex';
+  await f.server.source.refreshFresh();
+  const screen = 'Action Required\nDo you want to proceed?\n❯ 1. Yes, proceed (y)\n  2. No (n)\n';
+  // The card comes from the Codex adapter itself, exactly as the snapshot would build it.
+  const prompt = codexTerminalPrompt(screen, { agentStatus: 'idle', inputReady: false });
+  assert.ok(prompt, 'the fixture screen must parse as a Codex approval');
+  pinPending(t, f, { questions: prompt.questions, callId: prompt.id, prompt, kind: 'approval' });
+  f.herdr.output.set(A1, screen);
+  const promptId = await promptIdFor(f, screen);
+  f.herdr.onSendKeys = () => { f.herdr.output.set(A1, 'Working...'); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-codex-01', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['y']],
+    'Codex advertises a direct y shortcut; the dispatcher uses the key the adapter chose');
+});
+
+test('answering the first of two questions is delivered when the screen advances', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [
+    { question: 'FIRST_QUESTION', options: [{ label: 'Alpha' }, { label: 'Beta' }] },
+    { question: 'SECOND_QUESTION', options: [{ label: 'Gamma' }, { label: 'Delta' }] },
+  ];
+  const prompt: AgentPrompt = { ...adapterPrompt, questions };
+  pinPending(t, f, { questions, callId: 'ask', prompt });
+  const first = 'FIRST_QUESTION\n❯ 1. Alpha\n  2. Beta\n';
+  f.herdr.output.set(A1, first);
+  const promptId = await promptIdFor(f, first);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  f.herdr.onSendKeys = () => { f.herdr.output.set(A1, 'SECOND_QUESTION\n❯ 1. Gamma\n  2. Delta\n'); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-adapter-multi', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']],
+    'the first question is confirmed once');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]],
+    'the question the client answered is marked, not the one that replaced it');
+});
+
+test('a structured prompt text answer types once and submits through the plan', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  const focused = 'Pick a path\n  1. Fast\n  2. Safe\n❯ 3. Type something.\n';
+  f.herdr.output.set(A1, focused);
+  const promptId = await promptIdFor(f, focused);
+  f.herdr.onSendText = () => { f.herdr.output.set(A1, 'Pick a path\n  1. Fast\n  2. Safe\n❯ 3. 自定义方案\n'); };
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, answeredScreen); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { text: '自定义方案', answered: 0, requestId: 'answer-adapter-02', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('pane.send_text').map(call => call.params.text), ['自定义方案'],
+    'text goes through the text channel, not agent.send_keys');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['enter']],
+    'the draft replaced the custom row but the plan still submits once');
+});
+
+test('an adapter answer replay returns the same receipt without another key', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = params => {
+    const keys = params.keys as string[];
+    if (keys.includes('down')) f.herdr.output.set(A1, 'Pick a path\n  1. Fast\n❯ 2. Safe\n');
+    if (keys.includes('enter')) f.herdr.output.set(A1, answeredScreen);
+  };
+  const payload = { option: 1, answered: 0, requestId: 'answer-adapter-replay', promptId };
+  const first = await f.call('POST', `/api/agents/${A1}/input`, payload);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(first.json().outcome, 'delivered');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const second = await f.call('POST', `/api/agents/${A1}/input`, payload);
+  assert.equal(second.statusCode, 200, second.body);
+  assert.equal(second.json().replayed, true);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a settled request id never sends again');
+});
+
+test('a duplicate adapter request joins the in-flight plan instead of sending twice', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let held = false;
+  f.herdr.onSendKeys = async params => {
+    const keys = params.keys as string[];
+    if (keys.includes('down')) {
+      if (!held) { held = true; await gate; }
+      f.herdr.output.set(A1, 'Pick a path\n  1. Fast\n❯ 2. Safe\n');
+    }
+    if (keys.includes('enter')) f.herdr.output.set(A1, answeredScreen);
+  };
+  const payload = { option: 1, answered: 0, requestId: 'answer-adapter-dup', promptId };
+  const first = f.call('POST', `/api/agents/${A1}/input`, payload);
+  await until(() => held, 'the first adapter step must reach the terminal');
+  const second = f.call('POST', `/api/agents/${A1}/input`, payload);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.statusCode, 200, a.body);
+  assert.equal(b.statusCode, 200, b.body);
+  assert.equal(a.json().outcome, 'delivered');
+  assert.equal(b.json().replayed, true);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down'], ['enter']],
+    'the joined request must not start a second plan');
+});
+
+test('an answer whose content key or question index moved is refused before any key', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 300 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const identity = await f.server.source.promptIdentity(A1, singleScreen);
+  assert.ok(identity?.contentKey, 'the fixture screen must yield a content key');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const movedContent = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-adapter-ck', promptId, contentKey: '0000000000000000' });
+  assert.equal(movedContent.statusCode, 409, movedContent.body);
+  assert.equal(movedContent.json().code, 'prompt_changed');
+  const movedIndex = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, requestId: 'answer-adapter-qi', promptId, contentKey: identity.contentKey, questionIndex: 1 });
+  assert.equal(movedIndex.statusCode, 409, movedIndex.body);
+  assert.equal(movedIndex.json().code, 'prompt_changed');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a mismatched asking must not receive a key');
+
+  // The exact identity the snapshot exposed is accepted.
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, answeredScreen); };
+  const accepted = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-adapter-ok', promptId, contentKey: identity.contentKey });
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  assert.equal(accepted.json().outcome, 'delivered');
+});
+
+test('a prompt the adapter cannot plan sends no key and stays retryable', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 150 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { keys: ['enter'], requestId: 'answer-adapter-none', promptId });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'next() undefined must never press a key');
+});
+
+test('a pending input without a normalized prompt keeps the legacy single-send path', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask' });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, ''); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, answered: 0, requestId: 'answer-legacy-01', promptId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'enter']],
+    'legacy requests keep their combined key send');
 });
 
 test('picked images and files land beside the project while forged images and names cannot escape', async t => {

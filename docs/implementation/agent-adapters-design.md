@@ -60,8 +60,8 @@ Herdr panes / status
         ├── NativeTranscriptSource ──► adapter.transcript.read()
         │        （JSONL + 缓存）
         │
-        ├── TerminalMirror ─────────► adapter.terminal.detectPrompt()
-        │        （observe + 固定 VT）
+        ├── Herdr 屏幕快照 ────────► adapter.terminal.detectPrompt()
+        │        （visible / detection）
         │
         └── PromptCoordinator
                  │  合并 native / terminal / fallback
@@ -80,7 +80,7 @@ Herdr panes / status
 模块职责：
 
 - **NativeTranscriptSource**：定位会话文件、读取/缓存/分页、把行交给适配器；不再包含任何 Agent 专属语义。
-- **TerminalMirror**：只读 observe 流 + 固定尺寸无头 VT；按需 attach，提供稳定屏幕文本、scrollback 和前后帧指纹。
+- **Herdr 屏幕快照**：`agent.read` 的 `visible` / `detection` 文本；不维护第二份终端状态。
 - **AgentAdapter**：每类 Agent 的纯解析与回答策略。
 - **PromptCoordinator**：决定当前是否待答、用哪个来源、如何生成 promptId/contentKey、回答后如何确认。
 - **AnswerDispatcher**：驱动适配器给出的 `AnswerExecution`，每一轮重新读屏后再决定下一步，并执行验证。
@@ -316,61 +316,15 @@ server/agents/
 - 异步提问的完成、取消、超时和断线恢复条件由各适配器定义，不能共用一条“看到就算”的规则。
 - 证据不足时不生成 `pendingInput`；如果屏幕明确在等待输入但无法结构化，降级为终端兜底卡片。
 
-## 8. TerminalMirror 与固定 VT
+## 8. 终端读屏（原 TerminalMirror，已移除）
 
-### 8.1 目的
-
-为终端识别和回答确认提供**固定尺寸、持续更新、带 scrollback** 的读面，替代依赖面板大小的 `agent.read source: visible`。
-
-### 8.2 数据流
-
-```
-herdr terminal session observe <pane> --cols 120 --rows 40
-        │  terminal.frame（base64 ANSI）
-        ▼
-  createTerminalScreen({ columns: 120, rows: 40 })
-        │  write()
-        ▼
-  render(OutputFormat.PlainText)  ← 适配器在需要时读取
-        │
-        ├─ detectPrompt(screen)
-        ├─ verify(before, after)
-        └─ fallback text
-```
-
-### 8.3 生命周期与策略
-
-- **能力前置条件（Phase 0 必须完成）**：先验证 `observe --cols/--rows` 是只读投影还是会改变 PTY；同时验证固定 VT 能否读到被 TUI 因窄屏裁掉/重排的内容。验证通过前，TerminalMirror 不能作为回答正确性的依赖，继续使用现有读屏路径。
-- 使用只读 observe，不接管输入和尺寸；
-- 仅在以下情况 attach：
-  - 面板已打开且 Agent 是 codex/pi 或当前适配器需要终端；
-  - Agent 正在运行、blocked，或存在待答提示；
-  - 回答验证需要前后帧；
-  - 原生来源明确缺少结构化提问。
-- 关闭面板、Agent 退出、空闲超过 TTL 后 detach；
-- 用有界 LRU（默认 12 个镜像）控制进程和内存；
-- 首帧是完整屏幕，晚 attach 也能立即解析；
-- 若 `observe --cols/--rows` 被证实会改变 PTY 尺寸，则停止用不同尺寸 observe，改为：
-  - 固定 PTY 网格 + 浏览器缩放显示；或
-  - 由 Herdr 提供真正的只读固定尺寸读屏接口；
-  - 在确定修复前，终端识别继续读当前 PTY 的 visible 屏幕，不引入第二个尺寸来源。
-- 固定 VT 只能稳定“读面”，不能恢复 TUI 在窄屏下已经隐藏或硬换行的内容；任何“镜像里看不到”的判断都不能当作 Agent 已不再等待。
-
-**Phase 0 能力验证结果（2026-11-16，隔离 pane `w3R:p6`）**
-
-- `observe --cols 80 --rows 24` 期间，pane 内 `stty size` 仍为 `40 120`：该参数是只读投影，不改变 PTY。
-- 投影帧的 `width/height` 为 80×24；把同一组帧回放到 120×40 固定 VT，内容与 80×24 回放一致（短屏样例）。
-- 窄投影会裁剪硬行而不是换行：在 120 列 PTY 打印 110 个 `A`，80 列 observe 回放后只剩 80 个。因此镜像投影宽度必须 ≥ PTY 宽度，默认采用 200×60（覆盖 120×40 与超宽窗口）；不能把“镜像里看不到”当作提示已消失。
-- 多浏览器尺寸冲突不成立：observe 是独立只读流，投影尺寸不影响 PTY；控制流的尺寸仍由终端会话决定。
-- 结论：TerminalMirror 可以用于**识别与前后帧比对**，但回答确认仍以现有 fresh visible read 为准；镜像不得单独作为“已回答”的证据。
-
-### 8.4 性能预算（实测）
-
-- 单个 observe 进程：RSS 约 8.5 MB，CPU 约 0–0.1%；空闲 8 秒 3 帧（约 28 KB），活跃输出 8 秒 21 帧（约 36 KB）。
-- 单个 120×40 无头 VT：约 2.5 MB；30 个约 76 MB 增量。
-- 30 个 Agent（5 活跃、25 空闲，每 Agent 每秒渲染一次）10 秒 CPU 约 214 ms，约 2% 单核。
-- 目标稳态：≤12 个镜像，进程内存约 100 MB，VT 约 30 MB，CPU <5% 单核；超过上限按 LRU 释放。
-- 若未来证明需要 30+ 常驻，需重新评估是否改为单进程多 VT、或只在 blocked 时 attach。
+- 固定 200×60 的虚拟终端已于 2026-11-17 删除。它按固定尺寸回放 observe 帧，和 Split 后的真实 PTY、用户实际看到的屏幕不是同一份状态；同时每个 pane 还多一个 observe 子进程和一个 WASM 终端实例。
+- 现在读屏顺序：
+  1. `agent.read --source visible`：用户当前看到的屏幕，作为提示识别的主来源；
+  2. `visible` 失败时读 `agent.read --source detection`：Herdr 屏幕检测自己的底部缓冲区快照；
+  3. `detection` 也不可用时返回空，不猜测、不生成待答卡。
+- `detection` 只用于识别提示；回答确认始终读实时 `visible`，不能用兜底快照证明“已回答”。
+- 窄屏折行由适配器的 `joinWrapped`、题目尾行和唯一匹配逻辑处理，不再依赖虚拟列宽。
 
 ## 9. 问答卡片
 
@@ -468,12 +422,9 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - 统一 `AnswerExecution` 与验证；
 - `PendingInput` 收敛到 `AgentPrompt`，前端移除 Agent 分支。
 
-### Phase 3：TerminalMirror
+### Phase 3：TerminalMirror（已移除）
 
-- 实现 observe + 固定 VT + LRU；
-- 先只用于 Codex/Pi 的审批与验证；
-- 加入性能开关和指标；
-- 验证 observe 尺寸语义后再决定是否扩展到所有 Agent。
+- 固定尺寸 observe 镜像已删除，读屏兜底改为 Herdr `detection` 快照；不再保留 observe 子进程或虚拟终端。
 
 ### Phase 4：全量解析迁移
 
@@ -489,7 +440,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - **回答验证测试**：每个 prompt 的 `next()` 状态迁移和 `verify()` 的 before/after 指纹。
 - **集成测试**：`herdr-service` 用 fake pane/screen 验证 pendingInput、blocked、队列提示、审批、回答。
 - **UI 测试**：统一 PromptCard 的问题/审批/兜底三种形态，桌面与手机。
-- **性能测试**：observe 帧率/字节、VT 内存、LRU 上限；记录基线。
+- **性能测试**：读屏调用频率、detection 兜底频率；不引入额外 observe 子进程。
 - **回归**：现有 1338 项测试；Phase 0/1 完成后 Claude/Pi 行为必须完全一致。
 
 ## 13. 风险与待确认
@@ -499,7 +450,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 3. 原生日志 schema 随 Codex/Claude 版本变化；adapter 需要版本探测与 fixture 更新机制。
 4. 终端审批文案/键位变化；Codex adapter 需要屏幕 golden 和版本标记。
 5. 统一 PromptCard 的迁移风险；Phase 0 先双写、后切换，避免一次性大改。
-6. TerminalMirror 的进程/内存成本；LRU 上限和 attach 策略必须可配置、可观测。
+6. 读屏兜底的时效性：`detection` 快照可能落后于实时屏幕，不能用来证明提示已消失。
 7. 不要为了“插件化”过度抽象：接口以当前真实差异为准，新增能力先落入具体 adapter，稳定后再提升为共享接口。
 
 ## 14. 验收标准
@@ -508,7 +459,7 @@ herdr terminal session observe <pane> --cols 120 --rows 40
 - Codex 的 `request_user_input_async` 显示为 Claude Code 式问题卡，支持多题、选项、自由输入。
 - `Queued follow-up inputs` 不再产生问答卡，状态保持 running，仍可继续排队。
 - Claude/Pi 现有问答、审批、信任行为不回退；全量测试通过。
-- TerminalMirror 只在需要的 Agent/场景 attach，稳态 ≤12 个镜像，内存/CPU 在预算内。
+- 读屏回退只使用 Herdr 的 `visible` / `detection`，不启动额外的 observe 子进程或虚拟终端。
 - 设计通过 Codex 审计，审计意见逐条处理或记录为后续决策。
 
 ## 15. 审计记录与修订
@@ -531,3 +482,47 @@ herdr terminal session observe <pane> --cols 120 --rows 40
    已把 observe 语义与窄屏裁剪验证前移到 Phase 0 和 §8.3 前置条件；验证通过前不把镜像作为回答正确性的保证，继续使用现有读屏路径。
 
 总体结论：建议沿适配器收口方向推进；实施前先补齐交互生命周期、回答安全契约和终端能力验证。
+
+## 16. Phase 1–4 实现状态（2026-11-16 收口）
+
+### Phase 1：回答运行路径
+
+- 新增 `server/agents/answer-dispatch.ts`：每步重新读屏，`next()` 一次只发一步，发送后重新读屏并 `verify()`；`applied/stale/unknown` 不伪造成功，超时与 `next()` 为空时不盲发。
+- `server/app.ts` 的 `/api/agents/:id/answer` 新路径在 `PendingInput.prompt` 可用、`promptId/contentKey/questionIndex` 与屏幕身份一致时，使用 `agentAdapter(kind).answer.begin()` + dispatcher；旧客户端/无法规划的选择保留 legacy。
+- `AnswerRequestV2` 字段进入生产路由与客户端请求：`requestId` 回执重放、同 id 并发合并、per-Agent 串行锁、`promptId/contentKey/questionIndex` 不匹配时 409 `prompt_changed`。
+- `server/agents/prompt-lifecycle.ts` 成为生产 `PromptRecord` 判定：answered / expired / pending 只由已回答、是否最新、屏幕是否仍显示该 prompt 决定；`herdr-service` 已消费。
+- Pi trust 与 Claude 2.1.325 safety check 都进入统一信任卡；Claude 通过箭头菜单从默认 `No, exit` 显式移到 `Yes, I trust this folder` 后才 Enter。
+
+### Phase 2：提示契约
+
+- `AgentPrompt` 移入 `shared/types.ts`；`PendingInput.prompt` 始终携带归一化提示，并显式输出 `kind`。
+- `Conversation.tsx` 只按 `prompt.kind`/`kind` 选择问题、审批、信任、终端卡；删除了 `callId === 'pi-trust'` 特判与 Agent kind 分支。
+- 旧快照无 prompt 时仍按扁平字段兜底一轮。
+- 信任卡标题使用 `prompt.title`（Claude 不再显示 Pi 文案），且不渲染原始终端画面；终端卡的六个快捷键在手机上为 44px。
+- 双端证据与再生成命令见 `docs/evidence/phase2-prompt-kinds/README.md`。
+
+### Phase 3：固定尺寸镜像（已移除）
+
+- 2026-11-17 已删除 `terminal-observer.ts`、`terminal-mirror.ts` 及其测试、`BETTER_HERDR_MIRROR` 开关和 `/api/runtime/mirrors` 接口。
+- 删除原因：固定 200×60 的 Ghostty 投影会与 Split 后的真实 PTY/屏幕不一致，并且每个 pane 额外维护 observe 子进程和 WASM 终端，等于维护第二份屏幕状态。
+- 现在 `agent.read --source visible` 失败时，改用 Herdr 官方 `agent.read --source detection` 底部缓冲区快照兜底；它只用于识别提示，不用于证明回答已生效。旧版 Herdr 不支持 detection 时保持无提示，不猜测。
+- 窄屏折行仍由适配器的 `joinWrapped` / 题目匹配处理，不再依赖虚拟列宽。
+
+### Phase 4：全量解析迁移
+
+- `shared/transcript.ts` 不再按 Agent kind 分支；图片/编辑/命令归一下放到 `{claude,codex,pi}/parse.ts`，generic 终端适配器通过 `agentTerminal(kind)` 进入生产路径，未知 kind 的 blocked 屏幕仍是安全的终端卡。
+- Codex 原生 `request_user_input_async` 有明确 answer（`answers/answer/responses/declined/cancelled`）时生成唯一只读 `interaction` 历史块；`{"accepted":true}` 只表示投递，仍是 pending 候选。
+- 已回答历史不会复活为待答卡；`herdr-service` 用 PromptRecord 过滤，消息流保留一次只读问题记录。
+
+### 收口决策与剩余边界
+
+- **屏幕是提示状态的权威（P2-1）**：`agentStatus` 不参与 PromptRecord 判定，也不再写进 evidence。Herdr 的 `queued` 可能晚于终端回答，队列提示本身是 noise；若以它为准会让已回答的问题短暂复活。读屏失败时该轮判 `expired`，下一轮恢复。设计 §7.1 的“blocked/queued 或屏幕可见”按此实现决策收窄为“原生完成结果 + 最新未取代 + 屏幕可见”。
+- **PromptRecord 覆盖范围（P2-3）**：Codex 原生 `request_user_input_async` 与 Claude interaction 都经 `promptRecords` 判定 pending/answered/expired；终端审批、Pi trust 和未解析终端卡是“当前屏幕检测”，由 adapter 的 `detectPrompt` 直接产生，不套用历史提示生命周期。
+- **Phase 4 的解析边界（P2-4）**：`shared/transcript.ts` 与共享 collector 已无 Agent kind 解析分支，generic 终端兜底已进入生产。`herdr-service.ts` 剩余的 kind 比较只用于刷新编排、模型底栏读取、Pi 屏幕优先级和 `pi-trust` wire 兼容，不再解析消息、工具或子代理。
+- **Codex 第二套生命周期（P2-2）**：`codexNativePromptStates` / `codexPendingNativePrompts` 已删除，PromptRecord 是唯一实现。
+- **读屏兜底（P2-6）**：`agent.read visible` 失败时使用 `detection` 快照，只用于识别；快照可能落后于实时屏幕，失败读本身也不能证明提示仍在。回答确认始终读实时屏幕。代码注释已标明该边界。
+
+### 已验证与未验证
+
+- 已验证：适配器/解析/transcript/服务层/app/UI 定向测试；真实 Codex 审批屏、真实 rollout、真实 observe 首帧；桌面 1280×900 + 手机 390×844 的四种卡片形态。最终全量测试与构建结果记录在本次交付报告中。
+- 未验证/保留：真实 Claude/Codex/Pi TUI 的回答时序与重绘节奏；`toggle`/纯导航键仍走 legacy；Claude 多选复核页最后 Enter 由 app 既有复核逻辑补发；读屏兜底不承担回答确认；超高/超长审批屏超过解析窗口会退回终端卡；题面被 TUI 截断的极端布局需真实样本。

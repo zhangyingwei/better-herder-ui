@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
-import type { Status } from '../../../shared/types.js';
 import { matchQuestionIndex, promptShape } from '../../question-menu.js';
-import type { AgentPrompt, AgentPromptOption, PromptRecord, TerminalPromptContext } from '../types.js';
+import type { AgentPrompt, AgentPromptOption, TerminalPromptContext } from '../types.js';
 
 /**
  * Codex prompt parsing: native `request_user_input_async` calls and the terminal
  * `Action Required` approval screen.
  *
  * Everything here is pure: rows are already-decoded JSONL objects and `screen` is
- * fixed-size plain text. Failures return `null` / an empty list rather than throw.
+ * plain text from Herdr's visible or detection snapshot. Failures return `null` / an empty list rather than throw.
  */
 
 const PROMPT_CALL = 'request_user_input_async';
@@ -170,75 +169,17 @@ export function codexNativePrompts(records: unknown[]): AgentPrompt[] {
   }
 }
 
-export interface CodexNativePromptContext {
-  /** Herdr status at the same moment; `queued` means blocked on input. */
-  agentStatus?: Status;
-  /** Fixed-size plain-text screen, when a TerminalMirror frame is available. */
-  screen?: string;
-}
-
-export interface CodexNativePromptState {
-  prompt: AgentPrompt;
-  at: number;
-  status: PromptRecord['status'];
-  evidence: { nativeResultSeen: boolean; screenSeen: boolean; agentWaiting: boolean };
-}
-
-/** `{"accepted":true}` only acknowledges the call; it does not mean the user answered. */
-function outputAnswered(output: unknown): boolean {
+/**
+ * `{"accepted":true}` only acknowledges the call; it does not mean the user answered.
+ * Shared with the row parser so the message stream and the prompt lifecycle agree on
+ * what an explicit answer is.
+ */
+export function codexOutputAnswered(output: unknown): boolean {
   const raw = decodeJson(output);
   const bag = asObject(raw);
   if (bag.answers !== undefined || bag.answer !== undefined || bag.responses !== undefined) return true;
   if (bag.declined === true || bag.cancelled === true || bag.canceled === true) return true;
   return false;
-}
-
-const outputRecords = (records: unknown[], callId: string, after: number): unknown[] => records
-  .slice(after + 1)
-  .filter(record => {
-    const payload = payloadOf(record);
-    return (asText(payload.type).endsWith('_output') || asText(payload.type).endsWith('_call_output'))
-      && asText(payload.call_id) === callId;
-  });
-
-/**
- * Decide which native prompts are still answerable.
- *
- * A printed question is history: it becomes `pending` only when the fixed VT still
- * shows it (or Codex is currently blocked on the latest one). An accepted-only tool
- * result is not an answer, and an older prompt superseded by a newer one expires.
- * Without live evidence the prompt stays history instead of resurfacing.
- */
-export function codexNativePromptStates(records: unknown[], context: CodexNativePromptContext = {}): CodexNativePromptState[] {
-  try {
-    const rows = asArray(records);
-    const collected = collectNativePrompts(rows);
-    // A visible terminal approval is the interaction Codex waits on now; any native
-    // question is superseded even if its old text is still above in the transcript.
-    const approvalOnScreen = context.screen
-      ? codexTerminalPrompt(context.screen, { agentStatus: 'queued', inputReady: false })
-      : null;
-    return collected.map(({ prompt, at }) => {
-      const nativeResultSeen = outputRecords(rows, prompt.id, at).some(record => outputAnswered(payloadOf(record).output));
-      const superseded = collected.some(other => other.at > at);
-      const screenSeen = context.screen ? codexScreenShowsPrompt(context.screen, prompt) : false;
-      const agentWaiting = context.agentStatus === 'queued';
-      const status: PromptRecord['status'] = nativeResultSeen ? 'answered'
-        : superseded ? 'expired'
-        : approvalOnScreen ? 'expired'
-        : screenSeen ? 'pending'
-        : agentWaiting ? 'pending'
-        : 'expired';
-      return { prompt, at, status, evidence: { nativeResultSeen, screenSeen, agentWaiting } };
-    });
-  } catch {
-    return [];
-  }
-}
-
-/** Convenience for the coordinator: only prompts that still carry live evidence. */
-export function codexPendingNativePrompts(records: unknown[], context: CodexNativePromptContext = {}): AgentPrompt[] {
-  return codexNativePromptStates(records, context).filter(state => state.status === 'pending').map(state => state.prompt);
 }
 
 // ---------------------------------------------------------------------------

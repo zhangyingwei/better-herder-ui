@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
-import type { Agent, AgentCapability, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, HistoryAnchor, Message, MessageBlock, PendingInput, PendingMessage, Project, Run, SlashCommand, Status } from '../../shared/types';
+import type { Agent, AgentCapability, AgentPrompt, AnswerOutcome, AnswerRequest, AnswerResponse, BackgroundTaskInfo, FileChange, FileEntry, HistoryAnchor, Message, MessageBlock, PendingInput, PendingMessage, Project, Run, SlashCommand, Status } from '../../shared/types';
 import { commandForm, commandOffered, parseTypedCommand } from '../../shared/commands';
 import { backgroundStatusLabel } from '../background-tasks';
 import { findFileReferences, parseFileReference } from '../file-links';
@@ -740,6 +740,18 @@ function withoutKeyHint(label: string, key?: string): string {
   return label.replace(new RegExp(`\\s*\\(${escaped}\\)\\s*$`, 'i'), '');
 }
 
+/**
+ * Pick the card shape from the adapter's normalized prompt. An unparsed prompt keeps the raw
+ * terminal card; a plan still answers through the question card. Only a payload without a
+ * prompt (an older server) falls back to its flattened kind or the questions it carries.
+ */
+function cardKind(promptKind: AgentPrompt['kind'] | undefined, pendingKind: PendingInput['kind'], questionCount: number): 'question' | 'approval' | 'trust' | 'terminal' {
+  if (!promptKind) return pendingKind ?? (questionCount ? 'question' : 'terminal');
+  if (promptKind === 'unknown') return 'terminal';
+  if (promptKind === 'approval' || promptKind === 'trust') return promptKind;
+  return 'question';
+}
+
 function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef }: {
   agentName: string;
   pendingInput: PendingInput;
@@ -763,12 +775,9 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   const [questionView, setQuestionView] = useState<number | null>(null);
   // Left/right arrows browse the other questions without answering them out of order.
   const [toggledOptions, setToggledOptions] = useState<string[]>([]);
-  const trustInput = pendingInput.callId === 'pi-trust';
   const pendingQuestions = pendingInput.questions ?? [];
-  // The server normalizes each adapter's prompt into one of four shapes. An older server
-  // sends no kind, so fall back to what the payload itself can support: parsed questions,
-  // the legacy Pi trust call, or the terminal screen as the last resort.
-  const kind = pendingInput.kind ?? (trustInput ? 'trust' : pendingQuestions.length ? 'question' : 'terminal');
+  // The normalized prompt is the contract; an Agent kind or a legacy wire id never picks the shape.
+  const kind = cardKind(pendingInput.prompt?.kind, pendingInput.kind, pendingQuestions.length);
   const isApproval = kind === 'approval';
   const isTrust = kind === 'trust';
   const structured = kind === 'question' || isTrust;
@@ -822,8 +831,16 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
     if (answering) return 'failed';
     setAnswering(marker); setAnswerError(''); setAnswerNotice(''); setRetry(null);
     // Every attempt gets a fresh id; a retry after an unknown outcome must re-read the question
-    // (the server refuses a stale promptId) instead of repeating a blind key press.
-    const payload: AnswerRequest = { ...input, requestId: createRequestId(), ...(pendingInput.promptId ? { promptId: pendingInput.promptId } : {}) };
+    // (the server refuses a stale promptId/contentKey) instead of repeating a blind key press.
+    // `contentKey` and `questionIndex` let the answer route prove it still acts on the asking the
+    // card rendered; the shared `AnswerRequest` type predates those V2 fields.
+    const payload: AnswerRequest & { contentKey?: string; questionIndex?: number } = {
+      ...input,
+      requestId: createRequestId(),
+      ...(pendingInput.promptId ? { promptId: pendingInput.promptId } : {}),
+      ...(pendingInput.contentKey ? { contentKey: pendingInput.contentKey } : {}),
+      ...(pendingInput.questionIndex !== undefined ? { questionIndex: pendingInput.questionIndex } : {}),
+    };
     const timeoutError = new Error('回答请求超时，可以重试或取消提问。');
     let timer = 0;
     try {
@@ -879,7 +896,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
   return <section className={`cv-pending cv-pending-inline cv-pending-${kind}`} aria-label={isApproval ? 'Agent 等待审批' : 'Agent 等待回答'} ref={anchorRef}>
     <div className="cv-pending-heading">
       <span className="cv-pending-dot" aria-hidden="true" />
-      <strong>{isApproval ? `${agentName} 正在等待审批` : isTrust ? 'Pi 需要信任这个项目目录' : `${agentName} 正在等待你的回答`}</strong>
+      <strong>{isApproval ? `${agentName} 正在等待审批` : isTrust ? pendingInput.prompt?.title ?? `${agentName} 需要确认项目目录信任` : `${agentName} 正在等待你的回答`}</strong>
       {questionCount > 1 && structured && <span className="cv-pending-count">问题 {Math.max(1, viewIndex + 1)} / {questionCount}</span>}
       <button type="button" className="cv-pending-cancel" title={isApproval ? '向 Agent 发送 Esc，拒绝这次审批' : isTrust ? '取消（不信任这个目录）' : '向 Agent 发送 Esc，取消这次提问'} disabled={!connected || !!answering} onClick={() => void answer({ cancel: true }, 'cancel')}>{answering === 'cancel' ? <span className="cv-spinner" /> : isApproval ? '取消审批' : '取消提问'}</button>
     </div>
@@ -929,7 +946,7 @@ function PendingAnswer({ agentName, pendingInput, connected, onAnswer, anchorRef
       {!viewingActive && <p className="cv-pending-lock">{viewIndex < activeQuestionIndex ? '这个问题的回答已经提交。' : '终端正在依次询问，请先回答前面的问题。'}</p>}
     </div>}
     {!isTerminal && pendingQuestions.length > 0 && !activeQuestion && <p className="cv-pending-wait" role="status"><span className="cv-spinner" />已回答，等待 Agent 继续…</p>}
-    {!isApproval && <TerminalFrame
+    {!isApproval && !isTrust && <TerminalFrame
       text={pendingInput.text ?? ''}
       keys={structured ? [] : QUESTION_KEYS}
       busy={answering}

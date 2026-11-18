@@ -160,35 +160,24 @@ export interface PendingTool { block: Extract<MessageBlock, { type: 'tool' }>; m
 /** Extensions a transcript preview can render; SVG stays out because it is active markup. */
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|bmp|avif|ico)$/i;
 const MAX_IMAGES = 8;
-/** Codex reaches view_image through its JS `exec` tool; only static object literals are reliable. */
-const EXEC_VIEW_IMAGE = /tools?\.view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
-const VIEW_IMAGE = /view_image\s*\(\s*\{\s*path\s*:\s*(["'`])([^"'`]+)\1/g;
 
 /**
- * The picture files a tool call read, in the log's own spelling. `raw` is the unparsed input,
- * which is the only place Codex's `exec` call keeps its JavaScript.
+ * Keep only static picture paths: a concatenated or interpolated path is not a file
+ * (`${` only appears in template strings), a path read twice keeps its first spelling,
+ * and one call never previews more than `MAX_IMAGES` pictures. Agent-agnostic by design;
+ * each adapter decides which tool calls hand it candidates (see `ImagePathReader`).
  */
-export function imageReadPaths(kind: string, name: string, input: Wire, raw: string): string[] {
-  const tool = name.toLowerCase(), paths: string[] = [];
-  if (kind === 'claude' && tool === 'read') {
-    const path = text(input.file_path || input.path);
-    if (path) paths.push(path);
-  } else if (kind === 'pi' && tool === 'read') {
-    const path = text(input.path || input.file_path);
-    if (path) paths.push(path);
-  } else if (kind === 'codex') {
-    if (tool === 'exec') {
-      for (const match of raw.matchAll(EXEC_VIEW_IMAGE)) paths.push(match[2]);
-      // Also matches the tail of the namespaced form above; the dedupe below removes that copy.
-      for (const match of raw.matchAll(VIEW_IMAGE)) paths.push(match[2]);
-    } else if (tool === 'view_image') {
-      const path = text(input.path || input.file_path);
-      if (path) paths.push(path);
-    }
-  }
-  // A concatenated or interpolated path is not a static file; `${` only appears in template strings.
-  return paths.filter((path, index) => !path.includes('${') && IMAGE_PATH.test(path) && paths.indexOf(path) === index).slice(0, MAX_IMAGES);
+export function staticImagePaths(candidates: string[]): string[] {
+  return candidates.filter((path, index) => !path.includes('${') && IMAGE_PATH.test(path) && candidates.indexOf(path) === index).slice(0, MAX_IMAGES);
 }
+
+/**
+ * Per-Agent extraction of the picture paths a tool call read, in the log's own spelling.
+ * `raw` is the unparsed input, which is where a JS-cell Agent (Codex `exec`) keeps its code.
+ * The collector accepts one through `CollectorOptions.imagePaths`; the shared layer never
+ * branches on the Agent kind.
+ */
+export type ImagePathReader = (name: string, input: Wire, raw: string) => string[];
 
 /**
  * The change behind a file card, in order of fidelity: the CLI's own structured patch,
@@ -216,7 +205,20 @@ export function fileChange(found: PendingTool, meta: Wire, path: string): FileCh
 }
 const normalisedTarget = (value: string): string => value.replace(/\\/g, '/').replace(/^\.\//, '');
 
-export function collector(input: TranscriptInput, sessionId: string, headerTime = '') {
+export interface CollectorOptions {
+  /** Agent-owned picture extraction; without it a tool call contributes no image block. */
+  imagePaths?: ImagePathReader;
+  /**
+   * The tool name whose call is a structured question card instead of a tool row. Agent-owned:
+   * the shared collector must not know which CLI spells it `AskUserQuestion`.
+   */
+  questionTool?: string;
+  /** Agent-owned synthetic user context (AGENTS.md, environment) that is not a chat turn. */
+  userContextOnly?: (text: string) => boolean;
+}
+
+export function collector(input: TranscriptInput, sessionId: string, headerTime = '', options: CollectorOptions = {}) {
+  const picturePaths = options.imagePaths ?? (() => []);
   const messages = new Map<string, Message>();
   /** The byte offset where each message first appears; paging uses the oldest record. */
   const offsets = new Map<string, number>();
@@ -251,7 +253,7 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
     const files = /^(write|edit|multiedit)$/i.test(toolName) && target ? [target]
       : /(?:^|\.)apply_patch$/.test(toolName) ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim()) : [];
     // Only editing tools keep their input: diffs are built from it when the result has no native patch.
-    const imagePaths = imageReadPaths(input.kind, toolName, inputArgs, patch);
+    const imagePaths = picturePaths(toolName, inputArgs, patch);
     // Codex records the outcome on the call itself; Claude/Pi carry no status and rely on the result row.
     const failed = /^(?:failed|error|cancelled)$/i.test(status);
     tools.set(id, { block: merged, message: owner, files, imagePaths, input: editing ? inputArgs : {}, name: toolName, patch: editing ? patch : '', failed });
@@ -323,12 +325,17 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
     if (block) block.answered = true;
   }
   function content(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, value: unknown) {
-    if (typeof value === 'string') { if (value) message(row, role, nativeId, [{ type: 'text', text: value }]); return; }
+    const synthetic = role === 'user' ? options.userContextOnly : undefined;
+    if (typeof value === 'string') {
+      if (value && !synthetic?.(value)) message(row, role, nativeId, [{ type: 'text', text: value }]);
+      return;
+    }
     for (const block of array(value)) {
+      if (synthetic && ['text', 'input_text'].includes(text(block.type)) && typeof block.text === 'string' && synthetic(block.text)) continue;
       if (['text', 'input_text', 'output_text'].includes(text(block.type)) && typeof block.text === 'string' && block.text) message(row, role, nativeId, [{ type: 'text', text: block.text }]);
       if (role === 'assistant' && block.type === 'thinking' && !block.redacted && text(block.thinking || block.text)) message(row, role, nativeId, [{ type: 'thinking', text: text(block.thinking || block.text) }]);
       if (role === 'assistant' && (block.type === 'tool_use' || block.type === 'toolCall')) {
-        if (text(block.name) === 'AskUserQuestion' && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
+        if (options.questionTool && text(block.name) === options.questionTool && interaction(row, nativeId, block.id, block.input || block.arguments)) continue;
         tool(row, nativeId, block.id, block.name, block.input || block.arguments);
       }
       if (block.type === 'tool_result') {
@@ -346,53 +353,3 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
   return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices, messageOffsets: () => Object.fromEntries(offsets) };
 }
 
-/** Decode the escapes Codex leaves in a raw JS tool argument before it becomes a label. */
-export function decodeJs(value: string): string {
-  return value.replace(/\\(["'`\\nrt])/g, (_match, char: string) => char === 'n' ? '\n' : char === 'r' ? '\r' : char === 't' ? '\t' : char);
-}
-const EXEC_CALL = /tools\.exec_command\(\{\s*(?:cmd|command)\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g;
-const PATCH_CALL = /tools\.apply_patch\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
-/**
- * Codex's `exec` tool is a JS cell, not JSON: the command lives inside
- * `tools.exec_command({cmd:"..."})`. Without lifting it out every call renders as a
- * bare `exec`, indistinguishable from the next one.
- */
-export function codexExecSummary(source: string): string {
-  const commands = [...source.matchAll(EXEC_CALL)]
-    .map(match => decodeJs(match[1] ?? match[2] ?? match[3] ?? '').replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-  if (commands.length) {
-    const first = commands[0].length > 120 ? `${commands[0].slice(0, 120)}…` : commands[0];
-    return commands.length > 1 ? `${first} +${commands.length - 1}` : first;
-  }
-  const patch = PATCH_CALL.exec(source);
-  if (patch) {
-    const files = [...decodeJs(patch[1] ?? patch[2] ?? '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim());
-    if (files.length) return files.length > 1 ? `${files[0]} +${files.length - 1}` : files[0];
-  }
-  const image = /tools\.view_image\(\{\s*path\s*:\s*"([^"]+)"\s*[,}]/.exec(source)?.[1];
-  if (image) return image;
-  const stdin = /tools\.write_stdin\(\{[^}]*?session_id\s*:\s*(\d+)/.exec(source)?.[1];
-  if (stdin) return `session ${stdin}`;
-  // An unrecognized JS cell stays unnamed rather than echoing a line of code.
-  return '';
-}
-
-/** Normalize a Codex tool call's raw input into the fields the shared collector reads. */
-export function codexCallInput(name: string, raw: unknown): Wire {
-  const parsed = argumentsOf(raw);
-  if (typeof raw !== 'string') return parsed;
-  if (name === 'exec') {
-    const summary = codexExecSummary(raw);
-    return summary ? { ...parsed, command: summary } : parsed;
-  }
-  if (name === 'wait') {
-    const cell = text(parsed.cell_id);
-    return cell ? { ...parsed, command: `cell ${cell}` } : parsed;
-  }
-  if (name === 'wait_agent') {
-    const timeout = Number(parsed.timeout_ms);
-    return { ...parsed, command: Number.isFinite(timeout) && timeout > 0 ? `等待 ${timeout}ms` : '等待子代理' };
-  }
-  return parsed;
-}

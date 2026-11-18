@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
@@ -10,7 +11,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
-import type { AgentCapability, AnswerRequest, SlashCommand } from '../shared/types.js';
+import type { AgentCapability, AgentPrompt, AnswerRequest, SlashCommand } from '../shared/types.js';
+
+/** The answer route's V2 identity fields ride on `AnswerRequest` before the shared type catches up. */
+type AnswerPayload = AnswerRequest & { contentKey?: string; questionIndex?: number };
 
 const filename = fileURLToPath(new URL('../src/components/Conversation.tsx', import.meta.url));
 const compiled: { exports: Record<string, any> } = { exports: {} };
@@ -59,13 +63,19 @@ test('only the selected agent messages and runs are rendered', () => {
 });
 
 test('Pi trust is one confirmation choice, never a terminal card', () => {
+  const questions = [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }];
+  const prompt: AgentPrompt = {
+    id: 'pi-trust-screen', kind: 'trust', title: 'Pi 需要信任这个项目目录', questions, allowCancel: false, source: 'terminal', confidence: 'parsed',
+  };
   const html = render({
     agent: {
       id: 'a', panelId: 'p', parentAgentId: null, kind: 'pi', name: 'Pi', status: 'idle', model: '', reasoning: '',
       inputReady: false, readOnlyReason: 'Pi 正在等待目录信任确认。',
-      pendingInput: { callId: 'pi-trust', questions: [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }] },
+      // The wire id stays for old answer routes, but the card shape comes from the prompt.
+      pendingInput: { callId: 'pi-trust', kind: 'trust', questions, prompt },
     },
   });
+  assert.match(html, /cv-pending-trust/, 'the card is the trust shape');
   assert.match(html, /Pi 需要信任这个项目目录/);
   assert.match(html, /信任此目录/);
   assert.doesNotMatch(html, /发送回答/, 'a trust menu never accepts free text');
@@ -356,6 +366,16 @@ test('a refused typed action keeps its surface and explains why on both layouts'
   }
 });
 
+test('a legacy trust snapshot without a prompt still names its Agent', () => {
+  const questions = [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', custom: false, options: [{ label: '信任此目录' }] }];
+  const html = render({
+    agent: { ...props().agent, kind: 'pi', name: 'Pi', status: 'queued', inputReady: false, pendingInput: { kind: 'trust', callId: 'pi-trust', questions } },
+  });
+  assert.match(html, /cv-pending-trust/);
+  assert.match(html, /Pi 需要确认项目目录信任/, 'the fallback heading still says who is asking');
+  assert.doesNotMatch(html, /aria-label="终端当前画面"/, 'legacy trust never exposes the raw screen either');
+});
+
 test('a blocked Agent shows the terminal question and answer controls', () => {
   const agent = { ...props().agent, status: 'queued' as const, inputReady: false, readOnlyReason: 'Agent 正在等待审批或回答，请在下方直接处理。', pendingInput: { text: 'Do you want to proceed?\n  1. Yes\n  2. No' } };
   const html = render({ agent });
@@ -461,6 +481,63 @@ test('a terminal-kind prompt keeps the screen and keys without inventing options
   assert.match(html, /aria-label="快捷回答"/);
   assert.doesNotMatch(html, /cv-pending-options/, 'the fallback never dresses the screen up as a question');
   assert.doesNotMatch(html, /cv-pending-approval/);
+});
+
+test('card shapes come from prompt.kind, never from the Agent kind or a legacy callId', () => {
+  const makePrompt = (kind: AgentPrompt['kind'], patch: Partial<AgentPrompt> = {}): AgentPrompt => ({
+    id: `${kind}-prompt`, kind, title: 'prompt title', questions: [], allowCancel: true, source: 'native', confidence: 'exact', ...patch,
+  });
+  const agentFor = (kind: 'claude' | 'codex' | 'pi', pendingInput: ConversationProps['agent']['pendingInput']) =>
+    ({ ...props().agent, kind, status: 'queued' as const, inputReady: false, pendingInput });
+
+  // Question: the Agent is Pi and the wire callId is still `pi-trust`; only the prompt matters.
+  const questionOptions = [{ header: 'Route', question: 'PROMPT_KIND_QUESTION', options: [{ label: 'Fast' }] }];
+  const question = render({ agent: agentFor('pi', {
+    callId: 'pi-trust', questions: questionOptions,
+    prompt: makePrompt('question', { questions: questionOptions }),
+  }) });
+  assert.match(question, /cv-pending-question/);
+  assert.match(question, /PROMPT_KIND_QUESTION/);
+  assert.match(question, /aria-label="回答内容"/);
+  assert.doesNotMatch(question, /Pi 需要信任这个项目目录/, 'the legacy callId no longer selects the trust card');
+
+  // Approval: a Claude Agent still gets the approval form the prompt asks for.
+  const approvalQuestion = [{ question: 'PROMPT_KIND_APPROVAL', options: [{ label: '允许一次', key: 'y' }] }];
+  const approval = render({ agent: agentFor('claude', {
+    context: { reason: 'PROMPT_KIND_REASON', command: 'npm run build' }, questions: approvalQuestion,
+    prompt: makePrompt('approval', {
+      title: 'Run command', context: { reason: 'PROMPT_KIND_REASON', command: 'npm run build' },
+      questions: approvalQuestion,
+    }),
+  }) });
+  assert.match(approval, /cv-pending-approval/);
+  assert.match(approval, /PROMPT_KIND_REASON/);
+  assert.match(approval, /npm run build/);
+  assert.match(approval, />y</);
+  assert.doesNotMatch(approval, /aria-label="回答内容"/);
+
+  // Trust: a Codex Agent with an unrelated callId still gets the single trust choice.
+  const trustQuestion = [{ header: 'Pi', question: '信任此目录？', custom: false, options: [{ label: '信任此目录' }] }];
+  const trust = render({ agent: agentFor('codex', {
+    callId: 'some-other-call', questions: trustQuestion,
+    prompt: makePrompt('trust', { title: 'Pi 需要信任这个项目目录', questions: trustQuestion }),
+  }) });
+  assert.match(trust, /cv-pending-trust/);
+  assert.match(trust, /Pi 需要信任这个项目目录/);
+  assert.match(trust, /信任此目录/);
+  assert.doesNotMatch(trust, /发送回答/);
+  assert.doesNotMatch(trust, /aria-label="终端当前画面"/);
+
+  // Terminal fallback: an unparsed prompt keeps the screen and keys, never a fake option list.
+  const terminal = render({ agent: agentFor('claude', {
+    text: 'PROMPT_KIND_TERMINAL\n  1. Yes',
+    prompt: makePrompt('unknown', { context: { text: 'PROMPT_KIND_TERMINAL\n  1. Yes' } }),
+  }) });
+  assert.match(terminal, /cv-pending-terminal/);
+  assert.match(terminal, /aria-label="终端当前画面"/);
+  assert.match(terminal, /PROMPT_KIND_TERMINAL/);
+  assert.match(terminal, /aria-label="快捷回答"/);
+  assert.doesNotMatch(terminal, /cv-pending-options/);
 });
 
 test('user slash commands render as a compact chip', () => {
@@ -771,12 +848,13 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       });
       const show = (promptId: string, contentKey?: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: pending(promptId, contentKey) })})`);
       const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       const card = app.page.locator('.cv-pending-inline');
 
       // Submitting: the card stays, the clicked option spins, and the payload carries the identity.
-      await show('abcdef0123456789');
+      await show('abcdef0123456789', '1111111111111111');
       await card.waitFor();
+      await captureCard(card, width === 390 ? 'question-mobile.png' : 'question-desktop.png');
       await queue({ outcome: 'delivered', delay: 250 });
       await card.locator('.cv-pending-options button').first().click();
       await card.locator('.cv-spinner').first().waitFor({ timeout: 2000 });
@@ -784,12 +862,14 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
       const first = (await answers())[0];
       assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.contentKey, '1111111111111111', `${width}px: the payload echoes the asking it rendered`);
+      assert.equal(first.questionIndex, 0, `${width}px: the payload names the question it answers`);
       assert.equal(first.option, 0);
       assert.ok(first.requestId, 'every attempt carries its own request id');
       assert.match(first.requestId, /^[0-9a-f][0-9a-f-]{35}$/);
 
       // Unknown: the card and options stay, and retry sends the current prompt with a new id.
-      await show('fedcba9876543210');
+      await show('fedcba9876543210', '2222222222222222');
       await card.locator('.cv-pending-options button').nth(1).waitFor();
       await queue({ error: { message: '无法确认回答是否生效。', status: 502, code: 'answer_unknown' } });
       await card.locator('.cv-pending-options button').nth(1).click();
@@ -797,12 +877,14 @@ test('question answers distinguish submitting, delivered, unknown, stale and han
       assert.equal(await card.locator('.cv-pending-retry').count(), 1, `${width}px: unknown must offer a retry`);
       assert.equal(await card.locator('.cv-pending-options button').count(), 2, 'options remain after an unknown outcome');
       const beforeRetry = (await answers()).length;
-      await show('0123456789abcdef');
+      await show('0123456789abcdef', '2222222222222222');
       await queue({ outcome: 'delivered' });
       await card.locator('.cv-pending-retry').click();
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
       const retried = (await answers())[beforeRetry];
       assert.equal(retried.promptId, '0123456789abcdef', 'a retry reads the current prompt');
+      assert.equal(retried.contentKey, '2222222222222222', `${width}px: a retry carries the current asking`);
+      assert.equal(retried.questionIndex, 0, `${width}px: a retry keeps the question index`);
       assert.notEqual(retried.requestId, first.requestId, 'a retry is a new attempt');
 
       // Stale: explain the refresh without claiming the question was answered.
@@ -844,7 +926,7 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       const approval = (promptId: string) => ({
         ...props().agent, status: 'queued' as const, inputReady: false,
         pendingInput: {
-          kind: 'approval' as const, callId: 'codex-approval', promptId, contentKey: 'approval-content', questionIndex: 0, verified: true,
+          kind: 'approval' as const, callId: 'codex-approval', promptId, contentKey: 'aaaaaaaaaaaaaaaa', questionIndex: 0, verified: true,
           context: { reason: 'APPROVAL_REASON 需要写入构建产物。', command },
           questions: [{ question: 'APPROVAL_QUESTION 允许执行吗？', options: [
             { label: '允许一次', key: 'y' },
@@ -855,11 +937,12 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       });
       const show = (promptId: string) => app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: approval(promptId) })})`);
       const queue = (value: unknown) => app.page.evaluate(`window.qa.answerQueue.push(${JSON.stringify(value)})`);
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       const card = app.page.locator('.cv-pending-inline');
 
       await show('abcdef0123456789');
       await card.waitFor();
+      await captureCard(card, mobile ? 'approval-mobile.png' : 'approval-desktop.png');
       assert.match(await card.innerText(), /APPROVAL_REASON/);
       assert.match(await card.innerText(), /APPROVAL_QUESTION/);
       assert.equal(await card.locator('.cv-pending-key').count(), 2, `${width}px: every option shows its direct key`);
@@ -889,6 +972,8 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       const first = (await answers())[0];
       assert.equal(first.option, 0, `${width}px: an approval sends the chosen option`);
       assert.equal(first.promptId, 'abcdef0123456789');
+      assert.equal(first.contentKey, 'aaaaaaaaaaaaaaaa', `${width}px: an approval echoes its asking`);
+      assert.equal(first.questionIndex, 0, `${width}px: an approval names its question index`);
       assert.equal(first.answered, 0);
       assert.match(first.requestId ?? '', /^[0-9a-f][0-9a-f-]{35}$/);
       await card.getByText('已回答，等待 Agent 继续…').waitFor();
@@ -905,7 +990,51 @@ test('an approval card answers by option on desktop and phone', { timeout: 90000
       await app.page.keyboard.press('Enter');
       await app.page.waitForFunction('window.qa.answers.length === 3');
       assert.equal((await answers())[2].promptId, 'fedcba9876543210', `${width}px: the retry reads the current approval`);
+      assert.equal((await answers())[2].contentKey, 'aaaaaaaaaaaaaaaa', `${width}px: the retry keeps the asking identity`);
+      assert.equal((await answers())[2].questionIndex, 0, `${width}px: the retry keeps the question index`);
       assert.notEqual((await answers())[2].requestId, first.requestId, 'the retry is a new attempt');
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a trust prompt is one readable choice on desktop and phone', { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const questions = [{ header: 'Pi', question: 'Pi 需要信任这个项目目录才能开始', custom: false, options: [{ label: '信任此目录', description: '与 Pi 菜单中的 Trust 相同' }] }];
+      const prompt: AgentPrompt = {
+        id: 'trust-screen', kind: 'trust', title: 'Pi 需要信任这个项目目录', questions, allowCancel: false, source: 'terminal', confidence: 'parsed',
+      };
+      const agent = {
+        ...props().agent, kind: 'pi' as const, name: 'Pi', status: 'queued' as const, inputReady: false,
+        pendingInput: { kind: 'trust' as const, callId: 'pi-trust', promptId: 'trust-screen', contentKey: 'cccccccccccccccc', questions, prompt },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const card = app.page.locator('.cv-pending-inline');
+      await card.waitFor();
+      assert.match(await card.innerText(), /Pi 需要信任这个项目目录/, `${width}px: the trust heading is readable`);
+      assert.match(await card.innerText(), /信任此目录/, `${width}px: the single trust option is readable`);
+      assert.match(await card.innerText(), /与 Pi 菜单中的 Trust 相同/, `${width}px: the option keeps its explanation`);
+      assert.equal(await card.locator('.cv-pending-answer').count(), 0, `${width}px: trust never accepts free text`);
+      assert.equal(await card.locator('[aria-label="终端当前画面"]').count(), 0, `${width}px: trust never falls back to the raw screen`);
+      assert.equal(await card.locator('.cv-pending-key').count(), 0, `${width}px: trust has no approval shortcut badges`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the card stays inside the viewport`);
+      const option = card.locator('.cv-pending-options button').first();
+      const box = (await option.boundingBox())!;
+      assert.ok(box.width > 0 && box.height >= (mobile ? 44 : 34), `${width}px: the option keeps a readable touch/click target (${box.height}px)`);
+      assert.ok(await option.evaluate(node => node.scrollWidth <= node.clientWidth), `${width}px: the trust label is not clipped`);
+
+      await option.click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
+      assert.equal(answer.option, 0, `${width}px: trust sends its only option`);
+      assert.equal(answer.answered, 0);
+      assert.equal(answer.promptId, 'trust-screen', `${width}px: the card echoes the verified prompt identity`);
+      assert.equal(answer.contentKey, 'cccccccccccccccc', `${width}px: the card echoes the asking it rendered`);
+      assert.equal(answer.questionIndex, undefined, `${width}px: no question index is invented when the server sent none`);
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
       assert.deepEqual(app.errors, []);
     } finally { await app.close(); }
   }
@@ -923,7 +1052,7 @@ test('phones submit a free-text answer only from its button', { timeout: 60000 }
       const form = app.page.locator('.cv-pending-answer');
       await form.waitFor();
       const input = form.locator('input');
-      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerRequest[]>;
+      const answers = () => app.page.evaluate('window.qa.answers') as Promise<AnswerPayload[]>;
       await input.fill('自由回答');
       await input.press('Enter');
       if (mobile) {
@@ -1005,6 +1134,96 @@ test('the composer @ list groups conversations above files and inserts a pane re
 });
 
 /** Serve the real composer so the add menu, picker and uploads run in a browser. */
+/** `CAPTURE_PROMPT_EVIDENCE=1` regenerates the documented card screenshots. */
+const evidenceDir = process.env.CAPTURE_PROMPT_EVIDENCE
+  ? fileURLToPath(new URL('../docs/evidence/phase2-prompt-kinds/', import.meta.url))
+  : null;
+async function captureCard(card: import('playwright').Locator, name: string) {
+  if (!evidenceDir) return;
+  mkdirSync(evidenceDir, { recursive: true });
+  await card.screenshot({ path: join(evidenceDir, name) });
+}
+
+test("Claude's safety check keeps both explicit choices on desktop and phone", { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const questions = [{ header: 'Claude Code', question: 'Quick safety check: Is this a project you created or one you trust?', custom: false, options: [
+        { label: 'No, exit', description: '退出这次启动' },
+        { label: 'Yes, I trust this folder', description: '信任这个项目目录' },
+      ] }];
+      const prompt: AgentPrompt = {
+        id: 'claude-safety', kind: 'trust', title: 'Claude Code 安全确认', questions, allowCancel: false, source: 'terminal', confidence: 'parsed',
+      };
+      const agent = {
+        ...props().agent, kind: 'claude' as const, name: 'Claude Code', status: 'queued' as const, inputReady: false,
+        pendingInput: { kind: 'trust' as const, callId: 'claude-safety', promptId: 'claude-safety', contentKey: 'dddddddddddddddd', questions, prompt, text: 'Do you trust the files in this folder?\nRAW_SAFETY_SCREEN_SHOULD_NOT_RENDER' },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const card = app.page.locator('.cv-pending-inline');
+      await card.waitFor();
+      assert.match(await card.innerText(), /Claude Code 安全确认/, `${width}px: the safety heading is readable`);
+      assert.match(await card.innerText(), /No, exit/, `${width}px: the safe exit stays visible`);
+      assert.match(await card.innerText(), /Yes, I trust this folder/, `${width}px: the trust choice keeps the CLI wording`);
+      assert.equal(await card.getByText('RAW_SAFETY_SCREEN_SHOULD_NOT_RENDER').count(), 0, `${width}px: the raw safety screen stays out of the card`);
+      assert.equal(await card.locator('.cv-pending-answer').count(), 0, `${width}px: trust never accepts free text`);
+      assert.equal(await card.locator('.cv-pending-key').count(), 0, `${width}px: trust has no approval shortcut badges`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the card stays inside the viewport`);
+      assert.equal(await card.locator('.cv-pending-options button').count(), 2, `${width}px: both CLI choices render`);
+      for (const option of await card.locator('.cv-pending-options button').all()) {
+        const box = (await option.boundingBox())!;
+        assert.ok(box.width > 0 && box.height >= (mobile ? 44 : 34), `${width}px: each choice keeps a readable target (${box.height}px)`);
+        assert.ok(await option.evaluate(node => node.scrollWidth <= node.clientWidth), `${width}px: the choice label is not clipped`);
+      }
+      await captureCard(card, mobile ? 'trust-mobile.png' : 'trust-desktop.png');
+
+      await card.locator('.cv-pending-options button').nth(1).click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
+      assert.equal(answer.option, 1, `${width}px: the second choice is the trust option`);
+      assert.equal(answer.promptId, 'claude-safety', `${width}px: the card echoes the verified prompt identity`);
+      assert.equal(answer.contentKey, 'dddddddddddddddd', `${width}px: the card echoes the asking it rendered`);
+      await card.getByText('已回答，等待 Agent 继续…').waitFor();
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a terminal-kind prompt keeps its screen and keys usable on desktop and phone', { timeout: 90000 }, async () => {
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height);
+    try {
+      const agent = {
+        ...props().agent, kind: 'claude' as const, name: 'Claude Code', status: 'queued' as const, inputReady: false,
+        pendingInput: { kind: 'terminal' as const, text: 'Pick a model:\n❯ 1. Fast\n  2. Careful\nTERMINAL_ONLY_SCREEN' },
+      };
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent })})`);
+      const card = app.page.locator('.cv-pending-inline');
+      await card.waitFor();
+      assert.match(await card.innerText(), /TERMINAL_ONLY_SCREEN/, `${width}px: the unparsed screen stays readable`);
+      assert.equal(await card.locator('.cv-pending-approval').count(), 0, `${width}px: a terminal card is never dressed up as approval`);
+      assert.equal(await card.locator('.cv-pending-options').count(), 0, `${width}px: no options are invented`);
+      assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0, `${width}px: no nested buttons`);
+      assert.equal(await app.page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, `${width}px: the screen stays inside the viewport`);
+      const keys = card.locator('[aria-label="快捷回答"] button');
+      assert.equal(await keys.count(), 6, `${width}px: every quick key is available`);
+      if (mobile) {
+        const box = (await keys.first().boundingBox())!;
+        assert.ok(box.height >= 40, `phone keys stay thumb sized (${box.height}px)`);
+      }
+      await captureCard(card, mobile ? 'terminal-mobile.png' : 'terminal-desktop.png');
+
+      await keys.filter({ hasText: '↓' }).click();
+      await app.page.waitForFunction('window.qa.answers.length === 1');
+      const answer = ((await app.page.evaluate('window.qa.answers')) as AnswerPayload[])[0]!;
+      assert.deepEqual(answer.keys, ['down'], `${width}px: the quick key sends the CLI key, not text`);
+      assert.equal(answer.promptId, undefined, `${width}px: an unparsed screen has no prompt identity to echo`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
 async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}) {
   const bundle = await build({
     stdin: { contents: `

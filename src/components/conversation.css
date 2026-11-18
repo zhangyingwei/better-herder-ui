@@ -662,6 +662,7 @@ details.cv-teammate > summary { cursor: pointer; }
   .cv-pending-options button { padding: 12px; }
   .cv-pending-options strong { font-size: calc(14.5px * var(--cv-text-scale)); }
   .cv-pending-option-text > span { font-size: calc(12.5px * var(--cv-text-scale)); }
+  .cv-pending-keys button { min-width: 44px; height: 44px; padding: 0 12px; }
   .cv-pending-answer input { height: 42px; font-size: max(16px, var(--text-xl)); }
   .cv-pending-answer button { height: 42px; }
   .cv-pending-submit { width: 100%; min-height: 44px; margin-top: 12px; }

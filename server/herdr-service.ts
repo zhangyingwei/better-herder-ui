@@ -1,22 +1,28 @@
 import { EventEmitter } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentCapability, BackgroundTaskInfo, Message, Panel, PendingAgentConfig, PendingInput, Project, Run, Session, Snapshot, TerminalPane, WorkspaceInfo } from '../shared/types.js';
 import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
-import { codexSessions as defaultCodexSessions, readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
+import { codexSessions as defaultCodexSessions, createTranscriptReader, readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
 import type { CodexSessionIndex } from './codex-sessions.js';
 import { samePath } from './native-path.js';
+import { codexHomeForProcess } from './codex-home.js';
+import { codexThreadsForCwd, defaultCodexHome, type CodexThreadRef } from './codex-threads.js';
+import { codexScreenCandidate, matchCodexScreen, normalizeDisplay, promptMatchesScreenAnchor, screenPromptAnchors, type CodexScreenCandidate } from './agents/codex/session-match.js';
 import { createBrowserPaneDiscovery, type BrowserPaneDiscovery } from './browser-panes.js';
 import { projectSnapshot, TRANSPORT_CHILD_WINDOW, TRANSPORT_WINDOW, type WindowOffsets } from './transport-window.js';
 import { matchQuestionIndex, promptShape, shapeKey, type PromptShape } from './question-menu.js';
-import { agentAdapter } from './agents/index.js';
+import { agentAdapter, agentTerminal } from './agents/index.js';
 import type { AgentPrompt } from './agents/types.js';
+import { pendingPrompt, promptRecords } from './agents/prompt-lifecycle.js';
 import { promptToPendingInput, terminalFallbackPrompt } from './agents/shared/pending.js';
 const exec = promisify(execFile);
+/** Bound rollout parsing per pane; an older thread beyond it stays on the terminal. */
+const MAX_SCREEN_CANDIDATES = 8;
 export interface HerdrTransport extends EventEmitter { call<T = any>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T>; close(): void; readonly connected: boolean }
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
@@ -85,6 +91,15 @@ async function canonicalPath(value: string) {
 const paneRootPath = (pane: HerdrPane) => absolutePath(pane.cwd) || absolutePath(pane.foreground_cwd);
 /** Where the pane's foreground process works; an Agent may have moved into another checkout. */
 const paneWorkingPath = (pane: HerdrPane) => absolutePath(pane.foreground_cwd) || absolutePath(pane.cwd);
+/** Injectable Codex screen-binding facts; production uses Herdr, ps/proc and Codex's state store. */
+export interface CodexScreenDeps {
+  processes(paneId: string): Promise<{ pid: number; argv?: string[] }[]>;
+  home(pid: number, argv: readonly string[]): Promise<string | null>;
+  threads(home: string, cwd: string): CodexThreadRef[];
+  /** Optional candidate read; production uses a reader rooted at the pane's own CODEX_HOME. */
+  transcript?(home: string, thread: CodexThreadRef, pane: HerdrPane): Promise<AgentTranscript>;
+}
+
 export class HerdrService extends EventEmitter {
   private native?: NativeSnapshot;
   private timer?: ReturnType<typeof setInterval>;
@@ -112,6 +127,14 @@ export class HerdrService extends EventEmitter {
    * pane lives so an idle Agent keeps its history.
    */
   private codexFallback = new Map<string, { session: string; cwd: string }>();
+  /** Screen-matched Codex threads for panes Herdr cannot identify; weak evidence, never written back to Herdr. */
+  private codexScreenBindings = new Map<string, { session: string; path: string; processes: string; cwd: string; at: number }>();
+  /** One screen match per pane per refresh window; the result is null when nothing is proven. */
+  private codexScreenChecks = new Map<string, { identity: string; at: number; result: { session: string; path: string } | null }>();
+  private codexScreens = new Map<string, { at: number; text: string }>();
+  private paneProcessCache = new Map<string, { at: number; list: { pid: number; argv?: string[] }[] }>();
+  /** One transcript reader per Codex store, so a custom CODEX_HOME still resolves its own rollouts. */
+  private codexReaders = new Map<string, ReturnType<typeof createTranscriptReader>>();
   /** Keep the last confirmed value while a turn hides the footer or the native log. */
   private lastKnown = new Map<string, { model?: string; reasoning?: string }>();
   /** Model/effort changes requested in the composer; applied after the current turn ends. */
@@ -156,7 +179,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private codexDeps?: CodexScreenDeps) {
     super();
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -254,6 +277,147 @@ export class HerdrService extends EventEmitter {
       .digest('hex').slice(0, 16);
     return { promptId, contentKey, shape, questionIndex };
   }
+  /** Herdr's foreground processes for a pane; the official source for pid, argv and cwd. */
+  private async paneProcesses(paneId: string): Promise<{ pid: number; argv?: string[] }[]> {
+    if (this.codexDeps) return this.codexDeps.processes(paneId);
+    const cached = this.paneProcessCache.get(paneId);
+    if (cached && Date.now() - cached.at < 5000) return cached.list;
+    let list: { pid: number; argv?: string[] }[] = [];
+    try {
+      const info = await this.api.call<any>('pane.process_info', { pane_id: paneId });
+      const processes = info?.process_info?.foreground_processes;
+      if (Array.isArray(processes)) {
+        list = processes.flatMap((item: any) => typeof item?.pid === 'number'
+          ? [{ pid: item.pid, ...(Array.isArray(item.argv) ? { argv: item.argv.map(String) } : {}) }]
+          : []);
+      }
+    } catch { list = []; }
+    this.paneProcessCache.set(paneId, { at: Date.now(), list });
+    return list;
+  }
+
+  /** The pane's recent screen, preferring unwrapped lines; visible is the fallback while busy. */
+  private async codexScreen(paneId: string): Promise<string> {
+    const cached = this.codexScreens.get(paneId);
+    if (cached && Date.now() - cached.at < 2500) return cached.text;
+    let text = '';
+    try {
+      text = await this.readScreen(paneId, 'recent_unwrapped');
+    } catch {
+      // Unwrapped scrollback is rejected while a turn is changing the screen; visible still
+      // carries the current transcript and the composer.
+      try { text = await this.readScreen(paneId, 'visible'); } catch { text = ''; }
+    }
+    this.codexScreens.set(paneId, { at: Date.now(), text });
+    return text;
+  }
+
+  private async readScreen(paneId: string, source: 'recent_unwrapped' | 'visible' | 'detection'): Promise<string> {
+    const read = await this.api.call<any>('agent.read', { target: paneId, source, lines: 400, format: 'text', strip_ansi: true });
+    return String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
+  }
+
+  /**
+   * Recognition fallback when a live read fails: Herdr's own detection snapshot is the
+   * bottom buffer its screen detector uses, so it has the same provenance as the status
+   * the adapter is reacting to. It can identify a prompt, never prove an answer applied.
+   * An older Herdr without detection simply yields no prompt instead of inventing one.
+   */
+  private async fallbackPromptScreen(paneId: string): Promise<string> {
+    try { return await this.readScreen(paneId, 'detection'); } catch { return ''; }
+  }
+
+  /** Read one screen-matched rollout from the store its pane's Codex process actually uses. */
+  private async codexReader(home: string, thread: CodexThreadRef, cwd: string, pane: HerdrPane): Promise<AgentTranscript> {
+    const root = join(home, 'sessions');
+    let reader = this.codexReaders.get(root);
+    if (!reader) {
+      reader = createTranscriptReader({ codex: root });
+      this.codexReaders.set(root, reader);
+      if (this.codexReaders.size > 8) this.codexReaders.delete(this.codexReaders.keys().next().value!);
+    }
+    return reader({ kind: 'codex', session: { kind: 'path', value: thread.path }, cwd, agentId: pane.pane_id, panelId: pane.tab_id });
+  }
+
+  /**
+   * A Codex session matched by the pane's own screen.
+   *
+   * Herdr's shared-daemon Codex can lose `agent_session`; the screen is rendered in this
+   * pane, so it is pane-specific evidence. Candidates come from Codex's own thread store;
+   * the match is unique and never uses cwd recency. The result stays an internal hint and
+   * is not reported back to Herdr as a native session.
+   */
+  private async codexScreenSession(pane: HerdrPane, peers: readonly HerdrPane[], claimed: ReadonlySet<string>): Promise<{ session: string; path: string } | null> {
+    const cwd = pane.cwd || pane.foreground_cwd;
+    if (!cwd) return null;
+    const processes = await this.paneProcesses(pane.pane_id);
+    // Without the pane's foreground process we cannot prove the store or the process lifetime.
+    if (!processes.length) return null;
+    const processKey = processes.map(item => item.pid).sort((left, right) => left - right).join(',');
+    const identity = `${processKey}\u0000${resolve(cwd)}`;
+    const checked = this.codexScreenChecks.get(pane.pane_id);
+    if (checked && checked.identity === identity && Date.now() - checked.at < 2500) return checked.result;
+    const home = (await (this.codexDeps ? this.codexDeps.home(processes[0]!.pid, processes[0]!.argv ?? []) : codexHomeForProcess(processes[0]!.pid, processes[0]!.argv ?? []))) ?? defaultCodexHome();
+    let threads: CodexThreadRef[] = [];
+    try { threads = (this.codexDeps ? this.codexDeps.threads(home, cwd) : codexThreadsForCwd(home, cwd)).filter(thread => !claimed.has(thread.id)); } catch { threads = []; }
+    const record = (result: { session: string; path: string } | null) => {
+      this.codexScreenChecks.set(pane.pane_id, { identity, at: Date.now(), result });
+      return result;
+    };
+    if (!threads.length) return record(null);
+    const peerScreens: string[] = [];
+    for (const peer of peers) {
+      if (peer.pane_id === pane.pane_id || peer.agent !== 'codex' || !peer.cwd || !samePath(peer.cwd, cwd)) continue;
+      const text = await this.codexScreen(peer.pane_id);
+      if (text) peerScreens.push(text);
+    }
+    const screen = await this.codexScreen(pane.pane_id);
+    // Codex renders prompts with `›` and assistant turns with `•`; without either the screen
+    // cannot prove a thread, so skip parsing rollouts for a fresh or blank pane.
+    if (!/[›•]|OpenAI Codex \(v/.test(screen)) return record(null);
+    // SQLite already holds each thread's first user message. A unique match to a prompt on
+    // this screen identifies the thread without reading any rollout, which keeps a cwd with
+    // many old conversations cheap.
+    const shownPrompts = screenPromptAnchors(screen);
+    const peerPrompts = peerScreens.map(peer => normalizeDisplay(peer));
+    const byPrompt = shownPrompts.length ? threads.filter(thread => {
+      const prompt = thread.firstUser ?? '';
+      return shownPrompts.some(anchor => promptMatchesScreenAnchor(prompt, anchor))
+        && !shownPrompts.some(anchor => peerPrompts.some(peer => peer.includes(anchor.text)));
+    }) : [];
+    let hit: { session: string; path: string } | null = byPrompt.length === 1
+      ? { session: byPrompt[0]!.id, path: byPrompt[0]!.path }
+      : null;
+    if (!hit) {
+      const candidates: { thread: CodexThreadRef; candidate: CodexScreenCandidate }[] = [];
+      for (const thread of threads.slice(0, MAX_SCREEN_CANDIDATES)) {
+        try {
+          const transcript = this.codexDeps?.transcript
+            ? await this.codexDeps.transcript(home, thread, pane)
+            : await this.codexReader(home, thread, cwd, pane);
+          if (transcript.source !== 'native') continue;
+          const candidate = codexScreenCandidate(thread.path, transcript.messages);
+          if (candidate) candidates.push({ thread, candidate });
+        } catch { /* An unreadable candidate is not evidence for this pane. */ }
+      }
+      const path = screen && candidates.length ? matchCodexScreen(screen, candidates.map(item => item.candidate), peerScreens) : null;
+      const matched = path ? candidates.find(item => item.candidate.path === path) : undefined;
+      if (matched) hit = { session: matched.thread.id, path: matched.thread.path };
+    }
+    if (!hit) {
+      const bound = this.codexScreenBindings.get(pane.pane_id);
+      if (bound && bound.processes === processKey && samePath(bound.cwd, cwd)) {
+        // A thread created after the binding means the pane may have run /new; do not show the old one.
+        const newer = threads.some(thread => thread.path !== bound.path && (thread.createdAtMs ?? 0) > bound.at);
+        if (!newer) hit = { session: bound.session, path: bound.path };
+      }
+    }
+    if (hit) {
+      this.codexScreenBindings.set(pane.pane_id, { ...hit, processes: processKey, cwd: resolve(cwd), at: Date.now() });
+    }
+    return record(hit);
+  }
+
   /** Visible screen for a pending question; reuses the blocked read when it is fresh. */
   private async visiblePromptText(pane: HerdrPane, fresh = false): Promise<string> {
     const identity = JSON.stringify([pane.agent ?? null, pane.agent_session?.value ?? null]);
@@ -270,7 +434,10 @@ export class HerdrService extends EventEmitter {
       return text;
     } catch {
       this.promptReads.delete(pane.pane_id);
-      return '';
+      // Recognition fallback only: a failed live read cannot prove the prompt is still
+      // there, and a detection snapshot can lag the screen. It may identify a prompt,
+      // never prove that an answer was applied.
+      return this.fallbackPromptScreen(pane.pane_id);
     }
   }
   /**
@@ -476,7 +643,13 @@ export class HerdrService extends EventEmitter {
       return tail;
     } catch {
       this.blockedReads.delete(pane.pane_id);
-      return '';
+      // Recognition fallback only; see `visiblePromptText`. Answer verification always
+      // reads the live screen, never this cached detection snapshot.
+      const fallback = await this.fallbackPromptScreen(pane.pane_id);
+      if (!fallback) return '';
+      const tail = fallback.trimEnd().split('\n').slice(-80).join('\n').slice(-8000);
+      this.blockedReads.set(pane.pane_id, { identity, text: tail, at: Date.now() });
+      return tail;
     }
   }
   async start() { await this.refresh(); this.timer = setInterval(() => void this.refresh(), 750); this.timer.unref(); }
@@ -635,13 +808,31 @@ export class HerdrService extends EventEmitter {
       const fallbackSessions = new Map<string, { agent: string; kind: 'id'; source: string; value: string }>();
       for (const pane of actualPanes) {
         if (pane.agent !== 'codex') continue;
-        if (pane.agent_session) { this.codexFallback.delete(pane.pane_id); continue; }
+        if (pane.agent_session) {
+          this.codexFallback.delete(pane.pane_id);
+          this.codexScreenBindings.delete(pane.pane_id);
+          this.codexScreenChecks.delete(pane.pane_id);
+          continue;
+        }
         const cwd = pane.cwd || pane.foreground_cwd;
         if (!cwd) continue;
         const cached = this.codexFallback.get(pane.pane_id);
         const active = await this.codexSessions.active({ cwd, exclude: claimed }).catch(() => []);
-        // Two live threads in one cwd belong to different panes; a cached link would pick a side.
-        if (active.length > 1) { this.codexFallback.delete(pane.pane_id); continue; }
+        // Without exactly one live thread, cwd alone proves nothing. Ask this pane's screen;
+        // if it cannot identify one, keep the terminal rather than showing another pane's turn.
+        // An idle pane with no recent thread still benefits: the screen can restore its history.
+        if (active.length !== 1) {
+          const screen = await this.codexScreenSession(pane, actualPanes, claimed);
+          if (screen) {
+            claimed.add(screen.session.toLowerCase());
+            fallbackSessions.set(pane.pane_id, { agent: 'codex', kind: 'id', source: 'codex:screen', value: screen.session });
+            continue;
+          }
+          if (active.length > 1) {
+            this.codexFallback.delete(pane.pane_id);
+            continue;
+          }
+        }
         if (active.length === 1) {
           const hit = active[0];
           if (claimed.has(hit.id.toLowerCase())) continue;
@@ -669,7 +860,7 @@ export class HerdrService extends EventEmitter {
         let terminalPrompt: AgentPrompt | null = null;
         if (actual.agent_status === 'blocked') {
           const text = await this.blockedText(actual);
-          const terminal = agentAdapter(kind)?.terminal;
+          const terminal = agentTerminal(kind);
           if (text.trim() && terminal?.isNoise(text)) {
             // A known non-prompt (the Codex queued-input footer) is shown while the turn is
             // still running. Treat it as work, not as a question: the composer stays available
@@ -687,8 +878,7 @@ export class HerdrService extends EventEmitter {
             // answer route cannot confirm a click yet. Until AnswerExecution owns that flow,
             // keep it as the raw terminal card with its keys instead of a dead trust card.
             // Pi's trust card keeps its own `pi-trust` path below.
-            const structured = detected && detected.questions.length
-              && !(kind === 'claude' && detected.kind === 'trust');
+            const structured = detected && detected.questions.length;
             // Pi's trust card is answered by the dedicated `pi-trust` route. A blocked pane
             // reaches this branch before the idle-screen branch below, so keep the wire id
             // here as well; otherwise the card would fall into the numbered-menu option path.
@@ -872,10 +1062,28 @@ export class HerdrService extends EventEmitter {
           if (marker) marker.at = Date.now();
           const answered = marker ? [...marker.answered].filter(index => index < pending.questions.length).sort((a, b) => a - b) : [];
           // Keep the question visible while other questions in the same prompt are unanswered.
-          if (!marker?.all && answered.length < pending.questions.length) {
+          const prompt: AgentPrompt = {
+            id: pending.id,
+            kind: 'question',
+            title: pending.questions[0]?.question ?? '',
+            questions: pending.questions,
+            allowCancel: true,
+            source: 'native',
+            confidence: 'exact',
+          };
+          const delivered = marker?.all ? prompt.questions.length : answered.length;
+          // One lifecycle for every native prompt: the interaction is pending only while it is
+          // the latest unresolved asking and not every question was delivered.
+          const [record] = promptRecords([prompt], {
+            answered: new Map([[prompt.id, delivered]]),
+            visible: () => true,
+          });
+          if (record?.status === 'pending') {
             agent.pendingInput = {
               questions: pending.questions,
               callId: pending.id,
+              kind: 'question',
+              prompt,
               // Absence of a prompt id already means "unverified"; do not add a field that
               // older snapshots and existing tests compare deeply.
               ...(identity?.promptId ? { promptId: identity.promptId, verified: true } : {}),
@@ -895,32 +1103,40 @@ export class HerdrService extends EventEmitter {
         // branch's terminal fallback stays as-is: never resurrect an old question just
         // because the rollout still contains it (§7.1).
         if (kind === 'codex' && history?.source === 'native' && terminalPrompt?.kind !== 'approval') {
+          const prompts = history.prompts ?? [];
           const resolved = new Set<string>();
           for (const message of history.messages) for (const block of message.blocks) {
             if (block.type === 'interaction' && block.answered) resolved.add(block.id);
           }
-          // A delivered answer marks only the question it answered. For a single-question
-          // native prompt that already means the whole prompt; checking only `all` would
-          // let the historical card resurface after the screen cache expires.
-          const answeredCompletely = (prompt: AgentPrompt): boolean => {
+          // A delivered answer marks only the question it answered. The adapter-level
+          // PromptRecord lifecycle decides answered/expired/pending from this evidence.
+          const delivered = new Map<string, number>();
+          for (const prompt of prompts) {
             const marker = this.answeredInputs.get(`${agent.id}\u0000${prompt.id}`);
-            if (!marker) return false;
-            if (marker.all) return true;
-            const answered = [...marker.answered].filter(index => index >= 0 && index < prompt.questions.length);
-            return answered.length >= prompt.questions.length;
-          };
-          const native = [...(history.prompts ?? [])].reverse().find(prompt => prompt.kind === 'question'
+            const count = marker?.all ? prompt.questions.length
+              : [...(marker?.answered ?? [])].filter(index => index >= 0 && index < prompt.questions.length).length;
+            delivered.set(prompt.id, count);
+          }
+          const candidate = [...prompts].reverse().find(prompt => prompt.kind === 'question'
             && !resolved.has(prompt.id)
-            && !answeredCompletely(prompt));
-          if (native) {
-            const base = promptToPendingInput(native);
+            && (delivered.get(prompt.id) ?? 0) < prompt.questions.length);
+          if (candidate) {
             const screen = await this.visiblePromptText(actual);
-            const identity = screen ? this.identityFor(agent.id, screen, base) : null;
             // A prompt-shaped menu is not proof that this native question is the one on
             // screen: a model picker or another dialog can also produce a promptId. Ask the
             // adapter to match the actual question text/options before taking over the card.
-            const shows = screen && agentAdapter(kind)?.terminal.showsPrompt?.(screen, native) !== false;
-            if (identity?.promptId && shows) agent.pendingInput = promptToPendingInput(native, identity);
+            const shows = Boolean(screen && agentTerminal(kind).showsPrompt?.(screen, candidate) !== false);
+            const records = promptRecords(prompts, {
+              resolved,
+              answered: delivered,
+              visible: prompt => prompt.id === candidate.id && shows,
+            });
+            const native = pendingPrompt(records);
+            if (native) {
+              const base = promptToPendingInput(native);
+              const identity = screen ? this.identityFor(agent.id, screen, base) : null;
+              if (identity?.promptId) agent.pendingInput = promptToPendingInput(native, identity);
+            }
           }
         }
         // Herdr exposes no model field; the native log, the TUI footer, and a confirmed
@@ -975,6 +1191,10 @@ export class HerdrService extends EventEmitter {
       // A fallback belongs to the Codex pane that adopted it; an Agent that exited must not hand its session to a new pane.
       const codexPanes = new Set(actualPanes.filter(pane => pane.agent === 'codex').map(pane => pane.pane_id));
       for (const key of this.codexFallback.keys()) if (!codexPanes.has(key)) this.codexFallback.delete(key);
+      for (const key of this.codexScreenBindings.keys()) if (!codexPanes.has(key)) this.codexScreenBindings.delete(key);
+      for (const key of this.codexScreenChecks.keys()) if (!codexPanes.has(key)) this.codexScreenChecks.delete(key);
+      for (const key of this.codexScreens.keys()) if (!codexPanes.has(key)) this.codexScreens.delete(key);
+      for (const key of this.paneProcessCache.keys()) if (!codexPanes.has(key)) this.paneProcessCache.delete(key);
       const usedNames = new Map<string, number>();
       for (const agent of agents) {
         if (agent.parentAgentId) continue;

@@ -59,9 +59,31 @@ export interface HistoryAnchor { id: string; text: string; createdAt: string }
 export interface Agent { id: string; panelId: string; parentAgentId: string | null; kind: AgentKind; name: string; status: Status; model: string; reasoning: string; sessionId?: string; registration?: 'selected'; source?: 'herdr'; historySource?: 'native' | 'terminal'; history?: { cursor: number; hasMore: boolean; /** Stable transcript identity; local history stays valid only while it matches. */ identity?: string; /** User-message anchors from the full native tail window, even when their messages are trimmed from transport. */ anchors?: HistoryAnchor[] }; inputReady?: boolean; readOnlyReason?: string; pendingInput?: PendingInput; pendingConfig?: PendingAgentConfig; completedSeq?: number; attentionSeq?: number }
 export interface InteractionOption { label: string; description?: string; /** A direct key the Agent accepts for this option, e.g. "y", "p", "esc". */ key?: string }
 export interface InteractionQuestion { header?: string; question: string; multiSelect?: boolean; /** False when the terminal question has no free-text row; absent means it supports one. */ custom?: boolean; options: InteractionOption[] }
+export type PromptKind = 'question' | 'approval' | 'trust' | 'queue' | 'plan' | 'unknown';
+export type PromptSource = 'native' | 'terminal' | 'synthetic';
+export type PromptConfidence = 'exact' | 'parsed' | 'fallback';
+export interface AgentPromptOption { label: string; description?: string; /** Direct key the Agent accepts, e.g. "y", "p", "esc". */ key?: string }
+export interface AgentPromptQuestion { header?: string; question: string; options: AgentPromptOption[]; multiSelect?: boolean; /** False when this question allows only its options; absent means free text is available. */ custom?: boolean }
+/** Adapter-owned, client-visible prompt shape. The terminal/transcript readers produce it. */
+export interface AgentPrompt {
+  /** Native call id, or a stable screen fingerprint. */
+  id: string;
+  kind: PromptKind;
+  title: string;
+  context?: { reason?: string; command?: string; text?: string };
+  questions: AgentPromptQuestion[];
+  allowCancel: boolean;
+  source: PromptSource;
+  confidence: PromptConfidence;
+  promptId?: string;
+  contentKey?: string;
+  questionIndex?: number;
+}
 /** `answered` lists question indexes the panel already delivered before the transcript caught up. */
 export type PendingInput = {
   text?: string; questions?: InteractionQuestion[]; callId?: string; answered?: number[];
+  /** The adapter's normalized prompt; client rendering must branch on this, not the Agent kind. */
+  prompt?: AgentPrompt;
   /** Identity of the visible terminal prompt; the client must echo it when answering. */
   promptId?: string;
   /** Stable across an answer attempt's epoch change; the client uses it to tell "same question, new attempt" from "a different question". */
@@ -83,6 +105,10 @@ export interface AnswerRequest {
   cancel?: boolean; toggle?: boolean; submit?: boolean; answered?: number;
   requestId?: string;
   promptId?: string;
+  /** V2 asking identity; the server refuses an answer whose screen moved. */
+  contentKey?: string;
+  /** V2 question index, for multi-question prompts. */
+  questionIndex?: number;
   /** The failed message whose terminal frame these keys act on, when no question is pending. */
   pendingId?: string;
 }
