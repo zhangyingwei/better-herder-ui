@@ -2145,13 +2145,17 @@ export default function App() {
         ? <div className="list-heading">
             <div className="list-title-row">
               <h1>{sidebarView === 'archive' ? '归档' : sidebarView === 'agents' ? 'Agents' : '项目'}</h1>
-              {sidebarView === 'projects' && <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>}
+              <div className="list-heading-actions">
+                <button type="button" className="list-settings-button" aria-label="设置" title="设置" onClick={() => setSettingsOpen(true)}><Glyph name="gear" size={19} /></button>
+                {sidebarView === 'projects' && <button type="button" className="list-new-project" aria-label="新建项目" title="新建项目" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={20} /></button>}
+              </div>
             </div>
             <p>{sidebarView === 'archive'
               ? `${archivedProjects.length} 个已归档项目`
               : sidebarView === 'agents'
                 ? <>{inboxCount} 个 Agent{inboxRunning > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{inboxRunning} 个进行中</span></>}{inboxWaiting > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{inboxWaiting} 个等待处理</span></>}</>
                 : <>{projectGroups.length} 个项目 · {visibleSessions.length} 个工作区{running.length > 0 && <>{' '}<span className="list-running"><i aria-hidden="true" />{running.length} 个进行中</span></>}{waitingRuns.length > 0 && <>{' '}<span className="list-waiting"><i aria-hidden="true" />{waitingRuns.length} 个等待回答</span></>}</>}</p>
+            {!herdrConnected && <div className="list-connection-strip" role="status"><i aria-hidden="true" />{connected ? 'Herdr 未连接，正在重连…' : '离线，正在重连…'}</div>}
             {sidebarView !== 'agents' && <div className="list-view-switch">{mobileViewSwitch}</div>}
           </div>
         : <div className="brand-line"><Wordmark /></div>}
@@ -2277,12 +2281,7 @@ export default function App() {
           ? <div className="list-empty"><span className="list-empty-icon"><Glyph name="folder" size={26} /></span><strong>还没有项目</strong><p>接入一个本地目录，开始协作。</p><button type="button" className="list-empty-action" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={15} />接入第一个项目</button></div>
           : <EmptyState className="sidebar-empty" icon="folder" title="还没有项目" detail="你的项目会显示在这里。接入一个本地目录，开始协作。" />)}
       </nav>
-      {mobile
-        ? <div className="list-footer">
-            <span className={`connection-line ${herdrConnected ? '' : 'offline'}`}><i aria-hidden="true" />{herdrConnected ? 'Herdr 已连接' : 'Herdr 未连接'}</span>
-            <button type="button" className="list-settings-link" onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"><Glyph name="gear" size={15} /><span>设置</span></button>
-          </div>
-        : connectionStatus}
+      {!mobile && connectionStatus}
       {mobile && <div className="mobile-tabbar-scrim" aria-hidden="true" />}
       {mobile && <nav className="mobile-tabbar" aria-label="主要页面">
         <button type="button" className={sidebarView === 'agents' ? '' : 'is-active'} aria-current={sidebarView === 'agents' ? undefined : 'page'} onClick={() => changeSidebarView('projects')}>

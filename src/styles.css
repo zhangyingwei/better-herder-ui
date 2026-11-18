@@ -298,11 +298,16 @@ button:active:not(:disabled){transform:scale(.98)}
   .mobile-list-page .list-heading{flex:none;padding:calc(var(--safe-top) + 14px) 16px 12px;color:var(--color-ink)}
   .mobile-list-page .list-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
   .mobile-list-page .list-heading h1{margin:0;font-size:calc(34px * var(--ui-text-scale));line-height:1.12;font-weight:700;letter-spacing:-.8px}
+  .mobile-list-page .list-heading-actions{display:flex;align-items:center;gap:8px;flex:none}
+  .mobile-list-page .list-settings-button{position:relative;width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:var(--radius-circle);color:var(--color-muted-strong);transition:background var(--dur-fast) ease}
+  .mobile-list-page .list-settings-button:active:not(:disabled){background:var(--color-fill-hover)}
   .mobile-list-page .list-new-project{position:relative;width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:var(--radius-circle);color:var(--color-accent)}
   .mobile-list-page .list-new-project::before{content:'';position:absolute;inset:4px;border-radius:var(--radius-circle);border:.5px solid rgba(63,114,84,.14);background:#e7efe7;box-shadow:0 .5px 1px rgba(0,0,0,.03),inset 0 .5px 0 rgba(255,255,255,.6)}
   .mobile-list-page .list-new-project svg{position:relative;z-index:1}
   .mobile-list-page .list-new-project:active:not(:disabled)::before{background:#dbe7dd}
   .mobile-list-page .list-heading p{margin:6px 0 0;font-size:var(--text-lg);line-height:1.4;color:var(--color-muted)}
+  .mobile-list-page .list-connection-strip{display:flex;align-items:center;gap:6px;margin-top:10px;padding:7px 10px;border-radius:var(--radius-md);background:var(--color-warning-soft);color:var(--color-warning-ink);font-size:var(--text-base);line-height:1.45}
+  .mobile-list-page .list-connection-strip i{width:6px;height:6px;flex:none;border-radius:var(--radius-circle);background:var(--color-warning-dot)}
   .mobile-list-page .list-running{display:inline-flex;align-items:center;gap:4px;margin-left:8px;color:#5d8167;font-weight:500}
   .mobile-list-page .list-running i{width:5px;height:5px;border-radius:var(--radius-circle);background:#72977b}
   .mobile-list-page .list-empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 32px 64px;text-align:center;color:var(--color-muted)}
@@ -311,14 +316,6 @@ button:active:not(:disabled){transform:scale(.98)}
   .mobile-list-page .list-empty p{margin:6px 0 20px;font-size:var(--text-xl);line-height:1.5}
   .mobile-list-page .list-empty-action{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 18px;border-radius:var(--radius-xl);background:var(--color-accent);color:var(--color-white);font-size:var(--text-2xl);font-weight:500}
   .mobile-list-page .list-empty-action:active:not(:disabled){background:#356047}
-  .mobile-list-page .list-footer{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:calc(48px + var(--safe-bottom));padding:0 16px var(--safe-bottom);border-top:.5px solid rgba(85,85,75,.12);background:transparent}
-  .mobile-list-page .connection-line{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-muted);font-size:var(--text-base)}
-  .mobile-list-page .connection-line i{width:6px;height:6px;border-radius:var(--radius-circle);background:#70917a;flex:none}
-  .mobile-list-page .connection-line.offline{color:var(--color-warning)}
-  .mobile-list-page .connection-line.offline i{background:#d0921f}
-  .mobile-list-page .list-settings-link{display:flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 2px;color:#5d8167;font-size:var(--text-lg);font-weight:500}
-  .mobile-list-page .list-settings-link svg{color:#7c9983}
-  .mobile-list-page .list-settings-link:active:not(:disabled){opacity:.55}
   .mobile-list-page .project-list{padding-bottom:8px}
   .mobile-conversation-page{
     position:absolute;inset:0;z-index:var(--z-mobile-conversation);background:var(--color-white);min-width:0;
@@ -329,9 +326,8 @@ button:active:not(:disabled){transform:scale(.98)}
   .mobile-conversation-page:focus{outline:none}
 }
 @media (max-width:359px){
-  /* Keep the title action and footer on the narrower card gutter. */
-  .mobile-list-page .list-heading,
-  .mobile-list-page .list-footer{padding-right:14px}
+  /* Keep the title actions on the narrower card gutter. */
+  .mobile-list-page .list-heading{padding-right:14px}
 }
 /*
  * iOS can resume an installed app with CSS animations frozen on their last

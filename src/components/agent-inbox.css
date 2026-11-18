@@ -48,14 +48,14 @@
    leaving it over the composer. */
 .mobile-tabbar, .mobile-tabbar-scrim { display: none; }
 @media (max-width: 959px) {
-  /* A short fade above the footer keeps card text from showing through the glass. */
+  /* The fade reaches the screen edge so list rows cannot show in the gap below the floating switch. */
   .mobile-tabbar-scrim {
-    display: block; position: fixed; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 48px); z-index: 3;
-    height: 96px; pointer-events: none;
+    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 3;
+    height: calc(var(--safe-bottom) + 100px); pointer-events: none;
     background: linear-gradient(180deg, rgba(246, 246, 243, 0) 0%, rgba(246, 246, 243, .55) 34%, rgba(246, 246, 243, .93) 68%, #f6f6f3 100%);
   }
   .mobile-tabbar {
-    position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 56px); z-index: 4;
+    position: fixed; left: 50%; bottom: max(12px, calc(var(--safe-bottom) + 8px)); z-index: 4;
     display: flex; width: 284px; height: 60px; padding: 5px; gap: 2px;
     border-radius: 30px;
     border: .5px solid rgba(120, 120, 110, .14);
@@ -98,5 +98,5 @@
   }
   .mobile-tabbar-dot.is-waiting { background: #c08a3e; }
   /* Rows scroll clear of the floating switch instead of running under it. */
-  .sidebar.mobile-list-page .project-list { padding-bottom: 76px; }
+  .sidebar.mobile-list-page .project-list { padding-bottom: calc(var(--safe-bottom) + 80px); }
 }
