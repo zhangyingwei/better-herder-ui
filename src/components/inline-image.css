@@ -23,9 +23,10 @@
 .cv-image-error { display: flex; align-items: center; min-height: 38px; padding: 8px 12px; color: #85857f; font-size: var(--text-base); line-height: 1.5; }
 
 @media (max-width: 959px) {
-  /* Phones give the picture the message width; a narrow one centres in its card. */
-  .cv-image { width: 100%; max-width: 100%; }
-  .cv-image img { margin-inline: auto; max-height: 260px; }
-  .cv-image.is-loading { width: 100%; height: 150px; }
+  /* The frame hugs the picture on phones too: a narrow one starts at the
+     message's left edge instead of floating in a full-width grey container. */
+  .cv-image { width: fit-content; max-width: 100%; }
+  .cv-image img { margin-inline: 0; max-height: 260px; }
+  .cv-image.is-loading { width: min(100%, 320px); height: 150px; }
   .cv-image-error { min-height: 44px; font-size: var(--text-lg); }
 }
