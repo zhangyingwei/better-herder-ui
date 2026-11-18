@@ -943,3 +943,100 @@ button.panel-row.ui-row:hover:not(:disabled) { background: transparent; }
   .topbar .title-meta .title-meta-sep{display:inline;font-size:calc(9px * var(--ui-text-scale))}
   .topbar .title-group .title-counts{flex:none;font-size:calc(10px * var(--ui-text-scale))}
 }
+
+/* ── Phone project card: one inset list on one indent grid ─────────────────
+   The desktop row keeps its hover actions; a phone row shows a single trailing
+   ⋯. Content columns are fixed: project tile 32, workspace tile 32 / name 61,
+   conversation and "add" 61 / name 85, worktree icon 32 / text 76. Every ⋯
+   ends at the same inset, so the card reads as one list instead of five. */
+@media (max-width:959px){
+  /* Header: three quiet lines, and no grey disc behind the row action. */
+  .sidebar .project-heading{min-height:76px;padding:6px 0 6px 16px}
+  .sidebar .project-toggle{min-height:64px}
+  .sidebar .project-more-mobile{width:44px;height:44px;margin-right:8px;background:transparent;color:var(--color-ios-label-3)}
+  .sidebar .project-more-mobile:active:not(:disabled){background:var(--color-fill-hover);transform:none}
+  .sidebar .project-creating-mobile{width:44px;height:44px;margin-right:8px}
+  .sidebar .project-path{font-size:calc(11px * var(--ui-text-scale));line-height:1.4}
+
+  /* Workspace row: the per-row + lives in the row's menu; creating still answers inline. */
+  .sidebar .session-heading{min-height:52px}
+  .sidebar .session-toggle{padding:8px 0 8px 16px;gap:9px}
+  .sidebar .session-actions{margin-right:8px;gap:0}
+  .sidebar .session-more{width:44px;height:44px}
+  .sidebar .session-add{display:none}
+  .sidebar .session-add:has(.panel-loading-spinner){display:grid;width:28px;height:28px;margin:auto 8px auto 0}
+  .sidebar .session-meta{width:100%;gap:6px;min-width:0}
+  .sidebar .session-branch{min-width:0;overflow:hidden}
+  .sidebar .session-branch-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sidebar .session-time{flex:none;margin-left:auto;font-variant-numeric:tabular-nums}
+  /* With a branch on the line, the count waits for the open conversation list. */
+  .sidebar .session-meta:has(.session-branch) > span:not([class]){display:none}
+
+  /* Conversations: white like the card, one 44px rhythm, hairline inset to the name. */
+  .sidebar .session-conversations{background:var(--color-white);padding:0}
+  .sidebar .session-conversations .panel-row{min-height:44px;padding:8px 16px 8px 45px;gap:8px}
+  .sidebar .session-conversations .panel-item::after{left:45px}
+  .sidebar .session-conversations .panel-state{width:16px;height:16px;border-width:1.25px}
+  .sidebar .session-conversations .panel-state.spinning{width:14px;height:14px;margin:1px;border-width:1.75px}
+  .sidebar .session-conversations .panel-name{font-size:var(--text-2xl);line-height:1.4}
+  .sidebar .session-conversations .panel-time{font-size:var(--text-base);font-variant-numeric:tabular-nums}
+
+  /* "Add conversation" is a child row: same start as the status ring above it. */
+  .sidebar .session-add-new{
+    position:relative;min-height:44px;padding:0 16px 0 45px;gap:8px;
+    font-size:var(--text-2xl);font-weight:400;background:var(--color-white);border-top:0;
+  }
+  .sidebar .session-add-new::before{
+    content:'';position:absolute;left:45px;right:0;top:0;height:.5px;
+    background:var(--color-hairline);pointer-events:none;
+  }
+  .sidebar .session-add-new svg{width:16px;height:16px}
+
+  /* "Add workspace" is a project row: icon column on the workspace grid. */
+  .sidebar .project-actions{position:relative;min-height:48px;border-top:0;background:var(--color-white)}
+  .sidebar .project-actions::before{
+    content:'';position:absolute;left:16px;right:0;top:0;height:.5px;
+    background:var(--color-hairline);pointer-events:none;
+  }
+  .sidebar .project-add{padding:0 16px;gap:9px;font-size:var(--text-2xl);font-weight:500}
+  .sidebar .project-add > svg{width:20px;height:20px;padding:3px;box-sizing:border-box}
+
+  /* Worktrees: one quiet subsection with its own tint, not a grey band behind the title. */
+  .sidebar .worktree-section{position:relative;background:#fafaf7}
+  .sidebar .worktree-section::before{
+    content:'';position:absolute;left:16px;right:0;top:0;height:.5px;
+    background:var(--color-hairline);pointer-events:none;
+  }
+  .sidebar .worktree-section-head{
+    margin:0;padding:12px 16px 6px;border-top:0;background:transparent;
+    font-size:var(--text-base);font-weight:600;letter-spacing:.04em;
+  }
+  .sidebar .worktree-group{background:transparent}
+  .sidebar .worktree-group.is-active{background:#eef4ee}
+  /* The chevron sits in the 16px gutter so the icon and branch text join the grid. */
+  .sidebar .worktree-heading{position:relative;min-height:52px;padding:0 8px 0 16px;border-top:0}
+  .sidebar .worktree-heading::before{
+    content:'';position:absolute;left:16px;right:0;top:0;height:.5px;
+    background:var(--color-hairline);pointer-events:none;
+  }
+  .sidebar .worktree-toggle{min-height:52px;gap:12px;padding:0}
+  .sidebar .worktree-toggle .chevron{position:absolute;left:0;top:calc(50% - 6px);width:12px;height:12px}
+  .sidebar .worktree-icon{width:32px;height:32px;border-radius:9px;background:#e9f1ea}
+  .sidebar .worktree-text{gap:2px}
+  .sidebar .worktree-branch{font-size:var(--text-xl)}
+  .sidebar .worktree-sub{font-size:calc(11.5px * var(--ui-text-scale))}
+  .sidebar .worktree-more{width:44px;height:52px;border-radius:0;color:var(--color-ios-label-3)}
+
+  /* New Worktree shares the same icon/text grid as the rows above it. */
+  .sidebar .worktree-new{
+    position:relative;min-height:52px;padding:6px 16px;gap:12px;
+    background:transparent;border-top:0;
+  }
+  .sidebar .worktree-new::before{
+    content:'';position:absolute;left:16px;right:0;top:0;height:.5px;
+    background:var(--color-hairline);pointer-events:none;
+  }
+  .sidebar .worktree-new-icon{width:32px;height:32px;background:#e9f1ea}
+  .sidebar .worktree-new-text > span{font-size:var(--text-2xl);color:#4c6c58}
+  .sidebar .worktree-new-text small{font-size:calc(11.5px * var(--ui-text-scale));color:var(--color-muted-faint)}
+}
