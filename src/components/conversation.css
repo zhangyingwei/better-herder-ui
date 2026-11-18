@@ -228,6 +228,9 @@ details.cv-teammate > summary { cursor: pointer; }
 .cv-text-button svg { width: 13px; height: 13px; }
 .cv-empty { display: flex; flex: 1; flex-direction: column; justify-content: center; min-height: 310px; padding: 22px 0 6px; }
 .cv-empty-hero { text-align: center; margin: auto 0 44px; padding-top: 25px; }
+/* Without the suggestion cards the hero is alone: its auto top margin would take
+   every free pixel and pin it to the bottom, so the pane's centering does the work. */
+.cv-empty-hero:only-child { margin: 0; padding-top: 0; }
 .cv-empty-hero > svg { width: 43px; height: 43px; margin: 0 auto 20px; color: #343431; stroke-width: 1; }
 .cv-empty-hero h2 { margin: 0; font-weight: 500; font-size: calc(clamp(24px, 3vw, 33px) * var(--cv-text-scale)); line-height: 1.3; letter-spacing: -.9px; }
 .cv-empty-hero p { margin: 9px 0 0; color: #9a9a93; font-size: var(--text-xl); }
