@@ -25,19 +25,22 @@ function load(relative: string): Record<string, any> {
 const mark = load('src/components/AgentMark.tsx');
 const split = load('src/components/SplitMenu.tsx');
 
-function markHtml(kind: string): string {
+function markHtml(kind: string, size?: number): string {
   assert.equal(typeof mark.AgentMark, 'function', 'AgentMark must be exported');
-  return renderToStaticMarkup(createElement(mark.AgentMark, { kind }));
+  return renderToStaticMarkup(createElement(mark.AgentMark, { kind, ...(size ? { size } : {}) }));
 }
 
-test('OMP uses its official π-and-connector mark, not Pi’s', () => {
-  const omp = markHtml('omp');
+test('OMP uses its official π-and-connector mark, and the connector survives tab size', () => {
+  const small = markHtml('omp');
+  const large = markHtml('omp', 20);
   const pi = markHtml('pi');
-  assert.match(omp, /class="agent-mark is-omp"/);
-  assert.match(omp, /viewBox="0 0 120 90"/, 'the official icon is wider than it is tall');
-  assert.equal((omp.match(/fill="currentColor"/g) ?? []).length, 3, 'the π strokes inherit the mark color');
-  assert.equal((omp.match(/fill="#f97316"/g) ?? []).length, 3, 'the connector and dots keep OMP’s orange');
-  assert.doesNotMatch(omp, /<path d=/, 'the official mark is drawn with rects, not a custom path');
+  assert.match(small, /class="agent-mark is-omp"/);
+  assert.match(small, /viewBox="0 0 24 24"/, 'tabs use the 24-unit redraw');
+  assert.equal((small.match(/fill="currentColor"/g) ?? []).length, 3, 'the π strokes inherit the mark color');
+  assert.equal((small.match(/fill="#f97316"/g) ?? []).length, 1, 'the enlarged connector keeps OMP’s orange visible at 12px');
+  assert.doesNotMatch(small, /<path d=/, 'the official mark is drawn with rects, not a custom path');
+  assert.match(large, /viewBox="0 0 120 90"/, 'pickers use the full official icon');
+  assert.equal((large.match(/fill="#f97316"/g) ?? []).length, 3, 'the connector and its dots return at 20px');
   assert.doesNotMatch(pi, /#f97316/, 'Pi never borrows OMP’s orange connector');
 });
 

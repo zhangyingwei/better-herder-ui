@@ -35,11 +35,25 @@ const ompMark = <>
   <circle cx="18" cy="14" r="2" fill="#f97316" opacity="0.8" />
   <circle cx="102" cy="14" r="2" fill="#f97316" opacity="0.8" />
 </>;
+/**
+ * At tab size the official connector shrinks to a couple of pixels, leaving only a π
+ * that reads as Pi. This 24-unit redraw keeps the official π and connector but sizes
+ * the orange block so it survives at 12–14px; the full icon is for 20px pickers.
+ */
+const ompSmallMark = <>
+  <rect x="4" y="4" width="16" height="3.2" rx="1" fill="currentColor" />
+  <rect x="7" y="7.2" width="3" height="13.8" rx="1" fill="currentColor" />
+  <rect x="14" y="7.2" width="3" height="9" rx="1" fill="currentColor" />
+  <rect x="12.5" y="15.5" width="7.5" height="6.5" rx="1.5" fill="#f97316" />
+  <rect x="14.5" y="17.6" width="1.4" height="2.6" rx="0.7" fill="#0d0d0d" />
+  <rect x="16.8" y="17.6" width="1.4" height="2.6" rx="0.7" fill="#0d0d0d" />
+</>;
 const fallback = { viewBox: '0 0 24 24', path: 'M12 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM5 20a7 7 0 0 1 14 0Z' };
 
 export function AgentMark({ kind, size = 14 }: { kind: AgentKind | string; size?: number }) {
   if (kind === 'omp') {
-    return <svg className="agent-mark is-omp" width={size} height={size} viewBox="0 0 120 90" aria-hidden="true" focusable="false">{ompMark}</svg>;
+    const small = size < 18;
+    return <svg className="agent-mark is-omp" width={size} height={size} viewBox={small ? '0 0 24 24' : '0 0 120 90'} aria-hidden="true" focusable="false">{small ? ompSmallMark : ompMark}</svg>;
   }
   const mark = marks[kind] ?? fallback;
   return <svg className={`agent-mark is-${kind}`} width={size} height={size} viewBox={mark.viewBox} fill="currentColor" aria-hidden="true" focusable="false"><path d={mark.path} /></svg>;
