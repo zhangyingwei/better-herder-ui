@@ -42,7 +42,7 @@ test('starts at home by default and lists sorted real directories only', async t
 });
 
 test('browses any readable directory, not only listed locations', async t => {
-  const { root, outside } = await fixture(t);
+  const { outside } = await fixture(t);
   await mkdir(join(outside, 'nested'));
   const listing = await listDirectories(outside);
   assert.equal(listing.path, outside, '未列为快捷位置的目录也可以浏览');

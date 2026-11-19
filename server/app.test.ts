@@ -11,6 +11,7 @@ import { basename, join, sep } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from './app.js';
+import { VERSION } from './cli.js';
 import { HerdrClientError } from './herdr-client.js';
 import { normalizeRelativePath } from './native-path.js';
 import { canonicalRoots } from './trust.js';
@@ -381,6 +382,13 @@ test('Bearer, origin and CSRF protect native APIs; cookies and query tokens do n
   assert.equal(session.statusCode, 200); assert.equal(session.json().csrf, f.server.csrf);
   assert.equal(session.headers['cache-control'], 'no-store');
   noNativeMutation(f.herdr);
+});
+
+test('diagnostics report the build version instead of a hardcoded one', async t => {
+  const f = await setup(t);
+  const response = await f.call('GET', '/api/diagnostics');
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().version, VERSION);
 });
 
 test('the public root certificate downloads without a bearer token', async t => {
@@ -3036,7 +3044,7 @@ test('an uncertain prompt is reconciled from a new transcript row without sendin
 });
 
 test('an old identical transcript row never proves a new uncertain prompt landed', async t => {
-  let transcript: Message[] = [{ id: 'native-old', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: 'REPEAT ME' }], createdAt: new Date(Date.now() - 60_000).toISOString() }];
+  const transcript: Message[] = [{ id: 'native-old', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text: 'REPEAT ME' }], createdAt: new Date(Date.now() - 60_000).toISOString() }];
   const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
   f.herdr.onPrompt = () => { throw Object.assign(new Error('fixture transport timeout'), { code: 'timeout' }); };
   const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'REPEAT ME', requestId: 'repeat-me' });

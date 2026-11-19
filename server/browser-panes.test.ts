@@ -89,7 +89,7 @@ test('a missing binary, a timeout, or broken JSON degrades to an empty list', as
   assert.deepEqual(errors, [], 'discovery failures are silent');
 });
 
-test('discovery caches the CLI result for two seconds and shares an in-flight call', async t => {
+test('discovery caches the CLI result for two seconds and shares an in-flight call', async () => {
   let calls = 0, clock = 1_000;
   const run = async () => {
     calls++;

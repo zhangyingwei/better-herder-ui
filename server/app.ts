@@ -19,7 +19,7 @@ import { compress, preferredEncoding } from './compression.js';
 import { discoverRuntime } from './runtime.js';
 import { discoverCommands } from './commands.js';
 import { commandForm, parseTypedCommand } from '../shared/commands.js';
-import { configCommands, matchDiscoveredModel, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
+import { configCommands, parseConfigScreen, resolveConfig, type AgentConfigPatch } from './agent-config.js';
 import { validateProjectFile, listFiles, readProjectFile, searchFiles, getFilePreview, readProjectAsset, readProjectSiteFile, describeProjectDownload, openProjectDownload, createProjectArchive, resolveProjectPath } from './files.js';
 import { createDirectory, listDirectories } from './directories.js';
 import { listLocations } from './locations.js';
@@ -29,7 +29,8 @@ import { defaultPushProxy, parsePushProxy, parsePushSubscription, probePushServi
 import { checkedLabel, normalizeLine, parseQuestionMenu, parseScreen, reviewing, type Menu, type MenuRow, type ParsedScreen, type PromptShape } from './question-menu.js';
 import { parseClaudeInput, pastePlaceholder, previewClaudeInput, sameClaudeInput, switchModelPrompt, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
-import type { AgentCapability, AgentKind, ArchivedProject, AnswerOutcome, AnswerRequest, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import { VERSION } from './cli.js';
+import type { AgentCapability, AgentKind, ArchivedProject, AnswerResponse, Message, PanelUi, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { agentAdapter } from './agents/index.js';
 import { dispatchAnswer } from './agents/answer-dispatch.js';
 import type { AnswerChoice } from './agents/types.js';
@@ -1232,7 +1233,7 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return transportSnapshot(); });
-  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: '0.2.0', persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
+  app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: VERSION, persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
     if (!Array.isArray(value)) fail('访问目录必须是字符串数组');
@@ -1661,7 +1662,7 @@ export async function createApp(options: AppOptions) {
     // covers "open this folder" without a project row.
     const rawPath = optionalText(body.path, 4096);
     const requested = typeof body.projectId === 'string' ? project(body.projectId) : undefined;
-    let path = rawPath ? await resolveProjectPath(expandHome(rawPath)) : requested?.path;
+    const path = rawPath ? await resolveProjectPath(expandHome(rawPath)) : requested?.path;
     // Both forms may arrive together; they must name the same checkout, never two.
     if (rawPath && requested && !samePath(requested.path, path!) && projectIdForPath(path!) !== requested.id) fail('项目与工作区路径不一致', 409);
     if (!path) fail(requested ? '项目没有可用目录，无法新建工作区' : '缺少项目路径或项目', requested ? 409 : 400);

@@ -995,7 +995,7 @@ function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, onCancelConfig, searchFiles, listProjectFiles, mentionTargets = [], listCommands, activeRun, pending, onPendingSend, onPendingReconcile, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
+export function Composer({ agent, capability, draft, connected, offlineQueued, draftSyncError, keepKeyboardOpen, onDraft, onSend, onUploadFile, onConfigure, onCancelConfig, searchFiles, listProjectFiles, mentionTargets = [], listCommands, activeRun, pending, onPendingSend, onPendingDiscard, onPendingSubmit, onPendingClear, inputRef, apiRef, onComposerGrow }: ComposerProps) {
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? ownInputRef;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -1738,7 +1738,7 @@ type RailTick = { index: number | null; id: string; top: number; snippet: string
 type UserAnchor = HistoryAnchor & { index?: number };
 
 function ConversationContent(props: ConversationProps) {
-  const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions, keepKeyboardOpen } = props;
+  const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
   const mobile = useIsMobile();
   const mobileRef = useRef(mobile); mobileRef.current = mobile;
   const scrollRef = useRef<HTMLDivElement>(null);

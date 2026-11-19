@@ -184,7 +184,6 @@ export function BrowserPaneView({ pane, panelId, mobile }: { pane: BrowserPane; 
     // The effect restarts when the pane identity, its CDP port, or the retry
     // counter changes; `pane` itself is not a dependency so title/url updates
     // never tear down a healthy mirror.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane.id, pane.cdpPort, attempt]);
 
   async function focusTerminal() {

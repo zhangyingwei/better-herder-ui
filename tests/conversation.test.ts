@@ -2078,7 +2078,7 @@ test('the config picker keeps its effort footer inset from the content edges', {
       const body = document.querySelector('.cv-config-pop .cv-config-body') as HTMLElement;
       const effort = document.querySelector('.cv-config-pop .cv-config-effort') as HTMLElement;
       const seg = document.querySelector('.cv-config-pop .ui-segmented') as HTMLElement;
-      const bodyBox = body.getBoundingClientRect(), effortBox = effort.getBoundingClientRect(), segBox = seg.getBoundingClientRect();
+      const bodyBox = body.getBoundingClientRect(), segBox = seg.getBoundingClientRect();
       return {
         bodyLeft: bodyBox.left, bodyRight: bodyBox.right, segLeft: segBox.left, segRight: segBox.right,
         bodyPad: parseFloat(getComputedStyle(body).paddingLeft),

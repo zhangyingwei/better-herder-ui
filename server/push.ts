@@ -231,13 +231,16 @@ async function loadVapidKeys(dataDir: string): Promise<VapidKeys> {
   try {
     raw = await readFile(path, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法读取推送密钥文件：${errorDetail(error)}`);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法读取推送密钥文件：${errorDetail(error)}`, { cause: error });
     let generated: VapidKeys;
     try { generated = webpush.generateVAPIDKeys(); }
-    catch (error) { throw new Error(`推送密钥生成失败：${errorDetail(error)}`); }
+    catch (error) { throw new Error(`推送密钥生成失败：${errorDetail(error)}`, { cause: error }); }
+    // A malformed shape is not a caught error; there is nothing safe to attach
+    // (and the generated keys themselves must never reach an error cause).
+    // eslint-disable-next-line preserve-caught-error
     if (!isVapidKeys(generated)) throw new Error('推送密钥生成失败');
     try { await atomicWrite(path, `${JSON.stringify(generated, null, 2)}\n`, 0o600); }
-    catch (error) { throw new Error(`无法写入推送密钥文件：${errorDetail(error)}`); }
+    catch (error) { throw new Error(`无法写入推送密钥文件：${errorDetail(error)}`, { cause: error }); }
     return generated;
   }
   let parsed: unknown;
@@ -325,6 +328,8 @@ export function sendPushRequest(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    // finish() reads the timer before it is armed; a const would be a TDZ trap.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: Error) => {
       if (settled) return;
@@ -434,6 +439,8 @@ export function sendPushRequestThroughProxy(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    // finish() reads the timer before it is armed; a const would be a TDZ trap.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tunnel: Socket | undefined;
     let secure: TLSSocket | undefined;
@@ -534,6 +541,8 @@ export function probePushService(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    // finish() reads the timer before it is armed; a const would be a TDZ trap.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tunnel: Socket | undefined;
     let secure: TLSSocket | undefined;
@@ -626,7 +635,7 @@ export class PushService {
       // A restored 0644 file must not stay world-readable just because it was read.
       try { await chmod(subscriptionPath, 0o600); }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法收紧推送订阅文件权限：${errorDetail(error)}`);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法收紧推送订阅文件权限：${errorDetail(error)}`, { cause: error });
       }
     } catch (error) {
       vapid = null;
@@ -661,7 +670,7 @@ export class PushService {
   private async persist(): Promise<void> {
     const task = this.writeChain.then(async () => {
       try { await atomicWrite(join(this.dataDir, subscriptionsFileName), `${JSON.stringify(this.subscriptions, null, 2)}\n`, 0o600); }
-      catch (error) { throw new Error(`无法保存推送订阅：${errorDetail(error)}`); }
+      catch (error) { throw new Error(`无法保存推送订阅：${errorDetail(error)}`, { cause: error }); }
     });
     this.writeChain = task.catch(() => undefined);
     await task;

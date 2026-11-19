@@ -30,7 +30,7 @@ export function parseFileReference(value: string, options: { explicit?: boolean 
   let reference: string;
   try { reference = decodeURIComponent(source); } catch { return null; }
   const windowsAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(reference);
-  if (!reference || /[\u0000-\u001f\u007f<>|;&`$?!*=\[\]{}]/u.test(reference)) return null;
+  if (!reference || /[\u0000-\u001f\u007f<>|;&`$?!*=[\]{}]/u.test(reference)) return null;
   if (/^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|mailto:)/i.test(reference)) return null;
   let path = reference;
   const result: FileReference = { reference, path };
@@ -97,7 +97,7 @@ export function findFileReferences(text: string): FileReferenceMatch[] {
   const urls = [...text.matchAll(/(?:[a-z][a-z\d+.-]*:\/\/|mailto:|\/\/|(?:[\w-]+\.)+[a-z]{2,}\/|localhost\/)[^\s<>"'`]+/giu)]
     .filter(match => !parseFileReference(match[0].replace(/[)\]},.;:!?，。；：！？、]+$/u, '')))
     .map(match => ({ start: match.index, end: match.index + match[0].length }));
-  for (const token of text.matchAll(/[^\s<>"'`()\[\]{},，。；：！？、]+/gu)) {
+  for (const token of text.matchAll(/[^\s<>"'`()[\]{},，。；：！？、]+/gu)) {
     const start = token.index;
     const candidate = token[0].replace(/[.;:!?]+$/u, '');
     const end = start + candidate.length;

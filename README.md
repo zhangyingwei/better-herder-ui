@@ -167,9 +167,10 @@ Windows 上项目路径、文件树、预览和消息里的文件链接都接受
 
 ```sh
 npm run check
+npm run lint
 npm test
 npm run build
 npm run build:binary
 ```
 
-自动测试默认使用临时目录和 Herdr 协议 fixtures，不控制现有用户会话。真实操作在独立命名的 Herdr 测试会话中验收。记录见 [Herdr 数据来源验收](docs/implementation/herdr-source.md) 与 [界面改进验收](docs/implementation/refinements.md)。
+自动测试默认使用临时目录和 Herdr 协议 fixtures，不控制现有用户会话。真实操作在独立命名的 Herdr 测试会话中验收。记录见 [Herdr 数据来源验收](docs/implementation/herdr-source.md)、[界面改进验收](docs/implementation/refinements.md) 与 [MCP 注入实测](docs/implementation/mcp-injection.md)。

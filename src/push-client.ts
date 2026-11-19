@@ -204,7 +204,7 @@ export async function registerOnDemand(options: {
     const created = await container.register('/sw.js', { scope: '/' });
     if (created) return created;
   } catch (error) {
-    throw new Error(registrationFailureMessage(error));
+    throw new Error(registrationFailureMessage(error), { cause: error });
   }
   throw new Error('通知服务尚未就绪，请刷新页面后重试。');
 }

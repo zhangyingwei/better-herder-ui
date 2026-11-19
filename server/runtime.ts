@@ -282,7 +282,6 @@ export function buildRuntimeCommand(options: RuntimeOptions): { command: string;
 }
 
 // CLI JSON is an external protocol, narrowed at each field read below.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Wire = Record<string, any>;
 const string = (value: unknown): string => typeof value === 'string' ? value : '';
 function readableError(error: unknown): string { return error instanceof Error ? error.message : String(error); }

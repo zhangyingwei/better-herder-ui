@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
-import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, PanelUi, Project, RestoredArchive, Session, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
+import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, Project, RestoredArchive, Session, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';

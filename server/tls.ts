@@ -219,7 +219,7 @@ async function withTlsLock<T>(paths: TlsPaths, run: () => Promise<T>): Promise<T
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       const info = await stat(lockPath).catch(() => undefined);
       if (info && Date.now() - info.mtimeMs > LOCK_STALE_MS) { await rm(lockPath, { force: true }); continue; }
-      if (Date.now() > deadline) throw new Error(`等待证书目录锁超时：${lockPath}`);
+      if (Date.now() > deadline) throw new Error(`等待证书目录锁超时：${lockPath}`, { cause: error });
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   }

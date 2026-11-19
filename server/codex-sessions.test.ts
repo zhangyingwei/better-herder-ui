@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
 
 /** Codex names every rollout after its local start time; the directory mirrors that date. */
 async function rollout(root: string, started: string, id: string, payload: object, rows: object[] = []) {
-  const [date, clock] = started.split('T');
+  const [date] = started.split('T');
   const directory = join(root, ...date.split('-'));
   await mkdir(directory, { recursive: true });
   const path = join(directory, `rollout-${started}-${id}.jsonl`);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -43,8 +43,6 @@ function transcriptFor(agentId: string, panelId: string, user: string, assistant
     { id: `${agentId}:assistant`, panelId, agentId, role: 'assistant', createdAt, blocks: [{ type: 'text', text: assistant }] },
   ];
 }
-
-const emptyCodexSessions = { active: async () => [], match: async () => undefined, children: async () => [] };
 
 /** Same real call, but with an explicit answer payload instead of the delivery receipt. */
 function codexAnsweredTranscript(f: { cwd: string }, session: string) {

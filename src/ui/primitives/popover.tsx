@@ -1,5 +1,5 @@
 import { Overlay, type OverlayProps } from './overlay';
-import type { PopoverAnchor, PopoverPosition } from './overlay-presentation';
+import type { PopoverAnchor } from './overlay-presentation';
 
 /**
  * Anchored layer. Desktop: a floating panel positioned by `placePopover`.

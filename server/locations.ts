@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, posix, win32, type PlatformPath } from 'node:path';
+import { posix, win32, type PlatformPath } from 'node:path';
 import type { DirectoryPlatform, LocationKind, LocationsResponse, PickerLocation } from '../shared/types.js';
 import { restoreWindowsRoot, samePath } from './native-path.js';
 import { canonicalRoots as canonicalizeRoots, isTrusted as pathIsTrusted } from './trust.js';

@@ -5,7 +5,7 @@
  */
 import type { TranscriptInput } from '../../transcripts.js';
 import {
-  collector, promptsOfMessages, sameCwdOrInside, staticImagePaths, text, object, array, fail, timestamp,
+  collector, promptsOfMessages, sameCwdOrInside, staticImagePaths, text, object, array, fail,
   type AgentParseResult, type RecordLine, type Wire,
 } from '../shared/transcript.js';
 

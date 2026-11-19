@@ -88,7 +88,7 @@ const WINDOWS_RESERVED_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/
 
 function folderName(value: string): string {
   const name = typeof value === 'string' ? value.trim() : '';
-  if (!name || name.length > MAX_FOLDER_NAME || /[\/\\\x00-\x1f\x7f]/.test(name) || name === '.' || name === '..') {
+  if (!name || name.length > MAX_FOLDER_NAME || /[/\\\x00-\x1f\x7f]/.test(name) || name === '.' || name === '..') {
     throw new DirectoryServiceError('文件夹名称无效', 400);
   }
   // Windows silently rejects these names (and trailing dots/spaces) at mkdir.

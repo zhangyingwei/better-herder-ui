@@ -143,7 +143,7 @@ export function changeFromApplyPatch(value: string, path: string): FileChange | 
     if (raw.startsWith('@@')) { body.push(raw); continue; }
     if (raw === '') body.push(' ');
     // Context lines are normally space-prefixed; tolerate a bare line rather than losing the change.
-    else body.push(/^[ +\-]/.test(raw) ? raw : ` ${raw}`);
+    else body.push(/^[ +-]/.test(raw) ? raw : ` ${raw}`);
   }
   if (!body.some(line => line !== ' ')) return undefined;
   // `@@` markers split hunks but carry no usable positions; the preview hides the numbers.

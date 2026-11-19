@@ -561,7 +561,6 @@ test('404 and 410 responses drop exactly that subscription; other failures keep 
 
 test('a resubscribe during delivery survives the 410 cleanup', async t => {
   const dir = await temp(t);
-  let service!: PushService;
   const send: PushSend = async target => {
     if (target.endpoint === 'https://push.example.com/gone') {
       // Same endpoint, new keys and a new revision while the old send is in flight.
@@ -569,7 +568,7 @@ test('a resubscribe during delivery survives the 410 cleanup', async t => {
       throw failure(410);
     }
   };
-  service = await PushService.create({ dataDir: dir, send, log: () => {} });
+  const service = await PushService.create({ dataDir: dir, send, log: () => {} });
   await service.add(subscription('gone'));
   const watched = agent({ id: 'agent-1', attentionSeq: 1 });
   service.observe(snapshot([watched]));
