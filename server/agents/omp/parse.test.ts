@@ -50,6 +50,25 @@ test('a title record before the session header still yields the active branch', 
   assert.equal(parsed.active, false, 'a trailing assistant answer closes the turn');
 });
 
+test('a lone dot placeholder on a tool-only turn is not rendered as answer text', () => {
+  const session = '33333333-3333-4333-8333-333333333333';
+  const records: RecordLine[] = [
+    { data: { type: 'session', version: 3, id: session, timestamp: '2026-11-19T13:00:01.000Z', cwd: CWD }, line: 1, offset: 0 },
+    { data: { type: 'message', id: 'u1', parentId: null, timestamp: '2026-11-19T13:00:02.000Z', message: { role: 'user', content: [{ type: 'text', text: '.' }] } }, line: 2, offset: 100 },
+    { data: { type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-11-19T13:00:03.000Z', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '先读文件' }, { type: 'text', text: '.' }, { type: 'toolCall', id: 'call_1', name: 'read', arguments: { path: `${CWD}/shot.png` } }] } }, line: 3, offset: 200 },
+    { data: { type: 'message', id: 'r1', parentId: 'a1', timestamp: '2026-11-19T13:00:03.500Z', message: { role: 'toolResult', toolCallId: 'call_1', toolName: 'read', content: [{ type: 'text', text: 'ok' }], isError: false } }, line: 4, offset: 300 },
+    { data: { type: 'message', id: 'a2', parentId: 'r1', timestamp: '2026-11-19T13:00:04.000Z', message: { role: 'assistant', content: [{ type: 'text', text: '完成' }] } }, line: 5, offset: 400 },
+  ];
+  const parsed = parseOmpTranscript(records, inputOf({ session: { kind: 'id', value: session } }));
+  assert.deepEqual(parsed.messages.map(message => [message.id, message.role]), [['u1', 'user'], ['a1', 'assistant'], ['a2', 'assistant']]);
+  assert.deepEqual(parsed.messages[1].blocks, [
+    { type: 'thinking', text: '先读文件' },
+    { type: 'tool', id: 'call_1', name: 'read', target: `${CWD}/shot.png`, status: 'done' },
+    { type: 'image', path: `${CWD}/shot.png`, toolId: 'call_1' },
+  ], 'the placeholder is gone and the step stays process-only');
+  assert.deepEqual(parsed.messages[0].blocks, [{ type: 'text', text: '.' }], 'a dot the person typed is kept');
+});
+
 test('Pi-shaped model_change is read as well as the OMP routing id', () => {
   const parsed = parseOmpTranscript(rows('pi-model-change.jsonl'), inputOf({ session: { kind: 'id', value: '22222222-2222-4222-8222-222222222222' } }));
   assert.equal(parsed.model, 'magpie/deepseek/deepseek-flash');

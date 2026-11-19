@@ -39,6 +39,20 @@ function changeModel(entry: Wire): string {
 }
 
 /**
+ * OMP writes a lone "." text part on turns that only call tools; it is a transport
+ * placeholder, not an answer. Keeping it would also break process-only folding, so the
+ * transcript renders one 处理过程 row instead of 思考过程 + "." + 处理过程 per step.
+ * User messages are never filtered: a person may genuinely send a single dot.
+ */
+function assistantContent(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.filter(block => {
+    const item = object(block);
+    return !(text(item.type) === 'text' && text(item.text).trim() === '.');
+  });
+}
+
+/**
  * Whether the branch ends inside a turn that has not reported back yet. Herdr has no OMP
  * integration in this build, so the workbench derives its spinner from exactly these
  * four shapes: a user turn, a tool result, an assistant row whose tool calls are still
@@ -118,7 +132,7 @@ export function parseOmpTranscript(records: RecordLine[], input: TranscriptInput
         // Tool calls and their results are separate entries; pairing is by id, never adjacency.
         for (const block of array(payload.content)) if (block.type === 'toolCall' && text(block.id)) unanswered.add(text(block.id));
       }
-      if (role === 'user' || role === 'assistant') out.content(row, role, row.data.id, payload.content);
+      if (role === 'user' || role === 'assistant') out.content(row, role, row.data.id, role === 'assistant' ? assistantContent(payload.content) : payload.content);
       if (role === 'toolResult') {
         const callId = text(payload.toolCallId);
         unanswered.delete(callId);
