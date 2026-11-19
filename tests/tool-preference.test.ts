@@ -12,15 +12,15 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-const closed = { toolOpen: false, toolTab: 'browser' as const, toolWidth: 600, selectedFile: '' };
+const closed = { toolOpen: false, toolTab: 'files' as const, toolWidth: 600, selectedFile: '' };
 
 test('only the fields a view owns are taken from the panel state', () => {
-  const view = toolUiView({ ...DEFAULT_PANEL_UI, toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt', browserUrl: 'https://x.test/', viewport: '800x600', zoom: 150 });
-  assert.deepEqual(view, { toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt' }, 'browser url, viewport and zoom stay shared');
+  const view = toolUiView({ ...DEFAULT_PANEL_UI, toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt' });
+  assert.deepEqual(view, { toolOpen: true, toolTab: 'files', toolWidth: 510, selectedFile: 'a.txt' }, 'shared fields stay out of the view record');
 });
 
 test('every picked field falls back to a renderable value', () => {
-  assert.deepEqual(toolUiView({}), closed, 'an empty panel state opens closed on the browser tab');
+  assert.deepEqual(toolUiView({}), closed, 'an empty panel state opens closed on the files tab');
   assert.equal(toolUiView({ toolWidth: 5000 }).toolWidth, 720, 'width is clamped to the handle range');
   assert.equal(toolUiView({ toolWidth: 10 }).toolWidth, 280);
   assert.equal(toolUiView({ toolWidth: Number.NaN }).toolWidth, 600, 'a non-number width falls back to the default');
@@ -31,7 +31,7 @@ test('every picked field falls back to a renderable value', () => {
   assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: 5000 }).fileTreeWidth, 480, 'the file tree width is capped');
   assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: 10 }).fileTreeWidth, 108, 'the file tree width is floored');
   assert.equal(toolUiView({ toolWidth: 510, fileTreeWidth: Number.NaN }).fileTreeWidth, undefined, 'an unusable file tree width is dropped');
-  assert.equal(toolUiView({ toolTab: 'nope' as never }).toolTab, 'browser', 'an unknown tab falls back to the browser');
+  assert.equal(toolUiView({ toolTab: 'nope' as never }).toolTab, 'files', 'an unknown tab falls back to files');
 });
 
 test('a view remembers its rail across reloads', () => {
@@ -65,6 +65,11 @@ test('the stored map stops growing once a device has seen many panels', () => {
   assert.equal(Object.keys(loaded).length, 80, 'only the newest 80 panels are kept');
   assert.equal(loaded.p0, undefined, 'the oldest entry is dropped');
   assert.equal(loaded.p119?.selectedFile, '119.txt', 'the newest entry survives');
+});
+
+test('a rail saved on the removed browser tab lands on files instead of being dropped', () => {
+  const store = storage({ [TOOL_UI_KEY]: JSON.stringify({ tab: { toolOpen: true, toolTab: 'browser', toolWidth: 500, selectedFile: '' } }) });
+  assert.deepEqual(loadToolUi(store), { tab: { toolOpen: true, toolTab: 'files', toolWidth: 500, selectedFile: '' } });
 });
 
 test('the background tools tab is a renderable saved value', () => {

@@ -76,7 +76,7 @@ const PATHS: Record<IconName, ReactNode> = {
   terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
   tool: <path d="m14 5 5 5M4 20l7-7a6 6 0 0 0 8-8l-4 4-3-3 4-4a6 6 0 0 0-8 8l-7 7z" />,
 
-  // PwaPrompts / FileViewer / LiveBrowser
+  // PwaPrompts / FileViewer
   diff: <path d="M4 7h8M8 3v8M12 18h8" />,
   fit: <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />,
   forward: <path d="m10 6 6 6-6 6" />,

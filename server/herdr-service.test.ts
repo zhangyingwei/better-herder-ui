@@ -1539,7 +1539,7 @@ test('only layout preferences reach ui.json; drafts and native chat/domain recor
   const native = pane(f.cwd);
   f.api.native = nativeSnapshot([native]);
   await f.service.refresh();
-  const layout = { toolOpen: true, toolTab: 'files' as const, toolWidth: 501, selectedFile: 'README.md', browserUrl: '', viewport: 'desktop', zoom: 100 };
+  const layout = { toolOpen: true, toolTab: 'files' as const, toolWidth: 501, selectedFile: 'README.md' };
   await f.service.updateUi({ panels: { [native.tab_id]: layout }, drafts: { [native.pane_id]: { text: 'DRAFT_MEMORY_ONLY', contexts: ['PRIVATE_CONTEXT.ts'] } } });
   assert.equal(f.service.snapshot().ui.drafts[native.pane_id].text, 'DRAFT_MEMORY_ONLY');
   const serialized = await readFile(f.uiPath, 'utf8');

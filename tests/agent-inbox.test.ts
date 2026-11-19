@@ -5,8 +5,8 @@ import { buildAgentInbox } from '../src/agent-inbox';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const RECENT = '2026-11-18T11:00:00Z';
-const project: Project = { id: 'p1', name: 'demo', path: '/work/demo', createdAt: '2026-01-01T00:00:00Z', browserUrl: '' };
-const other: Project = { id: 'p2', name: 'other', path: '/work/other', createdAt: '2026-01-01T00:00:00Z', browserUrl: '' };
+const project: Project = { id: 'p1', name: 'demo', path: '/work/demo', createdAt: '2026-01-01T00:00:00Z' };
+const other: Project = { id: 'p2', name: 'other', path: '/work/other', createdAt: '2026-01-01T00:00:00Z' };
 const session: Session = { id: 's1', projectId: 'p1', title: '主工作区', branch: 'main', createdAt: '2026-01-01T00:00:00Z', updatedAt: RECENT };
 const session2: Session = { id: 's2', projectId: 'p2', title: 'other 工作区', branch: 'main', createdAt: '2026-01-01T00:00:00Z', updatedAt: RECENT };
 const panel: Panel = { id: 't1', projectId: 'p1', sessionId: 's1', title: '打包发布', branch: 'master', createdAt: '2026-01-01T00:00:00Z', updatedAt: RECENT };

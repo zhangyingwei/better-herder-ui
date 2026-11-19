@@ -1,6 +1,6 @@
 export type AgentKind = 'claude' | 'codex' | 'pi';
 export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancelled';
-export type ToolTab = 'browser' | 'files' | 'subagents' | 'background';
+export type ToolTab = 'files' | 'subagents' | 'background';
 export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: string; checkoutPath: string; isLinked: boolean }
 /** One checkout and the session titles that were open on it when the project was archived. */
 export interface ArchivedCheckout { path: string; sessions: string[] }
@@ -10,7 +10,7 @@ export interface ArchivedWorktree { path: string; name: string; /** Session titl
 export interface ArchivedProject { id: string; name: string; path: string; archivedAt: string; /** Legacy tab count; new records also carry sessionCount. */ sessions: number; /** Number of sessions (workspaces) at archive time; absent on old records. */ sessionCount?: number; /** Per-checkout session titles; absent on old records. */ checkouts?: ArchivedCheckout[]; worktrees: ArchivedWorktree[] }
 /** Restore always returns the main workspace; Worktrees that could not reopen are reported, not fatal. */
 export interface RestoredArchive { project: Project; panel?: Panel; failedWorktrees: { name: string; path: string; error: string }[]; /** Sessions recreated from a stale archive; absent on a normal zero-create restore. */ sessions?: Session[]; /** Checkouts that could not be recreated, when the archive carried per-checkout data. */ failedCheckouts?: { path: string; error: string }[] }
-export interface Project { id: string; name: string; path: string; createdAt: string; browserUrl: string; worktree?: ProjectWorktree; /** Git's own worktree command works on this checkout, whether or not Herdr has attached metadata yet. */ supportsWorktree?: boolean }
+export interface Project { id: string; name: string; path: string; createdAt: string; worktree?: ProjectWorktree; /** Git's own worktree command works on this checkout, whether or not Herdr has attached metadata yet. */ supportsWorktree?: boolean }
 /** One Herdr workspace shown as a workbench session; its tabs are conversations. */
 export interface Session { id: string; projectId: string; title: string; branch: string; createdAt: string; updatedAt: string }
 export interface WorktreeSummary { path: string; branch: string; label: string; isLinked: boolean; isDetached: boolean; isPrunable: boolean; openWorkspaceId?: string }
@@ -139,7 +139,7 @@ export type MessageBlock = { type: 'text'; text: string } | { type: 'tool'; id?:
 export interface Message { id: string; panelId: string; agentId: string; role: 'user' | 'assistant' | 'system'; blocks: MessageBlock[]; createdAt: string; runId?: string; contexts?: string[]; presentation?: 'terminal'; delivery?: 'sending' | 'unconfirmed' | 'error' | 'typed_not_submitted'; deliveryError?: string; deliveryDraft?: string; deliveryBlockedBy?: string; pendingId?: string }
 export interface Run { id: string; panelId: string; agentId: string; status: Status; steps: { id: string; label: string; status: Status }[]; startedAt: string; endedAt?: string; error?: string; requestId: string; prompt: string; contexts: string[]; userMessageId: string }
 export interface AgentCapability { kind: AgentKind; name: string; available: boolean; reason?: string; models: { id: string; name: string; description?: string }[]; reasoning: string[]; commands: SlashCommand[]; supportsSubagents: boolean }
-export interface PanelUi { activeAgentId?: string; /** Selected non-Agent pane; when set, the conversation column shows its mirror or terminal. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; browserUrl: string; viewport: string; zoom: number; scroll?: Record<string, number> }
+export interface PanelUi { activeAgentId?: string; /** Selected non-Agent pane; when set, the conversation column shows its mirror or terminal. */ activePaneId?: string; toolOpen: boolean; toolTab: ToolTab; toolWidth: number; selectedFile: string; scroll?: Record<string, number> }
 export interface UiState { activePanelId?: string; activeSessionId?: string; collapsed: string[]; collapsedSessions: string[]; lastPanels: Record<string, string>; panels: Record<string, PanelUi>; drafts: Record<string, { text: string; contexts: string[] }>; suggestionsDismissed: string[]; completionSeen: Record<string, number>; attentionSeen: Record<string, number>; archivedProjects: ArchivedProject[]; /**
  * Display-only project names keyed by project id (a hash of the checkout path).
  * The checkout directory, Herdr's workspace label and Git never change.
@@ -186,4 +186,4 @@ export interface PickerLocation { name: string; path: string; group: LocationGro
 export interface LocationsResponse { platform: DirectoryPlatform; locations: PickerLocation[] }
 export interface DirectoryListing { path: string; parent: string | null; entries: { name: string; path: string }[] }
 export const DEFAULT_PANEL_WIDTH = 600;
-export const DEFAULT_PANEL_UI: PanelUi = { toolOpen: false, toolTab: 'browser', toolWidth: DEFAULT_PANEL_WIDTH, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 };
+export const DEFAULT_PANEL_UI: PanelUi = { toolOpen: false, toolTab: 'files', toolWidth: DEFAULT_PANEL_WIDTH, selectedFile: '' };

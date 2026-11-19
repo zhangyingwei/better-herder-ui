@@ -1,11 +1,6 @@
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { prepareRuntime } from './bootstrap.js';
 import { parseCli, printUrl, usage, VERSION, type CliCommand } from './cli.js';
-
-// Must run before `./index.js` is imported: Playwright reads the browser path
-// during module initialization.
-prepareRuntime();
 
 const rawArgs = process.argv.slice(2);
 const openRequested = rawArgs.includes('--open');

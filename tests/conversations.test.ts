@@ -35,7 +35,7 @@ test('one card per conversation keeps Herdr pane order and puts the current pane
   const browsers = [browser('p1', 't1')];
   const cards = conversationCards({
     ...base, panels: [panel('t1'), panel('t2')], agents, browsers,
-    paneOrder: ['p1', 'p2', 'p4', 'p9'], ui: ui({ t1: { activePaneId: 'p4', toolOpen: false, toolTab: 'browser', toolWidth: 420, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 } }),
+    paneOrder: ['p1', 'p2', 'p4', 'p9'], ui: ui({ t1: { activePaneId: 'p4', toolOpen: false, toolTab: 'files', toolWidth: 420, selectedFile: '' } }),
   });
   assert.deepEqual(cards.map(card => card.panel.id), ['t1', 't2'], 'cards follow conversation order');
   assert.deepEqual(cards[0].entries.map(entry => entry.id), ['p1', 'p2', 'p4'], 'the conversation carries its whole pane set');

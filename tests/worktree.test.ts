@@ -4,7 +4,7 @@ import type { Panel, Project } from '../shared/types.js';
 import { groupProjects, projectBranch, suggestWorktreeBranch } from '../src/worktree.js';
 
 function project(id: string, name: string, worktree?: Project['worktree']): Project {
-  return { id, name, path: `/tmp/${id}`, createdAt: '', browserUrl: '', ...(worktree ? { worktree } : {}) };
+  return { id, name, path: `/tmp/${id}`, createdAt: '', ...(worktree ? { worktree } : {}) };
 }
 function panel(id: string, projectId: string, branch: string): Panel {
   return { id, projectId, sessionId: projectId, title: id, branch, createdAt: '', updatedAt: '' };

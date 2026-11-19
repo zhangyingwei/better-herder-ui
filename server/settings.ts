@@ -16,8 +16,6 @@ function pathList(value: unknown): string[] | undefined {
 }
 
 export interface AppSettings {
-  /** Extra origins the read-only browser may open. Missing means "use the launch default". */
-  browserOrigins?: string[];
   /** How far file previews may reach outside the current project. Missing means "project". */
   previewScope?: PreviewScope;
   /** HTTP proxy for push delivery only. Missing means "use the environment". */
@@ -43,13 +41,11 @@ export class SettingsStore {
       const saved: unknown = JSON.parse(await readFile(this.path, 'utf8'));
       const record = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved as Record<string, unknown> : {};
       // Validate each setting on its own: an unknown or corrupt field must not discard the others.
-      const origins = record.browserOrigins;
       const scope = record.previewScope;
       const proxy = record.pushProxy;
       const trusted = pathList(record.trustedRoots);
       const preview = pathList(record.previewRoots);
       this.value = {
-        ...(Array.isArray(origins) && origins.every(item => typeof item === 'string') ? { browserOrigins: [...origins] } : {}),
         ...(typeof scope === 'string' && PREVIEW_SCOPES.includes(scope as PreviewScope) ? { previewScope: scope as PreviewScope } : {}),
         // A proxy URL the server cannot parse would silently fall back to no
         // proxy and time out on every send, so it is dropped here and the

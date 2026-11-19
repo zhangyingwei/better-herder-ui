@@ -16,12 +16,8 @@ test('technical transport errors become actionable user copy', () => {
     '连接已断开，请检查网络后重试。',
   );
   assert.equal(
-    userErrorText(new Error('浏览器预览失败：HTTP 502')),
+    userErrorText(new Error('请求失败：HTTP 502')),
     '页面无法打开，请检查地址后重试。',
-  );
-  assert.equal(
-    userErrorText(new Error('Browser proxy blocked redirect')),
-    '这个地址无法预览，请检查后重试。',
   );
 });
 

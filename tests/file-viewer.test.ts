@@ -22,7 +22,7 @@ if (existsSync(filename)) {
 
 function props(patch: Partial<FileViewerProps> = {}): FileViewerProps {
   return {
-    project: { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' },
+    project: { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '' },
     path: 'src/components/Tools.tsx',
     ...patch,
   };

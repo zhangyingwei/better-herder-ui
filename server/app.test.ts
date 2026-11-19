@@ -459,7 +459,7 @@ test('a project rename is a local display alias: the checkout, Herdr and session
   assert.equal(f.server.snapshot().projects.find(item => item.id === id)?.name, '我的项目', '重启后别名仍在');
 });
 
-test('browser preview settings validate, persist and survive restart', async t => {
+test('preview settings validate, persist and survive restart', async t => {
   // The environment would otherwise decide pushProxyEnv and make this assertion host-dependent.
   const savedEnv = { proxy: process.env.BETTER_HERDR_PUSH_PROXY, https: process.env.HTTPS_PROXY, lower: process.env.https_proxy };
   delete process.env.BETTER_HERDR_PUSH_PROXY; delete process.env.HTTPS_PROXY; delete process.env.https_proxy;
@@ -471,28 +471,19 @@ test('browser preview settings validate, persist and survive restart', async t =
   const f = await setup(t);
   const seeded = { trustedRoots: [f.root], previewRoots: [f.root] };
   assert.equal((await f.server.app.inject({ url: '/api/settings' })).statusCode, 401);
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
 
-  assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com/path'] })).statusCode, 400);
-  assert.equal((await f.call('PATCH', '/api/settings', { browserOrigins: ['http://127.0.0.1:4310'] })).statusCode, 400);
-  assert.equal((await f.server.app.inject({ method: 'PATCH', url: '/api/settings', payload: { browserOrigins: ['https://example.com'] }, headers: { authorization: `Bearer ${f.server.token}` } })).statusCode, 403);
+  assert.equal((await f.server.app.inject({ method: 'PATCH', url: '/api/settings', payload: { previewScope: 'roots' }, headers: { authorization: `Bearer ${f.server.token}` } })).statusCode, 403);
 
-  const saved = await f.call('PATCH', '/api/settings', { browserOrigins: ['https://example.com'] });
-  assert.equal(saved.statusCode, 200);
-  assert.deepEqual(saved.json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
-  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { ...seeded, browserOrigins: ['https://example.com'] });
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: ['https://example.com'], previewScope: 'project', pushProxy: '', pushProxyEnv: '', ...seeded });
-
-  // The preview scope saves independently; a partial update never clears the other section.
   assert.equal((await f.call('PATCH', '/api/settings', { previewScope: 'everything' })).statusCode, 400);
   const scoped = await f.call('PATCH', '/api/settings', { previewScope: 'roots' });
-  assert.deepEqual(scoped.json(), { browserOrigins: ['https://example.com'], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
-  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { ...seeded, browserOrigins: ['https://example.com'], previewScope: 'roots' });
-  const originsOnly = await f.call('PATCH', '/api/settings', { browserOrigins: [] });
-  assert.deepEqual(originsOnly.json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.equal(scoped.statusCode, 200);
+  assert.deepEqual(scoped.json(), { previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.deepEqual(JSON.parse(await readFile(join(f.dataDir, 'settings.json'), 'utf8')), { ...seeded, previewScope: 'roots' });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
 
   await f.restart();
-  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { browserOrigins: [], previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
+  assert.deepEqual((await f.call('GET', '/api/settings')).json(), { previewScope: 'roots', pushProxy: '', pushProxyEnv: '', ...seeded });
 });
 
 test('the push proxy saves to settings and applies to delivery without a restart', async t => {
@@ -783,58 +774,6 @@ test('replaying logged events in order reproduces the direct snapshot', { timeou
     .filter(frame => frame.seq > base.seq && frame.seq <= final.seq)
     .reduce((state, frame) => applyEvent(state, frame), base);
   assert.deepEqual(replayed, final, 'applying the event log in order must equal the direct snapshot');
-});
-
-test('browser live connection issues panel-bound one-time tickets and streams a real page', { timeout: 30_000 }, async t => {
-  const f = await setup(t);
-  await f.server.app.listen({ host: '127.0.0.1', port: 0 });
-  const address = f.server.app.server.address(); assert.ok(address && typeof address === 'object');
-  const appOrigin = `http://127.0.0.1:${address.port}`;
-  const site = createServer((_request, response) => {
-    response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end('<!doctype html><title>Live Fixture</title><h1>live</h1>');
-  });
-  await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve));
-  const siteAddress = site.address(); assert.ok(siteAddress && typeof siteAddress !== 'string');
-  t.after(async () => { site.closeAllConnections(); await new Promise<void>(resolve => site.close(() => resolve())); });
-
-  const panelId = f.server.snapshot().panels[0].id;
-  const ticketResponse = await f.call('POST', `/api/browser/${encodeURIComponent(panelId)}/ticket`, {});
-  assert.equal(ticketResponse.statusCode, 200, ticketResponse.body);
-  const ticket = ticketResponse.json().ticket as string;
-  const eventsTicket = (await f.call('POST', '/api/events-ticket', {})).json().ticket as string;
-  await rejectedSocket(f.socket(`ws://127.0.0.1:${address.port}/api/browser/${encodeURIComponent(panelId)}/live?ticket=${eventsTicket}`, appOrigin));
-
-  const liveUrl = `ws://127.0.0.1:${address.port}/api/browser/${encodeURIComponent(panelId)}/live?ticket=${ticket}`;
-  const peer = f.socket(liveUrl, appOrigin);
-  const events: { type: string; status?: string; message?: string }[] = [];
-  let frame: Buffer | undefined;
-  peer.on('message', (data, isBinary) => {
-    if (isBinary) { frame ??= Buffer.from(data as Buffer); return; }
-    events.push(JSON.parse(String(data)));
-  });
-  await once(peer, 'open');
-  peer.send(JSON.stringify({ type: 'open', url: `http://127.0.0.1:${siteAddress.port}/`, viewport: { width: 375, height: 812 } }));
-  await waitUntil(() => events.some(event => event.type === 'state' && event.status === 'idle'), 'live browser idle');
-  // The first screencast frame can land after the idle state; wait for the image itself.
-  await waitUntil(() => Boolean(frame), 'first browser frame');
-  assert.equal(frame?.subarray(0, 2).toString('hex'), 'ffd8');
-
-  // maxPayload is measured in UTF-8 bytes, while input is capped in UTF-16 characters.
-  // A 128K-character CJK paste must not trip the WebSocket frame limit.
-  peer.send(JSON.stringify({ type: 'text', text: '汉'.repeat(128 * 1024) }));
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal(peer.readyState, WebSocket.OPEN, 'large UTF-8 input stays within the frame limit');
-
-  // Passthrough mode intentionally suspends the workbench-port block; the
-  // restricted-mode check lives in browser.test.ts.
-
-  await rejectedSocket(f.socket(liveUrl, appOrigin));
-  const closed = once(peer, 'close');
-  const deleted = await f.call('DELETE', `/api/projects/${f.pid('one')}`, { force: true });
-  assert.equal(deleted.statusCode, 200, deleted.body);
-  const [code] = await closed;
-  assert.equal(code, 4000, 'deleting a project closes its browser sessions');
 });
 
 test('browser pane mirror tickets are pane-bound, single-use, and the mirror never injects input', { timeout: 20_000 }, async t => {
@@ -3566,9 +3505,9 @@ test('ui panel selection persists browser and Agent pane ids but rejects foreign
   assert.equal(selected(T2).activePaneId, '', 'an empty string explicitly clears the browser selection');
 
   // A pane from another panel and an unknown id are ignored without failing the request.
-  await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: A1, viewport: '375x812' } } });
+  await f.call('PATCH', '/api/ui', { panels: { [T2]: { activePaneId: A1, selectedFile: 'notes.txt' } } });
   assert.equal(selected(T2).activePaneId, '', 'an Agent from another panel is not saved');
-  assert.equal(selected(T2).viewport, '375x812', 'the other fields in the same patch still apply');
+  assert.equal(selected(T2).selectedFile, 'notes.txt', 'the other fields in the same patch still apply');
 
   await f.call('PATCH', '/api/ui', { panels: { [T1]: { activePaneId: browserPane.id } } });
   assert.notEqual(selected(T1).activePaneId, browserPane.id, 'a browser pane from another panel is not saved');

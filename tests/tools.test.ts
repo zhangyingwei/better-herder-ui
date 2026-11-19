@@ -23,7 +23,7 @@ if (existsSync(filename)) {
 
 function props(patch: Partial<ToolsProps> = {}): ToolsProps {
   return {
-    project: { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' },
+    project: { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '' },
     panel: { id: 'panel', projectId: 'project', sessionId: 'project', title: 'Session', branch: '', createdAt: '', updatedAt: '' },
     agent: { id: 'parent', panelId: 'panel', parentAgentId: null, kind: 'claude', name: 'Claude Code', status: 'running', model: 'sonnet', reasoning: 'high' },
     agents: [
@@ -45,7 +45,7 @@ function props(patch: Partial<ToolsProps> = {}): ToolsProps {
     }],
     runs: [],
     backgroundTasks: [],
-    ui: { activeAgentId: 'parent', toolOpen: true, toolTab: 'subagents', toolWidth: 420, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 },
+    ui: { activeAgentId: 'parent', toolOpen: true, toolTab: 'subagents', toolWidth: 420, selectedFile: '' },
     onUi: () => {}, onClose: () => {}, onOpenFile: () => {}, mobile: false,
     ...patch,
   };
@@ -164,10 +164,10 @@ test('desktop keeps the subagents tab in the tools rail', () => {
 test('phones reach subagents from the header stack, so the rail drops the tab', () => {
   const html = render({ mobile: true });
   assert.doesNotMatch(html, />子代理/, 'the phone rail must not offer a second subagent entry');
-  assert.match(html, />浏览器/);
+  assert.doesNotMatch(html, />浏览器/, 'the removed browser tab is not offered');
   assert.match(html, />文件/);
   // A tab saved on desktop is not offered after rotating to a phone layout.
-  assert.match(html, /aria-selected="true"[^>]*>浏览器/, 'an unavailable saved tab falls back to the browser');
+  assert.match(html, /aria-selected="true"[^>]*>文件/, 'an unavailable saved tab falls back to files');
 });
 
 test('the background tab lists running and completed tasks, and is absent without any', () => {
@@ -179,8 +179,8 @@ test('the background tab lists running and completed tasks, and is absent withou
   const html = render({ ui: { ...base.ui, toolTab: 'background' }, backgroundTasks: tasks });
   assert.match(html, />后台/);
   assert.match(html, /1 个运行中 · 1 个已结束/);
-  const order = ['文件', '子代理', '后台', '浏览器'].map(label => html.indexOf(`>${label}`));
-  assert.ok(order.every((position, index) => position >= 0 && (index === 0 || position > order[index - 1])), 'browser stays the last tab');
+  const order = ['文件', '子代理', '后台'].map(label => html.indexOf(`>${label}`));
+  assert.ok(order.every((position, index) => position >= 0 && (index === 0 || position > order[index - 1])), 'file, subagent and background keep their order');
   assert.match(html, /npm run dev/);
   assert.match(html, /node scripts\/release\.mjs/);
   assert.match(html, /后台运行中/);
@@ -195,5 +195,5 @@ test('the background tab lists running and completed tasks, and is absent withou
 
   const empty = render({ ui: { ...base.ui, toolTab: 'background' } });
   assert.doesNotMatch(empty, />后台/, 'an empty destination never appears in the rail');
-  assert.match(empty, /aria-selected="true"[^>]*>浏览器/, 'a saved background tab falls back to the browser');
+  assert.match(empty, /aria-selected="true"[^>]*>文件/, 'a saved background tab falls back to files');
 });

@@ -31,7 +31,7 @@ if (existsSync(filename)) {
 function props(patch: Partial<ConversationProps> = {}): ConversationProps {
   return {
     agent: { id: 'a', panelId: 'p', parentAgentId: null, kind: 'codex', name: 'Codex', status: 'idle', model: 'model-a', reasoning: 'high' },
-    project: { id: 'p1', name: 'demo', path: '/tmp/demo', createdAt: '', browserUrl: '' },
+    project: { id: 'p1', name: 'demo', path: '/tmp/demo', createdAt: '' },
     messages: [], runs: [], draft: { text: '', contexts: [] }, connected: true, keepKeyboardOpen: true,
     onDraft: () => {}, onSend: async () => {}, onUploadFile: async () => '/tmp/image.png', onStop: async () => {}, onRetry: async () => {},
     onAnswer: async () => ({ ok: true as const, outcome: 'delivered' as const, requestId: 'fixture' }),

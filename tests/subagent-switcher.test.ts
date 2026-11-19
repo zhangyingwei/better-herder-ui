@@ -20,7 +20,7 @@ if (existsSync(filename)) {
   );
 }
 
-const project: Project = { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '', browserUrl: '' };
+const project: Project = { id: 'project', name: 'Project', path: '/tmp/project', createdAt: '' };
 
 function agent(id: string, name: string, status: Agent['status'] = 'running'): Agent {
   return { id, panelId: 'panel', parentAgentId: 'parent', kind: 'claude', name, status, model: '', reasoning: '' };

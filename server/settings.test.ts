@@ -13,18 +13,18 @@ test('settings start empty, persist atomically with 0600 and reload', async t =>
   await store.load();
   assert.deepEqual(store.settings, {});
 
-  await store.update({ browserOrigins: ['https://example.com'] });
+  await store.update({ previewScope: 'roots' });
   assert.equal((await stat(path)).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { browserOrigins: ['https://example.com'] });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { previewScope: 'roots' });
 
   const reloaded = new SettingsStore(path);
   await reloaded.load();
-  assert.deepEqual(reloaded.settings.browserOrigins, ['https://example.com']);
+  assert.deepEqual(reloaded.settings.previewScope, 'roots');
 
-  await reloaded.update({ browserOrigins: [] });
+  await reloaded.update({ previewScope: 'project' });
   const cleared = new SettingsStore(path);
   await cleared.load();
-  assert.deepEqual(cleared.settings.browserOrigins, []);
+  assert.deepEqual(cleared.settings.previewScope, 'project');
 });
 
 test('the push proxy persists and unreadable values are dropped', async t => {
@@ -61,7 +61,7 @@ test('corrupt or unexpected settings fall back to launch defaults', async t => {
   assert.deepEqual(corruptStore.settings, {});
 
   const wrongShape = join(root, 'wrong.json');
-  await writeFile(wrongShape, JSON.stringify({ browserOrigins: ['https://example.com', 42] }));
+  await writeFile(wrongShape, JSON.stringify({ previewRoots: ['/preview', 42] }));
   const wrongStore = new SettingsStore(wrongShape);
   await wrongStore.load();
   assert.deepEqual(wrongStore.settings, {});
@@ -95,10 +95,10 @@ test('a corrupt root field is dropped on its own', async t => {
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const mixed = join(root, 'mixed.json');
-  await writeFile(mixed, JSON.stringify({ trustedRoots: ['/code', 42], previewRoots: ['/preview'], browserOrigins: ['https://example.com'] }));
+  await writeFile(mixed, JSON.stringify({ trustedRoots: ['/code', 42], previewRoots: ['/preview'] }));
   const mixedStore = new SettingsStore(mixed);
   await mixedStore.load();
-  assert.deepEqual(mixedStore.settings, { browserOrigins: ['https://example.com'], previewRoots: ['/preview'] });
+  assert.deepEqual(mixedStore.settings, { previewRoots: ['/preview'] });
 
   const oversized = join(root, 'oversized.json');
   await writeFile(oversized, JSON.stringify({ trustedRoots: ['/code'], previewRoots: Array.from({ length: 201 }, () => '/preview'), previewScope: 'roots' }));
@@ -121,15 +121,15 @@ test('preview scope persists independently and invalid values are dropped', asyn
   await reloaded.load();
   assert.deepEqual(reloaded.settings, { previewScope: 'roots' });
 
-  await reloaded.update({ browserOrigins: ['https://example.com'] });
+  await reloaded.update({ previewRoots: ['/preview'] });
   const both = new SettingsStore(path);
   await both.load();
-  assert.deepEqual(both.settings, { previewScope: 'roots', browserOrigins: ['https://example.com'] });
+  assert.deepEqual(both.settings, { previewScope: 'roots', previewRoots: ['/preview'] });
 
-  // A bad scope must not discard a valid origins list saved beside it.
+  // A bad scope must not discard a valid root list saved beside it.
   const invalid = join(root, 'invalid.json');
-  await writeFile(invalid, JSON.stringify({ previewScope: 'everything', browserOrigins: ['https://example.com'] }));
+  await writeFile(invalid, JSON.stringify({ previewScope: 'everything', previewRoots: ['/preview'] }));
   const invalidStore = new SettingsStore(invalid);
   await invalidStore.load();
-  assert.deepEqual(invalidStore.settings, { browserOrigins: ['https://example.com'] });
+  assert.deepEqual(invalidStore.settings, { previewRoots: ['/preview'] });
 });

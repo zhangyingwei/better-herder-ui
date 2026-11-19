@@ -14,7 +14,6 @@ import { Button, Field, IconButton, ListRow } from '../ui';
 import { BackgroundTasksPane } from './BackgroundTasks';
 import { EmptyState } from './EmptyState';
 import { FileViewer } from './FileViewer';
-import { LiveBrowser } from './LiveBrowser';
 import { SubagentBrowser } from './SubagentBrowser';
 import { ToolIcon as Icon } from './ToolIcon';
 import './tools.css';
@@ -100,17 +99,16 @@ export function Tools(props: ToolsProps) {
     return orderBackgroundTasks([...tasks.values()]);
   }, [agent, messages, backgroundTasks]);
   const runningBackground = background.filter(task => task.status === 'running').length;
-  // Phones reach subagents from the header avatar stack, so the rail only needs two tabs there.
+  // Phones reach subagents from the header avatar stack, so the rail drops that tab there.
   const allTabs: { tab: ToolTab; label: string }[] = [
     { tab: 'files', label: '文件' },
     { tab: 'subagents', label: '子代理' },
     // No tasks, no tab: the rail never carries an empty destination.
     ...(background.length ? [{ tab: 'background' as const, label: '后台' }] : []),
-    { tab: 'browser', label: '浏览器' },
   ];
   const ordered = mobile ? allTabs.filter(item => item.tab !== 'subagents') : allTabs;
   // A tab saved on desktop can still be active after rotating to a phone layout.
-  const activeTab = ordered.some(item => item.tab === ui.toolTab) ? ui.toolTab : 'browser';
+  const activeTab = ordered.some(item => item.tab === ui.toolTab) ? ui.toolTab : 'files';
   return <div className="tools" aria-label="工具">
     <header className="tools-header">
       <div className="tools-tabs" role="tablist" aria-label="工具标签">
@@ -128,7 +126,6 @@ export function Tools(props: ToolsProps) {
         : <IconButton icon="close" label="关闭工具栏" size="sm" expandedHitArea={false} className="tools-icon-button tools-close-button" onClick={onClose} />}
     </header>
     <div className="tools-body" id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${activeTab}`}>
-      {activeTab === 'browser' && <LiveBrowser key={panel.id} project={project} panel={panel} ui={ui} onUi={onUi} mobile={mobile} />}
       {activeTab === 'files' && <Files key={project.id} project={project} selectedFile={ui.selectedFile} revealAt={revealAt} searchRequest={fileSearch?.projectId === project.id ? fileSearch : undefined} onSearchHandled={onFileSearchHandled} onSelectFile={selectFile} onOpenFile={onOpenFile} mobile={mobile} fileTreeWidth={fileTreeWidth} onFileTreeWidth={onFileTreeWidth} />}
       {activeTab === 'subagents' && (agent ? <SubagentBrowser panelId={panel.id} project={project} parent={agent} agents={children} messages={props.messages} runs={props.runs} onOpenFile={onOpenFile} subagentListRequest={props.subagentListRequest} /> : <EmptyState icon="agents" role="status" title="还没有 Agent" detail="启动 Agent 后，子代理的运行进度会显示在这里。" />)}
       {activeTab === 'background' && (agent ? <div className="tools-background">

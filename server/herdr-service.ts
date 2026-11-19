@@ -773,7 +773,7 @@ export class HerdrService extends EventEmitter {
         // metadata already proves the capability, so skip the probe in that case.
         const supportsWorktree = worktree ? true : await this.worktreeCapable(path);
         const createdAt = members.map(w => this.seen(w.workspace_id)).sort()[0] ?? new Date().toISOString();
-        return { id, name: basename(workspaceCanonical.get(primary.workspace_id) || path) || primary.label?.trim() || id, path, createdAt, browserUrl: 'http://127.0.0.1:3000', supportsWorktree, ...(worktree ? { worktree } : {}) };
+        return { id, name: basename(workspaceCanonical.get(primary.workspace_id) || path) || primary.label?.trim() || id, path, createdAt, supportsWorktree, ...(worktree ? { worktree } : {}) };
       }));
       const sessions: Session[] = await Promise.all(native.workspaces.map(async w => {
         const projectId = workspaceProjects.get(w.workspace_id)!;

@@ -59,7 +59,7 @@ export async function startServer(options: StartServerOptions = {}) {
   if (variant === 'development' && !existsSync(join(staticDir, 'dev', 'manifest-dev.webmanifest'))) {
     console.warn('Better Herdr: dist 中缺少研发图标（public/dev），将使用正式图标；请先运行 npm run build。');
   }
-  const { app } = await createApp({ dataDir, token, tls, caCertPath: caPath, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(','), browserOrigins: (process.env.BETTER_HERDR_BROWSER_ORIGINS ?? '').split(',').filter(Boolean) });
+  const { app } = await createApp({ dataDir, token, tls, caCertPath: caPath, herdrSocket: process.env.BETTER_HERDR_SOCKET, staticDir, variant, allowedOrigins: (process.env.BETTER_HERDR_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173').split(',') });
   // Production starts on its own port and walks forward when the development
   // server (or another instance) already owns it. Development stays strict so
   // a port mistake is visible immediately.

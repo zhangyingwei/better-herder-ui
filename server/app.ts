@@ -1,7 +1,6 @@
 import Fastify from 'fastify';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -12,7 +11,6 @@ import { expandHomePath, normalizeRelativePath, samePath } from './native-path.j
 import { HerdrService, projectIdForPath, type HerdrPane, type HerdrTransport } from './herdr-service.js';
 import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
-import { BrowserService } from './browser.js';
 import { BrowserPaneMirror } from './browser-pane-mirror.js';
 import { TerminalPaneSessions, type TerminalClient, type TerminalSession } from './terminal-sessions.js';
 import { parseTerminalClientFrame, type TerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
@@ -152,7 +150,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; browserOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
+export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -240,21 +238,8 @@ export async function createApp(options: AppOptions) {
     commandCache.set(key, { at: Date.now(), commands });
     return commands;
   }
-  // Temporary passthrough mode: the preview browser connects directly so the
-  // canvas mirrors Chromium's real pages, including its own TLS and network
-  // error pages. Restore the guarded proxy by removing this flag once the
-  // address policy is ready to be enforced again.
-  const browsers = new BrowserService({ allowedOrigins: options.browserOrigins, blockedPorts: [Number(process.env.PORT ?? 4310)], passthrough: true });
-  // The launch environment seeds the list on first run. Once the settings page
-  // has saved a list, that file is authoritative and replaces the seed.
-  const storedBrowserOrigins = settings.settings.browserOrigins;
-  if (storedBrowserOrigins !== undefined) {
-    try { browsers.applyOrigins(browsers.validateOrigins(storedBrowserOrigins)); }
-    catch (error) { console.error('browser-origin-settings-invalid', error instanceof Error ? error.message : error); }
-  }
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const peers = new Set<WebSocket>(), tickets = new Map<string, number>();
-  const browserTickets = new Map<string, { expires: number; panelId: string }>();
   const browserPaneTickets = new Map<string, { expires: number; paneId: string }>();
   /** One shared Herdr terminal controller per plain terminal pane. */
   const terminalTickets = new Map<string, { expires: number; paneId: string }>();
@@ -1265,7 +1250,6 @@ export async function createApp(options: AppOptions) {
   function settingsSnapshot() {
     const env = defaultPushProxy();
     return {
-      browserOrigins: browsers.allowedOrigins,
       previewScope: settings.settings.previewScope ?? 'project',
       pushProxy: settings.settings.pushProxy ?? '',
       pushProxyEnv: env ? `${env.host}:${env.port}` : '',
@@ -1277,20 +1261,17 @@ export async function createApp(options: AppOptions) {
   app.patch('/api/settings', async request => {
     const body = object(request.body);
     // Partial updates: the settings page saves one section without clobbering the other.
-    const origins = body.browserOrigins === undefined ? undefined : browsers.validateOrigins(body.browserOrigins);
     const scope = body.previewScope === undefined ? undefined : previewScope(body.previewScope);
     const proxy = body.pushProxy === undefined ? undefined : pushProxySetting(body.pushProxy);
     // Preview roots are a full replacement, independent of creation trust.
     const preview = body.previewRoots === undefined ? undefined : await rootList(body.previewRoots);
     const patch: AppSettings = {};
-    if (origins) patch.browserOrigins = origins;
     if (scope) patch.previewScope = scope;
     // An explicit null removes the key, which restores the environment default.
     if (proxy !== undefined) patch.pushProxy = proxy ?? undefined;
     if (preview) patch.previewRoots = preview;
     if (Object.keys(patch).length) await settings.update(patch);
     if (preview) previewRoots = [...preview];
-    if (origins) browsers.applyOrigins(origins);
     // Applied in-process: the next notification uses it without a restart.
     if (proxy !== undefined) push.setProxy(proxy ? parsePushProxy(proxy) : defaultPushProxy());
     return settingsSnapshot();
@@ -1468,10 +1449,6 @@ export async function createApp(options: AppOptions) {
   async function closePanels(tabIds: Set<string>) {
     let dropped = false;
     const current = snapshot();
-    for (const id of tabIds) {
-      await browsers.closeSession(id);
-      for (const [key, entry] of browserTickets) if (entry.panelId === id) browserTickets.delete(key);
-    }
     // A closed tab takes its browser-pane mirrors and plain terminals with it.
     for (const pane of [...current.browserPanes, ...current.terminalPanes].filter(item => tabIds.has(item.panelId))) {
       terminalSessions.close(pane.id);
@@ -2103,10 +2080,9 @@ export async function createApp(options: AppOptions) {
           if (known) next.activePaneId = paneId;
         }
         if (typeof value.toolOpen === 'boolean') next.toolOpen = value.toolOpen;
-        if (['browser', 'files', 'subagents', 'background'].includes(String(value.toolTab))) next.toolTab = value.toolTab as PanelUi['toolTab'];
+        if (['files', 'subagents', 'background'].includes(String(value.toolTab))) next.toolTab = value.toolTab as PanelUi['toolTab'];
         if (typeof value.toolWidth === 'number' && Number.isFinite(value.toolWidth)) next.toolWidth = Math.min(720, Math.max(280, value.toolWidth));
-        for (const key of ['selectedFile', 'browserUrl', 'viewport'] as const) if (typeof value[key] === 'string') next[key] = text(value[key], 4096);
-        if (typeof value.zoom === 'number' && [50, 75, 100, 125, 150].includes(value.zoom)) next.zoom = value.zoom;
+        if (typeof value.selectedFile === 'string') next.selectedFile = text(value.selectedFile, 4096);
         patch.panels[id] = next;
       }
     }
@@ -3191,14 +3167,6 @@ export async function createApp(options: AppOptions) {
     const file = await openProjectDownload(root, entry.path);
     return reply.header('Content-Disposition', attachmentDisposition(file.name)).header('Content-Length', String(file.size)).type('application/octet-stream').send(file.stream);
   });
-  app.post<{ Params: { id: string } }>('/api/browser/:id/ticket', async request => {
-    panel(request.params.id);
-    for (const [key, entry] of browserTickets) if (entry.expires <= Date.now()) browserTickets.delete(key);
-    if (browserTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
-    const ticket = randomBytes(24).toString('hex');
-    browserTickets.set(ticket, { expires: Date.now() + 30000, panelId: request.params.id });
-    return { ticket };
-  });
   // A mirror ticket is single-use and bound to one discovered pane; the CDP port
   // always comes from discovery, never from the client.
   app.post<{ Params: { paneId: string } }>('/api/browser-panes/:paneId/ticket', async request => {
@@ -3224,43 +3192,6 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex');
     terminalTickets.set(ticket, { expires: Date.now() + 10 * 60_000, paneId: pane.id });
     return { ticket };
-  });
-  // The preview browser cannot read the viewer's disk. Files picked in the remote
-  // page are uploaded here, staged in memory, and handed to Playwright's chooser.
-  const maxBrowserFileBytes = 20 * 1024 * 1024;
-  const maxBrowserFiles = 8;
-  const maxBrowserUploadBytes = 50 * 1024 * 1024;
-  app.post<{ Params: { id: string } }>('/api/browser/:id/files', { bodyLimit: Math.ceil(maxBrowserUploadBytes / 3) * 4 + 2 * 1024 * 1024 }, async request => {
-    panel(request.params.id);
-    const input = object(request.body);
-    const list = Array.isArray(input.files) ? input.files : [];
-    if (!list.length) fail('请选择要上传的文件');
-    if (list.length > maxBrowserFiles) fail(`一次最多选择 ${maxBrowserFiles} 个文件`);
-    const files: { name: string; mimeType: string; buffer: Buffer }[] = [];
-    let total = 0;
-    for (const item of list) {
-      const file = object(item);
-      const encoded = text(file.data_base64, Math.ceil(maxBrowserFileBytes / 3) * 4 + 8);
-      const buffer = Buffer.from(encoded, 'base64');
-      if (!buffer.length) fail('文件内容为空');
-      if (buffer.length > maxBrowserFileBytes) fail('单个文件不能超过 20 MB', 413);
-      total += buffer.length;
-      if (total > maxBrowserUploadBytes) fail('文件总大小不能超过 50 MB', 413);
-      files.push({
-        name: text(file.name, 255) || 'file',
-        mimeType: text(file.content_type, 255) || 'application/octet-stream',
-        buffer,
-      });
-    }
-    return { files: browsers.stageFiles(request.params.id, files) };
-  });
-  app.get<{ Params: { id: string; fileId: string } }>('/api/browser/:id/downloads/:fileId', async (request, reply) => {
-    panel(request.params.id);
-    const file = browsers.download(request.params.id, request.params.fileId);
-    return reply
-      .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`)
-      .type('application/octet-stream')
-      .send(createReadStream(file.path));
   });
   if (options.staticDir) {
     const root = resolve(options.staticDir);
@@ -3348,19 +3279,6 @@ export async function createApp(options: AppOptions) {
         }
         const value = transportSnapshot();
         peer.send(JSON.stringify({ type: 'reset', snapshot: value, seq: value.seq }));
-      });
-      return;
-    }
-    const browser = /^\/api\/browser\/([^/]+)\/live$/.exec(url.pathname);
-    if (browser) {
-      const entry = browserTickets.get(ticket); browserTickets.delete(ticket);
-      let panelId = '';
-      try { panelId = decodeURIComponent(browser[1]); } catch { reject(); return; }
-      if (!entry || entry.expires <= Date.now() || entry.panelId !== panelId || !source.snapshot().panels.some(item => item.id === panelId)) { reject(); return; }
-      browserWss.handleUpgrade(request, socket, head, peer => {
-        browserAlive.set(peer, true);
-        peer.on('pong', () => browserAlive.set(peer, true));
-        browsers.attach(panelId, peer);
       });
       return;
     }
@@ -3455,12 +3373,6 @@ export async function createApp(options: AppOptions) {
       for (const item of pending.get(agent.id) ?? []) { sentAt.delete(item.id); admittedIdentities.delete(item.id); }
       if (pending.delete(agent.id)) dropped = true;
     }
-    const livePanels = new Set(current.panels.map(item => item.id));
-    for (const panel of previousSnapshot.panels) {
-      if (livePanels.has(panel.id)) continue;
-      void browsers.closeSession(panel.id).catch(() => undefined);
-      for (const [key, entry] of browserTickets) if (entry.panelId === panel.id) browserTickets.delete(key);
-    }
     const livePanes = new Set([...current.browserPanes, ...current.terminalPanes].map(item => item.id));
     // Browser-pane discovery is best effort: a failed discovery removes them from the
     // projection while the native pane is still alive. Only the native pane list may
@@ -3523,13 +3435,8 @@ export async function createApp(options: AppOptions) {
     }
   }, 20000);
   browserKeepalive.unref();
-  app.addHook('onListen', async () => {
-    // PORT can differ from the actual bind address (tests, embedded use); block the real one.
-    const address = app.server.address();
-    if (address && typeof address === 'object') browsers.blockPort(address.port);
-  });
-  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserTickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
-  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); await browsers.close(); });
+  app.addHook('preClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); for (const peer of peers) peer.terminate(); tickets.clear(); browserPaneTickets.clear(); terminalTickets.clear(); await flushOutbox(); });
+  app.addHook('onClose', async () => { clearInterval(keepalive); clearInterval(reconcileTimer); clearInterval(browserKeepalive); for (const mirror of paneMirrors) mirror.stop(); paneMirrors.clear(); terminalSessions.closeAll(); source.close(); source.off('change', publish); wss.close(); browserWss.close(); terminalWss.close(); });
   await source.start();
   return { app, source, token, csrf, snapshot };
 }

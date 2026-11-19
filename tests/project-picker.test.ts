@@ -21,7 +21,7 @@ if (existsSync(filename)) {
   );
 }
 
-const project = (id: string, name: string, path: string): Project => ({ id, name, path, createdAt: '', browserUrl: '' });
+const project = (id: string, name: string, path: string): Project => ({ id, name, path, createdAt: '' });
 const place = (name: string, path: string, patch: Partial<PickerLocation> = {}): PickerLocation => ({
   name, path, group: 'places', kind: 'home', trusted: false, ...patch,
 });

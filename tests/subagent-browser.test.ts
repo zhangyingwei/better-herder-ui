@@ -19,10 +19,10 @@ test('subagent navigation preserves list context and isolates parents and panels
         const parent = { id: 'parent', panelId: 'panel', parentAgentId: null, kind: 'claude', name: 'Parent', status: 'running', model: '', reasoning: '' };
         const children = Array.from({length: 24}, (_, index) => ({ ...parent, id: 'child-' + String(index).padStart(2, '0'), parentAgentId: 'parent', name: '检查子代理名称在窄面板中的多行展示与返回位置 Task ' + index, status: ['running', 'done', 'queued', 'error'][index % 4] }));
         window.fixture = {
-          project: { id: 'project', name: 'Project', path: '/tmp/fixture', createdAt: '', browserUrl: '' },
+          project: { id: 'project', name: 'Project', path: '/tmp/fixture', createdAt: '' },
           panel: { id: 'panel', projectId: 'project', title: 'Session', branch: '', createdAt: '', updatedAt: '' },
           agent: parent, agents: [parent, ...children], messages: [], runs: [], backgroundTasks: [],
-          ui: { activeAgentId: 'parent', toolOpen: true, toolTab: 'subagents', toolWidth: 320, selectedFile: '', browserUrl: '', viewport: '375x812', zoom: 100 },
+          ui: { activeAgentId: 'parent', toolOpen: true, toolTab: 'subagents', toolWidth: 320, selectedFile: '' },
           onUi: () => {}, onClose: () => {}, onOpenFile: () => {}, mobile: false,
         };
         window.update = patch => { Object.assign(window.fixture, patch); flushSync(() => root.render(<Tools {...window.fixture} />)); };

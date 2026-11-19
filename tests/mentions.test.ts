@@ -4,7 +4,7 @@ import type { Agent, Panel, Project, Run } from '../shared/types.js';
 import { buildMentionTargets, matchMentionTargets, mentionText } from '../src/mentions.js';
 
 function project(id: string, worktree?: Project['worktree']): Project {
-  return { id, name: id, path: `/tmp/${id}`, createdAt: '', browserUrl: '', ...(worktree ? { worktree } : {}) };
+  return { id, name: id, path: `/tmp/${id}`, createdAt: '', ...(worktree ? { worktree } : {}) };
 }
 
 function panel(id: string, projectId: string, title: string, createdAt = '2026-11-01T00:00:00.000Z'): Panel {

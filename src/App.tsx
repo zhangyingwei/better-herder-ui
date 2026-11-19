@@ -772,8 +772,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [closingPaneId]);
   // The rail is this view's own too: a panel opens with the default rail here, and
-  // only this device's own remembered choice changes it. The live browser's
-  // url/viewport/zoom stay shared because they describe one server-side page.
+  // only this device's own remembered choice changes it.
   const sharedPanelUi = { ...DEFAULT_PANEL_UI, ...state?.ui.panels[panel?.id ?? ''] };
   const panelUi = { ...sharedPanelUi, ...(panel ? localToolUi[panel.id] : undefined) };
   useEffect(() => {
@@ -1688,8 +1687,8 @@ export default function App() {
   }
   // Any mounted dialog/menu/sheet. Every one of them is an Overlay now, so the
   // tools rail must hand focus and Tab back to the stack while one is open.
-  // The overlay stack also sees portals outside this component's tree (for
-  // example the LiveBrowser chooser inside Tools), which a local boolean cannot.
+  // The overlay stack also sees portals outside this component's tree, which a
+  // local boolean cannot.
   const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || purgingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || preview || menuProject || sessionMenu || splitTarget || closingSession || renamingSession || panelMenu || renamingPanel);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;

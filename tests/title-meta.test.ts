@@ -30,7 +30,7 @@ const worktree = (repoName?: string) => ({
 });
 
 const project = (patch: Record<string, unknown> = {}) => ({
-  id: 'project', name: 'better-herder-ui', path: '/repo/worktree', createdAt: '', browserUrl: '',
+  id: 'project', name: 'better-herder-ui', path: '/repo/worktree', createdAt: '',
   worktree: worktree(), ...patch,
 } as any);
 
