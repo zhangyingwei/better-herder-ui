@@ -217,6 +217,8 @@ export interface CollectorOptions {
   questionTool?: string;
   /** Agent-owned synthetic user context (AGENTS.md, environment) that is not a chat turn. */
   userContextOnly?: (text: string) => boolean;
+  /** Agent-owned fallback when the shared target fields are absent. */
+  toolTarget?: (name: string, input: Wire) => string;
 }
 
 export function collector(input: TranscriptInput, sessionId: string, headerTime = '', options: CollectorOptions = {}) {
@@ -247,7 +249,7 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
   function tool(row: RecordLine, nativeId: unknown, callId: unknown, name: unknown, args: unknown, patch = '', status = '') {
     const id = text(callId), toolName = text(name);
     if (!id || !toolName) return;
-    const inputArgs = argumentsOf(args), target = targetOf(inputArgs);
+    const inputArgs = argumentsOf(args), target = options.toolTarget ? options.toolTarget(toolName, inputArgs) : targetOf(inputArgs);
     const block: Extract<MessageBlock, { type: 'tool' }> = { type: 'tool', id, name: toolName, target, status: 'running' };
     const owner = message(row, 'assistant', nativeId, [block])!;
     const merged = owner.blocks.find(b => b.type === 'tool' && b.id === id) as typeof block;

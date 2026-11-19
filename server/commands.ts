@@ -152,9 +152,22 @@ function piBuiltins(): SlashCommand[] {
   ];
 }
 
+function ompBuiltins(): SlashCommand[] {
+  return [
+    builtin('compact', '压缩当前会话上下文', none),
+    builtin('model', '切换模型', dialog('omp-model')),
+    builtin('thinking', '切换思考强度', dialog('omp-thinking')),
+    ...['settings', 'setup', 'providers', 'session', 'tree', 'branch', 'fork', 'resume', 'export', 'share', 'handoff', 'collab', 'join', 'leave', 'tools', 'todo', 'jobs', 'memory', 'mcp', 'marketplace', 'extensions', 'trust', 'login', 'reload', 'hotkeys', 'context', 'usage', 'rename']
+      .map(name => builtin(name, `在终端中打开 /${name}`, bareTerminal, { visibility: 'terminal' as const })),
+    builtin('new', '开始新会话', bareTerminal, { visibility: 'terminal', danger: true }),
+    builtin('quit', '退出 OMP', bareTerminal, { visibility: 'agent-hidden', danger: true }),
+  ];
+}
+
 function builtinsFor(kind: AgentKind): SlashCommand[] {
   if (kind === 'claude') return claudeBuiltins();
   if (kind === 'pi') return piBuiltins();
+  if (kind === 'omp') return ompBuiltins();
   return []; // Codex is the next step: its TUI command table is not exposed locally.
 }
 
@@ -325,12 +338,33 @@ async function piCandidates(cwd: string, home: string): Promise<Candidate[]> {
   return result;
 }
 
+/** OMP commands (`/name`), prompt templates (`/name`) and skills (`/skill:name`) from the agent
+ * directory and the project's `.omp`. OMP has no Pi trust gate: `.omp` files are read directly. */
+async function ompCandidates(cwd: string, home: string): Promise<Candidate[]> {
+  const agentDir = process.env.PI_CODING_AGENT_DIR || join(home, '.omp', 'agent');
+  const result: Candidate[] = [
+    ...await commandFiles(join(agentDir, 'commands'), 'user', 1),
+    ...await piTemplates(join(agentDir, 'prompts'), 'user', 1),
+    ...await skillDirs(join(agentDir, 'skills'), 'user', 2, 1, 'skill:'),
+  ];
+  if (cwd) {
+    result.push(
+      ...await commandFiles(join(cwd, '.omp', 'commands'), 'project', 3),
+      ...await piTemplates(join(cwd, '.omp', 'prompts'), 'project', 3),
+      ...await skillDirs(join(cwd, '.omp', 'skills'), 'project', 4, 1, 'skill:'),
+    );
+  }
+  return result;
+}
+
 /** One row per name: the highest-priority declaration wins, so project beats user and skills beat commands. */
 export async function discoverCommands(kind: AgentKind, cwd: string, home = homedir()): Promise<SlashCommand[]> {
   if (kind === 'codex') return [];
   const merged = new Map<string, Candidate>();
   for (const command of builtinsFor(kind)) merged.set(command.name.toLocaleLowerCase(), { command, priority: 0 });
-  const candidates = kind === 'claude' ? await claudeCandidates(cwd, home) : await piCandidates(cwd, home);
+  const candidates = kind === 'claude' ? await claudeCandidates(cwd, home)
+    : kind === 'omp' ? await ompCandidates(cwd, home)
+    : await piCandidates(cwd, home);
   for (const candidate of candidates) {
     const key = candidate.command.name.toLocaleLowerCase();
     const current = merged.get(key);

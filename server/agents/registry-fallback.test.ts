@@ -25,7 +25,7 @@ test('an unknown kind resolves to the generic terminal fallback instead of nothi
 });
 
 test('a registered kind keeps its own terminal parser', () => {
-  for (const kind of ['claude', 'codex', 'pi'] as const) {
+  for (const kind of ['claude', 'codex', 'omp', 'pi'] as const) {
     assert.equal(agentTerminal(kind), agentAdapter(kind)?.terminal, `${kind} has its adapter terminal`);
   }
 });

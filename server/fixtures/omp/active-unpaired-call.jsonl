@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"55555555-5555-4555-8555-555555555555","timestamp":"2026-11-19T13:40:01.000Z","cwd":"/Users/fixture/omp-project"}
+{"type":"model_change","id":"m0","parentId":null,"timestamp":"2026-11-19T13:40:01.100Z","model":"magpie/deepseek/deepseek-flash"}
+{"type":"message","id":"u1","parentId":"m0","timestamp":"2026-11-19T13:40:02.000Z","message":{"role":"user","content":"跑一下命令"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-19T13:40:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"开始。"},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"sleep 1"}}],"provider":"magpie","model":"deepseek/deepseek-flash","stopReason":"toolUse"}}

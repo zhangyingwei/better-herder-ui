@@ -12,6 +12,7 @@ import type { AgentAdapter, ParsedTranscript, TranscriptParseInput } from './typ
 import { adapterFor, registerAdapter, registeredKinds, terminalAdapterFor } from './registry.js';
 import { claudeAdapter } from './claude/index.js';
 import { codexAdapter, setCodexTranscriptParser } from './codex/index.js';
+import { ompAdapter } from './omp/index.js';
 import { piAdapter } from './pi/index.js';
 import { parseCodexTranscript } from './codex/parse.js';
 import { piTrustScreen } from './pi/parse.js';
@@ -54,6 +55,7 @@ const defaults: AgentAdapter[] = [
   { ...claudeAdapter },
   { ...codexAdapter },
   piWithTrustGate,
+  { ...ompAdapter },
 ];
 
 /** Re-register only missing kinds, so a test's `resetAdapters()` and peer overlays both work. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -10,6 +10,7 @@ import { HerdrService, projectIdForPath, unknownProjectId, type HerdrPane, type 
 import { Preferences } from './preferences.js';
 import type { AgentTranscript, TranscriptInput } from './transcripts.js';
 import { parseCodexTranscript } from './agents/codex/parse.js';
+import { createOmpSessionIndex } from './omp-sessions.js';
 
 /**
  * A real Codex 0.169 rollout sequence: the question call is answered by an
@@ -149,6 +150,8 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   /** Native message byte offsets returned with a successful Claude read. */
   const offsets = new Map<string, Record<string, number>>();
   const nativeConfig = new Map<string, { model?: string; reasoning?: string }>();
+  /** The OMP parser's `active` verdict; absent means "not derivable". */
+  const actives = new Map<string, boolean>();
   const children = new Map<string, NonNullable<AgentTranscript['children']>>();
   const backgrounds = new Map<string, AgentTranscript['background']>();
   const prompts = new Map<string, AgentTranscript['prompts']>();
@@ -159,6 +162,8 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
   /** A read that fails without saying the native log is missing (a transient failure). */
   const transient = new Set<string>();
   const missing = new Set<string>();
+  // The OMP index is rooted in the fixture, so no test ever reads the real ~/.omp store.
+  const ompRoot = join(root, 'omp-sessions');
   const service = new HerdrService(api, preferences, capabilities, async (input, page) => {
     transcriptCalls.push(structuredClone(input));
     await readGates.get(input.agentId)?.();
@@ -170,10 +175,10 @@ async function fixture(t: TestContext, browserPaneDiscovery: ConstructorParamete
     if (transient.has(input.agentId)) return { source: 'unavailable' as const, messages: [], children: [] };
     const window = paging.get(input.agentId);
     const messageOffsets = offsets.get(input.agentId);
-    return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId) };
-  }, browserPaneDiscovery, codexSessions, codexDeps);
+    return { source: 'native' as const, messages, children: structuredClone(children.get(input.agentId) ?? []), background: structuredClone(backgrounds.get(input.agentId)), ...(prompts.has(input.agentId) ? { prompts: structuredClone(prompts.get(input.agentId)) } : {}), ...(window ? { cursor: window.cursor, hasMore: window.hasMore } : {}), ...(messageOffsets ? { messageOffsets } : {}), ...nativeConfig.get(input.agentId), ...(actives.has(input.agentId) ? { active: actives.get(input.agentId) } : {}) };
+  }, browserPaneDiscovery, codexSessions, codexDeps, createOmpSessionIndex(ompRoot, { scanTtlMs: 0 }));
   t.after(async () => { if (!api.closeCount) service.close(); await rm(root, { recursive: true, force: true }); });
-  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, sessionHistory, paging, offsets, nativeConfig, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing };
+  return { root, cwd, canonicalCwd, uiPath, preferences, api, service, history, sessionHistory, paging, offsets, nativeConfig, actives, children, backgrounds, prompts, transcriptCalls, readGates, unavailable, transient, missing, ompRoot };
 }
 
 function domainIds(snapshot: Snapshot) {
@@ -260,6 +265,25 @@ test('a pane renamed in Herdr names the panel until the tab itself is renamed', 
   f.api.native.tabs[0].label = 'Tab 名字';
   await f.service.refresh();
   assert.equal(f.service.snapshot().panels[0].title, 'Tab 名字', 'a tab rename outranks the pane label');
+});
+
+test('OMP prompt markers never become part of the panel or Agent name', async t => {
+  const f = await fixture(t);
+  const omp = pane(f.cwd, 'native-workspace:tab-7:pane-19', 'omp');
+  const codex = { ...pane(f.cwd, 'native-workspace:tab-8:pane-20'), terminal_title_stripped: 'π 是圆周率' };
+  omp.terminal_title_stripped = 'π > 🔘 BTNS: Trace vanished task list buttons';
+  f.api.native = nativeSnapshot([omp, codex]);
+  for (const tab of f.api.native.tabs) tab.label = String(tab.number + 1);
+  await f.service.refresh();
+  let snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents.find(agent => agent.id === omp.pane_id)?.name, '🔘 BTNS: Trace vanished task list buttons', 'the idle prompt marker is not an Agent name');
+  assert.equal(snapshot.panels.find(panel => panel.id === omp.tab_id)?.title, '🔘 BTNS: Trace vanished task list buttons', 'the panel title is the OMP session topic, without its prompt');
+  assert.equal(snapshot.agents.find(agent => agent.id === codex.pane_id)?.name, 'π 是圆周率', 'a non-OMP title that starts with π is left alone');
+
+  omp.terminal_title_stripped = 'π ⠙ 🔘 BTNS: Trace vanished task list buttons';
+  await f.service.refresh();
+  snapshot = f.service.snapshot();
+  assert.equal(snapshot.agents.find(agent => agent.id === omp.pane_id)?.name, '🔘 BTNS: Trace vanished task list buttons', 'the working spinner is not part of the name either');
 });
 
 test('panels with the same session topic stay distinguishable', async t => {
@@ -2031,4 +2055,137 @@ test('a tab root pane is remembered and survives pane reordering until the tab c
   f.api.native = nativeSnapshot([]);
   await f.service.refresh();
   assert.equal(f.service.rootPane(root.tab_id), undefined, 'closing the tab drops its root');
+});
+
+/* ----- OMP without `herdr integration install omp` ----- */
+
+const OMP_SESSION = '01a1f3e9-4417-7448-968c-c64cbea750d2';
+const OMP_OTHER = '01a1f3e9-4417-7448-968c-000000000001';
+
+/**
+ * OMP's own session file: a `title` record first, the `session` header second, all under the
+ * OMP sessions root the fixture owns. Nothing here touches the real `~/.omp` store.
+ */
+async function ompSessionFile(f: { ompRoot: string; cwd: string }, id: string, title: string, options: { cwd?: string; started?: string; parentSession?: string } = {}) {
+  const project = join(f.ompRoot, '-omp-project');
+  await mkdir(project, { recursive: true });
+  const path = join(project, `${options.started ?? '2026-11-19T13-05-13-239Z'}_${id}.jsonl`);
+  const rows = [
+    JSON.stringify({ type: 'title', v: 1, title, source: 'auto', pad: ' '.repeat(16) }),
+    JSON.stringify({ type: 'session', version: 3, id, cwd: options.cwd ?? f.cwd, ...(options.parentSession ? { parentSession: options.parentSession } : {}) }),
+    JSON.stringify({ type: 'message', id: 'm1', parentId: null, message: { role: 'user', content: [{ type: 'text', text: title }] } }),
+  ];
+  await writeFile(path, rows.join('\n') + '\n');
+  return path;
+}
+
+/** An OMP pane as Herdr reports it without the integration: the agent, but no session. */
+function ompPane(cwd: string, title: string, status = 'idle', id = 'native-workspace:tab-7:pane-omp') {
+  const base: HerdrPane & { terminal_id: string; focused: boolean; agent_session?: unknown } = { ...pane(cwd, id, 'omp'), agent_status: status, terminal_title_stripped: title };
+  delete base.agent_session;
+  return base;
+}
+
+test('an OMP pane without a Herdr session adopts the session its title names', async t => {
+  const f = await fixture(t);
+  const path = await ompSessionFile(f, OMP_SESSION, '重构登录页');
+  const native = ompPane(f.cwd, '重构登录页');
+  f.api.native = nativeSnapshot([native]);
+  f.api.terminal.set(native.pane_id, 'OMP 启动横幅');
+  f.sessionHistory.set(path, transcript(native.pane_id, native.tab_id));
+  f.actives.set(native.pane_id, true);
+
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  const agent = snapshot.agents[0]!;
+  assert.equal(agent.kind, 'omp');
+  assert.equal(agent.sessionId, path, 'the absolute session path is what the pane points at');
+  assert.equal(agent.historySource, 'native');
+  assert.deepEqual(snapshot.messages, transcript(native.pane_id, native.tab_id), 'the conversation comes from the native session, not the terminal');
+  assert.equal(agent.status, 'running', 'an unfinished active branch is a running turn');
+  const call = f.transcriptCalls.find(item => item.agentId === native.pane_id)!;
+  assert.equal(call.kind, 'omp');
+  assert.equal(call.session.kind, 'path');
+  assert.equal(call.session.value, path, 'the transcript reader receives the exact session file');
+  assert.equal(call.cwd, f.cwd);
+
+  // The next refresh sees the branch finished: the same binding keeps the history and reports done.
+  f.actives.set(native.pane_id, false);
+  await f.service.refresh();
+  const done = f.service.snapshot().agents[0]!;
+  assert.equal(done.sessionId, path, 'an idle pane keeps the session it adopted');
+  assert.equal(done.status, 'done');
+  assert.equal(done.historySource, 'native');
+  assert.notEqual(done.completedSeq, undefined);
+
+  // A session file that disappears must not leave the pane with a blank conversation.
+  f.missing.add(native.pane_id);
+  await f.service.refresh();
+  const gone = f.service.snapshot();
+  assert.equal(gone.agents[0]!.historySource, 'terminal', 'a vanished OMP log falls back to the terminal');
+  assert.ok(gone.messages.some(message => message.agentId === native.pane_id
+    && message.blocks.some(block => block.type === 'text' && block.text.includes('OMP 启动横幅'))));
+});
+
+test('an OMP pane without a session keeps its terminal instead of showing a blank conversation', async t => {
+  const f = await fixture(t);
+  // Two fresh sessions in the cwd and neither shares the pane title: adopting either would show
+  // another pane's turn, so the pane has to stay on its terminal.
+  await ompSessionFile(f, OMP_SESSION, '另一个会话');
+  await ompSessionFile(f, OMP_OTHER, '第三个会话', { started: '2026-11-19T13-06-00-000Z' });
+  const native = ompPane(f.cwd, '重构登录页');
+  f.api.native = nativeSnapshot([native]);
+  f.api.terminal.set(native.pane_id, 'OMP 正在等待输入\n> ');
+
+  await f.service.refresh();
+  const snapshot = f.service.snapshot();
+  const agent = snapshot.agents[0]!;
+  assert.equal(agent.sessionId, undefined, 'an ambiguous cwd is not guessed');
+  assert.equal(agent.historySource, 'terminal');
+  assert.ok(snapshot.messages.some(message => message.agentId === native.pane_id
+    && message.blocks.some(block => block.type === 'text' && block.text.includes('OMP 正在等待输入'))), 'the terminal output is the conversation until a session is proven');
+  assert.deepEqual(f.transcriptCalls, [], 'no session means no transcript read');
+  assert.equal(snapshot.runtime.status, 'ready');
+});
+
+test('an OMP binding is kept while the pane is unchanged and dropped when its title moves on', async t => {
+  const f = await fixture(t);
+  const first = await ompSessionFile(f, OMP_SESSION, '第一个会话');
+  const native = ompPane(f.cwd, '第一个会话');
+  f.api.native = nativeSnapshot([native]);
+  f.sessionHistory.set(first, transcript(native.pane_id, native.tab_id));
+  f.actives.set(native.pane_id, false);
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0]!.sessionId, first);
+
+  // A newer session appears in the same cwd; the idle pane keeps the one it already adopted.
+  await ompSessionFile(f, OMP_OTHER, '第二个会话', { started: '2026-11-19T13-06-00-000Z' });
+  await f.service.refresh();
+  assert.equal(f.service.snapshot().agents[0]!.sessionId, first, 'an unchanged pane keeps its binding');
+
+  // The pane moves to a session that is not in this cwd; the stale binding must not survive it.
+  for (const item of [...f.api.native.panes, ...f.api.native.agents]) item.terminal_title_stripped = '第四个会话';
+  f.api.terminal.set(native.pane_id, 'OMP 新终端输出');
+  await f.service.refresh();
+  const moved = f.service.snapshot().agents[0]!;
+  assert.equal(moved.sessionId, undefined, 'a pane that changed its title is re-matched, not inherited');
+  assert.equal(moved.historySource, 'terminal');
+  assert.ok(f.service.snapshot().messages.some(message => message.agentId === native.pane_id
+    && message.blocks.some(block => block.type === 'text' && block.text.includes('OMP 新终端输出'))));
+});
+
+test('a blocked Herdr status outranks the OMP log activity', async t => {
+  const f = await fixture(t);
+  const path = await ompSessionFile(f, OMP_SESSION, '等待审批');
+  const native = ompPane(f.cwd, '等待审批', 'blocked');
+  f.api.native = nativeSnapshot([native]);
+  f.api.terminal.set(native.pane_id, 'Approve this tool call? (y/n)');
+  f.sessionHistory.set(path, transcript(native.pane_id, native.tab_id));
+  f.actives.set(native.pane_id, true);
+
+  await f.service.refresh();
+  const agent = f.service.snapshot().agents[0]!;
+  assert.equal(agent.sessionId, path);
+  assert.equal(agent.status, 'queued', 'Herdr own wait is never overwritten by the log');
+  assert.equal(agent.inputReady, false);
 });

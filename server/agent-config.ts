@@ -90,6 +90,15 @@ export function parseTerminalConfig(kind: AgentKind, text: string): { model?: st
       if (match) return { model: match[1].trim(), reasoning: match[2] };
     }
   }
+  if (kind === 'omp') {
+    // OMP's status line is `⠏ 3m · ◒ DeepSeek-V4.1-Flash · DeepSeek · 📁 ~/dir · …`. Only the model
+    // display name has a fixed position there; the thinking level is deliberately not guessed.
+    for (const line of text.trimEnd().split('\n').reverse()) {
+      const match = /(?:^|\s)◒\s*([^·\n]{1,80}?)\s*·/.exec(line);
+      if (match) return { model: match[1]!.trim() };
+    }
+    return {};
+  }
   if (kind === 'pi') {
     const match = [...text.matchAll(/\(([\w.-]+)\)\s+([\w./:+-]+)\s+•\s+(\w+)/g)].at(-1);
     if (match) return { model: `${match[1]}/${match[2]}`, reasoning: match[3] };
@@ -127,15 +136,17 @@ export function parseConfigScreen(kind: AgentKind, screen: string): ScreenResult
     if (success) return { status: 'ok', reasoning: success.match[1] };
     return { status: 'unknown' };
   }
+  // OMP's selector text comes from the same TUI source as Pi's; only the wording differs.
+  const label = kind === 'omp' ? 'OMP' : 'Pi';
   const success = lastMatch(text, /Thinking level: (\w+)|Model: ([\w./:+-]+)/i);
   const picker = lastMatch(text, /No matching models|Enter to select|Escape\/Ctrl\+C/i);
   if (picker && (!success || picker.index > success.index)) {
-    // The picker also opens when the provider itself is not configured in this Pi session;
+    // The picker also opens when the provider itself is not configured in this session;
     // that is a credentials problem, not a wrong model id, and needs a different next step.
     const unconfigured = /only showing models from configured providers|use \/login to add providers/i.test(text);
     return { status: 'error', error: unconfigured
-      ? 'Pi 当前会话没有配置这个模型所属的服务商，请先在 Pi 中登录或添加凭据后再切换。'
-      : 'Pi 没有找到这个模型。' };
+      ? `${label} 当前会话没有配置这个模型所属的服务商，请先在 ${label} 中登录或添加凭据后再切换。`
+      : `${label} 没有找到这个模型。` };
   }
   if (success) return success.match[1] ? { status: 'ok', reasoning: success.match[1] } : { status: 'ok', model: success.match[2] };
   return { status: 'unknown' };

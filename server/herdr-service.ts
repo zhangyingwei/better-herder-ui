@@ -9,6 +9,7 @@ import type { Preferences } from './preferences.js';
 import { matchDiscoveredModel, parseTerminalConfig } from './agent-config.js';
 import { codexSessions as defaultCodexSessions, createTranscriptReader, readAgentTranscript, type AgentTranscript, type TranscriptInput } from './transcripts.js';
 import type { CodexSessionIndex } from './codex-sessions.js';
+import { normalizeOmpTitle, ompSessions as defaultOmpSessions, type OmpSessionIndex } from './omp-sessions.js';
 import { samePath } from './native-path.js';
 import { codexHomeForProcess } from './codex-home.js';
 import { codexThreadsForCwd, defaultCodexHome, type CodexThreadRef } from './codex-threads.js';
@@ -30,7 +31,7 @@ const status = (state: string): Agent['status'] => state === 'working' ? 'runnin
 const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind === 'omp' ? 'OMP' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
 const numericLabel = /^\d+$/;
-const generatedName = /^web-(?:claude|codex|pi)-/;
+const generatedName = /^web-(?:claude|codex|pi|omp)-/;
 // A plain shell reports its working directory as the terminal title; that is not a session name.
 const pathTitle = (value: string) => !/\s/.test(value) && (value.startsWith('~') || /^[A-Za-z]:[\\/]/.test(value) || value.includes('/'));
 /** execFile kills a timed-out child with SIGTERM; that is transient, not "not a Git checkout". */
@@ -40,7 +41,13 @@ function timedOut(error: unknown) {
 }
 /** The terminal title carries the session topic once the Agent starts working; spinner prefixes are decoration. */
 function paneTopic(pane: HerdrPane) {
-  const title = (pane.terminal_title_stripped || pane.terminal_title || '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+/g, ' ').trim();
+  const raw = pane.terminal_title_stripped || pane.terminal_title || '';
+  // OMP's prompt marker is the only decoration in its terminal title, and π is a letter,
+  // so the generic strip below cannot remove it. Everything after the marker (emoji included)
+  // belongs to the session topic, so OMP skips the generic strip entirely.
+  const title = pane.agent === 'omp' || pane.display_agent === 'omp'
+    ? normalizeOmpTitle(raw)
+    : raw.replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+/g, ' ').trim();
   return title && !genericTitle.test(title) && !numericLabel.test(title) && !pathTitle(title) ? title : '';
 }
 /** Herdr's default tab label is a number (per workspace, not the global tab number);
@@ -129,6 +136,12 @@ export class HerdrService extends EventEmitter {
   private codexFallback = new Map<string, { session: string; cwd: string }>();
   /** Screen-matched Codex threads for panes Herdr cannot identify; weak evidence, never written back to Herdr. */
   private codexScreenBindings = new Map<string, { session: string; path: string; processes: string; cwd: string; at: number }>();
+  /**
+   * OMP panes Herdr never identified. Without `herdr integration install omp` the pane has no
+   * `agent_session`, so the mapping to `~/.omp/agent/sessions` is kept here while the pane's
+   * cwd and title stay the same, and is never written back to Herdr.
+   */
+  private ompBindings = new Map<string, { path: string; cwd: string; title: string }>();
   /** One screen match per pane per refresh window; the result is null when nothing is proven. */
   private codexScreenChecks = new Map<string, { identity: string; at: number; result: { session: string; path: string } | null }>();
   private codexScreens = new Map<string, { at: number; text: string }>();
@@ -179,7 +192,7 @@ export class HerdrService extends EventEmitter {
   private transitions = new Map<string, { status: Agent['status']; completedSeq?: number; attentionSeq?: number }>();
   /** The first successful read treats already-finished Agents as seen. */
   private completionBaseline = false;
-  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private codexDeps?: CodexScreenDeps) {
+  constructor(readonly api: HerdrTransport, readonly preferences: Preferences, private capabilities: AgentCapability[], private readTranscript = readAgentTranscript, private discoverBrowserPanes: BrowserPaneDiscovery = createBrowserPaneDiscovery(), private codexSessions: CodexSessionIndex = defaultCodexSessions, private codexDeps?: CodexScreenDeps, private ompSessions: OmpSessionIndex = defaultOmpSessions) {
     super();
     this.view = { projects: [], sessions: [], panels: [], agents: [], messages: [], runs: [], backgroundTasks: [], pending: [], browserPanes: [], terminalPanes: [], paneOrder: [], ui: preferences.ui, capabilities, runtime: { name: 'Herdr', version: '', status: 'offline', detail: '正在连接 Herdr…' }, seq: this.seq };
     api.on('change', this.schedule); api.on('disconnected', this.schedule);
@@ -416,6 +429,39 @@ export class HerdrService extends EventEmitter {
       this.codexScreenBindings.set(pane.pane_id, { ...hit, processes: processKey, cwd: resolve(cwd), at: Date.now() });
     }
     return record(hit);
+  }
+
+  /**
+   * OMP panes Herdr has not linked to a session.
+   *
+   * A user who has not run `herdr integration install omp` gets an OMP pane with no
+   * `agent_session`, so the workbench has to find the conversation itself. The terminal title
+   * carries the OMP session title; the cwd separates projects. A binding survives refreshes while
+   * the pane's cwd and title are unchanged, so an idle Agent keeps its history; a changed pane is
+   * re-matched, and a failed match drops the binding instead of showing another session.
+   */
+  private async ompDiscoveredSessions(panes: readonly HerdrPane[], claimed: Set<string>) {
+    const found = new Map<string, { agent: string; kind: 'path'; source: string; value: string }>();
+    for (const pane of panes) {
+      if (pane.agent !== 'omp' || pane.agent_session) { this.ompBindings.delete(pane.pane_id); continue; }
+      const cwd = pane.cwd || pane.foreground_cwd;
+      const title = pane.terminal_title_stripped || pane.terminal_title || pane.title || '';
+      if (!cwd) { this.ompBindings.delete(pane.pane_id); continue; }
+      const cached = this.ompBindings.get(pane.pane_id);
+      if (cached && samePath(cached.cwd, resolve(cwd)) && normalizeOmpTitle(cached.title) === normalizeOmpTitle(title)
+        && !claimed.has(cached.path.toLowerCase())) {
+        claimed.add(cached.path.toLowerCase());
+        found.set(pane.pane_id, { agent: 'omp', kind: 'path', source: 'omp:discovery', value: cached.path });
+        continue;
+      }
+      const hit = await this.ompSessions.findForPane({ cwd, title, claimed }).catch(() => undefined);
+      if (!hit) { this.ompBindings.delete(pane.pane_id); continue; }
+      this.ompBindings.set(pane.pane_id, { path: hit.path, cwd: resolve(cwd), title });
+      claimed.add(hit.path.toLowerCase());
+      claimed.add(hit.id.toLowerCase());
+      found.set(pane.pane_id, { agent: 'omp', kind: 'path', source: 'omp:discovery', value: hit.path });
+    }
+    return found;
   }
 
   /** Visible screen for a pending question; reuses the blocked read when it is fresh. */
@@ -805,7 +851,7 @@ export class HerdrService extends EventEmitter {
       // cwd has exactly one recently active top-level rollout and no other pane already owns
       // it; an ambiguous cwd stays on the terminal rather than showing another pane's turn.
       const claimed = new Set(actualPanes.flatMap(pane => pane.agent_session?.value ? [pane.agent_session.value.toLowerCase()] : []));
-      const fallbackSessions = new Map<string, { agent: string; kind: 'id'; source: string; value: string }>();
+      const fallbackSessions = new Map<string, { agent: string; kind: 'id' | 'path'; source: string; value: string }>();
       for (const pane of actualPanes) {
         if (pane.agent !== 'codex') continue;
         if (pane.agent_session) {
@@ -847,6 +893,10 @@ export class HerdrService extends EventEmitter {
           claimed.add(cached.session.toLowerCase());
         }
       }
+      // OMP's sessions are JSONL files under its own agent directory and Herdr has no OMP
+      // integration here, so the pane's title and cwd are the only link. Adopting a session is
+      // internal: nothing is written back to Herdr.
+      for (const [paneId, session] of await this.ompDiscoveredSessions(actualPanes, claimed)) fallbackSessions.set(paneId, session);
       await Promise.all(actualPanes.filter(p => p.agent && p.agent !== 'unknown').map(async pane => {
         const actual = pane;
         const kind = actual.agent!;
@@ -898,6 +948,19 @@ export class HerdrService extends EventEmitter {
           ? { kind, session: agentSession, cwd: actual.cwd || actual.foreground_cwd!, agentId: agent.id, panelId: agent.panelId }
           : undefined;
         const history = transcriptInput ? await this.readTranscript(transcriptInput).catch(() => undefined) : undefined;
+        // OMP's own log is the only evidence of a running turn without Herdr's integration: the
+        // active branch stops at a user message, an unpaired tool call, a tool result or a tool
+        // start until the next assistant answer lands. A queued/blocked Herdr status always wins,
+        // so installing the integration later takes over without a code change.
+        if (kind === 'omp' && history?.source === 'native' && typeof history.active === 'boolean' && agent.status !== 'queued') {
+          if (history.active) {
+            agent.status = 'running';
+            this.worked.add(agent.id);
+          } else if (this.worked.has(agent.id)) {
+            agent.status = 'done';
+            this.finished.add(agent.id);
+          }
+        }
         if (kind === 'claude' && history?.source === 'native') this.recordBackground(agent, history);
         let terminalOutput = '', terminalReadTried = false;
         // Pi's session file can exist with no messages while its trust menu is still waiting, so
@@ -969,10 +1032,14 @@ export class HerdrService extends EventEmitter {
           // publish agent_session only after that turn. Until the Agent has been prompted or has
           // completed a turn, keep the conversation empty rather than showing the startup banner;
           // a blocked Agent still shows its terminal question. Terminal reads are skipped entirely.
+          // An OMP pane without a session — or whose session file vanished — has no native
+          // conversation to show. Blanking the terminal would leave the pane empty, so OMP always
+          // keeps its terminal until a native log actually answers.
           const firstTurn = agent.status !== 'queued' && !this.nativeSeen.has(agent.id)
             && !this.prompted.has(agent.id) && !this.finished.has(agent.id)
             && (!transcriptInput || history?.missing === true);
-          if (firstTurn && kind !== 'pi') {
+          const keepsTerminal = kind === 'pi' || kind === 'omp';
+          if (firstTurn && !keepsTerminal) {
             this.fallback.delete(agent.id);
           } else {
             terminalReadTried = true;
@@ -1195,6 +1262,9 @@ export class HerdrService extends EventEmitter {
       for (const key of this.codexScreenChecks.keys()) if (!codexPanes.has(key)) this.codexScreenChecks.delete(key);
       for (const key of this.codexScreens.keys()) if (!codexPanes.has(key)) this.codexScreens.delete(key);
       for (const key of this.paneProcessCache.keys()) if (!codexPanes.has(key)) this.paneProcessCache.delete(key);
+      // An OMP binding belongs to the pane that adopted it; a recycled pane starts unbound.
+      const ompPanes = new Set(actualPanes.filter(pane => pane.agent === 'omp').map(pane => pane.pane_id));
+      for (const key of this.ompBindings.keys()) if (!ompPanes.has(key)) this.ompBindings.delete(key);
       const usedNames = new Map<string, number>();
       for (const agent of agents) {
         if (agent.parentAgentId) continue;

@@ -609,15 +609,15 @@ export async function createApp(options: AppOptions) {
     const config = source.pendingConfig(agentId);
     return config && config.state !== 'error' ? config : undefined;
   };
-  /** The Agent surface normally takes text; Pi can have no registered name until its first turn. */
+  /** The Agent surface normally takes text; Pi/OMP can have no registered name until their first turn. */
   async function submitAgentText(target: { id: string; kind?: string }, value: string, options: { confirmTurn?: boolean } = {}) {
     const wait = options.confirmTurn ? { until: ['working', 'blocked'] } : undefined;
     try {
       await transport.call('agent.prompt', { target: target.id, text: value, ...(wait ? { wait } : {}) }, 10000);
     } catch (error) {
-      // Pi's Herdr extension can leave the Agent unnamed, so agent.prompt is rejected with
+      // Pi/OMP's Herdr integration can leave the Agent unnamed, so agent.prompt is rejected with
       // agent_not_ready even while its TUI sits at the prompt. Typing the same text is equivalent.
-      if (target.kind !== 'pi' || !(error instanceof Error) || !/not an active named agent/i.test(error.message)) throw error;
+      if (!['pi', 'omp'].includes(target.kind ?? '') || !(error instanceof Error) || !/not an active named agent/i.test(error.message)) throw error;
       // Never type into a trust decision; only the explicit "信任此目录" choice may answer it.
       if (/Trust project folder\?/.test(await readAgentScreen(target.id, 'visible'))) throw error;
       await transport.call('pane.send_text', { pane_id: target.id, text: value });
@@ -625,7 +625,7 @@ export async function createApp(options: AppOptions) {
       // Pi's slash-command autocomplete opens after the pasted burst and swallows the first
       // Enter as "accept the completion", leaving the command unsubmitted in the editor. Press
       // Enter again only while that exact command is still there — never over an open picker,
-      // where it would select whichever row happens to be highlighted.
+      // where it would select whichever row happens to be highlighted. OMP shares the TUI.
       if (value.trimStart().startsWith('/')) {
         await pause(250);
         const screen = await readAgentScreen(target.id, 'visible').catch(() => '');
@@ -891,7 +891,7 @@ export async function createApp(options: AppOptions) {
         }
         if (gate) throw Object.assign(new Error(gate.message), { claudeGate: gate });
         try {
-          await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && target.kind !== 'pi' });
+          await submitAgentText(target, promptText(item), { confirmTurn: !item.text.trim().startsWith('/') && !['pi', 'omp'].includes(target.kind ?? '') });
         } catch (error) {
           // A failed call may still have typed the text. Read before classifying so a stall
           // becomes an actionable "补发/清空" state instead of a failed message that gets retyped.
@@ -999,8 +999,9 @@ export async function createApp(options: AppOptions) {
       let screen = '';
       // Pi redraws its status in place and leaves old selectors in scrollback; only the visible
       // frame tells whether *this* command opened a picker. A stale "No matching models" line
-      // used to make a valid switch look failed, and the Esc below then aborted it.
-      try { screen = await readAgentScreen(target.id, target.kind === 'pi' ? 'visible' : 'recent_unwrapped'); } catch { /* Keep polling the source. */ }
+      // used to make a valid switch look failed, and the Esc below then aborted it. OMP shares
+      // the same TUI and the same redraw behavior.
+      try { screen = await readAgentScreen(target.id, ['pi', 'omp'].includes(target.kind) ? 'visible' : 'recent_unwrapped'); } catch { /* Keep polling the source. */ }
       // Switching models in a long conversation asks for confirmation, and that modal hides
       // the input box. Confirm it once (the default row is "Yes, switch"), or the Agent stays
       // blocked behind it and every later send reads an unreadable box.
@@ -1013,10 +1014,10 @@ export async function createApp(options: AppOptions) {
           continue;
         }
       }
-      const parsed = parseConfigScreen(target.kind as 'claude' | 'codex' | 'pi', screen);
+      const parsed = parseConfigScreen(target.kind as 'claude' | 'codex' | 'pi' | 'omp', screen);
       if (parsed.status === 'error') {
-        // Pi's invalid-model path opens a picker; always leave the TUI usable again.
-        if (target.kind === 'pi') { try { await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] }); } catch { /* The picker may already be gone. */ } }
+        // Pi/OMP's invalid-model path opens a picker; always leave the TUI usable again.
+        if (['pi', 'omp'].includes(target.kind)) { try { await transport.call('agent.send_keys', { target: target.id, keys: ['esc'] }); } catch { /* The picker may already be gone. */ } }
         return { confirmed: false, error: parsed.error };
       }
       // Claude writes the command result and Pi writes model_change immediately.

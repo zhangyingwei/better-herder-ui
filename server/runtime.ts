@@ -46,6 +46,26 @@ function modelId(value: unknown): value is string {
 function clean(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').slice(0, 180) : '';
 }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * One scalar from `config.yml`: `modelRoles:` followed by an indented `default: <selector>`.
+ * The user's YAML is only read; anything that is not that simple shape is ignored.
+ */
+function modelRole(config: string, table: string, role: string): string {
+  const lines = config.split(/\r?\n/);
+  const start = lines.findIndex(line => new RegExp(`^${table}:\\s*(?:#.*)?$`).test(line));
+  if (start < 0) return '';
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) continue;
+    if (!/^\s/.test(line)) break;
+    const match = new RegExp(`^\\s+${role}:\\s*(.*)$`).exec(line);
+    if (match) return match[1]!.replace(/\s+#.*$/, '').replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+  }
+  return '';
+}
 
 /** `modelPicker.options` is the table Claude Code's own /model panel renders. */
 function claudePicker(settings: Record<string, unknown>): ModelOption[] {
@@ -133,6 +153,26 @@ async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]
       const aliases = entry.match(/\balias[\s\S]*?\(([\s\S]*?)\)/i)?.[1] || '';
       for (const match of aliases.matchAll(/['"]([a-zA-Z][\w-]*)['"]/g)) add(match[1], `${match[1]}（CLI 别名）`);
     }
+  } else if (kind === 'omp') {
+    const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.omp', 'agent');
+    const configured = modelRole(await optionalText(join(dir, 'config.yml')), 'modelRoles', 'default');
+    try {
+      // `omp models` is the catalog its own picker is built from; selectors match the log's model name.
+      const result = await exec('omp', ['models', '--json', '--no-extensions'],
+        { timeout: 8000, maxBuffer: 2 * 1024 * 1024, env: discoveryEnv({ NO_COLOR: '1' }) });
+      const data = JSON.parse(result.stdout) as { models?: unknown };
+      const listed = (Array.isArray(data.models) ? data.models : []).filter(isRecord).flatMap(model => {
+        if (model.kind !== undefined && model.kind !== 'chat') return [];
+        const provider = typeof model.provider === 'string' ? model.provider : '';
+        const id = typeof model.id === 'string' ? model.id : '';
+        const selector = typeof model.selector === 'string' && model.selector ? model.selector : provider && id ? `${provider}/${id}` : '';
+        return selector ? [{ selector, id, name: clean(model.name) }] : [];
+      });
+      // Keep the CLI's configured default first (it is the "default" target) but borrow its label.
+      const current = listed.find(model => model.selector === configured || (model.id && model.id === configured));
+      if (current) add(current.selector, current.name);
+      for (const model of listed) add(model.selector, model.name);
+    } catch { /* No reliable CLI declaration: keep the default rather than guess provider readiness. */ }
   } else if (help.includes('--list-models')) {
     const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
     const settings = await optionalJson(join(dir, 'settings.json'));
@@ -151,7 +191,7 @@ async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]
 /** Read-only executable discovery. Installation is not a claim about provider authentication. */
 export async function discoverRuntime(): Promise<{ capabilities: AgentCapability[]; runtime: RuntimeInfo }> {
   const versions: string[] = [];
-  const capabilities = await Promise.all((['claude', 'codex', 'pi'] as AgentKind[]).map(async kind => {
+  const capabilities = await Promise.all((['claude', 'codex', 'pi', 'omp'] as AgentKind[]).map(async kind => {
     let available = false, reason: string | undefined;
     let models = defaultModels();
     try {
@@ -160,7 +200,9 @@ export async function discoverRuntime(): Promise<{ capabilities: AgentCapability
         exec(kind, kind === 'codex' ? ['exec', '--help'] : ['--help'], { timeout: 6000, maxBuffer: 256 * 1024 }),
       ]);
       const required = kind === 'codex' ? ['--json', '--skip-git-repo-check'] : kind === 'claude'
-        ? ['stream-json', '--include-partial-messages', '--forward-subagent-text'] : ['--mode', '--session-id'];
+        ? ['stream-json', '--include-partial-messages', '--forward-subagent-text']
+        // OMP owns its session files and has no `--session-id`; resume takes the id instead.
+        : kind === 'omp' ? ['--mode', '--model', '--thinking'] : ['--mode', '--session-id'];
       available = required.every(flag => help.stdout.includes(flag));
       if (!available) reason = `${LABELS[kind]} 版本过旧，请升级后重试。`;
       versions.push(`${LABELS[kind]} ${version.stdout.trim()}`);
@@ -216,6 +258,12 @@ export function buildRuntimeCommand(options: RuntimeOptions): { command: string;
     else args.push('--session-id', randomUUID());
     if (model) args.push('--model', model);
     if (reasoning) args.push('--effort', reasoning);
+  } else if (kind === 'omp') {
+    // OMP assigns its own session id and reports it on the stream; a fresh run only prints.
+    args = ['--mode', 'json', '--print'];
+    if (sessionId) args.push('--resume', sessionId);
+    if (model) args.push('--model', model);
+    if (reasoning) args.push('--thinking', reasoning);
   } else {
     args = ['--mode', 'json', '--print', '--session-id', sessionId || randomUUID(), '--no-extensions', '--no-mcp', '--offline'];
     if (model) args.push('--model', model);
@@ -410,11 +458,15 @@ export function createEventParser(kind: AgentKind, emit: (event: RuntimeEvent) =
     }
     if (e.type === 'message_end' && e.message?.role === 'assistant') {
       snapshots(e.message.content, String(piMessage));
-      if (['error', 'aborted', 'length'].includes(e.message.stopReason)) error(string(e.message.errorMessage) || `Pi 响应未完成：${e.message.stopReason}`);
+      if (['error', 'aborted', 'length'].includes(e.message.stopReason)) error(string(e.message.errorMessage) || `${LABELS[kind]} 响应未完成：${e.message.stopReason}`);
     }
     if (e.type === 'tool_execution_start') tool(string(e.toolCallId), string(e.toolName), e.args || {}, 'running');
     if (e.type === 'tool_execution_end') tool(string(e.toolCallId), string(e.toolName), e.args || {}, e.isError ? 'error' : 'done');
-    if (e.type === 'agent_settled') { if (e.aborted) error('Pi 运行已中止。'); else completed = true; }
+    // Pi settles after retries and queued work; OMP ends a print run with a terminal agent_end.
+    if (e.type === 'agent_settled' || (e.type === 'agent_end' && e.isTerminal === true)) {
+      if (e.aborted) error(`${LABELS[kind]} 运行已中止。`);
+      else completed = true;
+    }
     if (e.type === 'error') error(string(e.error?.message || e.error || e.message));
   }
   return { get completed() { return completed; }, get failed() { return failed; }, error,

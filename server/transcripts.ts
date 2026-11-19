@@ -70,26 +70,49 @@ const CLAUDE_CHILD_RECORDS = 2_000;
 /** A Codex subagent is its own rollout file; the same tail bound keeps a huge child affordable. */
 const CODEX_CHILD_BYTES = 2 * 1024 * 1024;
 const CODEX_CHILD_RECORDS = 2_000;
+/**
+ * An OMP `task` subagent is a session file inside the parent session's artifact directory;
+ * 2 MiB / 2,000 records is the same tail bound Claude and Codex children get.
+ */
+const OMP_CHILD_BYTES = 2 * 1024 * 1024;
+const OMP_CHILD_RECORDS = 2_000;
+/** Enough for the fixed `title` record and the session header that follows it. */
+const OMP_CHILD_HEAD_BYTES = 16 * 1024;
 const MAX_CHILDREN = 20;
 const CHILD_META_BYTES = 64 * 1024;
 const CHILD_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
 export interface TranscriptPage { before?: number }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 interface ChildFile { path: string; metaPath: string; agentId: string; size: number; stamp: string }
+/** An OMP child session file; the name is the subagent's display name. */
+interface OmpChildFile { path: string; name: string; size: number; stamp: string }
+
+/**
+ * OMP's session root, resolved the way the CLI resolves it: an explicit override, then the
+ * CLI's own agent directory, then the default install. `server/omp-sessions.ts` discovers
+ * sessions from the same order; the reader only needs the root to stay inside it.
+ */
+export function ompTranscriptRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = typeof env.OMP_SESSIONS_DIR === 'string' ? env.OMP_SESSIONS_DIR.trim() : '';
+  if (explicit) return resolve(explicit);
+  const agentDir = typeof env.PI_CODING_AGENT_DIR === 'string' ? env.PI_CODING_AGENT_DIR.trim() : '';
+  if (agentDir) return resolve(join(agentDir, 'sessions'));
+  return join(homedir(), '.omp', 'agent', 'sessions');
+}
 
 function unavailable(error: unknown): AgentTranscript {
   const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
   return { messages: [], children: [], source: 'unavailable', ...(code === 'ENOENT' || code === 'ENOTDIR' ? { missing: true } : {}), reason: error instanceof TranscriptError ? error.message : '无法读取 Herdr 关联的原生会话日志' };
 }
 function validate(input: TranscriptInput): void {
-  if (!input || !['claude', 'codex', 'pi'].includes(input.kind)) fail('不支持此代理的原生会话日志');
+  if (!input || !['claude', 'codex', 'pi', 'omp'].includes(input.kind)) fail('不支持此代理的原生会话日志');
   if (typeof input.cwd !== 'string' || !isAbsolute(input.cwd) || input.cwd.includes('\0')) fail('Herdr 会话的工作目录无效');
   if (!input.session || !['id', 'path'].includes(input.session.kind) || typeof input.session.value !== 'string' || !input.session.value || input.session.value.includes('\0')) fail('Herdr 会话关联无效');
   if (typeof input.agentId !== 'string' || !input.agentId || typeof input.panelId !== 'string' || !input.panelId) fail('Herdr 代理或面板关联无效');
   if (input.session.kind === 'path') {
     // Codex accepts a rollout path because a shared-daemon pane can lose its session id;
-    // the reader still proves the path is inside its store and the header names that id.
-    if (!['codex', 'pi'].includes(input.kind) || !isAbsolute(input.session.value) || !input.session.value.endsWith('.jsonl')) fail('此代理需要精确的原生会话路径');
+    // OMP has no Herdr session integration at all, so discovery hands over the file itself.
+    if (!['codex', 'pi', 'omp'].includes(input.kind) || !isAbsolute(input.session.value) || !input.session.value.endsWith('.jsonl')) fail('此代理需要精确的原生会话路径');
   } else if (input.kind === 'pi' ? !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(input.session.value) : !UUID.test(input.session.value)) {
     fail('原生会话 ID 无效');
   }
@@ -106,7 +129,7 @@ async function findSession(root: string, id: string, kind: string): Promise<stri
       if (++scanned > MAX_RECORDS) fail('原生日志目录超过扫描上限');
       if (entry.isDirectory() && current.depth < 4 && !entry.name.startsWith('.')) {
         directories.push({ path: join(current.path, entry.name), depth: current.depth + 1 });
-      } else if (entry.isFile() && (entry.name === `${id}.jsonl` || entry.name.endsWith(`${kind === 'pi' ? '_' : '-'}${id}.jsonl`))) {
+      } else if (entry.isFile() && (entry.name === `${id}.jsonl` || entry.name.endsWith(`${kind === 'pi' || kind === 'omp' ? '_' : '-'}${id}.jsonl`))) {
         if (found) fail('同一原生会话 ID 对应多份日志，无法可靠关联');
         found = join(current.path, entry.name);
       }
@@ -338,6 +361,78 @@ async function codexChildren(root: string, files: CodexChildFile[], input: Trans
   return children;
 }
 
+/**
+ * OMP keeps a `task` subagent next to its parent: `<dir>/<session-file-stem>/<name>.jsonl`.
+ * Only that directory is searched, and only when it is still inside the session root.
+ */
+async function ompSubagents(identity: FileIdentity): Promise<{ files: OmpChildFile[] } | undefined> {
+  try {
+    const directory = await fs.realpath(join(dirname(identity.path), basename(identity.path, '.jsonl')));
+    if (!within(identity.root, directory) || !(await fs.stat(directory)).isDirectory()) return undefined;
+    return { files: await ompChildFiles(directory) };
+  } catch { return undefined; }
+}
+
+/**
+ * Candidate child sessions, ordered by file name so the list is stable across reads.
+ * `changes.jsonl` is the parent's file-change journal, dotfiles are lock files, and the
+ * bash/eval/read artifacts OMP writes beside a session are not sessions at all.
+ */
+async function ompChildFiles(directory: string): Promise<OmpChildFile[]> {
+  let names: string[];
+  try { names = await fs.readdir(directory); } catch { return []; }
+  const found: OmpChildFile[] = [];
+  for (const name of names.sort()) {
+    if (found.length >= MAX_CHILDREN) break;
+    if (!name.endsWith('.jsonl') || name.startsWith('.') || name === 'changes.jsonl') continue;
+    const path = join(directory, name);
+    try {
+      const info = await fs.lstat(path);
+      if (!info.isFile()) continue;
+      found.push({ path, name, size: info.size, stamp: `${name}:${info.size}:${info.mtimeMs}` });
+    } catch { /* A child that disappears between readdir and lstat is simply not listed. */ }
+  }
+  return found;
+}
+
+/** OMP subagents are independent files; one broken child never hides its parent or siblings. */
+async function ompChildren(root: string, parentPath: string, files: OmpChildFile[], input: TranscriptInput): Promise<NonNullable<AgentTranscript['children']>> {
+  const children: NonNullable<AgentTranscript['children']> = [];
+  for (const file of files) {
+    try {
+      const identity = await inspect(root, file.path);
+      const end = identity.info.size;
+      if (end <= 0) continue;
+      const head = await readRange(identity, 0, Math.min(end, OMP_CHILD_HEAD_BYTES), MAX_RECORDS);
+      // A `title` record precedes the header, so the first record is not the association.
+      const session = head.records.find(row => row.data.type === 'session');
+      if (!session) continue;
+      const header = session.data;
+      // Only a child whose header names this exact session file is a subagent of this Agent.
+      if (!sameCwd(header.parentSession, parentPath)) continue;
+      const childId = text(header.id);
+      if (!childId) continue;
+      const start = Math.max(0, end - OMP_CHILD_BYTES);
+      const { records } = await readRange(identity, start, end, OMP_CHILD_RECORDS);
+      // The head supplies the session row once; a tail window may include it too.
+      const tail = records.filter(row => row.data.type !== 'session');
+      const parsed = parseRows('omp', [session, ...tail], { ...input, agentId: `${input.agentId}:subagent:${childId}`, session: { kind: 'path', value: identity.path } }).transcript;
+      if (parsed.source !== 'native' || !parsed.messages.length) continue;
+      children.push({
+        agent: {
+          id: `${input.agentId}:subagent:${childId}`, panelId: input.panelId, parentAgentId: input.agentId, kind: 'omp',
+          name: file.name.replace(/\.jsonl$/, '').slice(0, 120),
+          status: parsed.active ? 'running' : 'done',
+          model: parsed.model ?? '', reasoning: parsed.reasoning ?? '',
+          source: 'herdr', inputReady: false, readOnlyReason: '子代理仅供查看，不能直接发送消息。',
+        },
+        messages: parsed.messages, runs: [],
+      });
+    } catch { /* One unreadable child must not hide the parent conversation or its siblings. */ }
+  }
+  return children;
+}
+
 /** The session id a Codex rollout's own header names; a path read trusts the file, not a Herdr id. */
 async function codexSessionId(identity: FileIdentity): Promise<string> {
   const { records } = await readRange(identity, 0, Math.min(identity.info.size, 256 * 1024), MAX_RECORDS);
@@ -350,7 +445,7 @@ async function codexSessionId(identity: FileIdentity): Promise<string> {
 
 /** All caches are bounded process memory. Every hit rechecks realpath, inode, mtime and size. */
 export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {}, codexSessions?: CodexSessionIndex): (input: TranscriptInput, page?: TranscriptPage) => Promise<AgentTranscript> {
-  const roots: TranscriptRoots = { claude: join(homedir(), '.claude', 'projects'), codex: join(homedir(), '.codex', 'sessions'), pi: join(homedir(), '.pi', 'agent', 'sessions'), ...overrides };
+  const roots: TranscriptRoots = { claude: join(homedir(), '.claude', 'projects'), codex: join(homedir(), '.codex', 'sessions'), pi: join(homedir(), '.pi', 'agent', 'sessions'), omp: ompTranscriptRoot(), ...overrides };
   // Share the scanner with the service in production; a custom root (tests) gets its own index.
   const codexIndex = codexSessions ?? createCodexSessionIndex(roots.codex);
   const cache = new Map<string, { stamp: string; result: AgentTranscript; bytes: number }>();
@@ -373,7 +468,10 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
     const codexFiles = input.kind === 'codex'
       ? await codexIndex.children({ parentId: codexId, parentPath: path, cwd: input.cwd }).catch(() => [])
       : [];
-    const childFiles: { stamp: string }[] = input.kind === 'codex' ? codexFiles : subagents?.files ?? [];
+    const ompFiles = input.kind === 'omp' ? await ompSubagents(identity) : undefined;
+    const childFiles: { stamp: string }[] = input.kind === 'codex' ? codexFiles
+      : input.kind === 'omp' ? ompFiles?.files ?? []
+      : subagents?.files ?? [];
     const cacheStamp = `${identity.actual}:${identity.stamp}|${childFiles.map(file => file.stamp).join('|')}`;
     const previous = cache.get(key);
     if (previous?.stamp === cacheStamp) {
@@ -403,16 +501,21 @@ export function createTranscriptReader(overrides: Partial<TranscriptRoots> = {},
         if (records.length > MAX_RECORDS) fail('原生会话日志超过 10,000 条记录上限');
         const { transcript: parsed, prompts } = parseRows(input.kind as AgentKind, records, parseInput);
         result = parsed.source === 'native'
-          ? { messages: parsed.messages, model: parsed.model ?? '', reasoning: parsed.reasoning ?? '', children: [], source: 'native', ...(prompts.length ? { prompts } : {}) }
+          ? { messages: parsed.messages, model: parsed.model ?? '', reasoning: parsed.reasoning ?? '', children: [], source: 'native', ...(parsed.active !== undefined ? { active: parsed.active } : {}), ...(prompts.length ? { prompts } : {}) }
           : { ...parsed, children: [] };
         if (input.kind === 'codex' && codexFiles.length) result.children = await codexChildren(root, codexFiles, parseInput).catch(() => []);
+        if (input.kind === 'omp' && ompFiles?.files.length) result.children = await ompChildren(root, path, ompFiles.files, parseInput).catch(() => []);
       } catch (error) { result = unavailable(error); }
     }
     const after = await inspect(root, path).catch(() => undefined);
     const childBytes = input.kind === 'codex'
       ? codexFiles.reduce((sum, file) => sum + Math.min(file.size, CODEX_CHILD_BYTES), 0)
+      : input.kind === 'omp' ? (ompFiles?.files.reduce((sum, file) => sum + Math.min(file.size, OMP_CHILD_BYTES), 0) ?? 0)
       : subagents?.files.reduce((sum, file) => sum + Math.min(file.size, CLAUDE_CHILD_BYTES), 0) ?? 0;
-    const bytes = input.kind === 'claude' ? Math.min(identity.info.size, CLAUDE_PAGE_BYTES) + childBytes : identity.info.size;
+    // An OMP child session is part of this entry's cost: its 2 MiB tail can dwarf the parent.
+    const bytes = input.kind === 'claude' ? Math.min(identity.info.size, CLAUDE_PAGE_BYTES) + childBytes
+      : input.kind === 'omp' ? identity.info.size + childBytes
+      : identity.info.size;
     if (after && after.stamp === identity.stamp) {
       cache.set(key, { stamp: cacheStamp, result, bytes }); cachedBytes += bytes;
       while (cache.size > CACHE_ENTRIES || cachedBytes > CACHE_BYTES) {

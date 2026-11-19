@@ -4,7 +4,7 @@ import { AgentMark } from './AgentMark';
 import { Icon, ListRow, Overlay, Popover, Sheet } from '../ui';
 import './split-menu.css';
 
-const KINDS: Agent['kind'][] = ['claude', 'codex', 'pi'];
+const KINDS: Agent['kind'][] = ['claude', 'codex', 'pi', 'omp'];
 
 /**
  * The one split menu for every layout: the topbar `+` opens the old centred

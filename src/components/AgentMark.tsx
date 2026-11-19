@@ -1,7 +1,8 @@
 import type { AgentKind } from '../../shared/types';
 
 /** Official brand marks, inlined so a tab never waits for a network image.
- * Claude: Anthropic's Claude spark. Codex: OpenAI's knot. Pi: pi.dev's geometric mark. */
+ * Claude: Anthropic's Claude spark. Codex: OpenAI's knot. Pi: pi.dev's geometric mark.
+ * OMP: its own π glyph, deliberately not Pi's mark. */
 const marks: Record<string, { viewBox: string; path: string }> = {
   claude: {
     viewBox: '0 0 24 24',
@@ -14,6 +15,10 @@ const marks: Record<string, { viewBox: string; path: string }> = {
   pi: {
     viewBox: '0 0 560 560',
     path: 'M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z',
+  },
+  omp: {
+    viewBox: '0 0 24 24',
+    path: 'M4 6h16v3h-3v11h-3V9h-4v11H7V9H4z',
   },
 };
 const fallback = { viewBox: '0 0 24 24', path: 'M12 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM5 20a7 7 0 0 1 14 0Z' };

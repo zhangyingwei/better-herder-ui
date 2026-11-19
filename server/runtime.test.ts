@@ -35,6 +35,23 @@ test('command builder uses stdin, explicit session IDs and kind-specific flags',
   }
 });
 
+test('OMP prints, resumes by id and never invents a session id', () => {
+  const fresh = buildRuntimeCommand(options(tmpdir(), { kind: 'omp' }));
+  assert.equal(fresh.command, 'omp');
+  assert.deepEqual(fresh.args, ['--mode', 'json', '--print']);
+  const id = '01a1f40e-f57b-76f5-8b43-c39786e416b8';
+  const resumed = buildRuntimeCommand(options(tmpdir(), { kind: 'omp', sessionId: id }));
+  assert.deepEqual(resumed.args, ['--mode', 'json', '--print', '--resume', id]);
+  // OMP has no `--session-id`: a fresh run leaves the id to OMP and reads it from the stream.
+  assert.ok(!resumed.args.includes('--session-id') && !fresh.args.includes('--session-id'));
+  assert.throws(() => buildRuntimeCommand(options(tmpdir(), { kind: 'omp', sessionId: '--last' })), /session|会话/i);
+  const configured = buildRuntimeCommand(options(tmpdir(), { kind: 'omp', model: 'magpie/deepseek/deepseek-flash', reasoning: 'high' }));
+  assert.deepEqual(configured.args, ['--mode', 'json', '--print', '--model', 'magpie/deepseek/deepseek-flash', '--thinking', 'high']);
+  assert.ok(!configured.args.includes('--offline'), 'OMP keeps its own configuration defaults');
+  assert.ok(buildRuntimeCommand(options(tmpdir(), { kind: 'omp', reasoning: 'auto' })).args.includes('auto'));
+  assert.throws(() => buildRuntimeCommand(options(tmpdir(), { kind: 'omp', reasoning: 'ultra' })), /推理/i);
+});
+
 test('Codex normalizes actual JSONL message, tool, reasoning and file shapes', () => {
   const events: RuntimeEvent[] = [];
   const parser = createEventParser('codex', e => events.push(e));
@@ -98,6 +115,35 @@ test('Claude hides unresolved empty task placeholders without merging by name', 
   parser.push({ type: 'system', subtype: 'task_notification', task_id: 'unrelated-task', status: 'completed' });
   for (const id of ['real-one', 'real-two']) parser.push({ type: 'assistant', parent_tool_use_id: id, message: { id, content: [{ type: 'text', text: 'Same name' }] } });
   assert.deepEqual([...new Set(events.filter(e => e.type === 'subagent').map(e => e.id))], ['real-one', 'real-two']);
+});
+
+test('OMP reuses the Pi event stream and completes on its terminal agent_end', () => {
+  const events: RuntimeEvent[] = [];
+  const parser = createEventParser('omp', e => events.push(e));
+  parser.push({ type: 'session', version: 3, id: '01a1f40e-f57b-76f5-8b43-c39786e416b8' });
+  parser.push({ type: 'agent_start' });
+  parser.push({ type: 'turn_start' });
+  parser.push({ type: 'message_start', message: { role: 'assistant', content: [] } });
+  parser.push({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'OMP_' } });
+  parser.push({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'OK' } });
+  parser.push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'OMP_OK' }], stopReason: 'stop' } });
+  parser.push({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'bash', args: { command: 'echo hi' } });
+  parser.push({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'bash', args: { command: 'echo hi' }, isError: false });
+  // An intermediate agent_end must not complete the run: OMP may still continue the turn.
+  parser.push({ type: 'agent_end', isTerminal: false });
+  assert.equal(parser.completed, false);
+  parser.push({ type: 'agent_end', isTerminal: true });
+  assert.equal(parser.completed, true);
+  assert.equal(events.filter(e => e.type === 'text').map(e => e.text).join(''), 'OMP_OK');
+  assert.deepEqual(events.find(e => e.type === 'session'), { type: 'session', sessionId: '01a1f40e-f57b-76f5-8b43-c39786e416b8' });
+  assert.deepEqual(events.filter(e => e.type === 'tool').map(e => [e.id, e.name, e.status]), [['call-1', 'bash', 'running'], ['call-1', 'bash', 'done']]);
+  const aborted = createEventParser('omp', () => {});
+  aborted.push({ type: 'agent_end', isTerminal: true, aborted: true });
+  assert.equal(aborted.failed, true);
+  const failed = createEventParser('omp', e => events.push(e));
+  failed.push({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'provider authentication failed' } });
+  assert.ok(events.some(e => e.type === 'error' && /authentication/.test(e.error)));
+  assert.ok(!events.some(e => e.type === 'error' && e.error.startsWith('OMP')), 'the native error message is kept verbatim');
 });
 
 test('Pi delta and authoritative message are emitted once; error stop reason overrides exit zero', () => {
@@ -234,7 +280,7 @@ test('wire failure terminates the owned process rather than abandoning a running
 
 test('discovery keeps CLI default first and never controls Herdr sessions', async () => {
   const info = await discoverRuntime();
-  assert.deepEqual(info.capabilities.map(c => c.kind).sort(), ['claude', 'codex', 'pi']);
+  assert.deepEqual(info.capabilities.map(c => c.kind).sort(), ['claude', 'codex', 'omp', 'pi']);
   for (const cap of info.capabilities) {
     assert.deepEqual(cap.models[0], { id: '', name: 'CLI 默认' });
     assert.equal(new Set(cap.models.map(m => m.id)).size, cap.models.length);
@@ -275,6 +321,15 @@ test('local model discovery stays within each CLI, preserves configured models a
       const body = `if(process.argv.includes('--version')) console.log('fixture 1'); else if(process.argv.includes('debug') && process.argv.includes('models')) console.log(${JSON.stringify(JSON.stringify(catalog))}); else if(process.argv.includes('--list-models')) console.log('provider  model  context  max-out  thinking  images\\nprivate  pi-listed  100K  10K  yes  no\\nprivate  pi-current  100K  10K  yes  no'); else console.log(${JSON.stringify(help[kind])});`;
       await writeFile(path, `#!${process.execPath}\n${body}\n`); await chmod(path, 0o700);
     }
+    // `omp models` is OMP's own catalog; `kind` filters non-chat rows and config.yml orders the default first.
+    const ompCatalog = { models: [
+      { provider: 'magpie', kind: 'chat', id: 'zcode/GLM-5.3', selector: 'magpie/zcode/GLM-5.3', name: 'GLM-5.3 · ZCode' },
+      { provider: 'magpie', kind: 'embed', id: 'deepseek/embed', selector: 'magpie/deepseek/embed' },
+      { provider: 'openai', kind: 'chat', id: 'gpt-6-sol', name: 'GPT-6-Sol' },
+    ] };
+    await writeFile(join(dirs.pi, 'config.yml'), 'modelRoles:\n  default: magpie/zcode/GLM-5.3\ncomposer:\n  shape: claude\n');
+    await writeFile(join(cwd, 'omp'), `#!${process.execPath}\nif(process.argv.includes('--version')) console.log('omp/18.22.0'); else if(process.argv.includes('models')) console.log(${JSON.stringify(JSON.stringify(ompCatalog))}); else console.log('--mode --model --thinking');\n`);
+    await chmod(join(cwd, 'omp'), 0o700);
     process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
     process.env.CODEX_HOME = dirs.codex; process.env.CLAUDE_CONFIG_DIR = dirs.claude; process.env.PI_CODING_AGENT_DIR = dirs.pi;
     delete process.env.ANTHROPIC_MODEL;
@@ -284,6 +339,8 @@ test('local model discovery stays within each CLI, preserves configured models a
     assert.equal(info.capabilities.find(c => c.kind === 'codex')!.models[2].description, 'Latest workhorse');
     assert.deepEqual(ids('claude'), ['', 'claude-current', 'opus', 'sonnet']);
     assert.deepEqual(ids('pi'), ['', 'private/pi-current', 'private/pi-listed']);
+    assert.deepEqual(ids('omp'), ['', 'magpie/zcode/GLM-5.3', 'openai/gpt-6-sol']);
+    assert.equal(info.capabilities.find(c => c.kind === 'omp')!.models[1].name, 'GLM-5.3 · ZCode');
     assert.ok(!JSON.stringify(info).includes('SECRET_SENTINEL'));
     // Broken optional model sources must not make an installed CLI unavailable.
     await writeFile(join(dirs.codex, 'config.toml'), '[provider]\nmodel="nested-only"');
@@ -295,6 +352,7 @@ test('local model discovery stays within each CLI, preserves configured models a
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'codex')!.models, [{ id: '', name: 'CLI 默认' }]);
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'claude')!.models.map(m => m.id), ['', 'opus', 'sonnet']);
     assert.deepEqual(fallback.capabilities.find(c => c.kind === 'pi')!.models, [{ id: '', name: 'CLI 默认' }]);
+    assert.deepEqual(fallback.capabilities.find(c => c.kind === 'omp')!.models.map(m => m.id), ['', 'magpie/zcode/GLM-5.3', 'openai/gpt-6-sol']);
     assert.ok(fallback.capabilities.every(c => c.available));
   } finally {
     for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }

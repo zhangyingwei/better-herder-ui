@@ -20,10 +20,10 @@ function codexInput(rows: object[]): TranscriptParseInput {
   return { kind: 'codex', rows: decoded(rows), input: { kind: 'codex', session: { kind: 'id', value: SESSION }, cwd: CWD, agentId: 'agent', panelId: 'panel' } };
 }
 
-test('the registry exposes exactly the three supported Agent kinds', () => {
-  assert.deepEqual(allAdapters().map(adapter => adapter.kind).sort(), ['claude', 'codex', 'pi']);
-  assert.deepEqual(registeredKinds().sort(), ['claude', 'codex', 'pi']);
-  for (const kind of ['claude', 'codex', 'pi'] as const) {
+test('the registry exposes exactly the four supported Agent kinds', () => {
+  assert.deepEqual(allAdapters().map(adapter => adapter.kind).sort(), ['claude', 'codex', 'omp', 'pi']);
+  assert.deepEqual(registeredKinds().sort(), ['claude', 'codex', 'omp', 'pi']);
+  for (const kind of ['claude', 'codex', 'omp', 'pi'] as const) {
     assert.equal(agentAdapter(kind)?.kind, kind, `${kind} resolves to its own adapter`);
     assert.equal(adapterFor(kind), agentAdapter(kind), 'both lookups return the registered adapter');
   }
@@ -37,12 +37,12 @@ test('an unknown kind yields undefined instead of guessing an adapter', () => {
 
 test('resetting the directory re-registers the defaults without IO', () => {
   resetAdapters();
-  assert.equal(allAdapters().length, 3, 'defaults come back after a test clears the registry');
+  assert.equal(allAdapters().length, 4, 'defaults come back after a test clears the registry');
   assert.equal(agentAdapter('codex')?.kind, 'codex');
 });
 
 test('every adapter degrades empty or malformed rows to unavailable without throwing', () => {
-  for (const kind of ['claude', 'codex', 'pi'] as const) {
+  for (const kind of ['claude', 'codex', 'omp', 'pi'] as const) {
     const adapter = agentAdapter(kind)!;
     const input: TranscriptParseInput = { kind, rows: [], input: { kind, session: { kind: 'id', value: SESSION }, cwd: CWD, agentId: 'agent', panelId: 'panel' } };
     const parsed = adapter.transcript.parse(input);

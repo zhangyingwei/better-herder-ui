@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -14,7 +14,7 @@ const native = await import('./transcripts.js').catch(() => null);
 async function fixture(t: TestContext) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'herdr-transcripts-')));
   t.after(() => rm(base, { recursive: true, force: true }));
-  const roots = { claude: join(base, 'claude-projects'), codex: join(base, 'codex-sessions'), pi: join(base, 'pi-sessions') };
+  const roots = { claude: join(base, 'claude-projects'), codex: join(base, 'codex-sessions'), pi: join(base, 'pi-sessions'), omp: join(base, 'omp-sessions') };
   const cwd = join(base, 'project_name.test');
   await Promise.all([...Object.values(roots), cwd].map(path => mkdir(path)));
   assert.equal(typeof native?.createTranscriptReader, 'function', 'exports injectable transcript reader');
@@ -23,10 +23,13 @@ async function fixture(t: TestContext) {
   const claudePath = (id = SESSION) => join(roots.claude, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
   const codexPath = (id = SESSION) => join(roots.codex, '2026', '10', '28', `rollout-2026-10-28T01-00-00-${id}.jsonl`);
   const piPath = join(roots.pi, '--project--', `2026-10-28T01-00-00_${SESSION}.jsonl`);
+  // OMP writes <project-key>/<timestamp>_<uuid>.jsonl and keeps its artifacts beside it.
+  const ompPath = (id = SESSION) => join(roots.omp, '-Users-fixture-project', `2026-10-28T01-00-00_${id}.jsonl`);
+  const ompChildDir = (id = SESSION) => join(dirname(ompPath(id)), basename(ompPath(id), '.jsonl'));
   const claude = (type: string, data: object = {}) => ({ type, sessionId: SESSION, cwd, timestamp: TIME, ...data });
   const codexHeader = { type: 'session_meta', timestamp: TIME, payload: { id: SESSION, cwd } };
   const piHeader = { type: 'session', id: SESSION, cwd, version: 3, timestamp: TIME };
-  return { base, roots, cwd, read, input, claudePath, codexPath, piPath, claude, codexHeader, piHeader };
+  return { base, roots, cwd, read, input, claudePath, codexPath, piPath, ompPath, ompChildDir, claude, codexHeader, piHeader };
 }
 
 async function jsonl(path: string, rows: object[], tail = '') {
@@ -691,6 +694,109 @@ test('Pi refuses broken or cyclic ancestry rather than combining branches', asyn
     await jsonl(f.piPath, [f.piHeader, { type: 'message', id: 'same', parentId, timestamp: TIME, message: { role: 'user', content: 'Hi' } }]);
     unavailable(await f.read({ ...f.input, kind: 'pi', session: { kind: 'path', value: f.piPath } }), f.base);
   }
+});
+
+test('OMP session root follows the CLI resolution order', () => {
+  assert.equal(native!.ompTranscriptRoot({ OMP_SESSIONS_DIR: '/tmp/omp-explicit', PI_CODING_AGENT_DIR: '/tmp/agent' }), '/tmp/omp-explicit');
+  assert.equal(native!.ompTranscriptRoot({ PI_CODING_AGENT_DIR: '/tmp/agent' }), join('/tmp/agent', 'sessions'));
+  assert.equal(native!.ompTranscriptRoot({}), join(homedir(), '.omp', 'agent', 'sessions'));
+});
+
+test('OMP native logs project the active branch and keep the open-turn flag', async t => {
+  const f = await fixture(t);
+  const entry = (type: string, id: string, parentId: string | null, data: object = {}) => ({ type, id, parentId, timestamp: TIME, ...data });
+  await jsonl(f.ompPath(), [
+    // A fixed-size title record is written before the session header.
+    { type: 'title', v: 1, title: 'fixture', pad: '   ' },
+    { type: 'session', version: 3, id: SESSION, timestamp: TIME, cwd: f.cwd },
+    entry('model_change', 'm0', null, { model: 'magpie/deepseek/deepseek-flash' }),
+    entry('thinking_level_change', 'm1', 'm0', { thinkingLevel: 'high' }),
+    entry('message', 'u1', 'm1', { message: { role: 'user', content: [{ type: 'text', text: '看一下' }] } }),
+    entry('abandoned', 'x1', 'u1', { message: { role: 'assistant', content: [{ type: 'text', text: 'ABANDONED_BRANCH' }] } }),
+    entry('message', 'a1', 'u1', { message: { role: 'assistant', provider: 'magpie', model: 'deepseek/deepseek-flash', content: [{ type: 'text', text: '好的' }, { type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command: 'ls' } }] } }),
+  ]);
+  const input = { ...f.input, kind: 'omp', session: { kind: 'path' as const, value: f.ompPath() } };
+  const result = await f.read(input);
+  assert.equal(result.source, 'native');
+  assert.equal(result.active, true, 'an unanswered tool call is still an open turn');
+  assert.equal(result.model, 'magpie/deepseek/deepseek-flash');
+  assert.equal(result.reasoning, 'high');
+  assert.deepEqual(result.messages.map(message => [message.id, message.role]), [['u1', 'user'], ['a1', 'assistant']]);
+  assert.deepEqual(result.messages[1].blocks, [
+    { type: 'text', text: '好的' },
+    { type: 'tool', id: 'call-1', name: 'bash', target: 'ls', status: 'running' },
+  ]);
+  assert.ok(!JSON.stringify(result).includes('ABANDONED_BRANCH'), 'the other branch never leaks in');
+  // The same file is addressable by its documented session id.
+  assert.deepEqual(await f.read({ ...f.input, kind: 'omp', session: { kind: 'id', value: SESSION } }), result);
+});
+
+test('OMP rejects an outside path, a foreign cwd and a foreign session id', async t => {
+  const f = await fixture(t);
+  const header = { type: 'session', version: 3, id: SESSION, timestamp: TIME, cwd: f.cwd };
+  await jsonl(f.ompPath(), [header]);
+  const input = { ...f.input, kind: 'omp', session: { kind: 'path' as const, value: f.ompPath() } };
+  assert.equal((await f.read(input)).source, 'native');
+  const outside = join(f.base, 'omp-sessions-other', 'private.jsonl');
+  await jsonl(outside, [{ ...header, cwd: f.cwd }]);
+  unavailable(await f.read({ ...input, session: { kind: 'path', value: outside } }), f.base);
+  unavailable(await f.read({ ...input, cwd: join(f.base, 'other') }), f.base);
+  unavailable(await f.read({ ...f.input, kind: 'omp', session: { kind: 'id', value: OTHER } }), f.base);
+});
+
+test('OMP subagent files become read-only children while a foreign parentSession is ignored', async t => {
+  const f = await fixture(t);
+  const doneId = '33333333-3333-4333-8333-333333333333';
+  const liveId = '44444444-4444-4444-8444-444444444444';
+  const child = (id: string, parentSession: string, inner: object[]) => [
+    { type: 'title', v: 1, title: '', pad: '   ' },
+    { type: 'session', version: 3, id, timestamp: TIME, cwd: f.cwd, parentSession },
+    { type: 'model_change', id: 'm0', parentId: null, timestamp: TIME, model: 'magpie/deepseek/deepseek-flash' },
+    ...inner,
+  ];
+  const message = (id: string, parentId: string | null, role: string, blocks: object[]) => ({ type: 'message', id, parentId, timestamp: TIME, message: { role, content: blocks } });
+  await jsonl(f.ompPath(), [{ type: 'title', v: 1, title: 'parent', pad: '' }, { type: 'session', version: 3, id: SESSION, timestamp: TIME, cwd: f.cwd }]);
+  const dir = f.ompChildDir();
+  await jsonl(join(dir, 'Alpha.jsonl'), child(doneId, f.ompPath(), [
+    message('c1', 'm0', 'user', [{ type: 'text', text: '只读审计' }]),
+    message('c2', 'c1', 'assistant', [{ type: 'text', text: '审计完成' }]),
+  ]));
+  await jsonl(join(dir, 'Beta.jsonl'), child(liveId, f.ompPath(), [message('c3', 'm0', 'user', [{ type: 'text', text: '继续检查' }])]));
+  // A child that names another session file is never folded into this Agent.
+  await jsonl(join(dir, 'Foreign.jsonl'), child(OTHER, join(f.roots.omp, '-other', `2026-10-28T01-00-00_${OTHER}.jsonl`), [
+    message('f1', 'm0', 'assistant', [{ type: 'text', text: 'PRIVATE_CHILD' }]),
+  ]));
+  // The file journal and an unreadable session file are not subagents either.
+  await jsonl(join(dir, 'changes.jsonl'), [{ type: 'call', agent: 'Main', tool: 'bash', label: 'ls' }]);
+  await writeFile(join(dir, 'Broken.jsonl'), '{"type":"session","id":"x"}\nnot-json\n');
+
+  const result = await f.read({ ...f.input, kind: 'omp', session: { kind: 'path', value: f.ompPath() } });
+  assert.equal(result.source, 'native');
+  assert.deepEqual(result.messages, [], 'a subagent never leaks into the parent conversation');
+  assert.deepEqual(result.children?.map(child => [child.agent.id, child.agent.name, child.agent.kind, child.agent.status]), [
+    [`pane-agent:subagent:${doneId}`, 'Alpha', 'omp', 'done'],
+    [`pane-agent:subagent:${liveId}`, 'Beta', 'omp', 'running'],
+  ]);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE_CHILD'));
+  const [done, live] = result.children!;
+  assert.equal(done.agent.parentAgentId, 'pane-agent');
+  assert.equal(done.agent.panelId, 'panel');
+  assert.equal(done.agent.inputReady, false);
+  assert.match(done.agent.readOnlyReason ?? '', /子代理/);
+  assert.equal(done.agent.model, 'magpie/deepseek/deepseek-flash');
+  assert.equal(live.agent.status, 'running', 'a child whose last entry is a user turn is still running');
+  assert.deepEqual(done.messages.map(message => [message.id, message.agentId, message.role]), [
+    ['c1', done.agent.id, 'user'], ['c2', done.agent.id, 'assistant'],
+  ]);
+  assert.deepEqual(done.messages.map(message => message.blocks), [
+    [{ type: 'text', text: '只读审计' }], [{ type: 'text', text: '审计完成' }],
+  ]);
+
+  // A growing child refreshes the parent view even while the parent log is unchanged.
+  await appendFile(join(dir, 'Beta.jsonl'), JSON.stringify(message('c4', 'c3', 'assistant', [{ type: 'text', text: '检查完毕' }])) + '\n');
+  const grown = await f.read({ ...f.input, kind: 'omp', session: { kind: 'path', value: f.ompPath() } });
+  assert.equal(grown.children?.[1].agent.status, 'done');
+  assert.deepEqual(grown.children?.[1].messages.map(message => message.id), ['c3', 'c4']);
 });
 
 test('ignores incomplete trailing JSON but rejects malformed complete records', async t => {

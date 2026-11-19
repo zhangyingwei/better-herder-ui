@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"88888888-8888-4888-8888-888888888888","timestamp":"2026-11-19T15:00:01.000Z","cwd":"/Users/fixture/omp-project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-11-19T15:00:02.000Z","message":{"role":"user","content":"第一问"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-19T15:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ABANDONED_BRANCH"},{"type":"toolCall","id":"call_x","name":"bash","arguments":{"command":"echo x"}}],"provider":"magpie","model":"deepseek/deepseek-flash"}}
+{"type":"message","id":"u2","parentId":"u1","timestamp":"2026-11-19T15:00:04.000Z","message":{"role":"user","content":"换个问法"}}
+{"type":"message","id":"a2","parentId":"u2","timestamp":"2026-11-19T15:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"新回答"}],"provider":"magpie","model":"deepseek/deepseek-flash","stopReason":"stop"}}

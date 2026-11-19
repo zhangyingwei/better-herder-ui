@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"66666666-6666-4666-8666-666666666666","timestamp":"2026-11-19T13:50:01.000Z","cwd":"/Users/fixture/omp-project"}
+{"type":"model_change","id":"m0","parentId":null,"timestamp":"2026-11-19T13:50:01.100Z","model":"magpie/deepseek/deepseek-flash"}
+{"type":"message","id":"u1","parentId":"m0","timestamp":"2026-11-19T13:50:02.000Z","message":{"role":"user","content":"读文件"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-19T13:50:03.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"read","arguments":{"path":"a.ts"}}],"provider":"magpie","model":"deepseek/deepseek-flash"}}
+{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-11-19T13:50:03.500Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"read","content":[{"type":"text","text":"内容"}],"isError":false}}
+{"type":"custom","id":"t2","parentId":"r1","timestamp":"2026-11-19T13:50:03.600Z","customType":"tool_execution_start","data":{"toolCallId":"call_2","toolName":"bash","startedAt":"2026-11-19T13:50:03.600Z","args":{"command":"ls"}}}
