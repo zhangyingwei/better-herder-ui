@@ -360,6 +360,38 @@ test('local model discovery stays within each CLI, preserves configured models a
   }
 });
 
+test('OMP retries a failed model catalog instead of pinning the CLI default', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-omp-retry-'));
+  const keys = ['PATH', 'PI_CODING_AGENT_DIR'] as const;
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const marker = join(cwd, 'attempts');
+  try {
+    await mkdir(join(cwd, 'pi-home'));
+    // The first catalog read fails the way a startup-contention failure does; the second works.
+    await writeFile(join(cwd, 'omp'), `#!${process.execPath}
+const fs = require('node:fs');
+const marker = ${JSON.stringify(marker)};
+if (process.argv.includes('--version')) console.log('omp/18.22.0');
+else if (process.argv.includes('models')) {
+  const count = fs.existsSync(marker) ? Number(fs.readFileSync(marker, 'utf8')) : 0;
+  fs.writeFileSync(marker, String(count + 1));
+  if (count === 0) { console.error('transient catalog failure'); process.exit(1); }
+  console.log(${JSON.stringify(JSON.stringify({ models: [{ provider: 'magpie', kind: 'chat', id: 'deepseek/flash', selector: 'magpie/deepseek/flash', name: 'DeepSeek Flash' }] }))});
+} else console.log('--mode --model --thinking');
+`);
+    await chmod(join(cwd, 'omp'), 0o700);
+    process.env.PATH = `${cwd}:${previous.PATH ?? ''}`;
+    process.env.PI_CODING_AGENT_DIR = join(cwd, 'pi-home');
+    const info = await discoverRuntime();
+    const omp = info.capabilities.find(c => c.kind === 'omp')!;
+    assert.deepEqual(omp.models.map(model => model.id), ['', 'magpie/deepseek/flash'], 'the retry fills the picker');
+    assert.equal(Number(await readFile(marker, 'utf8')), 2, 'the catalog is read exactly once more');
+  } finally {
+    for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('Pi model discovery never offers providers that only this server process can see', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'better-herdr-pi-env-'));
   const keys = ['PATH', 'PI_CODING_AGENT_DIR', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'] as const;

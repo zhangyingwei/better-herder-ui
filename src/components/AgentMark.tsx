@@ -2,7 +2,7 @@ import type { AgentKind } from '../../shared/types';
 
 /** Official brand marks, inlined so a tab never waits for a network image.
  * Claude: Anthropic's Claude spark. Codex: OpenAI's knot. Pi: pi.dev's geometric mark.
- * OMP: its own π glyph, deliberately not Pi's mark. */
+ * OMP: its official π-and-connector mark, not Pi's. */
 const marks: Record<string, { viewBox: string; path: string }> = {
   claude: {
     viewBox: '0 0 24 24',
@@ -16,14 +16,31 @@ const marks: Record<string, { viewBox: string; path: string }> = {
     viewBox: '0 0 560 560',
     path: 'M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z',
   },
-  omp: {
-    viewBox: '0 0 24 24',
-    path: 'M4 6h16v3h-3v11h-3V9h-4v11H7V9H4z',
-  },
 };
+
+/**
+ * OMP's own mark, inlined from can1357/oh-my-pi `assets/icon.svg`
+ * (MIT © 2025 Mario Zechner; © 2025–2026 Can Bölük): a π with a plugin connector.
+ * The source paints the π `#fafafa` for a dark background; here the π inherits
+ * `currentColor` so it reads on light surfaces too, while the connector and its
+ * decorative dots keep the brand orange.
+ */
+const ompMark = <>
+  <rect x="10" y="8" width="100" height="12" rx="2" fill="currentColor" />
+  <rect x="25" y="20" width="12" height="62" rx="2" fill="currentColor" />
+  <rect x="75" y="20" width="12" height="45" rx="2" fill="currentColor" />
+  <rect x="71" y="55" width="20" height="16" rx="3" fill="#f97316" />
+  <rect x="76" y="59" width="3" height="8" rx="1" fill="#0d0d0d" />
+  <rect x="82" y="59" width="3" height="8" rx="1" fill="#0d0d0d" />
+  <circle cx="18" cy="14" r="2" fill="#f97316" opacity="0.8" />
+  <circle cx="102" cy="14" r="2" fill="#f97316" opacity="0.8" />
+</>;
 const fallback = { viewBox: '0 0 24 24', path: 'M12 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM5 20a7 7 0 0 1 14 0Z' };
 
 export function AgentMark({ kind, size = 14 }: { kind: AgentKind | string; size?: number }) {
+  if (kind === 'omp') {
+    return <svg className="agent-mark is-omp" width={size} height={size} viewBox="0 0 120 90" aria-hidden="true" focusable="false">{ompMark}</svg>;
+  }
   const mark = marks[kind] ?? fallback;
   return <svg className={`agent-mark is-${kind}`} width={size} height={size} viewBox={mark.viewBox} fill="currentColor" aria-hidden="true" focusable="false"><path d={mark.path} /></svg>;
 }

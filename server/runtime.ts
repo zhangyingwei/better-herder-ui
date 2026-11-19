@@ -156,23 +156,32 @@ async function localModels(kind: AgentKind, help: string): Promise<ModelOption[]
   } else if (kind === 'omp') {
     const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.omp', 'agent');
     const configured = modelRole(await optionalText(join(dir, 'config.yml')), 'modelRoles', 'default');
-    try {
-      // `omp models` is the catalog its own picker is built from; selectors match the log's model name.
+    // `omp models` is the catalog its own picker is built from; selectors match the log's model name.
+    const catalog = async () => {
       const result = await exec('omp', ['models', '--json', '--no-extensions'],
-        { timeout: 8000, maxBuffer: 2 * 1024 * 1024, env: discoveryEnv({ NO_COLOR: '1' }) });
+        { timeout: 15_000, maxBuffer: 2 * 1024 * 1024, env: discoveryEnv({ NO_COLOR: '1' }) });
       const data = JSON.parse(result.stdout) as { models?: unknown };
-      const listed = (Array.isArray(data.models) ? data.models : []).filter(isRecord).flatMap(model => {
+      return (Array.isArray(data.models) ? data.models : []).filter(isRecord).flatMap(model => {
         if (model.kind !== undefined && model.kind !== 'chat') return [];
         const provider = typeof model.provider === 'string' ? model.provider : '';
         const id = typeof model.id === 'string' ? model.id : '';
         const selector = typeof model.selector === 'string' && model.selector ? model.selector : provider && id ? `${provider}/${id}` : '';
         return selector ? [{ selector, id, name: clean(model.name) }] : [];
       });
-      // Keep the CLI's configured default first (it is the "default" target) but borrow its label.
-      const current = listed.find(model => model.selector === configured || (model.id && model.id === configured));
-      if (current) add(current.selector, current.name);
-      for (const model of listed) add(model.selector, model.name);
-    } catch { /* No reliable CLI declaration: keep the default rather than guess provider readiness. */ }
+    };
+    // Startup runs four CLIs at once; one failed catalog read would otherwise pin the model
+    // picker to "CLI 默认" until the user discovers the manual refresh in Settings.
+    let listed: Awaited<ReturnType<typeof catalog>> = [];
+    for (let attempt = 0; attempt < 2 && !listed.length; attempt++) {
+      try { listed = await catalog(); } catch (error) {
+        if (attempt === 1) console.warn(`Better Herdr: OMP 模型清单读取失败：${readableError(error)}`);
+      }
+      if (!listed.length && attempt === 0) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    // Keep the CLI's configured default first (it is the "default" target) but borrow its label.
+    const current = listed.find(model => model.selector === configured || (model.id && model.id === configured));
+    if (current) add(current.selector, current.name);
+    for (const model of listed) add(model.selector, model.name);
   } else if (help.includes('--list-models')) {
     const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
     const settings = await optionalJson(join(dir, 'settings.json'));

@@ -30,15 +30,15 @@ function markHtml(kind: string): string {
   return renderToStaticMarkup(createElement(mark.AgentMark, { kind }));
 }
 
-test('OMP has its own π mark, not Pi’s', () => {
+test('OMP uses its official π-and-connector mark, not Pi’s', () => {
   const omp = markHtml('omp');
   const pi = markHtml('pi');
   assert.match(omp, /class="agent-mark is-omp"/);
-  assert.match(omp, /viewBox="0 0 24 24"/);
-  const path = /<path d="([^"]+)"/.exec(omp)?.[1];
-  const piPath = /<path d="([^"]+)"/.exec(pi)?.[1];
-  assert.equal(path, 'M4 6h16v3h-3v11h-3V9h-4v11H7V9H4z');
-  assert.notEqual(path, piPath, 'the OMP glyph must stay distinguishable from Pi in a tab');
+  assert.match(omp, /viewBox="0 0 120 90"/, 'the official icon is wider than it is tall');
+  assert.equal((omp.match(/fill="currentColor"/g) ?? []).length, 3, 'the π strokes inherit the mark color');
+  assert.equal((omp.match(/fill="#f97316"/g) ?? []).length, 3, 'the connector and dots keep OMP’s orange');
+  assert.doesNotMatch(omp, /<path d=/, 'the official mark is drawn with rects, not a custom path');
+  assert.doesNotMatch(pi, /#f97316/, 'Pi never borrows OMP’s orange connector');
 });
 
 test('the split menu offers OMP after Pi and respects capability availability', () => {

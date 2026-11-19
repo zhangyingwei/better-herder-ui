@@ -404,6 +404,16 @@ export default function App() {
   const [fileSearch, setFileSearch] = useState<{ projectId: string; query: string; at: number }>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // A catalog read that failed once at server startup leaves only "CLI 默认" in the picker.
+  // Re-read once on the first snapshot that shows an installed Agent without any model.
+  const catalogRetried = useRef(false);
+  useEffect(() => {
+    if (!state || catalogRetried.current) return;
+    const missing = state.capabilities.some(capability => capability.available && !capability.models.some(model => model.id));
+    if (!missing) return;
+    catalogRetried.current = true;
+    void refreshCapabilities();
+  }, [state]);
   const [menuProject, setMenuProject] = useState('');
   /** The project whose new session is being created; its row shows the wait instead of the menu. */
   const [creatingSessionFor, setCreatingSessionFor] = useState('');
