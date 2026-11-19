@@ -17,7 +17,7 @@ export interface TranscriptInput {
   agentId: string;
   panelId: string;
 }
-export interface TranscriptRoots { claude: string; codex: string; pi: string }
+export interface TranscriptRoots { claude: string; codex: string; pi: string; omp: string }
 /** One completion notice, whether or not its tool call is inside this transcript window. */
 export interface BackgroundTaskEvent { toolId?: string; taskId: string; status: BackgroundTask['status']; output?: string; summary?: string }
 export interface AgentTranscript {
@@ -33,6 +33,11 @@ export interface AgentTranscript {
   /** Latest model/effort the native CLI recorded or selected; neither guesses provider availability. */
   model?: string;
   reasoning?: string;
+  /**
+   * OMP only: the active branch's last entry still belongs to a running turn. Herdr has
+   * no OMP integration in this build, so the workbench derives the spinner from the log.
+   */
+  active?: boolean;
   /** Completion notices seen in this window; the caller keeps them after the start record leaves the page. */
   background?: BackgroundTaskEvent[];
   /** Claude only: byte offset of the earliest record for each message id. */

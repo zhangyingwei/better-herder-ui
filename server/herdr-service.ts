@@ -27,7 +27,7 @@ export interface HerdrTransport extends EventEmitter { call<T = any>(method: str
 export interface HerdrPane { pane_id: string; workspace_id: string; tab_id: string; cwd?: string; foreground_cwd?: string; focused?: boolean; agent?: string; display_agent?: string; agent_status: string; agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string }; title?: string; name?: string; terminal_title?: string; terminal_title_stripped?: string; interactive_ready?: boolean; revision?: number; state_change_seq?: number }
 export interface NativeSnapshot { version: string; protocol: number; focused_tab_id?: string; workspaces: { workspace_id: string; label: string; active_tab_id?: string; worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_name?: string; repo_root?: string } | null }[]; tabs: { tab_id: string; workspace_id: string; label: string; number: number }[]; panes: HerdrPane[]; agents: HerdrPane[] }
 const status = (state: string): Agent['status'] => state === 'working' ? 'running' : state === 'blocked' ? 'queued' : state === 'done' ? 'done' : 'idle';
-const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind;
+const kindName = (kind: string) => kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind === 'omp' ? 'OMP' : kind;
 const genericTitle = /^(?:claude(?: code)?|codex|pi|terminal|bash|zsh|fish|sh)$/i;
 const numericLabel = /^\d+$/;
 const generatedName = /^web-(?:claude|codex|pi)-/;

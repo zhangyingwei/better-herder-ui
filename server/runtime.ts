@@ -24,8 +24,9 @@ const REASONING: Record<AgentKind, string[]> = {
   codex: ['', 'low', 'medium', 'high', 'xhigh', 'ultra'],
   claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
   pi: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  omp: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto'],
 };
-const LABELS: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
+const LABELS: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'OMP' };
 
 type ModelOption = AgentCapability['models'][number];
 /** Each CLI's own picker is the source of truth; a high ceiling only guards a runaway catalog. */

@@ -48,7 +48,7 @@ export function parseWorkspaces(value: unknown): WorkspaceInfo[] {
       const agentId = text(pane.pane_id), kind = text(pane.agent).toLowerCase();
       if (!agentId || !kind || ['none', 'unknown', 'shell'].includes(kind)) continue;
       const tabId = text(pane.tab_id);
-      identified.set(agentId, { id: agentId, name: kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind,
+      identified.set(agentId, { id: agentId, name: kind === 'claude' ? 'Claude Code' : kind === 'codex' ? 'Codex' : kind === 'pi' ? 'Pi' : kind === 'omp' ? 'OMP' : kind,
         kind, status: status(pane.agent_status), ...(tabId ? { tabId } : {}) });
     }
     result.push({ id, name, path: paths[0], agents: [...identified.values()] });

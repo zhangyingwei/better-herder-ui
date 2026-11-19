@@ -1,4 +1,4 @@
-export type AgentKind = 'claude' | 'codex' | 'pi';
+export type AgentKind = 'claude' | 'codex' | 'pi' | 'omp';
 export type Status = 'idle' | 'running' | 'queued' | 'done' | 'error' | 'cancelled';
 export type ToolTab = 'files' | 'subagents' | 'background';
 export interface ProjectWorktree { repoKey: string; repoName: string; repoRoot: string; checkoutPath: string; isLinked: boolean }

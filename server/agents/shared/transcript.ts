@@ -31,6 +31,8 @@ export interface ParsedRows {
   reasoning?: string;
   background?: BackgroundTaskEvent[];
   messageOffsets?: Record<string, number>;
+  /** OMP only: the active branch ends inside an unfinished turn. */
+  active?: boolean;
 }
 
 /** What a per-Agent parse module returns: normalized rows plus native structured prompts. */
