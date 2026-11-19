@@ -16,6 +16,8 @@ Claude 把每个子代理写在 `<project>/<sessionId>/subagents/agent-<id>.json
 
 项目创建对应 `workspace.create`；重命名对应 `workspace.rename`，工作台不再保存本地显示名，Herdr 的 workspace label 是所有客户端的唯一名称来源；新建会话对应 `tab.create`；添加 Agent 对应可用 Pane 中的 `agent.start`，必要时使用 `pane.split`，均指定 `focus:false`。每次添加 Agent 都会在当前会话中打开新的 Agent 标签页，已有 Agent 保持不变，可随时切换。启动 Claude Agent 时可选择权限模式，工作台把 `--permission-mode <mode>` 放在其他参数之前传给 `agent.start`；默认不传，由 Claude Code 自身配置决定；非 Claude Agent 拒绝该参数。切换只发生在启动时，不做运行中切换。
 
+MCP 也应在启动时注入，但四类 Agent 的通道不同：Claude 用 `--mcp-config <file>`，Codex 用 `-c mcp_servers...`，Pi 用 `-e <extension>`，OMP 没有启动参数、只能读取项目 `.claude/mcp.json`。工作台当前尚未提供 MCP 入口；实测记录和实现建议见 [MCP 注入实测](implementation/mcp-injection.md)。
+
 发送调用 `agent.prompt`，停止调用 `agent.send_keys`。Herdr 的 `agent.prompt` 成功只表示输入已排队，不表示 Agent 开始了新一轮；因此普通文本消息会带 `wait: { until: ['working', 'blocked'] }` 请求确认，斜杠命令和 Pi 的兜底输入不等待。若返回 `agent_prompt_stalled`，工作台先刷新一次快照，以运行状态或原生会话中的这条消息为准，仍无证据才标记「可能未送达」，绝不自动重发；若读到 Claude 输入框里仍是这条消息的原文，则只补按一次 Enter（绝不重复输入文本），再以原生会话确认，失败才显示「补发/清空」；失败结果不留在幂等缓存里，用户再次发送会重新投递。输入区的模型/思考强度选择会转换成原生 Agent 的 `/model`、`/effort`（Claude）、`/model --reasoning=`（Codex）和 `/thinking`（Pi）命令；只允许本机 CLI 声明的选项，Agent 忙碌时排队到空闲后自动执行。Claude 的原生命令会同时写入其默认配置，Codex 只影响当前会话。当前值优先读原生记录（Claude 的 assistant/命令记录、Codex 的 `turn_context` 或底栏、Pi 的 `model_change`），Herdr 本身不提供模型字段。
 
 输入 `/` 时，工作台按 Agent 所属项目的目录读取只读命令清单：Claude 的内置安全命令、`.claude/commands`、`.claude/skills` 和已启用插件；Pi 的 `.pi/prompts`、`.pi/skills`。只在对话内可完成的命令进入补全；终端命令、对话框命令和 Agent 自带菜单隐藏的命令只保留用于发送校验（需要终端/对话框时直接拒绝并提示去 Herdr）。命令目录按 CLI 与项目缓存 60 秒，发送时用同一份清单判断终端、对话框和危险命令；斜杠命令不能附带文件上下文。Codex 的命令目录尚未接入。审批与信任仍由原生 Agent 管理。请求的幂等标识只留在内存中，提交超时不自动重发。工作台退出只关闭自身 socket 和预览资源，不关闭或停止 Herdr 的 Agent。
