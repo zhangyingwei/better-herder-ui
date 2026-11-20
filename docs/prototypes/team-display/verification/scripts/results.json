@@ -1,0 +1,6266 @@
+{
+  "base": "http://127.0.0.1:4400/docs/prototypes/team-display",
+  "generatedAt": "2026-11-20T05:05:57.365Z",
+  "variants": {
+    "a": {
+      "viewports": [
+        {
+          "vp": "1440",
+          "load": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 694,
+                "cw": 686
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 563,
+                "ch": 300,
+                "sw": 702,
+                "cw": 702
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 694,
+                "cw": 686
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 563,
+                "ch": 300,
+                "sw": 702,
+                "cw": 702
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/a/1440-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/a/1440-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        },
+        {
+          "vp": "1100",
+          "load": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 694,
+                "cw": 686
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 563,
+                "ch": 300,
+                "sw": 702,
+                "cw": 702
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 340,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 694,
+                "cw": 686
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 694,
+                "cw": 686
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 563,
+                "ch": 300,
+                "sw": 702,
+                "cw": 702
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/a/1100-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/a/1100-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/a/1100-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 51,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 51,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 50,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 51,
+                "w": 436,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 444,
+                "cw": 436
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 444,
+                "cw": 436
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 444,
+                "cw": 436
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 444,
+                "cw": 436
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 444,
+                "cw": 436
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 929,
+                "ch": 300,
+                "sw": 452,
+                "cw": 452
+              }
+            ],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "390",
+          "load": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 350,
+                "cw": 342
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 983,
+                "ch": 240,
+                "sw": 358,
+                "cw": 358
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 350,
+                "cw": 342
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 983,
+                "ch": 240,
+                "sw": 358,
+                "cw": 358
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/a/390-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/a/390-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/a/390-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 350,
+                "cw": 342
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 350,
+                "cw": 342
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 983,
+                "ch": 240,
+                "sw": 358,
+                "cw": 358
+              }
+            ],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "320",
+          "load": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 280,
+                "cw": 272
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 983,
+                "ch": 190,
+                "sw": 288,
+                "cw": 288
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 272,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "需要你处理\n          2\n        \n      \n      ",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "进行中\n          2\n        \n      \n      架\n",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "已结束\n          4\n        \n      \n      安\n",
+                "sw": 280,
+                "cw": 272
+              },
+              {
+                "tag": "SECTION",
+                "cls": "tc-group",
+                "text": "未绑定\n          2\n        \n      \n      契\n",
+                "sw": 280,
+                "cw": 272
+              }
+            ],
+            "scrollers": [
+              {
+                "cls": "tc-list",
+                "sh": 983,
+                "ch": 190,
+                "sw": 288,
+                "cw": 288
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/a/320-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/a/320-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        }
+      ],
+      "interaction": {
+        "variant": "a",
+        "shots": [
+          "docs/prototypes/team-display/verification/shots/a/1440-default.png",
+          "docs/prototypes/team-display/verification/shots/a/1440-open.png",
+          "docs/prototypes/team-display/verification/shots/a/1440-member-backend.png"
+        ],
+        "teamText": "团队 会员增长与结算重构 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 14 名成员 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、gate 与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据",
+        "groupLabels": [
+          {
+            "group": "attention",
+            "text": "需要你处理"
+          },
+          {
+            "group": "running",
+            "text": "进行中"
+          },
+          {
+            "group": "submitted",
+            "text": "已提交 · 等待验收"
+          },
+          {
+            "group": "closed",
+            "text": "已结束"
+          },
+          {
+            "group": "unbound",
+            "text": "未绑定"
+          }
+        ],
+        "backendRowBox": {
+          "x": 501,
+          "y": 506.671875,
+          "width": 340,
+          "height": 51
+        },
+        "member": {
+          "innerWidth": 1440,
+          "pageScrollWidth": 1440,
+          "hScroll": false,
+          "teamUiCount": 1,
+          "teamUiVisible": true,
+          "rows": [
+            {
+              "key": "backend",
+              "state": "blocked",
+              "visible": true,
+              "h": 51,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "ops",
+              "state": "failed",
+              "visible": true,
+              "h": 51,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "arch",
+              "state": "running",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "frontend",
+              "state": "running",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "qa",
+              "state": "submitted",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "accept",
+              "state": "submitted",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "docs",
+              "state": "submitted",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "ux",
+              "state": "submitted",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "security",
+              "state": "closed",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "performance",
+              "state": "closed",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "migration",
+              "state": "closed",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "release",
+              "state": "closed",
+              "visible": true,
+              "h": 50,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "contract",
+              "state": "unbound",
+              "visible": true,
+              "h": 51,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "observer",
+              "state": "unbound",
+              "visible": true,
+              "h": 51,
+              "w": 340,
+              "clippedX": false,
+              "clippedY": false
+            }
+          ],
+          "rowCount": 14,
+          "visibleRowCount": 14,
+          "statesAll": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "statesVisible": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "clip": [
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "需要你处理\n          2\n        \n      \n      ",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "进行中\n          2\n        \n      \n      架\n",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已结束\n          4\n        \n      \n      安\n",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "未绑定\n          2\n        \n      \n      契\n",
+              "sw": 694,
+              "cw": 686
+            }
+          ],
+          "scrollers": [
+            {
+              "cls": "tc-list",
+              "sh": 563,
+              "ch": 300,
+              "sw": 702,
+              "cw": 702
+            }
+          ],
+          "toast": "",
+          "sideOpen": true,
+          "sideTitle": "成员会话 · 后端",
+          "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+          "leadComposerDisabled": false,
+          "entry": null
+        },
+        "memberTitle": "成员会话 · 后端",
+        "composer": {
+          "exists": true,
+          "disabled": true,
+          "placeholder": "等待审批后可发送"
+        },
+        "afterEscSide": {
+          "sideOpen": false,
+          "active": "backend",
+          "activeLabel": "后端，写路径、故障与安全，等待审批，已运行 1 小时 20 分，等待你批准后继续"
+        },
+        "unbound": {
+          "sideOpen": false,
+          "toast": "无法打开 契约测试：weeco 未记录这个成员的会话，无法绑定",
+          "rowAria": "契约测试，成员 session 空值场景，未绑定，已运行 1 小时 9 分，不可打开，weeco 未记录该成员的会话"
+        },
+        "keyboardFocusable": true,
+        "keyboardOpened": true,
+        "keyboardAriaExpanded": "true",
+        "escClosed": {
+          "active": "tc-toggle",
+          "activeIsEntry": true,
+          "ariaExpanded": "false",
+          "overlayVisible": null
+        },
+        "tab": {
+          "reachable": true,
+          "steps": 21,
+          "trail": [
+            {
+              "tag": "TEXTAREA",
+              "cls": "",
+              "member": "",
+              "text": "给 weeco 负责人发消息"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-attach",
+              "member": "",
+              "text": "添加附件"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "DeepSeek-V4.1-Flash"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "high"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-send",
+              "member": "",
+              "text": "发送"
+            },
+            {
+              "tag": "BODY",
+              "cls": "",
+              "member": "",
+              "text": "bh\n          Better Herd"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-new",
+              "member": "",
+              "text": "新建会话⌘N"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-project-head",
+              "member": "",
+              "text": "会员增长与结算重构2"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session active",
+              "member": "",
+              "text": "weeco 负责人运行中"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session",
+              "member": "",
+              "text": "团队原型空闲"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-project-head",
+              "member": "",
+              "text": "支付重构1"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session",
+              "member": "",
+              "text": "退款对账运行中"
+            }
+          ]
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "stress": {
+        "shotSearch": "docs/prototypes/team-display/verification/shots/a/1440-40-search-39.png",
+        "vp1440": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 1440,
+          "clip": [
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "需要你处理\n          11\n        \n      \n     ",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "进行中\n          10\n        \n      \n      成",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已提交 · 等待验收\n          12\n        \n      \n",
+              "sw": 694,
+              "cw": 686
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已结束\n          7\n        \n      \n      成\n",
+              "sw": 694,
+              "cw": 686
+            }
+          ],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束\n        ",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "tc-list",
+              "sh": 1041,
+              "ch": 300,
+              "sw": 702,
+              "cw": 702
+            }
+          ]
+        },
+        "shotMember": "docs/prototypes/team-display/verification/shots/a/1440-40-member-39.png",
+        "vp390": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "需要你处理\n          11\n        \n      \n     ",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "进行中\n          10\n        \n      \n      成",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已提交 · 等待验收\n          12\n        \n      \n",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已结束\n          7\n        \n      \n      成\n",
+              "sw": 350,
+              "cw": 342
+            }
+          ],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束\n        ",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "tc-list",
+              "sh": 1959,
+              "ch": 240,
+              "sw": 358,
+              "cw": 358
+            }
+          ]
+        }
+      },
+      "closed": {
+        "hScroll": false,
+        "pageScrollWidth": 1440,
+        "states": [
+          "closed",
+          "unbound"
+        ],
+        "teamTextHasRunning": false,
+        "teamText": "团队 会员增长与结算重构 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 14 名成员 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、gate 与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员 session 空值场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 已被其他会话复用的 pane · 已运行 1 小时 6 分 成员 pane 已被其",
+        "hint": [
+          "团队已关闭 · 只读",
+          "团队已关闭，成员会话只读，成员发送已停用"
+        ],
+        "member": {
+          "title": "成员会话 · 后端",
+          "disabled": true,
+          "placeholder": "团队已关闭，成员会话只读",
+          "note": "团队已关闭，成员会话只读"
+        },
+        "leadComposerDisabled": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "mobile": {
+        "320": {
+          "entryBox": {
+            "x": 16,
+            "y": 401.203125,
+            "width": 288,
+            "height": 54
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 272,
+              "top": 316,
+              "bottom": 368
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 272,
+              "top": 370,
+              "bottom": 422
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 272,
+              "top": 466,
+              "bottom": 518
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 272,
+              "top": 520,
+              "bottom": 572
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 272,
+              "top": 616,
+              "bottom": 668
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 272,
+              "top": 670,
+              "bottom": 722
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 272,
+              "top": 724,
+              "bottom": 776
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 272,
+              "top": 778,
+              "bottom": 830
+            },
+            {
+              "key": "security",
+              "h": 52,
+              "w": 272,
+              "top": 884,
+              "bottom": 936
+            },
+            {
+              "key": "performance",
+              "h": 52,
+              "w": 272,
+              "top": 938,
+              "bottom": 990
+            },
+            {
+              "key": "migration",
+              "h": 52,
+              "w": 272,
+              "top": 992,
+              "bottom": 1044
+            },
+            {
+              "key": "release",
+              "h": 52,
+              "w": 272,
+              "top": 1046,
+              "bottom": 1098
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 272,
+              "top": 1142,
+              "bottom": 1194
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 272,
+              "top": 1196,
+              "bottom": 1248
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "tc-group-head tc-group-toggle",
+              "h": 44,
+              "w": 288
+            }
+          ],
+          "overlayBox": null,
+          "pillHit": null,
+          "hScroll": false,
+          "pageScrollWidth": 320,
+          "clip": [
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "需要你处理\n          2\n        \n      \n      ",
+              "sw": 280,
+              "cw": 272
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "进行中\n          2\n        \n      \n      架\n",
+              "sw": 280,
+              "cw": 272
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+              "sw": 280,
+              "cw": 272
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已结束\n          4\n        \n      \n      安\n",
+              "sw": 280,
+              "cw": 272
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "未绑定\n          2\n        \n      \n      契\n",
+              "sw": 280,
+              "cw": 272
+            }
+          ],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "entryBox": {
+            "x": 16,
+            "y": 425.203125,
+            "width": 358,
+            "height": 54
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 342,
+              "top": 529,
+              "bottom": 581
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 342,
+              "top": 583,
+              "bottom": 635
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 342,
+              "top": 679,
+              "bottom": 731
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 342,
+              "top": 733,
+              "bottom": 785
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 342,
+              "top": 829,
+              "bottom": 881
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 342,
+              "top": 883,
+              "bottom": 935
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 342,
+              "top": 937,
+              "bottom": 989
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 342,
+              "top": 991,
+              "bottom": 1043
+            },
+            {
+              "key": "security",
+              "h": 52,
+              "w": 342,
+              "top": 1097,
+              "bottom": 1149
+            },
+            {
+              "key": "performance",
+              "h": 52,
+              "w": 342,
+              "top": 1151,
+              "bottom": 1203
+            },
+            {
+              "key": "migration",
+              "h": 52,
+              "w": 342,
+              "top": 1205,
+              "bottom": 1257
+            },
+            {
+              "key": "release",
+              "h": 52,
+              "w": 342,
+              "top": 1259,
+              "bottom": 1311
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 342,
+              "top": 1355,
+              "bottom": 1407
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 342,
+              "top": 1409,
+              "bottom": 1461
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "tc-group-head tc-group-toggle",
+              "h": 44,
+              "w": 358
+            }
+          ],
+          "overlayBox": null,
+          "pillHit": null,
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "需要你处理\n          2\n        \n      \n      ",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "进行中\n          2\n        \n      \n      架\n",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已提交 · 等待验收\n          4\n        \n      \n ",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "已结束\n          4\n        \n      \n      安\n",
+              "sw": 350,
+              "cw": 342
+            },
+            {
+              "tag": "SECTION",
+              "cls": "tc-group",
+              "text": "未绑定\n          2\n        \n      \n      契\n",
+              "sw": 350,
+              "cw": 342
+            }
+          ],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      }
+    },
+    "b": {
+      "viewports": [
+        {
+          "vp": "1440",
+          "load": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 401,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "sideSubtitle": "会员增长与结算重构 · 14 人",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/b/1440-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/b/1440-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        },
+        {
+          "vp": "1100",
+          "load": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 361,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "tb-scroll",
+                "sh": 605,
+                "ch": 514,
+                "sw": 379,
+                "cw": 379
+              }
+            ],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "sideSubtitle": "会员增长与结算重构 · 14 人",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/b/1100-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/b/1100-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/b/1100-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "390",
+          "load": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 367,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "tb-scroll",
+                "sh": 722,
+                "ch": 610,
+                "sw": 389,
+                "cw": 389
+              }
+            ],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "sideSubtitle": "会员增长与结算重构 · 14 人",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/b/390-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/b/390-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/b/390-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "320",
+          "load": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 0,
+            "teamUiVisible": false,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 1,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 297,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "tb-scroll",
+                "sh": 722,
+                "ch": 334,
+                "sw": 319,
+                "cw": 319
+              }
+            ],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "sideSubtitle": "会员增长与结算重构 · 14 人",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/b/320-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/b/320-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        }
+      ],
+      "interaction": {
+        "variant": "b",
+        "shots": [
+          "docs/prototypes/team-display/verification/shots/b/1440-default.png",
+          "docs/prototypes/team-display/verification/shots/b/1440-open.png",
+          "docs/prototypes/team-display/verification/shots/b/1440-member-backend.png"
+        ],
+        "teamText": "14 成员 2 需要处理 3 运行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、gate 与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员 pane 已被另一个会话使用，已停止绑定 未绑定",
+        "groupLabels": [
+          {
+            "group": "attention",
+            "text": "需要你处理"
+          },
+          {
+            "group": "running",
+            "text": "进行中"
+          },
+          {
+            "group": "submitted",
+            "text": "已提交 · 等待验收"
+          },
+          {
+            "group": "closed",
+            "text": "已结束"
+          },
+          {
+            "group": "unbound",
+            "text": "未绑定"
+          }
+        ],
+        "backendRowBox": {
+          "x": 1030,
+          "y": 309.296875,
+          "width": 401,
+          "height": 48
+        },
+        "member": {
+          "innerWidth": 1440,
+          "pageScrollWidth": 1440,
+          "hScroll": false,
+          "teamUiCount": 0,
+          "teamUiVisible": false,
+          "rows": [],
+          "rowCount": 0,
+          "visibleRowCount": 0,
+          "statesAll": [],
+          "statesVisible": [],
+          "clip": [],
+          "scrollers": [],
+          "toast": "",
+          "sideOpen": true,
+          "sideTitle": "成员会话 · 后端",
+          "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+          "leadComposerDisabled": false,
+          "entry": null
+        },
+        "memberTitle": "成员会话 · 后端",
+        "composer": {
+          "exists": true,
+          "disabled": true,
+          "placeholder": "等待审批后可发送"
+        },
+        "afterEscSide": {
+          "sideOpen": false,
+          "active": "tb-entry is-attention",
+          "activeLabel": "团队 14 人，3 运行中，1 等待审批，1 运行失败。打开团队视图"
+        },
+        "unbound": {
+          "sideOpen": true,
+          "toast": "weeco 未记录这个成员的会话，无法绑定",
+          "rowAria": "契约测试，未绑定，成员 session 空值场景，级别 中级，不可打开：weeco 未记录这个成员的会话，无法绑定"
+        },
+        "keyboardFocusable": true,
+        "keyboardOpened": true,
+        "keyboardAriaExpanded": "true",
+        "escClosed": {
+          "active": "tb-entry is-attention",
+          "activeIsEntry": true,
+          "ariaExpanded": "false",
+          "overlayVisible": null
+        },
+        "tab": {
+          "reachable": true,
+          "steps": 21,
+          "trail": [
+            {
+              "tag": "BUTTON",
+              "cls": "pt-icon-btn",
+              "member": "",
+              "text": "搜索"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-icon-btn active",
+              "member": "",
+              "text": "工具面板"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-icon-btn",
+              "member": "",
+              "text": "终端"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-icon-btn",
+              "member": "",
+              "text": "更多"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-tab active",
+              "member": "",
+              "text": "wweeco 负责人"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-tab",
+              "member": "",
+              "text": "团团队原型"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-tab add",
+              "member": "",
+              "text": "新建标签"
+            },
+            {
+              "tag": "TEXTAREA",
+              "cls": "",
+              "member": "",
+              "text": "给 weeco 负责人发消息"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-attach",
+              "member": "",
+              "text": "添加附件"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "DeepSeek-V4.1-Flash"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "high"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-send",
+              "member": "",
+              "text": "发送"
+            }
+          ]
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "stress": {
+        "shotSearch": "docs/prototypes/team-display/verification/shots/b/1440-40-search-39.png",
+        "vp1440": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 1440,
+          "clip": [],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束7",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "tb-scroll",
+              "sh": 1685,
+              "ch": 614,
+              "sw": 419,
+              "cw": 419
+            }
+          ]
+        },
+        "shotMember": "docs/prototypes/team-display/verification/shots/b/1440-40-member-39.png",
+        "vp390": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束7",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "tb-scroll",
+              "sh": 1882,
+              "ch": 562,
+              "sw": 389,
+              "cw": 389
+            }
+          ]
+        }
+      },
+      "closed": {
+        "hScroll": false,
+        "pageScrollWidth": 1440,
+        "states": [
+          "closed",
+          "unbound"
+        ],
+        "teamTextHasRunning": false,
+        "teamText": "已关闭 · 只读 团队成员会话只能查看，不能再发送。 14 成员 12 已结束 2 未绑定 全部 14 需要处理 0 进行中 0 待验收 0 已结束 12 已结束 12 架 架构 双会话状态与发送路径 已结束 用时 1 小时 22 分 后 后端 写路径、故障与安全 已结束 用时 1 小时 20 分 前 前端 右栏承载与交互 已结束 用时 1 小时 17 分 测 测试 映射、gate 与生命周期反例 已结束 用时 39 分钟 验 验收 独立验收与 9 分标准 已结束 用时 44 分钟 文 文档 功能边界与运行说明 已结束 用时 38 分钟 运 运维 部署与回滚路径 已结束 用时 22 分钟 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 交 交互 双会话交互与防误发 已结束 用时 42 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员 pane 已被另一个会话使用，已停止绑定 未绑定",
+        "hint": [
+          "已关闭 · 只读"
+        ],
+        "member": {
+          "title": "成员会话 · 后端",
+          "disabled": true,
+          "placeholder": "团队已关闭，成员会话只读",
+          "note": "团队已关闭，成员会话只读"
+        },
+        "leadComposerDisabled": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "mobile": {
+        "320": {
+          "entryBox": {
+            "x": 111.21875,
+            "y": 4.5,
+            "width": 63.78125,
+            "height": 44
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 297,
+              "top": 269,
+              "bottom": 321
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 297,
+              "top": 321,
+              "bottom": 373
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 297,
+              "top": 409,
+              "bottom": 461
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 297,
+              "top": 461,
+              "bottom": 513
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 297,
+              "top": 549,
+              "bottom": 601
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 297,
+              "top": 601,
+              "bottom": 653
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 297,
+              "top": 653,
+              "bottom": 705
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 297,
+              "top": 705,
+              "bottom": 757
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 297,
+              "top": 837,
+              "bottom": 889
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 297,
+              "top": 889,
+              "bottom": 941
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "pt-side-back",
+              "h": 40,
+              "w": 40
+            },
+            {
+              "cls": "tb-group-head is-toggle",
+              "h": 44,
+              "w": 299
+            }
+          ],
+          "overlayBox": null,
+          "pillHit": null,
+          "hScroll": false,
+          "pageScrollWidth": 320,
+          "clip": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "entryBox": {
+            "x": 181.21875,
+            "y": 4.5,
+            "width": 63.78125,
+            "height": 44
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 367,
+              "top": 269,
+              "bottom": 321
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 367,
+              "top": 321,
+              "bottom": 373
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 367,
+              "top": 409,
+              "bottom": 461
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 367,
+              "top": 461,
+              "bottom": 513
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 367,
+              "top": 549,
+              "bottom": 601
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 367,
+              "top": 601,
+              "bottom": 653
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 367,
+              "top": 653,
+              "bottom": 705
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 367,
+              "top": 705,
+              "bottom": 757
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 367,
+              "top": 837,
+              "bottom": 889
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 367,
+              "top": 889,
+              "bottom": 941
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "pt-side-back",
+              "h": 40,
+              "w": 40
+            },
+            {
+              "cls": "tb-group-head is-toggle",
+              "h": 44,
+              "w": 369
+            }
+          ],
+          "overlayBox": null,
+          "pillHit": null,
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      }
+    },
+    "c": {
+      "viewports": [
+        {
+          "vp": "1440",
+          "load": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "c-list",
+                "sh": 645,
+                "ch": 288,
+                "sw": 358,
+                "cw": 358
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/c/1440-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/c/1440-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        },
+        {
+          "vp": "1100",
+          "load": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 48,
+                "w": 342,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "c-list",
+                "sh": 645,
+                "ch": 288,
+                "sw": 358,
+                "cw": 358
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/c/1100-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/c/1100-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/c/1100-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 0,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "390",
+          "load": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 372,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "c-list",
+                "sh": 702,
+                "ch": 416,
+                "sw": 388,
+                "cw": 388
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/c/390-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/c/390-open.png",
+            "memberShot": "docs/prototypes/team-display/verification/shots/c/390-member-backend.png"
+          },
+          "memberMeasure": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 0,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+            "leadComposerDisabled": false,
+            "entry": null
+          }
+        },
+        {
+          "vp": "320",
+          "load": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [],
+            "rowCount": 0,
+            "visibleRowCount": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "clip": [],
+            "scrollers": [],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "open": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "hScroll": false,
+            "teamUiCount": 2,
+            "teamUiVisible": true,
+            "rows": [
+              {
+                "key": "backend",
+                "state": "blocked",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ops",
+                "state": "failed",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "arch",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "frontend",
+                "state": "running",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "qa",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "accept",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "docs",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "ux",
+                "state": "submitted",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "security",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "performance",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "migration",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "release",
+                "state": "closed",
+                "visible": false,
+                "h": 0,
+                "w": 0,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "contract",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              },
+              {
+                "key": "observer",
+                "state": "unbound",
+                "visible": true,
+                "h": 52,
+                "w": 302,
+                "clippedX": false,
+                "clippedY": false
+              }
+            ],
+            "rowCount": 14,
+            "visibleRowCount": 10,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "clip": [],
+            "scrollers": [
+              {
+                "cls": "c-list",
+                "sh": 702,
+                "ch": 223,
+                "sw": 318,
+                "cw": 318
+              }
+            ],
+            "toast": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "sideSubtitle": "",
+            "leadComposerDisabled": false,
+            "entry": null
+          },
+          "statesMismatch": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "shots": {
+            "defaultShot": "docs/prototypes/team-display/verification/shots/c/320-default.png",
+            "openShot": "docs/prototypes/team-display/verification/shots/c/320-open.png",
+            "memberShot": null
+          },
+          "memberMeasure": null
+        }
+      ],
+      "interaction": {
+        "variant": "c",
+        "shots": [
+          "docs/prototypes/team-display/verification/shots/c/1440-default.png",
+          "docs/prototypes/team-display/verification/shots/c/1440-open.png",
+          "docs/prototypes/team-display/verification/shots/c/1440-member-backend.png"
+        ],
+        "teamText": "架 后 前 团队 14 3 运行 · 1 待批",
+        "groupLabels": [
+          {
+            "group": "attention",
+            "text": "需要你处理"
+          },
+          {
+            "group": "running",
+            "text": "进行中"
+          },
+          {
+            "group": "submitted",
+            "text": "已提交 · 等待验收"
+          },
+          {
+            "group": "closed",
+            "text": "已结束"
+          },
+          {
+            "group": "unbound",
+            "text": "未绑定"
+          }
+        ],
+        "backendRowBox": {
+          "x": 501,
+          "y": 486.40625,
+          "width": 342,
+          "height": 48
+        },
+        "member": {
+          "innerWidth": 1440,
+          "pageScrollWidth": 1440,
+          "hScroll": false,
+          "teamUiCount": 2,
+          "teamUiVisible": true,
+          "rows": [
+            {
+              "key": "backend",
+              "state": "blocked",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "ops",
+              "state": "failed",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "arch",
+              "state": "running",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "frontend",
+              "state": "running",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "qa",
+              "state": "submitted",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "accept",
+              "state": "submitted",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "docs",
+              "state": "submitted",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "ux",
+              "state": "submitted",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "security",
+              "state": "closed",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "performance",
+              "state": "closed",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "migration",
+              "state": "closed",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "release",
+              "state": "closed",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "contract",
+              "state": "unbound",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            },
+            {
+              "key": "observer",
+              "state": "unbound",
+              "visible": false,
+              "h": 0,
+              "w": 0,
+              "clippedX": false,
+              "clippedY": false
+            }
+          ],
+          "rowCount": 14,
+          "visibleRowCount": 0,
+          "statesAll": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "statesVisible": [],
+          "clip": [],
+          "scrollers": [],
+          "toast": "",
+          "sideOpen": true,
+          "sideTitle": "成员会话 · 后端",
+          "sideSubtitle": "写路径、故障与安全 · 高级 · 等待审批",
+          "leadComposerDisabled": false,
+          "entry": null
+        },
+        "memberTitle": "成员会话 · 后端",
+        "composer": {
+          "exists": true,
+          "disabled": true,
+          "placeholder": "等待审批后可发送"
+        },
+        "afterEscSide": {
+          "sideOpen": false,
+          "active": "c-pill",
+          "activeLabel": "团队，14 名成员，3 运行，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层"
+        },
+        "unbound": {
+          "sideOpen": false,
+          "toast": "无法打开「契约测试」：weeco 未记录这个成员的会话，无法绑定",
+          "rowAria": "契约测试，未绑定，成员 session 空值场景，中级，不可打开：weeco 未记录这个成员的会话，无法绑定"
+        },
+        "keyboardFocusable": true,
+        "keyboardOpened": true,
+        "keyboardAriaExpanded": "true",
+        "focusInOverlay": true,
+        "escClosed": {
+          "active": "c-pill",
+          "activeIsEntry": true,
+          "ariaExpanded": "false",
+          "overlayVisible": false
+        },
+        "tab": {
+          "reachable": true,
+          "steps": 21,
+          "trail": [
+            {
+              "tag": "TEXTAREA",
+              "cls": "",
+              "member": "",
+              "text": "给 weeco 负责人发消息"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-attach",
+              "member": "",
+              "text": "添加附件"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "DeepSeek-V4.1-Flash"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-chip",
+              "member": "",
+              "text": "high"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-send",
+              "member": "",
+              "text": "发送"
+            },
+            {
+              "tag": "BODY",
+              "cls": "",
+              "member": "",
+              "text": "bh\n          Better Herd"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-new",
+              "member": "",
+              "text": "新建会话⌘N"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-project-head",
+              "member": "",
+              "text": "会员增长与结算重构2"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session active",
+              "member": "",
+              "text": "weeco 负责人运行中"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session",
+              "member": "",
+              "text": "团队原型空闲"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-project-head",
+              "member": "",
+              "text": "支付重构1"
+            },
+            {
+              "tag": "BUTTON",
+              "cls": "pt-session",
+              "member": "",
+              "text": "退款对账运行中"
+            }
+          ]
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "stress": {
+        "shotSearch": "docs/prototypes/team-display/verification/shots/c/1440-40-search-39.png",
+        "vp1440": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 1440,
+          "clip": [],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束7",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "c-list",
+              "sh": 1742,
+              "ch": 288,
+              "sw": 358,
+              "cw": 358
+            }
+          ]
+        },
+        "shotMember": "docs/prototypes/team-display/verification/shots/c/1440-40-member-39.png",
+        "vp390": {
+          "count": 40,
+          "visible": 33,
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [],
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted"
+          ],
+          "mismatches": [],
+          "closedCollapsed": {
+            "closedTotal": 7,
+            "closedHidden": 7,
+            "toggles": [
+              {
+                "text": "已结束7",
+                "expanded": "false"
+              }
+            ]
+          },
+          "searched": {
+            "visible": [
+              "member-39"
+            ],
+            "count": 1,
+            "listHScroll": false
+          },
+          "memberTitle": "成员会话 · 成员39",
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          },
+          "scrollers": [
+            {
+              "cls": "c-list",
+              "sh": 1888,
+              "ch": 416,
+              "sw": 388,
+              "cw": 388
+            }
+          ]
+        }
+      },
+      "closed": {
+        "hScroll": false,
+        "pageScrollWidth": 1440,
+        "states": [
+          "closed",
+          "unbound"
+        ],
+        "teamTextHasRunning": false,
+        "teamText": "团队 · 已关闭",
+        "hint": [
+          "· 已关闭",
+          "团队已关闭",
+          "只读",
+          "团队已关闭，成员会话只读；仍可查看。"
+        ],
+        "member": {
+          "title": "成员会话 · 后端",
+          "disabled": true,
+          "placeholder": "团队已关闭，成员会话只读",
+          "note": "团队已关闭，成员会话只读"
+        },
+        "leadComposerDisabled": true,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "mobile": {
+        "320": {
+          "entryBox": {
+            "x": 12,
+            "y": 429.40625,
+            "width": 214.515625,
+            "height": 32
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 302,
+              "top": 375,
+              "bottom": 427
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 302,
+              "top": 428,
+              "bottom": 480
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 302,
+              "top": 514,
+              "bottom": 566
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 302,
+              "top": 567,
+              "bottom": 619
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 302,
+              "top": 653,
+              "bottom": 705
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 302,
+              "top": 706,
+              "bottom": 758
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 302,
+              "top": 759,
+              "bottom": 811
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 302,
+              "top": 812,
+              "bottom": 864
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 302,
+              "top": 928,
+              "bottom": 980
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 302,
+              "top": 981,
+              "bottom": 1033
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "c-cancel",
+              "h": 44,
+              "w": 62
+            }
+          ],
+          "overlayBox": {
+            "x": 0,
+            "y": 170,
+            "w": 320,
+            "h": 398,
+            "inViewport": true
+          },
+          "pillHit": {
+            "rectH": 32,
+            "above4": false,
+            "below4": false
+          },
+          "hScroll": false,
+          "pageScrollWidth": 320,
+          "clip": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "entryBox": {
+            "x": 12,
+            "y": 705.40625,
+            "width": 231.5,
+            "height": 32
+          },
+          "rowBoxes": [
+            {
+              "key": "backend",
+              "h": 52,
+              "w": 372,
+              "top": 458,
+              "bottom": 510
+            },
+            {
+              "key": "ops",
+              "h": 52,
+              "w": 372,
+              "top": 511,
+              "bottom": 563
+            },
+            {
+              "key": "arch",
+              "h": 52,
+              "w": 372,
+              "top": 597,
+              "bottom": 649
+            },
+            {
+              "key": "frontend",
+              "h": 52,
+              "w": 372,
+              "top": 650,
+              "bottom": 702
+            },
+            {
+              "key": "qa",
+              "h": 52,
+              "w": 372,
+              "top": 736,
+              "bottom": 788
+            },
+            {
+              "key": "accept",
+              "h": 52,
+              "w": 372,
+              "top": 789,
+              "bottom": 841
+            },
+            {
+              "key": "docs",
+              "h": 52,
+              "w": 372,
+              "top": 842,
+              "bottom": 894
+            },
+            {
+              "key": "ux",
+              "h": 52,
+              "w": 372,
+              "top": 895,
+              "bottom": 947
+            },
+            {
+              "key": "contract",
+              "h": 52,
+              "w": 372,
+              "top": 1011,
+              "bottom": 1063
+            },
+            {
+              "key": "observer",
+              "h": 52,
+              "w": 372,
+              "top": 1064,
+              "bottom": 1116
+            }
+          ],
+          "closeBoxes": [
+            {
+              "cls": "c-cancel",
+              "h": 44,
+              "w": 62
+            }
+          ],
+          "overlayBox": {
+            "x": 0,
+            "y": 253,
+            "w": 390,
+            "h": 591,
+            "inViewport": true
+          },
+          "pillHit": {
+            "rectH": 32,
+            "above4": false,
+            "below4": false
+          },
+          "hScroll": false,
+          "pageScrollWidth": 390,
+          "clip": [],
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      }
+    }
+  },
+  "consoleSummary": {
+    "a": {
+      "viewportErrors": [
+        {
+          "vp": "1440",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "1100",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "390",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "320",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      ],
+      "interaction": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "stress": {
+        "vp1440": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "vp390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "closed": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "mobile": {
+        "320": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      }
+    },
+    "b": {
+      "viewportErrors": [
+        {
+          "vp": "1440",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "1100",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "390",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "320",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      ],
+      "interaction": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "stress": {
+        "vp1440": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "vp390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "closed": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "mobile": {
+        "320": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      }
+    },
+    "c": {
+      "viewportErrors": [
+        {
+          "vp": "1440",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "1100",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "390",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        {
+          "vp": "320",
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      ],
+      "interaction": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "stress": {
+        "vp1440": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "vp390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "closed": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      },
+      "mobile": {
+        "320": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "390": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      }
+    }
+  }
+}

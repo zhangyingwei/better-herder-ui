@@ -1,0 +1,278 @@
+{
+  "aTotals": {
+    "14-320": {
+      "collapsed": {
+        "text": "14 人",
+        "w": 34,
+        "visible": true,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "14 人",
+        "w": 34,
+        "visible": true,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "40-320": {
+      "collapsed": {
+        "text": "40 人",
+        "w": 34,
+        "visible": true,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "40 人",
+        "w": 34,
+        "visible": true,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "14-390": {
+      "collapsed": {
+        "text": "14 人",
+        "w": 35,
+        "visible": true,
+        "sw": 35,
+        "cw": 35,
+        "fs": "10.5px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "14 人",
+        "w": 35,
+        "visible": true,
+        "sw": 35,
+        "cw": 35,
+        "fs": "10.5px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "40-390": {
+      "collapsed": {
+        "text": "40 人",
+        "w": 35,
+        "visible": true,
+        "sw": 35,
+        "cw": 35,
+        "fs": "10.5px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "40 人",
+        "w": 35,
+        "visible": true,
+        "sw": 35,
+        "cw": 35,
+        "fs": "10.5px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "14-1100": {
+      "collapsed": {
+        "text": "14 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "14 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "40-1100": {
+      "collapsed": {
+        "text": "40 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "40 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "14-1440": {
+      "collapsed": {
+        "text": "14 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "14 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    },
+    "40-1440": {
+      "collapsed": {
+        "text": "40 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "open": {
+        "text": "40 人",
+        "w": 42,
+        "visible": true,
+        "sw": 42,
+        "cw": 42,
+        "fs": "10px",
+        "scrollRegion": false
+      },
+      "errs": []
+    }
+  },
+  "c": {
+    "1100": {
+      "top": {
+        "popH": 420,
+        "popW": 360,
+        "top": 228,
+        "bottom": 648,
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 0
+        },
+        "scrollable": true,
+        "atBottom": false,
+        "fade": "1",
+        "pageH": false
+      },
+      "bottom": {
+        "popH": 420,
+        "popW": 360,
+        "top": 228,
+        "bottom": 648,
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 1454
+        },
+        "scrollable": true,
+        "atBottom": true,
+        "fade": "0",
+        "pageH": false
+      },
+      "errs": []
+    },
+    "1440": {
+      "top": {
+        "popH": 420,
+        "popW": 360,
+        "top": 328,
+        "bottom": 748,
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 0
+        },
+        "scrollable": true,
+        "atBottom": false,
+        "fade": "1",
+        "pageH": false
+      },
+      "bottom": {
+        "popH": 420,
+        "popW": 360,
+        "top": 328,
+        "bottom": 748,
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 1454
+        },
+        "scrollable": true,
+        "atBottom": true,
+        "fade": "0",
+        "pageH": false
+      },
+      "errs": []
+    }
+  },
+  "cPillMobile": {
+    "14-390": {
+      "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+      "w": 334,
+      "sw": 338,
+      "cw": 332,
+      "pageH": false,
+      "composerW": 366,
+      "errs": []
+    },
+    "40-390": {
+      "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+      "w": 347,
+      "sw": 351,
+      "cw": 345,
+      "pageH": false,
+      "composerW": 366,
+      "errs": []
+    },
+    "14-320": {
+      "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败",
+      "w": 264,
+      "sw": 268,
+      "cw": 262,
+      "pageH": false,
+      "composerW": 296,
+      "errs": []
+    },
+    "40-320": {
+      "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败",
+      "w": 270,
+      "sw": 274,
+      "cw": 268,
+      "pageH": false,
+      "composerW": 296,
+      "errs": []
+    }
+  }
+}

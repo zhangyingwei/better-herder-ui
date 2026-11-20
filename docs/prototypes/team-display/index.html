@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>团队展示 · 三个方向</title>
+  <link rel="stylesheet" href="../../../src/ui/tokens.css">
+  <style>
+    :root {
+      --page: #f4f3ee;
+      --card: #fcfcf8;
+      --card-strong: #f8f7f1;
+      --ink: var(--color-ink);
+      --soft: var(--color-ink-secondary);
+      --muted: var(--color-muted);
+      --line: #e4e3d9;
+      --accent: var(--color-accent);
+      --accent-soft: var(--color-accent-soft);
+      --warn: var(--color-warning-ink);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1200px 600px at 12% -10%, #ffffff 0%, rgba(255,255,255,0) 60%),
+        var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    button { font: inherit; }
+    .wrap { width: min(1240px, calc(100% - 48px)); margin: 0 auto; }
+    .top {
+      display: flex; align-items: center; gap: 16px;
+      padding: 22px 0 0;
+      font-size: 11px; color: var(--muted);
+    }
+    .brand { display: flex; align-items: center; gap: 7px; font-weight: 650; color: var(--ink); letter-spacing: -.3px; }
+    .brand-mark {
+      width: 20px; height: 20px; border-radius: 6px;
+      background: #33352e; color: #f7f7f2;
+      display: grid; place-items: center;
+      font-size: 10px; font-weight: 700;
+    }
+    .brand em { font-style: normal; color: #60876e; }
+    .top .grow { flex: 1; }
+    .top a { color: var(--muted); text-decoration: none; }
+    .top a:hover { color: var(--ink); }
+
+    header.hero { padding: 46px 0 30px; }
+    .eyebrow {
+      margin: 0 0 14px;
+      font: 10px var(--font-mono);
+      letter-spacing: .16em;
+      color: #9b9a8e;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: clamp(34px, 5vw, 58px);
+      font-weight: 500;
+      line-height: 1.08;
+      letter-spacing: -1.6px;
+      max-width: 760px;
+    }
+    h1 em { font-style: normal; color: var(--accent); }
+    .lede {
+      max-width: 680px; margin: 20px 0 0;
+      font-size: 14px; line-height: 1.9; color: #6d6d62;
+    }
+    .pain { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 22px; }
+    .pain span {
+      padding: 4px 9px; border: 1px solid #dcdcd0; border-radius: 999px;
+      background: #faf9f4; color: #7b7b6f; font-size: 10.5px;
+    }
+    .meta-line {
+      display: flex; flex-wrap: wrap; gap: 16px; margin-top: 24px;
+      font-size: 10.5px; color: #8e8e82;
+    }
+    .meta-line b { font-weight: 560; color: #5f5f54; }
+
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 8px 0 42px; }
+    .card {
+      display: flex; flex-direction: column;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      overflow: hidden;
+      box-shadow: 0 1px 2px #24242005, 0 12px 34px #24242006;
+    }
+    .card-head { padding: 18px 18px 12px; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 6px;
+      font: 9px var(--font-mono); letter-spacing: .12em;
+      color: #9c9b8e; text-transform: uppercase;
+    }
+    .tag i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .55; }
+    .card h2 {
+      margin: 8px 0 5px;
+      font-size: 20px; font-weight: 560; letter-spacing: -.5px;
+    }
+    .thesis { margin: 0; min-height: 46px; font-size: 12px; line-height: 1.75; color: #727267; }
+    .traits { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+    .traits span {
+      padding: 3px 7px; border-radius: 5px;
+      background: #f1f0e8; color: #77776b; font-size: 9.5px;
+    }
+    .shot {
+      display: block; position: relative;
+      aspect-ratio: 16 / 9.4;
+      background: #efeee7;
+      border-top: 1px solid #e9e8df;
+      border-bottom: 1px solid #e9e8df;
+      overflow: hidden;
+    }
+    .shot img {
+      width: 100%; height: 100%; object-fit: cover; object-position: top left;
+      display: block; transition: transform 220ms var(--ease-out);
+    }
+    .shot:hover img { transform: scale(1.012); }
+    .shot::after {
+      content: ""; position: absolute; inset: 0;
+      box-shadow: inset 0 0 0 1px #ffffff55;
+      pointer-events: none;
+    }
+    .card-foot {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px 14px 14px;
+    }
+    .open {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 13px; border-radius: 8px;
+      background: #33352e; color: #fcfcf8;
+      font-size: 11.5px; font-weight: 520; text-decoration: none;
+    }
+    .open:hover { background: #4b4e43; }
+    .open svg { display: block; }
+    .ghost {
+      display: inline-flex; align-items: center; justify-content: center;
+      height: 34px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid #deded2; background: #fbfaf5;
+      color: #6f6f63; font-size: 11px; text-decoration: none;
+    }
+    .ghost:hover { background: #f2f1e9; color: #43433a; }
+    .card-foot .grow { flex: 1; }
+
+    .section {
+      padding: 30px 0 10px;
+      border-top: 1px solid #e2e1d6;
+    }
+    .section-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .section h2 { margin: 0; font-size: 21px; font-weight: 560; letter-spacing: -.5px; }
+    .section p { margin: 0; color: #8a8a7e; font-size: 11px; }
+
+    .table {
+      width: 100%; border-collapse: collapse;
+      background: #fbfaf5; border: 1px solid var(--line); border-radius: 12px;
+      overflow: hidden; font-size: 11.5px;
+    }
+    .table th, .table td { padding: 11px 13px; text-align: left; vertical-align: top; border-bottom: 1px solid #ecebe2; }
+    .table tr:last-child td { border-bottom: 0; }
+    .table th { font-size: 9.5px; letter-spacing: .06em; color: #969588; font-weight: 500; background: #f6f5ee; }
+    .table td:first-child { color: #8e8e82; width: 148px; }
+    .table td b { font-weight: 560; color: #3c3c33; }
+    .table tr.recommend td { background: #f7faf5; }
+
+    .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px 0 50px; }
+    .table-hint { display: none; }
+    .note {
+      border: 1px solid var(--line); border-radius: 12px;
+      background: #fbfaf5; padding: 16px 17px;
+    }
+    .note h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; }
+    .note p { margin: 0; font-size: 10.5px; line-height: 1.8; color: #7d7d71; }
+    .note a { color: var(--accent); text-underline-offset: 2px; }
+    .note .score {
+      display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px;
+      font: 10px var(--font-mono); color: #6c8a73;
+    }
+    footer {
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+      padding: 18px 0 34px; border-top: 1px solid #e2e1d6;
+      font-size: 10px; color: #96958a;
+    }
+    footer .grow { flex: 1; }
+    footer a { color: #7f7f73; }
+    code { font: 10px var(--font-mono); background: #ecebe2; padding: 1px 4px; border-radius: 3px; }
+
+    @media (max-width: 1099px) {
+      .grid { grid-template-columns: 1fr; }
+      .card { display: grid; grid-template-columns: 360px 1fr; }
+      .card-head { grid-column: 1; }
+      .shot { grid-column: 2; grid-row: 1 / span 2; border-top: 0; border-left: 1px solid #e9e8df; border-bottom: 0; }
+      .card-foot { grid-column: 1; align-self: end; }
+      .thesis { min-height: 0; }
+      .notes { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .wrap { width: calc(100% - 28px); }
+      header.hero { padding: 30px 0 18px; }
+      h1 { font-size: 34px; letter-spacing: -1px; }
+      .lede { font-size: 12.5px; }
+      .card { display: flex; }
+      .shot { grid-column: auto; grid-row: auto; border-left: 0; border-top: 1px solid #e9e8df; border-bottom: 1px solid #e9e8df; }
+      .card-head { padding: 15px 15px 10px; }
+      .thesis { min-height: 0; }
+      .table { display: block; overflow-x: auto; white-space: nowrap; }
+      .table td:first-child, .table th:first-child {
+        position: sticky; left: 0; z-index: 1;
+        background: #fbfaf5;
+      }
+      .table th:first-child { background: #f6f5ee; }
+      .table tr.recommend td:first-child { background: #f7faf5; }
+      .table-hint { display: block; margin: 0 0 8px; font-size: 10px; color: #96958a; }
+      .table td:first-child { width: 110px; }
+      .pain { gap: 5px; }
+      .meta-line { gap: 10px; }
+      .top { padding-top: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <span class="brand"><span class="brand-mark">bh</span>Better <em>Herdr</em></span>
+      <span>团队展示 · 原型对比</span>
+      <span class="grow"></span>
+      <a href="README.md">Brief</a>
+      <a href="verification/round-2.md">验收</a>
+    </div>
+
+    <header class="hero">
+      <p class="eyebrow">Prototype · weeco team display</p>
+      <h1>同一个团队，<br><em>三种占位方式</em></h1>
+      <p class="lede">
+        生产版的单行横向 chip 在 14 人时已经需要滚动，1100px 下只剩一行标签。三个方向都保留“点成员 → 右栏打开同一个会话”，只改变团队信息在 lead 会话里的位置、层级和占用。
+      </p>
+      <div class="pain">
+        <span>成员多时难浏览</span>
+        <span>占用与信息层级</span>
+        <span>视觉不够精致</span>
+      </div>
+      <div class="meta-line">
+        <span>同一份 <b>14 人 fixture</b> + 40 人压力态</span>
+        <span>桌面 1440 / 1100，手机 390 / 320</span>
+        <span>静态原型，不接后端</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <article class="card">
+        <div class="card-head">
+          <span class="tag"><i></i>A · Inline</span>
+          <h2>折叠团队卡</h2>
+          <p class="thesis">团队是对话流最后一块。默认 56px 一句话，展开就地分组，不离开对话。</p>
+          <div class="traits">
+            <span>56px 收起</span><span>对话内展开</span><span>双列分组</span><span>40 人搜索</span>
+          </div>
+        </div>
+        <a class="shot" href="a-collapsible-card/index.html" aria-label="打开 A 折叠团队卡原型">
+          <img src="a-collapsible-card/shots/02-1440-expanded.png" alt="折叠团队卡展开态：对话末尾的团队卡，按需要处理、进行中、已提交分组">
+        </a>
+        <div class="card-foot">
+          <a class="open" href="a-collapsible-card/index.html">打开原型
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"/></svg>
+          </a>
+          <a class="ghost" href="a-collapsible-card/index.html?members=40">40 人</a>
+          <span class="grow"></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="tag"><i></i>B · Rail</span>
+          <h2>右栏团队视图</h2>
+          <p class="thesis">顶栏常驻入口，团队列表占满右栏，成员会话在同一右栏里推进。对话列不被遮挡。</p>
+          <div class="traits">
+            <span>顶栏 28px</span><span>全高名册</span><span>搜索 + 筛选</span><span>返回保留焦点</span>
+          </div>
+        </div>
+        <a class="shot" href="b-rail-team/index.html" aria-label="打开 B 右栏团队视图原型">
+          <img src="b-rail-team/shots/02-1440-team.png" alt="右栏团队视图：顶栏团队入口，右栏概览、搜索、筛选与分组成员列表">
+        </a>
+        <div class="card-foot">
+          <a class="open" href="b-rail-team/index.html">打开原型
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"/></svg>
+          </a>
+          <a class="ghost" href="b-rail-team/index.html?members=40">40 人</a>
+          <span class="grow"></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="tag"><i></i>C · Overlay</span>
+          <h2>概览胶囊 + 浮层</h2>
+          <p class="thesis">团队压成一枚 composer 上方的胶囊。默认几乎不占空间，点开才是名册；手机是底部 sheet。</p>
+          <div class="traits">
+            <span>32px 胶囊</span><span>桌面 popover</span><span>手机 sheet</span><span>失败可见</span>
+          </div>
+        </div>
+        <a class="shot" href="c-pill-overlay/index.html" aria-label="打开 C 概览胶囊与成员浮层原型">
+          <img src="c-pill-overlay/shots/02-1440-overlay.png" alt="概览胶囊与成员浮层：composer 上方的团队胶囊和展开的成员浮层">
+        </a>
+        <div class="card-foot">
+          <a class="open" href="c-pill-overlay/index.html">打开原型
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"/></svg>
+          </a>
+          <a class="ghost" href="c-pill-overlay/index.html?members=40">40 人</a>
+          <span class="grow"></span>
+        </div>
+      </article>
+    </main>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>怎么选</h2>
+        <p>三个方向都解决“14 人不应横向滚动”；差别在团队信息占哪里、看多久。</p>
+      </div>
+      <p class="table-hint">左右滑动查看 A / B / C →</p>
+      <table class="table">
+        <thead>
+          <tr><th>维度</th><th>A · 折叠团队卡</th><th>B · 右栏团队视图</th><th>C · 概览胶囊 + 浮层</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>默认占用</td><td>对话末尾 56px</td><td>顶栏入口 28px</td><td>composer 上方 32px</td></tr>
+          <tr><td>14 人浏览</td><td>就地展开，双列分组</td><td>右栏全高，一屏 10 行 + 滚动</td><td>浮层 420px，内部滚动</td></tr>
+          <tr><td>40 人</td><td>搜索 + 筛选，已结束折叠</td><td>搜索 + 5 档筛选，最稳</td><td>搜索 + 筛选，底部渐隐</td></tr>
+          <tr><td>打开成员</td><td>右栏成员会话</td><td>右栏内推进，返回回列表</td><td>关浮层 → 右栏成员会话</td></tr>
+          <tr class="recommend"><td>最适合</td><td><b>对话内顺手看</b><br>不想多一次导航</td><td><b>持续分诊</b><br>10–40 人、按状态找人</td><td><b>最省空间</b><br>手机、默认不打扰</td></tr>
+          <tr><td>主要代价</td><td>展开时占对话高度；320 展开约 64% 屏高</td><td>右栏占 420/380px；入口较安静</td><td>浮层视野有限；默认不展开完整名册</td></tr>
+          <tr><td>移动端</td><td>对话内卡片，展开占屏</td><td>全屏团队页 → 成员页</td><td>70dvh 底部 sheet</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section">
+      <div class="section-head" style="margin-top: 26px;">
+        <h2>验收与边界</h2>
+        <p>独立 verifier 实测 1440 / 1100 / 390 / 320，不采信设计师自评。</p>
+      </div>
+      <div class="notes">
+        <div class="note">
+          <div class="score">9.50 / 10 · PASS · Round 2</div>
+          <h3>A · 折叠团队卡</h3>
+          <p>默认一句话说清“谁需要我”；展开后按状态分组。<a href="a-collapsible-card/notes.md">设计说明</a> · <a href="a-collapsible-card/index.html?closed=1">关闭态</a></p>
+        </div>
+        <div class="note">
+          <div class="score">9.60 / 10 · PASS · Round 2</div>
+          <h3>B · 右栏团队视图</h3>
+          <p>14–40 人最稳的分诊界面；返回保留行焦点与滚动位置。<a href="b-rail-team/notes.md">设计说明</a> · <a href="b-rail-team/index.html?closed=1">关闭态</a></p>
+        </div>
+        <div class="note">
+          <div class="score">9.55 / 10 · PASS · Round 2</div>
+          <h3>C · 概览胶囊 + 浮层</h3>
+          <p>默认占用最小，手机 sheet 手感最好；失败人数在胶囊上可见。<a href="c-pill-overlay/notes.md">设计说明</a> · <a href="c-pill-overlay/index.html?closed=1">关闭态</a></p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>原型只使用静态 fixture；成员会话、状态与时长均为演示数据。</span>
+      <span class="grow"></span>
+      <span><a href="README.md">Brief</a> · <a href="verification/round-2.md">Round 2 验收</a> · <a href="verification/round-1.md">Round 1</a></span>
+    </footer>
+  </div>
+</body>
+</html>

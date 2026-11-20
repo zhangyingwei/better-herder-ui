@@ -1,0 +1,211 @@
+{
+  "c14": {
+    "hasComplete": false,
+    "hasSubmittedLong": true,
+    "rows": [
+      {
+        "key": "backend",
+        "state": "blocked",
+        "label": "后端，等待审批，写路径、故障与安全，高级，第 2 轮，已运行 1 小时 20 分",
+        "hidden": false
+      },
+      {
+        "key": "ops",
+        "state": "failed",
+        "label": "运维，运行失败，部署与回滚路径，中级，成员运行失败：构建步骤退出 1，第 1 轮，用时 22 分钟",
+        "hidden": false
+      },
+      {
+        "key": "arch",
+        "state": "running",
+        "label": "架构，运行中，双会话状态与发送路径，高级，第 2 轮，已运行 1 小时 22 分",
+        "hidden": false
+      },
+      {
+        "key": "frontend",
+        "state": "running",
+        "label": "前端，运行中，右栏承载与交互，中级，第 1 轮，已运行 1 小时 17 分",
+        "hidden": false
+      },
+      {
+        "key": "qa",
+        "state": "submitted",
+        "label": "测试，已提交（等待验收），映射、gate 与生命周期反例，高级，第 1 轮，用时 39 分钟",
+        "hidden": false
+      },
+      {
+        "key": "accept",
+        "state": "submitted",
+        "label": "验收，已提交（等待验收），独立验收与 9 分标准，高级，第 1 轮，用时 44 分钟",
+        "hidden": false
+      },
+      {
+        "key": "docs",
+        "state": "submitted",
+        "label": "文档，已提交（等待验收），功能边界与运行说明，中级，第 1 轮，用时 38 分钟",
+        "hidden": false
+      },
+      {
+        "key": "ux",
+        "state": "submitted",
+        "label": "交互，已提交（等待验收），双会话交互与防误发，高级，第 1 轮，用时 42 分钟",
+        "hidden": false
+      },
+      {
+        "key": "security",
+        "state": "closed",
+        "label": "安全，已结束，跨 workspace 写路径审计，高级，第 1 轮，用时 21 分钟",
+        "hidden": true
+      },
+      {
+        "key": "performance",
+        "state": "closed",
+        "label": "性能与稳定性，已结束，长会话、双挂载与流式更新，高级，第 1 轮，用时 28 分钟",
+        "hidden": true
+      },
+      {
+        "key": "migration",
+        "state": "closed",
+        "label": "数据迁移，已结束，旧 run.json 兼容，中级，第 1 轮，用时 9 分钟",
+        "hidden": true
+      },
+      {
+        "key": "release",
+        "state": "closed",
+        "label": "发布，已结束，版本与升级窗口，中级，第 1 轮，用时 40 分钟",
+        "hidden": true
+      },
+      {
+        "key": "contract",
+        "state": "unbound",
+        "label": "契约测试，未绑定，成员 session 空值场景，中级，不可打开：weeco 未记录这个成员的会话，无法绑定",
+        "hidden": false
+      },
+      {
+        "key": "observer",
+        "state": "unbound",
+        "label": "观察员，未绑定，已被其他会话复用的 pane，中级，不可打开：成员 pane 已被另一个会话使用，已停止绑定",
+        "hidden": false
+      }
+    ],
+    "text": "团队 会员增长与结算重构 14 名成员 · 3 运行 · 2 待处理 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、gate 与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员 pane 已被另一个会话使用，已停止绑定 未绑定 共 14 名成员",
+    "headSizes": [
+      {
+        "cls": "c-head-meta",
+        "fs": "9.5px",
+        "fw": "400"
+      },
+      {
+        "cls": "c-group-head",
+        "fs": "9px",
+        "fw": "560"
+      },
+      {
+        "cls": "c-row-name",
+        "fs": "11.5px",
+        "fw": "560"
+      },
+      {
+        "cls": "c-row-meta",
+        "fs": "9px",
+        "fw": "400"
+      },
+      {
+        "cls": "c-row-status",
+        "fs": "9px",
+        "fw": "400"
+      },
+      {
+        "cls": "c-row-name",
+        "fs": "11.5px",
+        "fw": "560"
+      }
+    ]
+  },
+  "cClosedSend": {
+    "textareaDisabled": true,
+    "sendDisabled": true,
+    "attachDisabled": true,
+    "leadSend": true,
+    "leadTextarea": true,
+    "sideTitle": "成员会话 · 后端"
+  },
+  "bMemberTitle": "成员会话 · 后端",
+  "bBack": {
+    "sideHidden": false,
+    "title": "团队",
+    "activeKey": "backend",
+    "activeLabel": "后端，等待审批，写路径、故障与安全，级别 高级，已运行 1 小时 20 分，打开成员会话",
+    "entryExpanded": "true"
+  },
+  "bUnbound": {
+    "title": "团队",
+    "toast": "weeco 未记录这个成员的会话，无法绑定",
+    "memberLayer": false
+  },
+  "cOutside": {
+    "overlayHidden": true,
+    "active": "c-pill",
+    "isPill": true
+  },
+  "cUnboundRow": {
+    "text": "契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定",
+    "label": "契约测试，未绑定，成员 session 空值场景，中级，不可打开：weeco 未记录这个成员的会话，无法绑定"
+  },
+  "aResult390": {
+    "result": {
+      "text": "14 名成员",
+      "sw": 44,
+      "cw": 1,
+      "rect": 1,
+      "visible": false
+    },
+    "cardH": 413,
+    "sizes": [
+      {
+        "cls": "tc-title",
+        "fs": "12px"
+      },
+      {
+        "cls": "tc-summary",
+        "fs": "9px"
+      },
+      {
+        "cls": "tc-name",
+        "fs": "12px"
+      },
+      {
+        "cls": "tc-role",
+        "fs": "11px"
+      }
+    ]
+  },
+  "aResult320": {
+    "result": {
+      "text": "14 名成员",
+      "sw": 44,
+      "cw": 1,
+      "rect": 1,
+      "visible": false
+    },
+    "cardH": 363,
+    "sizes": [
+      {
+        "cls": "tc-title",
+        "fs": "12px"
+      },
+      {
+        "cls": "tc-summary",
+        "fs": "9px"
+      },
+      {
+        "cls": "tc-name",
+        "fs": "12px"
+      },
+      {
+        "cls": "tc-role",
+        "fs": "11px"
+      }
+    ]
+  }
+}

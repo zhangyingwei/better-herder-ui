@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>shell smoke</title>
+  <link rel="stylesheet" href="../../../src/ui/tokens.css">
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <script src="fixture.js"></script>
+  <script src="shell.js"></script>
+  <script>
+    const shell = window.PrototypeShell.mount();
+    const target = new URLSearchParams(location.search).get('open') || 'backend';
+    const member = shell.members().find((m) => m.key === target);
+    if (member) shell.openMember(member);
+  </script>
+</body>
+</html>

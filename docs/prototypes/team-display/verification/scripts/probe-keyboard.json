@@ -1,0 +1,270 @@
+{
+  "a": {
+    "rows44": {
+      "minH": 50,
+      "maxH": 51,
+      "n": 14
+    },
+    "member": {
+      "title": "成员会话 · 后端",
+      "sub": "写路径、故障与安全 · 高级 · 等待审批",
+      "textarea": true
+    },
+    "afterBack": {
+      "title": "成员会话 · 后端",
+      "sideHidden": true,
+      "activeMember": "backend",
+      "activeClass": "tc-row"
+    },
+    "tab": {
+      "found": true,
+      "steps": 21,
+      "trail": [
+        {
+          "tag": "TEXTAREA",
+          "cls": "",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-attach",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-chip",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-chip",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-send",
+          "member": ""
+        },
+        {
+          "tag": "BODY",
+          "cls": "",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-new",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-project-head",
+          "member": ""
+        }
+      ]
+    },
+    "enter": {
+      "expanded": "true",
+      "overlay": null
+    },
+    "esc": {
+      "activeIsEntry": true,
+      "activeClass": "tc-toggle",
+      "expanded": "false"
+    },
+    "errors": []
+  },
+  "b": {
+    "rows44": {
+      "minH": 48,
+      "maxH": 48,
+      "n": 14
+    },
+    "member": {
+      "title": "成员会话 · 后端",
+      "sub": "写路径、故障与安全 · 高级 · 等待审批",
+      "textarea": true
+    },
+    "afterBack": {
+      "title": "团队",
+      "sideHidden": false,
+      "activeMember": "backend",
+      "activeClass": "tb-row"
+    },
+    "tab": {
+      "found": true,
+      "steps": 21,
+      "trail": [
+        {
+          "tag": "BUTTON",
+          "cls": "pt-icon-btn",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-icon-btn active",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-icon-btn",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-icon-btn",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-tab active",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-tab",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-tab add",
+          "member": ""
+        },
+        {
+          "tag": "TEXTAREA",
+          "cls": "",
+          "member": ""
+        }
+      ]
+    },
+    "enter": {
+      "expanded": "true",
+      "overlay": null
+    },
+    "esc": {
+      "activeIsEntry": true,
+      "activeClass": "tb-entry is-attention",
+      "expanded": "false"
+    },
+    "errors": []
+  },
+  "c": {
+    "rows44": {
+      "minH": 48,
+      "maxH": 48,
+      "n": 14
+    },
+    "member": {
+      "title": "成员会话 · 后端",
+      "sub": "写路径、故障与安全 · 高级 · 等待审批",
+      "textarea": true
+    },
+    "afterBack": {
+      "title": "成员会话 · 后端",
+      "sideHidden": true,
+      "activeMember": "",
+      "activeClass": "c-pill"
+    },
+    "tab": {
+      "found": true,
+      "steps": 21,
+      "trail": [
+        {
+          "tag": "TEXTAREA",
+          "cls": "",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-attach",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-chip",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-chip",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-send",
+          "member": ""
+        },
+        {
+          "tag": "BODY",
+          "cls": "",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-new",
+          "member": ""
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "pt-project-head",
+          "member": ""
+        }
+      ]
+    },
+    "enter": {
+      "expanded": "true",
+      "overlay": true
+    },
+    "esc": {
+      "activeIsEntry": true,
+      "activeClass": "c-pill",
+      "expanded": "false"
+    },
+    "errors": []
+  },
+  "a1100side": {
+    "text": "14 人",
+    "w": 42,
+    "visible": true,
+    "cardW": 454,
+    "errs": []
+  },
+  "a40": {
+    "rows": 40,
+    "unique": 40,
+    "filterNums": [],
+    "errs": []
+  },
+  "b40": {
+    "rows": 40,
+    "unique": 40,
+    "filterNums": [
+      {
+        "text": "40",
+        "display": "none"
+      },
+      {
+        "text": "11",
+        "display": "none"
+      },
+      {
+        "text": "10",
+        "display": "none"
+      },
+      {
+        "text": "12",
+        "display": "none"
+      },
+      {
+        "text": "7",
+        "display": "none"
+      }
+    ],
+    "errs": []
+  },
+  "c40": {
+    "rows": 40,
+    "unique": 40,
+    "filterNums": [],
+    "errs": []
+  }
+}

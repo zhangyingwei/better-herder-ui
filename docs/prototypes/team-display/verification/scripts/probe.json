@@ -1,0 +1,673 @@
+{
+  "pillHit": {
+    "rect": {
+      "x": 12,
+      "y": 705.40625,
+      "w": 231.5,
+      "h": 32
+    },
+    "atTop": {
+      "tag": "BUTTON",
+      "cls": "c-pill",
+      "text": "架后前\n        团队\n     "
+    },
+    "above2": {
+      "tag": "BUTTON",
+      "cls": "c-pill",
+      "text": "架后前\n        团队\n     "
+    },
+    "above4": {
+      "tag": "BUTTON",
+      "cls": "c-pill",
+      "text": "架后前\n        团队\n     "
+    },
+    "below2": {
+      "tag": "BUTTON",
+      "cls": "c-pill",
+      "text": "架后前\n        团队\n     "
+    },
+    "below4": {
+      "tag": "BUTTON",
+      "cls": "c-pill",
+      "text": "架后前\n        团队\n     "
+    },
+    "after": {
+      "content": "\"\"",
+      "inset": "-6px -6px -6px -4px",
+      "top": "-6px",
+      "bottom": "-6px",
+      "pointerEvents": "auto",
+      "position": "absolute",
+      "zIndex": "auto"
+    },
+    "parents": [
+      "c-pill-wrap",
+      "pt-composer-slot",
+      "pt-composer-area"
+    ],
+    "z": {
+      "pill": "auto",
+      "wrap": "auto",
+      "slot": "auto"
+    }
+  },
+  "pillAboveClickOpens": true,
+  "mobileShell": {
+    "a": [
+      {
+        "cls": "pt-side-back",
+        "w": 40,
+        "h": 40,
+        "visible": true
+      },
+      {
+        "cls": "pt-side-close",
+        "w": 0,
+        "h": 0,
+        "visible": false
+      }
+    ],
+    "b": [
+      {
+        "cls": "pt-side-back",
+        "w": 40,
+        "h": 40,
+        "visible": true
+      },
+      {
+        "cls": "pt-side-close",
+        "w": 0,
+        "h": 0,
+        "visible": false
+      }
+    ],
+    "c": [
+      {
+        "cls": "pt-side-back",
+        "w": 40,
+        "h": 40,
+        "visible": true
+      },
+      {
+        "cls": "pt-side-close",
+        "w": 0,
+        "h": 0,
+        "visible": false
+      }
+    ]
+  },
+  "states14": {
+    "a": {
+      "before": {
+        "statesVisible": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "statesAll": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "toggles": [
+          {
+            "text": "已结束\n    ",
+            "expanded": "true"
+          }
+        ]
+      },
+      "after": {
+        "statesVisible": [
+          "blocked",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "visibleCount": 10
+      }
+    },
+    "b": {
+      "before": {
+        "statesVisible": [
+          "blocked",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "statesAll": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "toggles": [
+          {
+            "text": "已结束4",
+            "expanded": "false"
+          }
+        ]
+      },
+      "after": {
+        "statesVisible": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "visibleCount": 14
+      }
+    },
+    "c": {
+      "before": {
+        "statesVisible": [
+          "blocked",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "statesAll": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "toggles": [
+          {
+            "text": "已结束4",
+            "expanded": "false"
+          }
+        ]
+      },
+      "after": {
+        "statesVisible": [
+          "blocked",
+          "closed",
+          "failed",
+          "running",
+          "submitted",
+          "unbound"
+        ],
+        "visibleCount": 14
+      }
+    }
+  },
+  "closedText": {
+    "a": {
+      "roots": 1,
+      "text": [
+        "团队 会员增长与结算重构 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 14 名成员 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、gate 与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员 session 空值场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 已被其他会话复用的 pane · 已运行 1 小时 6 分 成员 pane 已被其他会话复用 未绑定"
+      ],
+      "hasRunning": false,
+      "hasDone": false,
+      "leadDisabled": false
+    },
+    "b": {
+      "roots": 1,
+      "text": [
+        "已关闭 · 只读 团队成员会话只能查看，不能再发送。 14 成员 12 已结束 2 未绑定 全部 14 需要处理 0 进行中 0 待验收 0 已结束 12 已结束 12 架 架构 双会话状态与发送路径 已结束 用时 1 小时 22 分 后 后端 写路径、故障与安全 已结束 用时 1 小时 20 分 前 前端 右栏承载与交互 已结束 用时 1 小时 17 分 测 测试 映射、gate 与生命周期反例 已结束 用时 39 分钟 验 验收 独立验收与 9 分标准 已结束 用时 44 分钟 文 文档 功能边界与运行说明 已结束 用时 38 分钟 运 运维 部署与回滚路径 已结束 用时 22 分钟 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 交 交互 双会话交互与防误发 已结束 用时 42 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员 pane 已被另一个会话使用，已停止绑定 未绑定"
+      ],
+      "hasRunning": false,
+      "hasDone": false,
+      "leadDisabled": false
+    },
+    "c": {
+      "roots": 2,
+      "text": [
+        "团队 · 已关闭",
+        "团队 会员增长与结算重构 14 名成员 · 团队已关闭 · 只读 团队已关闭，成员会话只读；仍可查看。 全部 14 已结束 12 已结束 12 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员 pane 已被另一个会话使用，已停止绑定 未绑定 共 14 名成员"
+      ],
+      "hasRunning": false,
+      "hasDone": false,
+      "leadDisabled": true
+    }
+  },
+  "clipAudit": {
+    "a-1440": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": {
+        "x": 501,
+        "w": 686,
+        "sw": 694,
+        "cw": 686
+      },
+      "rows": {
+        "x": 501,
+        "w": 686,
+        "sw": 686,
+        "cw": 686
+      },
+      "list": {
+        "x": 493,
+        "w": 702,
+        "sw": 702,
+        "cw": 702
+      },
+      "card": {
+        "x": 493,
+        "w": 702,
+        "sw": 702,
+        "cw": 702
+      }
+    },
+    "a-390": {
+      "clipped": [
+        {
+          "tag": "SPAN",
+          "cls": "tc-result",
+          "text": "14 名成员",
+          "sw": 44,
+          "cw": 1,
+          "overflow": "hidden",
+          "ellipsis": "clip"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "映射、gate 与生命周期反例",
+          "sw": 139,
+          "cw": 103,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        }
+      ],
+      "clippedCount": 2,
+      "group": {
+        "x": 24,
+        "w": 342,
+        "sw": 350,
+        "cw": 342
+      },
+      "rows": {
+        "x": 24,
+        "w": 342,
+        "sw": 342,
+        "cw": 342
+      },
+      "list": {
+        "x": 16,
+        "w": 358,
+        "sw": 358,
+        "cw": 358
+      },
+      "card": {
+        "x": 16,
+        "w": 358,
+        "sw": 358,
+        "cw": 358
+      }
+    },
+    "a-320": {
+      "clipped": [
+        {
+          "tag": "SPAN",
+          "cls": "tc-result",
+          "text": "14 名成员",
+          "sw": 44,
+          "cw": 1,
+          "overflow": "hidden",
+          "ellipsis": "clip"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "写路径、故障与安全",
+          "sw": 101,
+          "cw": 54,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "双会话状态与发送路径",
+          "sw": 112,
+          "cw": 65,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "右栏承载与交互",
+          "sw": 79,
+          "cw": 65,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "映射、gate 与生命周期反例",
+          "sw": 139,
+          "cw": 33,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "独立验收与 9 分标准",
+          "sw": 103,
+          "cw": 33,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "功能边界与运行说明",
+          "sw": 101,
+          "cw": 33,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "双会话交互与防误发",
+          "sw": 101,
+          "cw": 33,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "跨 workspace 写路径审计",
+          "sw": 130,
+          "cw": 101,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "长会话、双挂载与流式更新",
+          "sw": 135,
+          "cw": 101,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "成员 session 空值场景",
+          "sw": 113,
+          "cw": 72,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "tc-role",
+          "text": "已被其他会话复用的 pane",
+          "sw": 130,
+          "cw": 72,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        }
+      ],
+      "clippedCount": 12,
+      "group": {
+        "x": 24,
+        "w": 272,
+        "sw": 280,
+        "cw": 272
+      },
+      "rows": {
+        "x": 24,
+        "w": 272,
+        "sw": 272,
+        "cw": 272
+      },
+      "list": {
+        "x": 16,
+        "w": 288,
+        "sw": 288,
+        "cw": 288
+      },
+      "card": {
+        "x": 16,
+        "w": 288,
+        "sw": 288,
+        "cw": 288
+      }
+    },
+    "b-1440": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    },
+    "b-390": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    },
+    "b-320": {
+      "clipped": [
+        {
+          "tag": "SPAN",
+          "cls": "tb-row-role",
+          "text": "映射、gate 与生命周期反例",
+          "sw": 139,
+          "cw": 117,
+          "overflow": "hidden",
+          "ellipsis": "ellipsis"
+        }
+      ],
+      "clippedCount": 1,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    },
+    "c-1440": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    },
+    "c-390": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    },
+    "c-320": {
+      "clipped": [],
+      "clippedCount": 0,
+      "group": null,
+      "rows": null,
+      "list": null,
+      "card": null
+    }
+  },
+  "dataSanity": {
+    "a": {
+      "text": "团队 会员增长与结算重构 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 14 名成员 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、gate 与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员 session 空值场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 已被其他会话复用的 pane · 已运行 1 小时 6 分 成员 pane 已被其他会话复用 未绑定",
+      "labels": [
+        {
+          "key": "backend",
+          "label": "后端，写路径、故障与安全，等待审批，已运行 1 小时 20 分，等待你批准后继续",
+          "state": "blocked"
+        },
+        {
+          "key": "ops",
+          "label": "运维，部署与回滚路径，运行失败，用时 22 分钟，成员运行失败：构建步骤退出 1",
+          "state": "failed"
+        },
+        {
+          "key": "arch",
+          "label": "架构，双会话状态与发送路径，运行中，已运行 1 小时 22 分",
+          "state": "running"
+        },
+        {
+          "key": "frontend",
+          "label": "前端，右栏承载与交互，运行中，已运行 1 小时 17 分",
+          "state": "running"
+        },
+        {
+          "key": "qa",
+          "label": "测试，映射、gate 与生命周期反例，已提交（等待验收），用时 39 分钟",
+          "state": "submitted"
+        },
+        {
+          "key": "accept",
+          "label": "验收，独立验收与 9 分标准，已提交（等待验收），用时 44 分钟",
+          "state": "submitted"
+        },
+        {
+          "key": "docs",
+          "label": "文档，功能边界与运行说明，已提交（等待验收），用时 38 分钟",
+          "state": "submitted"
+        },
+        {
+          "key": "ux",
+          "label": "交互，双会话交互与防误发，已提交（等待验收），用时 42 分钟",
+          "state": "submitted"
+        },
+        {
+          "key": "security",
+          "label": "安全，跨 workspace 写路径审计，已结束，用时 21 分钟",
+          "state": "closed"
+        },
+        {
+          "key": "performance",
+          "label": "性能与稳定性，长会话、双挂载与流式更新，已结束，用时 28 分钟",
+          "state": "closed"
+        },
+        {
+          "key": "migration",
+          "label": "数据迁移，旧 run.json 兼容，已结束，用时 9 分钟",
+          "state": "closed"
+        },
+        {
+          "key": "release",
+          "label": "发布，版本与升级窗口，已结束，用时 40 分钟",
+          "state": "closed"
+        },
+        {
+          "key": "contract",
+          "label": "契约测试，成员 session 空值场景，未绑定，已运行 1 小时 9 分，不可打开，weeco 未记录该成员的会话",
+          "state": "unbound"
+        },
+        {
+          "key": "observer",
+          "label": "观察员，已被其他会话复用的 pane，未绑定，已运行 1 小时 6 分，不可打开，成员 pane 已被其他会话复用",
+          "state": "unbound"
+        }
+      ],
+      "hasComplete": false,
+      "hasFakeDuration": false
+    },
+    "b": {
+      "text": "14 成员 2 需要处理 3 运行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、gate 与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员 pane 已被另一个会话使用，已停止绑定 未绑定",
+      "labels": [
+        {
+          "key": "backend",
+          "label": "后端，等待审批，写路径、故障与安全，级别 高级，已运行 1 小时 20 分，打开成员会话",
+          "state": "blocked"
+        },
+        {
+          "key": "ops",
+          "label": "运维，运行失败，部署与回滚路径，级别 中级，用时 22 分钟，打开成员会话",
+          "state": "failed"
+        },
+        {
+          "key": "arch",
+          "label": "架构，运行中，双会话状态与发送路径，级别 高级，已运行 1 小时 22 分，打开成员会话",
+          "state": "running"
+        },
+        {
+          "key": "frontend",
+          "label": "前端，运行中，右栏承载与交互，级别 中级，已运行 1 小时 17 分，打开成员会话",
+          "state": "running"
+        },
+        {
+          "key": "qa",
+          "label": "测试，已提交（等待验收），映射、gate 与生命周期反例，级别 高级，用时 39 分钟，打开成员会话",
+          "state": "submitted"
+        },
+        {
+          "key": "accept",
+          "label": "验收，已提交（等待验收），独立验收与 9 分标准，级别 高级，用时 44 分钟，打开成员会话",
+          "state": "submitted"
+        },
+        {
+          "key": "docs",
+          "label": "文档，已提交（等待验收），功能边界与运行说明，级别 中级，用时 38 分钟，打开成员会话",
+          "state": "submitted"
+        },
+        {
+          "key": "ux",
+          "label": "交互，已提交（等待验收），双会话交互与防误发，级别 高级，用时 42 分钟，打开成员会话",
+          "state": "submitted"
+        },
+        {
+          "key": "security",
+          "label": "安全，已结束，跨 workspace 写路径审计，级别 高级，用时 21 分钟，打开成员会话",
+          "state": "closed"
+        },
+        {
+          "key": "performance",
+          "label": "性能与稳定性，已结束，长会话、双挂载与流式更新，级别 高级，用时 28 分钟，打开成员会话",
+          "state": "closed"
+        },
+        {
+          "key": "migration",
+          "label": "数据迁移，已结束，旧 run.json 兼容，级别 中级，用时 9 分钟，打开成员会话",
+          "state": "closed"
+        },
+        {
+          "key": "release",
+          "label": "发布，已结束，版本与升级窗口，级别 中级，用时 40 分钟，打开成员会话",
+          "state": "closed"
+        },
+        {
+          "key": "contract",
+          "label": "契约测试，未绑定，成员 session 空值场景，级别 中级，不可打开：weeco 未记录这个成员的会话，无法绑定",
+          "state": "unbound"
+        },
+        {
+          "key": "observer",
+          "label": "观察员，未绑定，已被其他会话复用的 pane，级别 中级，不可打开：成员 pane 已被另一个会话使用，已停止绑定",
+          "state": "unbound"
+        }
+      ],
+      "hasComplete": false,
+      "hasFakeDuration": false
+    },
+    "c": {
+      "text": "架 后 前 团队 14 3 运行 · 1 待批",
+      "labels": [],
+      "hasComplete": false,
+      "hasFakeDuration": false
+    }
+  }
+}

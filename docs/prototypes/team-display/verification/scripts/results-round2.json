@@ -1,0 +1,4166 @@
+{
+  "generatedAt": "2026-11-20T05:25:28.707Z",
+  "p1": {
+    "a": {
+      "320": {
+        "vp": "320",
+        "w": 320,
+        "h": 568,
+        "collapsed": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "totalCollapsed": {
+          "text": "14 人",
+          "w": 34,
+          "h": 14,
+          "sw": 34,
+          "cw": 34,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "rows320": {
+          "rows": [
+            {
+              "key": "backend",
+              "name": {
+                "sw": 166,
+                "cw": 166,
+                "w": 166,
+                "display": "block",
+                "text": "后端"
+              },
+              "state": {
+                "sw": 54,
+                "cw": 54,
+                "w": 54,
+                "display": "flex",
+                "text": "等待审批"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "写路径、故障与安全"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "ops",
+              "name": {
+                "sw": 166,
+                "cw": 166,
+                "w": 166,
+                "display": "block",
+                "text": "运维"
+              },
+              "state": {
+                "sw": 54,
+                "cw": 54,
+                "w": 54,
+                "display": "flex",
+                "text": "运行失败"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "部署与回滚路径"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "arch",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "架构"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "运行中"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "双会话状态与发送路径"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "frontend",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "前端"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "运行中"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "右栏承载与交互"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "qa",
+              "name": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "block",
+                "text": "测试"
+              },
+              "state": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "flex",
+                "text": "已提交（等待验收）"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "映射、写入校验与生命周期反例"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "accept",
+              "name": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "block",
+                "text": "验收"
+              },
+              "state": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "flex",
+                "text": "已提交（等待验收）"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "独立验收与 9 分标准"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "docs",
+              "name": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "block",
+                "text": "文档"
+              },
+              "state": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "flex",
+                "text": "已提交（等待验收）"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "功能边界与运行说明"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "ux",
+              "name": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "block",
+                "text": "交互"
+              },
+              "state": {
+                "sw": 110,
+                "cw": 110,
+                "w": 110,
+                "display": "flex",
+                "text": "已提交（等待验收）"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "双会话交互与防误发"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "security",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "安全"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "已结束"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "跨 workspace 写路径审计"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "performance",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "性能与稳定性"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "已结束"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "长会话、双挂载与流式更新"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "migration",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "数据迁移"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "已结束"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "旧 run.json 兼容"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "release",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "发布"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "已结束"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "版本与升级窗口"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "contract",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "契约测试"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "未绑定"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "成员会话缺失场景"
+              },
+              "nameOk": true,
+              "stateOk": true
+            },
+            {
+              "key": "observer",
+              "name": {
+                "sw": 177,
+                "cw": 177,
+                "w": 177,
+                "display": "block",
+                "text": "观察员"
+              },
+              "state": {
+                "sw": 43,
+                "cw": 43,
+                "w": 43,
+                "display": "flex",
+                "text": "未绑定"
+              },
+              "role": {
+                "sw": 0,
+                "cw": 0,
+                "w": 0,
+                "display": "none",
+                "text": "会话已被其他窗口占用"
+              },
+              "nameOk": true,
+              "stateOk": true
+            }
+          ],
+          "summary": {
+            "fs": "10.5px",
+            "h": 15,
+            "text": "3 进行中 · 1 待批 · 4 待验收 · 1 失败"
+          },
+          "nameFail": [],
+          "stateFail": [],
+          "roleHidden": 14
+        },
+        "endedExpanded": "true"
+      },
+      "390": {
+        "vp": "390",
+        "w": 390,
+        "h": 844,
+        "collapsed": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "totalCollapsed": {
+          "text": "14 人",
+          "w": 35,
+          "h": 15,
+          "sw": 35,
+          "cw": 35,
+          "fs": "10.5px",
+          "visible": true,
+          "inScroll": false
+        },
+        "rows320": null,
+        "endedExpanded": "true"
+      },
+      "1100": {
+        "vp": "1100",
+        "w": 1100,
+        "h": 800,
+        "collapsed": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "totalCollapsed": {
+          "text": "14 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "rows320": null,
+        "endedExpanded": "true"
+      },
+      "1440": {
+        "vp": "1440",
+        "w": 1440,
+        "h": 900,
+        "collapsed": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "totalCollapsed": {
+          "text": "14 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "rows320": null,
+        "endedExpanded": "true"
+      },
+      "40-1440": {
+        "collapsed": {
+          "text": "40 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "open": {
+          "text": "40 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "page": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "40-1100": {
+        "collapsed": {
+          "text": "40 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "open": {
+          "text": "40 人",
+          "w": 42,
+          "h": 14,
+          "sw": 42,
+          "cw": 42,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "page": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "40-390": {
+        "collapsed": {
+          "text": "40 人",
+          "w": 35,
+          "h": 15,
+          "sw": 35,
+          "cw": 35,
+          "fs": "10.5px",
+          "visible": true,
+          "inScroll": false
+        },
+        "open": {
+          "text": "40 人",
+          "w": 35,
+          "h": 15,
+          "sw": 35,
+          "cw": 35,
+          "fs": "10.5px",
+          "visible": true,
+          "inScroll": false
+        },
+        "page": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "40-320": {
+        "collapsed": {
+          "text": "40 人",
+          "w": 34,
+          "h": 14,
+          "sw": 34,
+          "cw": 34,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "open": {
+          "text": "40 人",
+          "w": 34,
+          "h": 14,
+          "sw": 34,
+          "cw": 34,
+          "fs": "10px",
+          "visible": true,
+          "inScroll": false
+        },
+        "page": false,
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      }
+    },
+    "b": {
+      "40": {
+        "rows": 40,
+        "visible": 33,
+        "hiddenClosed": 7,
+        "states": [
+          "blocked",
+          "failed",
+          "running",
+          "submitted"
+        ],
+        "endedExpanded": "false",
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "320": {
+        "vp": "320",
+        "w": 320,
+        "h": 568,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "entry": "团队 14",
+          "stats": "14 成员 2 需要处理 2 进行中 4 待验收",
+          "filters": [
+            {
+              "key": "all",
+              "text": "全部",
+              "disabled": false
+            },
+            {
+              "key": "attention",
+              "text": "需要处理",
+              "disabled": false
+            },
+            {
+              "key": "running",
+              "text": "进行中",
+              "disabled": false
+            },
+            {
+              "key": "submitted",
+              "text": "待验收",
+              "disabled": false
+            },
+            {
+              "key": "closed",
+              "text": "已结束",
+              "disabled": false
+            }
+          ],
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2,
+              "hidden": false
+            }
+          ],
+          "closedExpanded": "true"
+        },
+        "endedExpanded": "true"
+      },
+      "390": {
+        "vp": "390",
+        "w": 390,
+        "h": 844,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "entry": "团队 14",
+          "stats": "14 成员 2 需要处理 2 进行中 4 待验收",
+          "filters": [
+            {
+              "key": "all",
+              "text": "全部 14",
+              "disabled": false
+            },
+            {
+              "key": "attention",
+              "text": "需要处理 2",
+              "disabled": false
+            },
+            {
+              "key": "running",
+              "text": "进行中 2",
+              "disabled": false
+            },
+            {
+              "key": "submitted",
+              "text": "待验收 4",
+              "disabled": false
+            },
+            {
+              "key": "closed",
+              "text": "已结束 4",
+              "disabled": false
+            }
+          ],
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2,
+              "hidden": false
+            }
+          ],
+          "closedExpanded": "true"
+        },
+        "endedExpanded": "true"
+      },
+      "1100": {
+        "vp": "1100",
+        "w": 1100,
+        "h": 800,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "entry": "团队 14",
+          "stats": "14 成员 2 需要处理 2 进行中 4 待验收",
+          "filters": [
+            {
+              "key": "all",
+              "text": "全部 14",
+              "disabled": false
+            },
+            {
+              "key": "attention",
+              "text": "需要处理 2",
+              "disabled": false
+            },
+            {
+              "key": "running",
+              "text": "进行中 2",
+              "disabled": false
+            },
+            {
+              "key": "submitted",
+              "text": "待验收 4",
+              "disabled": false
+            },
+            {
+              "key": "closed",
+              "text": "已结束 4",
+              "disabled": false
+            }
+          ],
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2,
+              "hidden": false
+            }
+          ],
+          "closedExpanded": "true"
+        },
+        "endedExpanded": "true"
+      },
+      "1440": {
+        "vp": "1440",
+        "w": 1440,
+        "h": 900,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "entry": "团队 14 2 进行中 · 1 待批 · 1 失败",
+          "stats": "14 成员 2 需要处理 2 进行中 4 待验收",
+          "filters": [
+            {
+              "key": "all",
+              "text": "全部 14",
+              "disabled": false
+            },
+            {
+              "key": "attention",
+              "text": "需要处理 2",
+              "disabled": false
+            },
+            {
+              "key": "running",
+              "text": "进行中 2",
+              "disabled": false
+            },
+            {
+              "key": "submitted",
+              "text": "待验收 4",
+              "disabled": false
+            },
+            {
+              "key": "closed",
+              "text": "已结束 4",
+              "disabled": false
+            }
+          ],
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2,
+              "hidden": false
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4,
+              "hidden": false
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2,
+              "hidden": false
+            }
+          ],
+          "closedExpanded": "true"
+        },
+        "endedExpanded": "true"
+      }
+    },
+    "c": {
+      "40": {
+        "rows": 40,
+        "visible": 33,
+        "hiddenClosed": 7,
+        "states": [
+          "blocked",
+          "failed",
+          "running",
+          "submitted"
+        ],
+        "endedExpanded": "false",
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        }
+      },
+      "320": {
+        "vp": "320",
+        "w": 320,
+        "h": 568,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败",
+          "pillLabel": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+          "pillBox": {
+            "w": 264,
+            "sw": 268,
+            "cw": 262
+          },
+          "head": "14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收",
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2
+            }
+          ],
+          "ended": "true",
+          "pop": {
+            "h": 568,
+            "top": 0,
+            "bottom": 568,
+            "width": 320
+          },
+          "list": {
+            "sh": 917,
+            "ch": 223,
+            "st": 0
+          },
+          "fadeOpacity": "1",
+          "scrollableClass": false,
+          "atBottomClass": false
+        },
+        "endedExpanded": "true"
+      },
+      "390": {
+        "vp": "390",
+        "w": 390,
+        "h": 844,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+          "pillLabel": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+          "pillBox": {
+            "w": 334,
+            "sw": 338,
+            "cw": 332
+          },
+          "head": "14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收",
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2
+            }
+          ],
+          "ended": "true",
+          "pop": {
+            "h": 844,
+            "top": 0,
+            "bottom": 844,
+            "width": 390
+          },
+          "list": {
+            "sh": 917,
+            "ch": 416,
+            "st": 0
+          },
+          "fadeOpacity": "1",
+          "scrollableClass": false,
+          "atBottomClass": false
+        },
+        "endedExpanded": "true"
+      },
+      "1100": {
+        "vp": "1100",
+        "w": 1100,
+        "h": 800,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+          "pillLabel": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+          "pillBox": {
+            "w": 334,
+            "sw": 332,
+            "cw": 332
+          },
+          "head": "14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收",
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2
+            }
+          ],
+          "ended": "true",
+          "pop": {
+            "h": 800,
+            "top": 0,
+            "bottom": 800,
+            "width": 1100
+          },
+          "list": {
+            "sh": 844,
+            "ch": 288,
+            "st": 0
+          },
+          "fadeOpacity": "1",
+          "scrollableClass": false,
+          "atBottomClass": false
+        },
+        "endedExpanded": "true"
+      },
+      "1440": {
+        "vp": "1440",
+        "w": 1440,
+        "h": 900,
+        "collapsed": {
+          "rows": 0,
+          "visible": 0,
+          "states": [],
+          "hScroll": false
+        },
+        "opened": {
+          "rows": 14,
+          "visible": 14,
+          "states": [
+            "blocked",
+            "closed",
+            "failed",
+            "running",
+            "submitted",
+            "unbound"
+          ],
+          "hiddenClosed": 0,
+          "hScroll": false,
+          "teamHScroll": []
+        },
+        "errors": {
+          "console": [],
+          "pageerror": [],
+          "requestfailed": []
+        },
+        "counts": {
+          "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+          "pillLabel": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+          "pillBox": {
+            "w": 334,
+            "sw": 332,
+            "cw": 332
+          },
+          "head": "14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收",
+          "groups": [
+            {
+              "key": "attention",
+              "head": "需要你处理 2",
+              "rows": 2
+            },
+            {
+              "key": "running",
+              "head": "进行中 2",
+              "rows": 2
+            },
+            {
+              "key": "submitted",
+              "head": "已提交 · 等待验收 4",
+              "rows": 4
+            },
+            {
+              "key": "closed",
+              "head": "已结束 4",
+              "rows": 4
+            },
+            {
+              "key": "unbound",
+              "head": "未绑定 2",
+              "rows": 2
+            }
+          ],
+          "ended": "true",
+          "pop": {
+            "h": 900,
+            "top": 0,
+            "bottom": 900,
+            "width": 1440
+          },
+          "list": {
+            "sh": 844,
+            "ch": 288,
+            "st": 0
+          },
+          "fadeOpacity": "1",
+          "scrollableClass": false,
+          "atBottomClass": false
+        },
+        "endedExpanded": "true"
+      }
+    }
+  },
+  "p2": {
+    "a320": {
+      "collapsed": {
+        "text": "14 人",
+        "w": 34,
+        "h": 14,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "visible": true,
+        "inScroll": false
+      },
+      "open": {
+        "text": "14 人",
+        "w": 34,
+        "h": 14,
+        "sw": 34,
+        "cw": 34,
+        "fs": "10px",
+        "visible": true,
+        "inScroll": false
+      },
+      "rows": {
+        "rows": [
+          {
+            "key": "backend",
+            "name": {
+              "sw": 166,
+              "cw": 166,
+              "w": 166,
+              "display": "block",
+              "text": "后端"
+            },
+            "state": {
+              "sw": 54,
+              "cw": 54,
+              "w": 54,
+              "display": "flex",
+              "text": "等待审批"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "写路径、故障与安全"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "ops",
+            "name": {
+              "sw": 166,
+              "cw": 166,
+              "w": 166,
+              "display": "block",
+              "text": "运维"
+            },
+            "state": {
+              "sw": 54,
+              "cw": 54,
+              "w": 54,
+              "display": "flex",
+              "text": "运行失败"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "部署与回滚路径"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "arch",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "架构"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "运行中"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "双会话状态与发送路径"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "frontend",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "前端"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "运行中"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "右栏承载与交互"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "qa",
+            "name": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "block",
+              "text": "测试"
+            },
+            "state": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "flex",
+              "text": "已提交（等待验收）"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "映射、写入校验与生命周期反例"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "accept",
+            "name": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "block",
+              "text": "验收"
+            },
+            "state": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "flex",
+              "text": "已提交（等待验收）"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "独立验收与 9 分标准"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "docs",
+            "name": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "block",
+              "text": "文档"
+            },
+            "state": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "flex",
+              "text": "已提交（等待验收）"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "功能边界与运行说明"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "ux",
+            "name": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "block",
+              "text": "交互"
+            },
+            "state": {
+              "sw": 110,
+              "cw": 110,
+              "w": 110,
+              "display": "flex",
+              "text": "已提交（等待验收）"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "双会话交互与防误发"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "security",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "安全"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "已结束"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "跨 workspace 写路径审计"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "performance",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "性能与稳定性"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "已结束"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "长会话、双挂载与流式更新"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "migration",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "数据迁移"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "已结束"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "旧 run.json 兼容"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "release",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "发布"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "已结束"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "版本与升级窗口"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "contract",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "契约测试"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "未绑定"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "成员会话缺失场景"
+            },
+            "nameOk": true,
+            "stateOk": true
+          },
+          {
+            "key": "observer",
+            "name": {
+              "sw": 177,
+              "cw": 177,
+              "w": 177,
+              "display": "block",
+              "text": "观察员"
+            },
+            "state": {
+              "sw": 43,
+              "cw": 43,
+              "w": 43,
+              "display": "flex",
+              "text": "未绑定"
+            },
+            "role": {
+              "sw": 0,
+              "cw": 0,
+              "w": 0,
+              "display": "none",
+              "text": "会话已被其他窗口占用"
+            },
+            "nameOk": true,
+            "stateOk": true
+          }
+        ],
+        "summary": {
+          "fs": "10.5px",
+          "h": 15,
+          "text": "3 进行中 · 1 待批 · 4 待验收 · 1 失败"
+        },
+        "nameFail": [],
+        "stateFail": [],
+        "roleHidden": 14
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "b14": {
+      "data": {
+        "entry": "团队 14 2 进行中 · 1 待批 · 1 失败",
+        "stats": "14 成员 2 需要处理 2 进行中 4 待验收",
+        "filters": [
+          {
+            "key": "all",
+            "text": "全部 14",
+            "disabled": false
+          },
+          {
+            "key": "attention",
+            "text": "需要处理 2",
+            "disabled": false
+          },
+          {
+            "key": "running",
+            "text": "进行中 2",
+            "disabled": false
+          },
+          {
+            "key": "submitted",
+            "text": "待验收 4",
+            "disabled": false
+          },
+          {
+            "key": "closed",
+            "text": "已结束 4",
+            "disabled": false
+          }
+        ],
+        "groups": [
+          {
+            "key": "attention",
+            "head": "需要你处理 2",
+            "rows": 2,
+            "hidden": false
+          },
+          {
+            "key": "running",
+            "head": "进行中 2",
+            "rows": 2,
+            "hidden": false
+          },
+          {
+            "key": "submitted",
+            "head": "已提交 · 等待验收 4",
+            "rows": 4,
+            "hidden": false
+          },
+          {
+            "key": "closed",
+            "head": "已结束 4",
+            "rows": 4,
+            "hidden": false
+          },
+          {
+            "key": "unbound",
+            "head": "未绑定 2",
+            "rows": 2,
+            "hidden": false
+          }
+        ],
+        "closedExpanded": "true"
+      },
+      "expected": {
+        "total": 14,
+        "attention": 2,
+        "blocked": 1,
+        "failed": 1,
+        "running": 2,
+        "submitted": 4,
+        "closed": 4,
+        "unbound": 2
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "b40": {
+      "data": {
+        "entry": "团队 40 10 进行中 · 5 待批 · 6 失败",
+        "stats": "40 成员 11 需要处理 10 进行中 12 待验收",
+        "filters": [
+          {
+            "key": "all",
+            "text": "全部 40",
+            "disabled": false
+          },
+          {
+            "key": "attention",
+            "text": "需要处理 11",
+            "disabled": false
+          },
+          {
+            "key": "running",
+            "text": "进行中 10",
+            "disabled": false
+          },
+          {
+            "key": "submitted",
+            "text": "待验收 12",
+            "disabled": false
+          },
+          {
+            "key": "closed",
+            "text": "已结束 7",
+            "disabled": false
+          }
+        ],
+        "groups": [
+          {
+            "key": "attention",
+            "head": "需要你处理 11",
+            "rows": 11,
+            "hidden": false
+          },
+          {
+            "key": "running",
+            "head": "进行中 10",
+            "rows": 10,
+            "hidden": false
+          },
+          {
+            "key": "submitted",
+            "head": "已提交 · 等待验收 12",
+            "rows": 12,
+            "hidden": false
+          },
+          {
+            "key": "closed",
+            "head": "已结束 7",
+            "rows": 7,
+            "hidden": false
+          },
+          {
+            "key": "unbound",
+            "head": "未绑定0",
+            "rows": 0,
+            "hidden": true
+          }
+        ],
+        "closedExpanded": "false"
+      },
+      "expected": {
+        "total": 40,
+        "attention": 11,
+        "blocked": 5,
+        "failed": 6,
+        "running": 10,
+        "submitted": 12,
+        "closed": 7,
+        "unbound": 0
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "cPill1440": {
+      "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+      "label": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+      "box": {
+        "w": 334,
+        "sw": 332,
+        "cw": 332
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "cPill1100": {
+      "pill": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+      "label": "团队，14 名成员，2 进行中，1 等待审批，1 运行失败，4 已提交等待验收，展开成员浮层",
+      "box": {
+        "w": 334,
+        "sw": 332,
+        "cw": 332
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "c40Pill1440": {
+      "pill": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+      "label": "团队，40 名成员，10 进行中，5 等待审批，6 运行失败，12 已提交等待验收，展开成员浮层",
+      "box": {
+        "w": 347,
+        "sw": 345,
+        "cw": 345
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "c40Pill1100": {
+      "pill": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+      "label": "团队，40 名成员，10 进行中，5 等待审批，6 运行失败，12 已提交等待验收，展开成员浮层",
+      "box": {
+        "w": 347,
+        "sw": 345,
+        "cw": 345
+      },
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    },
+    "c40": {
+      "initial": {
+        "pill": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+        "pillLabel": "团队，40 名成员，10 进行中，5 等待审批，6 运行失败，12 已提交等待验收，展开成员浮层",
+        "pillBox": {
+          "w": 347,
+          "sw": 345,
+          "cw": 345
+        },
+        "head": "40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收",
+        "groups": [
+          {
+            "key": "attention",
+            "head": "需要你处理 11",
+            "rows": 11
+          },
+          {
+            "key": "running",
+            "head": "进行中 10",
+            "rows": 10
+          },
+          {
+            "key": "submitted",
+            "head": "已提交 · 等待验收 12",
+            "rows": 12
+          },
+          {
+            "key": "closed",
+            "head": "已结束 7",
+            "rows": 7
+          }
+        ],
+        "ended": "false",
+        "pop": {
+          "h": 900,
+          "top": 0,
+          "bottom": 900,
+          "width": 1440
+        },
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 0
+        },
+        "fadeOpacity": "1",
+        "scrollableClass": false,
+        "atBottomClass": false
+      },
+      "bottom": {
+        "pill": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+        "pillLabel": "团队，40 名成员，10 进行中，5 等待审批，6 运行失败，12 已提交等待验收，展开成员浮层",
+        "pillBox": {
+          "w": 347,
+          "sw": 345,
+          "cw": 345
+        },
+        "head": "40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收",
+        "groups": [
+          {
+            "key": "attention",
+            "head": "需要你处理 11",
+            "rows": 11
+          },
+          {
+            "key": "running",
+            "head": "进行中 10",
+            "rows": 10
+          },
+          {
+            "key": "submitted",
+            "head": "已提交 · 等待验收 12",
+            "rows": 12
+          },
+          {
+            "key": "closed",
+            "head": "已结束 7",
+            "rows": 7
+          }
+        ],
+        "ended": "false",
+        "pop": {
+          "h": 900,
+          "top": 0,
+          "bottom": 900,
+          "width": 1440
+        },
+        "list": {
+          "sh": 1742,
+          "ch": 288,
+          "st": 1454
+        },
+        "fadeOpacity": "0",
+        "scrollableClass": false,
+        "atBottomClass": false
+      },
+      "initialShot": "docs/prototypes/team-display/verification/shots/round2/c/1440-40-fade-top.png",
+      "bottomShot": "docs/prototypes/team-display/verification/shots/round2/c/1440-40-fade-bottom.png",
+      "errors": {
+        "console": [],
+        "pageerror": [],
+        "requestfailed": []
+      }
+    }
+  },
+  "regression": {
+    "a": {
+      "viewports": {
+        "320": {
+          "loadState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 已运行 1 小时 22 分 运行中 前 前端 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 用时 39 分钟 已提交（等待验收） 验 验收 用时 44 分钟 已提交（等待验收） 文 文档 用时 38 分钟 已提交（等待验收） 交 交互 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 用时 21 分钟 已结束 性 性能与稳定性 用时 28 分钟 已结束 数 数据迁移 用时 9 分钟 已结束 发 发布 用时 40 分钟 已结束 未绑定 2 契 契约测试 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 已运行 1 小时 22 分 运行中 前 前端 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 用时 39 分钟 已提交（等待验收） 验 验收 用时 44 分钟 已提交（等待验收） 文 文档 用时 38 分钟 已提交（等待验收） 交 交互 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 用时 21 分钟 已结束 性 性能与稳定性 用时 28 分钟 已结束 数 数据迁移 用时 9 分钟 已结束 发 发布 用时 40 分钟 已结束 未绑定 2 契 契约测试 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "loadState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1100": {
+          "loadState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1440": {
+          "loadState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-1440": {
+          "b40": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 5 人待你批准·6 人运行失败 全部 需处理 进行中 待验收 需要你处理 11 成 成员01 后端轮次 · 已运行 1 小时 32 分 等待你批准后继续 等待审批 成 成员06 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员10 迁移轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员12 前端轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员18 性能轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员19 交互轮次 · 已运行 1 小时 14 分 等待你批准后继续 等待审批 成 成员24 验收轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员28 性能轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员30 迁移轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员36 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员37 安全轮次 · 已运行 56 分钟 等待你批准后继续 等待审批 进行中 10 成 成员05 文档轮次 · 已运行 1 小时 28 分 运行中 成 成员07 安全轮次 · 已运行 1 小时 26 分 运行中 成 成员11 后端轮次 · 已运行 1 小时 22 分 运行中 成 成员13 测试轮次 · 已运行 1 小时 20 分 运行中 成 成员17 安全轮次 · 已运行 1 小时 16 分 运行中 成 成员23 测试轮次 · 已运行 1 小时 10 分 运行中 成 成员25 文档轮次 · 已运行 1 小时 8 分 运行中 成 成员29 交互轮次 · 已运行 1 小时 4 分 运行中 成 成员31 后端轮次 · 已运行 1 小时 2 分 运行中 成 成员35 文档轮次 · 已运行 58 分钟 运行中 已提交 · 等待验收 12 成 成员02 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员04 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员08 性能轮次 · 用时 55 分钟 已提交（等待验收） 成 成员14 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员16 运维轮次 · 用时 55 分钟 已提交（等待验收） 成 成员20 迁移轮次 · 用时 55 分钟 已提交（等待验收） 成 成员22 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员26 运维轮次 · 用时 55 分钟 已提交（等待验收） 成 成员32 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员34 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员38 性能轮次 · 用时 55 分钟 已提交（等待验收） 成 成员40 迁移轮次 · 用时 55 分钟 已提交（等待验收） 已结束 7",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 5 人待你批准·6 人运行失败 全部 需处理 进行中 待验收 找到 1 名成员 已结束 1 成 成员39 交互轮次 · 用时 55 分钟 已结束",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 5 人待你批准·6 人运行失败 全部 需处理 进行中 待验收 找到 1 名成员 已结束 1 成 成员39 交互轮次 · 用时 55 分钟 已结束",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-390": {
+          "b40": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 全部 需处理 进行中 待验收 需要你处理 11 成 成员01 后端轮次 · 已运行 1 小时 32 分 等待你批准后继续 等待审批 成 成员06 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员10 迁移轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员12 前端轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员18 性能轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员19 交互轮次 · 已运行 1 小时 14 分 等待你批准后继续 等待审批 成 成员24 验收轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员28 性能轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员30 迁移轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员36 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员37 安全轮次 · 已运行 56 分钟 等待你批准后继续 等待审批 进行中 10 成 成员05 文档轮次 · 已运行 1 小时 28 分 运行中 成 成员07 安全轮次 · 已运行 1 小时 26 分 运行中 成 成员11 后端轮次 · 已运行 1 小时 22 分 运行中 成 成员13 测试轮次 · 已运行 1 小时 20 分 运行中 成 成员17 安全轮次 · 已运行 1 小时 16 分 运行中 成 成员23 测试轮次 · 已运行 1 小时 10 分 运行中 成 成员25 文档轮次 · 已运行 1 小时 8 分 运行中 成 成员29 交互轮次 · 已运行 1 小时 4 分 运行中 成 成员31 后端轮次 · 已运行 1 小时 2 分 运行中 成 成员35 文档轮次 · 已运行 58 分钟 运行中 已提交 · 等待验收 12 成 成员02 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员04 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员08 性能轮次 · 用时 55 分钟 已提交（等待验收） 成 成员14 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员16 运维轮次 · 用时 55 分钟 已提交（等待验收） 成 成员20 迁移轮次 · 用时 55 分钟 已提交（等待验收） 成 成员22 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员26 运维轮次 · 用时 55 分钟 已提交（等待验收） 成 成员32 前端轮次 · 用时 55 分钟 已提交（等待验收） 成 成员34 验收轮次 · 用时 55 分钟 已提交（等待验收） 成 成员38 性能轮次 · 用时 55 分钟 已提交（等待验收） 成 成员40 迁移轮次 · 用时 55 分钟 已提交（等待验收） 已结束 7",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 全部 需处理 进行中 待验收 找到 1 名成员 已结束 1 成 成员39 交互轮次 · 用时 55 分钟 已结束",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 全部 需处理 进行中 待验收 找到 1 名成员 已结束 1 成 成员39 交互轮次 · 用时 55 分钟 已结束",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "flows": {
+        "closed": {
+          "closed": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "closed",
+              "unbound"
+            ],
+            "statesVisible": [
+              "closed",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "closedMember": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "closed",
+              "unbound"
+            ],
+            "statesVisible": [
+              "closed",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "unbound": {
+          "state": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": "无法打开 契约测试：weeco 未记录这个成员的会话，无法绑定"
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "errors": []
+    },
+    "b": {
+      "viewports": {
+        "320": {
+          "loadState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "14 成员 2 需要处理 2 进行中 4 待验收 全部 需要处理 进行中 待验收 已结束 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "loadState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1100": {
+          "loadState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1440": {
+          "loadState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-1440": {
+          "b40": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "40 成员 11 需要处理 10 进行中 12 待验收 全部 40 需要处理 11 进行中 10 待验收 12 已结束 7 需要你处理 11 成 成员01 后端轮次 等待审批 已运行 1 小时 32 分 成 成员06 成员运行失败 运行失败 用时 55 分钟 成 成员10 迁移轮次 等待审批 用时 55 分钟 成 成员12 成员运行失败 运行失败 用时 55 分钟 成 成员18 成员运行失败 运行失败 用时 55 分钟 成 成员19 交互轮次 等待审批 已运行 1 小时 14 分 成 成员24 成员运行失败 运行失败 用时 55 分钟 成 成员28 性能轮次 等待审批 用时 55 分钟 成 成员30 成员运行失败 运行失败 用时 55 分钟 成 成员36 成员运行失败 运行失败 用时 55 分钟 成 成员37 安全轮次 等待审批 已运行 56 分钟 进行中 10 成 成员05 文档轮次 运行中 已运行 1 小时 28 分 成 成员07 安全轮次 运行中 已运行 1 小时 26 分 成 成员11 后端轮次 运行中 已运行 1 小时 22 分 成 成员13 测试轮次 运行中 已运行 1 小时 20 分 成 成员17 安全轮次 运行中 已运行 1 小时 16 分 成 成员23 测试轮次 运行中 已运行 1 小时 10 分 成 成员25 文档轮次 运行中 已运行 1 小时 8 分 成 成员29 交互轮次 运行中 已运行 1 小时 4 分 成 成员31 后端轮次 运行中 已运行 1 小时 2 分 成 成员35 文档轮次 运行中 已运行 58 分钟 已提交 · 等待验收 12 成 成员02 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员04 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员08 性能轮次 已提交（等待验收） 用时 55 分钟 成 成员14 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员16 运维轮次 已提交（等待验收） 用时 55 分钟 成 成员20 迁移轮次 已提交（等待验收） 用时 55 分钟 成 成员22 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员26 运维轮次 已提交（等待验收） 用时 55 分钟 成 成员32 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员34 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员38 性能轮次 已提交（等待验收） 用时 55 分钟 成 成员40 迁移轮次 已提交（等待验收） 用时 55 分钟 已结束 7",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 6,
+            "teamHScroll": [],
+            "text": "40 成员 11 需要处理 10 进行中 12 待验收 全部 40 需要处理 11 进行中 10 待验收 12 已结束 7 已结束 1 成 成员39 交互轮次 已结束 用时 55 分钟",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-390": {
+          "b40": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "40 成员 11 需要处理 10 进行中 12 待验收 全部 40 需要处理 11 进行中 10 待验收 12 已结束 7 需要你处理 11 成 成员01 后端轮次 等待审批 已运行 1 小时 32 分 成 成员06 成员运行失败 运行失败 用时 55 分钟 成 成员10 迁移轮次 等待审批 用时 55 分钟 成 成员12 成员运行失败 运行失败 用时 55 分钟 成 成员18 成员运行失败 运行失败 用时 55 分钟 成 成员19 交互轮次 等待审批 已运行 1 小时 14 分 成 成员24 成员运行失败 运行失败 用时 55 分钟 成 成员28 性能轮次 等待审批 用时 55 分钟 成 成员30 成员运行失败 运行失败 用时 55 分钟 成 成员36 成员运行失败 运行失败 用时 55 分钟 成 成员37 安全轮次 等待审批 已运行 56 分钟 进行中 10 成 成员05 文档轮次 运行中 已运行 1 小时 28 分 成 成员07 安全轮次 运行中 已运行 1 小时 26 分 成 成员11 后端轮次 运行中 已运行 1 小时 22 分 成 成员13 测试轮次 运行中 已运行 1 小时 20 分 成 成员17 安全轮次 运行中 已运行 1 小时 16 分 成 成员23 测试轮次 运行中 已运行 1 小时 10 分 成 成员25 文档轮次 运行中 已运行 1 小时 8 分 成 成员29 交互轮次 运行中 已运行 1 小时 4 分 成 成员31 后端轮次 运行中 已运行 1 小时 2 分 成 成员35 文档轮次 运行中 已运行 58 分钟 已提交 · 等待验收 12 成 成员02 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员04 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员08 性能轮次 已提交（等待验收） 用时 55 分钟 成 成员14 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员16 运维轮次 已提交（等待验收） 用时 55 分钟 成 成员20 迁移轮次 已提交（等待验收） 用时 55 分钟 成 成员22 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员26 运维轮次 已提交（等待验收） 用时 55 分钟 成 成员32 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员34 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员38 性能轮次 已提交（等待验收） 用时 55 分钟 成 成员40 迁移轮次 已提交（等待验收） 用时 55 分钟 已结束 7",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 6,
+            "teamHScroll": [],
+            "text": "40 成员 11 需要处理 10 进行中 12 待验收 全部 40 需要处理 11 进行中 10 待验收 12 已结束 7 已结束 1 成 成员39 交互轮次 已结束 用时 55 分钟",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "flows": {
+        "closed": {
+          "closed": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "closed",
+              "unbound"
+            ],
+            "statesVisible": [
+              "closed",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "已关闭 · 只读 团队成员会话只能查看，不能再发送。 14 成员 12 已结束 2 未绑定 全部 14 需要处理 0 进行中 0 待验收 0 已结束 12 已结束 12 架 架构 双会话状态与发送路径 已结束 用时 1 小时 22 分 后 后端 写路径、故障与安全 已结束 用时 1 小时 20 分 前 前端 右栏承载与交互 已结束 用时 1 小时 17 分 测 测试 映射、写入校验与生命周期反例 已结束 用时 39 分钟 验 验收 独立验收与 9 分标准 已结束 用时 44 分钟 文 文档 功能边界与运行说明 已结束 用时 38 分钟 运 运维 部署与回滚路径 已结束 用时 22 分钟 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 交 交互 双会话交互与防误发 已结束 用时 42 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "closedMember": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 0,
+            "visibleRootCount": 0,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "unbound": {
+          "state": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 1,
+            "visibleRootCount": 1,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定",
+            "sideOpen": true,
+            "sideTitle": "团队",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": "weeco 未记录这个成员的会话，无法绑定"
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "errors": []
+    },
+    "c": {
+      "viewports": {
+        "320": {
+          "loadState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 320,
+            "pageScrollWidth": 320,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 取消 团队 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "390": {
+          "loadState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 取消 团队 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1100": {
+          "loadState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1100,
+            "pageScrollWidth": 1100,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 团队 会员增长与结算重构 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "1440": {
+          "loadState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "openState": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 团队 会员增长与结算重构 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-1440": {
+          "b40": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收 团队 会员增长与结算重构 40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收 全部 40 待处理 11 待验收 12 已结束 7 需要你处理 11 01 成员01 高级 后端轮次 · 第 1 轮 · 已运行 1 小时 32 分 等待审批 06 成员06 中级 成员运行失败 运行失败 10 成员10 高级 迁移轮次 · 第 1 轮 · 用时 55 分钟 等待审批 12 成员12 中级 成员运行失败 运行失败 18 成员18 中级 成员运行失败 运行失败 19 成员19 高级 交互轮次 · 第 1 轮 · 已运行 1 小时 14 分 等待审批 24 成员24 中级 成员运行失败 运行失败 28 成员28 高级 性能轮次 · 第 1 轮 · 用时 55 分钟 等待审批 30 成员30 中级 成员运行失败 运行失败 36 成员36 中级 成员运行失败 运行失败 37 成员37 高级 安全轮次 · 第 1 轮 · 已运行 56 分钟 等待审批 进行中 10 05 成员05 中级 文档轮次 · 第 2 轮 · 已运行 1 小时 28 分 运行中 07 成员07 高级 安全轮次 · 第 1 轮 · 已运行 1 小时 26 分 运行中 11 成员11 中级 后端轮次 · 第 2 轮 · 已运行 1 小时 22 分 运行中 13 成员13 高级 测试轮次 · 第 1 轮 · 已运行 1 小时 20 分 运行中 17 成员17 中级 安全轮次 · 第 2 轮 · 已运行 1 小时 16 分 运行中 23 成员23 中级 测试轮次 · 第 2 轮 · 已运行 1 小时 10 分 运行中 25 成员25 高级 文档轮次 · 第 1 轮 · 已运行 1 小时 8 分 运行中 29 成员29 中级 交互轮次 · 第 2 轮 · 已运行 1 小时 4 分 运行中 31 成员31 高级 后端轮次 · 第 1 轮 · 已运行 1 小时 2 分 运行中 35 成员35 中级 文档轮次 · 第 2 轮 · 已运行 58 分钟 运行中 已提交 · 等待验收 12 02 成员02 中级 前端轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 04 成员04 高级 验收轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 08 成员08 中级 性能轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 14 成员14 中级 验收轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 16 成员16 高级 运维轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 20 成员20 中级 迁移轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 22 成员22 高级 前端轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 26 成员26 中级 运维轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 32 成员32 中级 前端轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 34 成员34 高级 验收轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 38 成员38 中级 性能轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 40 成员40 高级 迁移轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 已结束 7 共 40 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收 团队 会员增长与结算重构 40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收 全部 40 待处理 11 待验收 12 已结束 7 已结束 1 39 成员39 中级 交互轮次 · 第 3 轮 · 用时 55 分钟 已结束 找到 1 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "40-390": {
+          "b40": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 40,
+            "uniqueRows": 40,
+            "duplicates": [],
+            "visibleRows": 33,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "statesVisible": [
+              "blocked",
+              "failed",
+              "running",
+              "submitted"
+            ],
+            "hiddenClosed": 7,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收 取消 团队 40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收 全部 40 待处理 11 待验收 12 已结束 7 需要你处理 11 01 成员01 高级 后端轮次 · 第 1 轮 · 已运行 1 小时 32 分 等待审批 06 成员06 中级 成员运行失败 运行失败 10 成员10 高级 迁移轮次 · 第 1 轮 · 用时 55 分钟 等待审批 12 成员12 中级 成员运行失败 运行失败 18 成员18 中级 成员运行失败 运行失败 19 成员19 高级 交互轮次 · 第 1 轮 · 已运行 1 小时 14 分 等待审批 24 成员24 中级 成员运行失败 运行失败 28 成员28 高级 性能轮次 · 第 1 轮 · 用时 55 分钟 等待审批 30 成员30 中级 成员运行失败 运行失败 36 成员36 中级 成员运行失败 运行失败 37 成员37 高级 安全轮次 · 第 1 轮 · 已运行 56 分钟 等待审批 进行中 10 05 成员05 中级 文档轮次 · 第 2 轮 · 已运行 1 小时 28 分 运行中 07 成员07 高级 安全轮次 · 第 1 轮 · 已运行 1 小时 26 分 运行中 11 成员11 中级 后端轮次 · 第 2 轮 · 已运行 1 小时 22 分 运行中 13 成员13 高级 测试轮次 · 第 1 轮 · 已运行 1 小时 20 分 运行中 17 成员17 中级 安全轮次 · 第 2 轮 · 已运行 1 小时 16 分 运行中 23 成员23 中级 测试轮次 · 第 2 轮 · 已运行 1 小时 10 分 运行中 25 成员25 高级 文档轮次 · 第 1 轮 · 已运行 1 小时 8 分 运行中 29 成员29 中级 交互轮次 · 第 2 轮 · 已运行 1 小时 4 分 运行中 31 成员31 高级 后端轮次 · 第 1 轮 · 已运行 1 小时 2 分 运行中 35 成员35 中级 文档轮次 · 第 2 轮 · 已运行 58 分钟 运行中 已提交 · 等待验收 12 02 成员02 中级 前端轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 04 成员04 高级 验收轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 08 成员08 中级 性能轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 14 成员14 中级 验收轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 16 成员16 高级 运维轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 20 成员20 中级 迁移轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 22 成员22 高级 前端轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 26 成员26 中级 运维轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 32 成员32 中级 前端轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 34 成员34 高级 验收轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 38 成员38 中级 性能轮次 · 第 2 轮 · 用时 55 分钟 已提交（等待验收） 40 成员40 高级 迁移轮次 · 第 1 轮 · 用时 55 分钟 已提交（等待验收） 已结束 7 共 40 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "searched": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 1,
+            "uniqueRows": 1,
+            "duplicates": [],
+            "visibleRows": 1,
+            "statesAll": [
+              "closed"
+            ],
+            "statesVisible": [
+              "closed"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收 取消 团队 40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收 全部 40 待处理 11 待验收 12 已结束 7 已结束 1 39 成员39 中级 交互轮次 · 第 3 轮 · 用时 55 分钟 已结束 找到 1 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "member": {
+            "innerWidth": 390,
+            "pageScrollWidth": 390,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 成员39",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": false,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "flows": {
+        "closed": {
+          "closed": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "closed",
+              "unbound"
+            ],
+            "statesVisible": [
+              "closed",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 · 已关闭 团队 会员增长与结算重构 14 名成员 · 团队已关闭 · 只读 团队已关闭，成员会话只读；仍可查看。 全部 14 已结束 12 已结束 12 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 用时 1 小时 22 分 已结束 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 用时 1 小时 20 分 已结束 前 前端 中级 右栏承载与交互 · 第 1 轮 · 用时 1 小时 17 分 已结束 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已结束 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已结束 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已结束 运 运维 中级 部署与回滚路径 · 第 1 轮 · 用时 22 分钟 已结束 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": true,
+            "toast": ""
+          },
+          "closedMember": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 1,
+            "rowCount": 0,
+            "uniqueRows": 0,
+            "duplicates": [],
+            "visibleRows": 0,
+            "statesAll": [],
+            "statesVisible": [],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "团队 · 已关闭",
+            "sideOpen": true,
+            "sideTitle": "成员会话 · 后端",
+            "memberLayer": true,
+            "textareaDisabled": true,
+            "leadDisabled": true,
+            "toast": ""
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        },
+        "unbound": {
+          "state": {
+            "innerWidth": 1440,
+            "pageScrollWidth": 1440,
+            "pageHScroll": false,
+            "rootCount": 2,
+            "visibleRootCount": 2,
+            "rowCount": 14,
+            "uniqueRows": 14,
+            "duplicates": [],
+            "visibleRows": 14,
+            "statesAll": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "statesVisible": [
+              "blocked",
+              "closed",
+              "failed",
+              "running",
+              "submitted",
+              "unbound"
+            ],
+            "hiddenClosed": 0,
+            "teamHScroll": [],
+            "text": "架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 团队 会员增长与结算重构 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员",
+            "sideOpen": false,
+            "sideTitle": "",
+            "memberLayer": false,
+            "textareaDisabled": null,
+            "leadDisabled": false,
+            "toast": "无法打开「契约测试」：weeco 未记录这个成员的会话，无法绑定"
+          },
+          "errors": {
+            "console": [],
+            "pageerror": [],
+            "requestfailed": []
+          }
+        }
+      },
+      "errors": []
+    }
+  },
+  "words": {
+    "a": {
+      "14": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定 DeepSeek-V4.1-Flash high 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 weeco 团队 团队：会员增长与结算重构，共 14 名成员，3 进行中，1 待批，4 待验收，1 失败。收起详情 会员增长与结算重构 搜索成员或角色 | 搜索成员或角色 成员筛选 团队成员列表 需要你处理 后端，写路径、故障与安全，等待"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 会员增长与结算重构 14 人 3 进行中 · 1 待批 · 4 待验收 · 1 失败 后端待你批准·运维运行失败 全部 需处理 进行中 待验收 需要你处理 2 后 后端 写路径、故障与安全 · 已运行 1 小时 20 分 等待你批准后继续 等待审批 运 运维 部署与回滚路径 · 用时 22 分钟 成员运行失败：构建步骤退出 1 运行失败 进行中 2 架 架构 双会话状态与发送路径 · 已运行 1 小时 22 分 运行中 前 前端 右栏承载与交互 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已提交（等待验收） 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已提交（等待验收） 文 文档 功能边界与运行说明 · 用时 38 分钟 已提交（等待验收） 交 交互 双会话交互与防误发 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定 DeepSeek-V4.1-Flash high 无法打开 契约测试：weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 weeco 团队 团队：会员增长与结算重构，共 14 名成员，3 进行中，1 待批，4 待验收，1 失败。收起详情 会员增长与结算重构 搜索成员或角色 | 搜索成员或角色 成"
+        }
+      },
+      "40": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [],
+          "workspace": [],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 会员增长与结算重构 40 人 13 进行中 · 5 待批 · 12 待验收 · 6 失败 5 人待你批准·6 人运行失败 全部 需处理 进行中 待验收 需要你处理 11 成 成员01 后端轮次 · 已运行 1 小时 32 分 等待你批准后继续 等待审批 成 成员06 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员10 迁移轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员12 前端轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员18 性能轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员19 交互轮次 · 已运行 1 小时 14 分 等待你批准后继续 等待审批 成 成员24 验收轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员28 性能轮次 · 用时 55 分钟 等待你批准后继续 等待审批 成 成员30 迁移轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员36 运维轮次 · 用时 55 分钟 成员运行失败 运行失败 成 成员37 安全轮次 · 已运行 56 分钟 等待你批准后继续 等待审批 进行中 10 成 成员05 文档轮次 · 已运行 1 小时 28 分 运行中 成 成员07 安全轮次 · 已运行 1 小时 26 分 运行中 成 成员11 后端轮次 · 已运行 1 小时 22 分 运行中 成 成员13 测试轮次 · 已运行 1 小时 20 分 运行中 成 成员17 安全轮次 · 已运行 1 小时 16 分 运行中 成 成员23 测试轮次 · 已运行 1 小时 10 分 运行中 成 成员25 文档轮次 · 已运行 1 小时 8 分 运行中 成 成员29 交互轮次 · 已运行 1 小时 4 分 运行中 成 成员31 后端轮次 · 已运行 1 小时 2 分 运行中 成 成员35 文档轮次 · 已运行 58 分钟 运行中 已提交 · 等待验收 12 成 成员02 前端轮次 · 用时 55 分钟 已"
+        },
+        "afterToast": null
+      },
+      "closed": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 会员增长与结算重构 14 人 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定 DeepSeek-V4.1-Flash high 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 weeco 团队 团队：会员增长与结算重构，共 14 名成员，团队已关闭，只读，12 已结束，2 未绑定。收起详情 会员增长与结算重构 搜索成员或角色 | 搜索成员或角色 成员筛选 团队成员列表 已结束 架构，双会话状态与发送路径，已结束，用时 1 小时 22 分 | 打开 架构 的成员会话 后端，写路径、故障与安全，已结束，用时 1 小时 20 分 | 打开 后端 的成员会"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 会员增长与结算重构 14 人 只读 · 12 已结束 · 2 未绑定 团队已关闭 · 只读 全部 需处理 进行中 待验收 团队已关闭，成员会话只读，成员发送已停用 已结束 12 架 架构 双会话状态与发送路径 · 用时 1 小时 22 分 已结束 后 后端 写路径、故障与安全 · 用时 1 小时 20 分 已结束 前 前端 右栏承载与交互 · 用时 1 小时 17 分 已结束 测 测试 映射、写入校验与生命周期反例 · 用时 39 分钟 已结束 验 验收 独立验收与 9 分标准 · 用时 44 分钟 已结束 文 文档 功能边界与运行说明 · 用时 38 分钟 已结束 运 运维 部署与回滚路径 · 用时 22 分钟 已结束 安 安全 跨 workspace 写路径审计 · 用时 21 分钟 已结束 性 性能与稳定性 长会话、双挂载与流式更新 · 用时 28 分钟 已结束 交 交互 双会话交互与防误发 · 用时 42 分钟 已结束 数 数据迁移 旧 run.json 兼容 · 用时 9 分钟 已结束 发 发布 版本与升级窗口 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 成员会话缺失场景 · 已运行 1 小时 9 分 weeco 未记录该成员的会话 未绑定 观 观察员 会话已被其他窗口占用 · 已运行 1 小时 6 分 成员会话已被其他窗口占用 未绑定 DeepSeek-V4.1-Flash high 无法打开 契约测试：weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 weeco 团队 团队：会员增长与结算重构，共 14 名成员，团队已关闭，只读，12 已结束，2 未绑定。收起详情 会员增长与结算重构 搜索成员或角色 | 搜索成员或角色 成员筛选 团队成员列表 已结束 架构，双会话状态与发送路径，已结束，用时 1 小时 22 分 | 打开 架构 的成员会话 后端，写路径、故障与"
+        }
+      }
+    },
+    "b": {
+      "14": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 团队 14 2 进行中 · 1 待批 · 1 失败 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 · 14 人 14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定 项目与会话 项目操作 项目操作 项目操作 团队 14 人，2 进行中，1 等待审批，1 运行失败。打开团队视图 | 团队 14 人 · 2 进行中 · 1 待批 · 1 失败 搜索 工具面板 终端 更多 新建标签 负责人会话 给 weeco 负责人发消息 | 给 weeco 负责人 发消息… 添加附件 发送 团队与成员面板 关闭 关闭面板 团队概览 等待审批 1 · 运行失败 1，与进行中不重叠 不含等待审批的成员 已提交，等待验"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 团队 14 2 进行中 · 1 待批 · 1 失败 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 · 14 人 14 成员 2 需要处理 2 进行中 4 待验收 全部 14 需要处理 2 进行中 2 待验收 4 已结束 4 需要你处理 2 后 后端 写路径、故障与安全 等待审批 已运行 1 小时 20 分 运 运维 成员运行失败：构建步骤退出 1 运行失败 用时 22 分钟 进行中 2 架 架构 双会话状态与发送路径 运行中 已运行 1 小时 22 分 前 前端 右栏承载与交互 运行中 已运行 1 小时 17 分 已提交 · 等待验收 4 测 测试 映射、写入校验与生命周期反例 已提交（等待验收） 用时 39 分钟 验 验收 独立验收与 9 分标准 已提交（等待验收） 用时 44 分钟 文 文档 功能边界与运行说明 已提交（等待验收） 用时 38 分钟 交 交互 双会话交互与防误发 已提交（等待验收） 用时 42 分钟 已结束 4 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定 weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 项目操作 团队 14 人，2 进行中，1 等待审批，1 运行失败。打开团队视图 | 团队 14 人 · 2 进行中 · 1 待批 · 1 失败 搜索 工具面板 终端 更多 新建标签 负责人会话 给 weeco 负责人发消息 | 给 weeco 负责人 发消息… 添加附件 发送 团队与成员面板 关闭 关闭面板 团队概览 等待审批 1 · 运行失败 1，与进行"
+        }
+      },
+      "40": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [],
+          "workspace": [],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 团队 40 10 进行中 · 5 待批 · 6 失败 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 · 40 人 40 成员 11 需要处理 10 进行中 12 待验收 全部 40 需要处理 11 进行中 10 待验收 12 已结束 7 需要你处理 11 成 成员01 后端轮次 等待审批 已运行 1 小时 32 分 成 成员06 成员运行失败 运行失败 用时 55 分钟 成 成员10 迁移轮次 等待审批 用时 55 分钟 成 成员12 成员运行失败 运行失败 用时 55 分钟 成 成员18 成员运行失败 运行失败 用时 55 分钟 成 成员19 交互轮次 等待审批 已运行 1 小时 14 分 成 成员24 成员运行失败 运行失败 用时 55 分钟 成 成员28 性能轮次 等待审批 用时 55 分钟 成 成员30 成员运行失败 运行失败 用时 55 分钟 成 成员36 成员运行失败 运行失败 用时 55 分钟 成 成员37 安全轮次 等待审批 已运行 56 分钟 进行中 10 成 成员05 文档轮次 运行中 已运行 1 小时 28 分 成 成员07 安全轮次 运行中 已运行 1 小时 26 分 成 成员11 后端轮次 运行中 已运行 1 小时 22 分 成 成员13 测试轮次 运行中 已运行 1 小时 20 分 成 成员17 安全轮次 运行中 已运行 1 小时 16 分 成 成员23 测试轮次 运行中 已运行 1 小时 10 分 成 成员25 文档轮次 运行中 已运行 1 小时 8 分 成 成员29 交互轮次 运行中 已运行 1 小时 4 分 成 成员31 后端轮次 运行中 已运行 1 小时 2 分 成 成员35 文档轮次 运行中 已运行 58 分钟 已提交 · 等待验收 12 成 成员02 前端轮次 已提交（等待验收） 用时 55 分钟 成 成员04 验收轮次 已提交（等待验收） 用时 55 分钟 成 成员08 性能轮次 已提交（等待验收） 用时"
+        },
+        "afterToast": null
+      },
+      "closed": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 团队 14 已关闭 · 只读 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 · 14 人 已关闭 · 只读 团队成员会话只能查看，不能再发送。 14 成员 12 已结束 2 未绑定 全部 14 需要处理 0 进行中 0 待验收 0 已结束 12 已结束 12 架 架构 双会话状态与发送路径 已结束 用时 1 小时 22 分 后 后端 写路径、故障与安全 已结束 用时 1 小时 20 分 前 前端 右栏承载与交互 已结束 用时 1 小时 17 分 测 测试 映射、写入校验与生命周期反例 已结束 用时 39 分钟 验 验收 独立验收与 9 分标准 已结束 用时 44 分钟 文 文档 功能边界与运行说明 已结束 用时 38 分钟 运 运维 部署与回滚路径 已结束 用时 22 分钟 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 交 交互 双会话交互与防误发 已结束 用时 42 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定 项目与会话 项目操作 项目操作 项目操作 团队 14 人，团队已关闭，只读。打开团队视图 | 团队 14 人 · 团队已关闭，只读 搜索 工具面板 终端 更多 新建标签 负责人会话 给 weeco 负责人发消息 | 给 weeco 负责人 发消息… 添加附件 发送 团队与成员面板 关闭 关闭面板 团队概览 搜索团队成员 | 搜索成员或角色 按状态筛选 等待审批 + 运行失败 不含等待审批的成员 架构，已结束，双会话状态与发送路径，级别 高级，用时 1 小时 22 分，打开成员会话 | 打开 架构 的成员会话 后端，已结束，写路径、故"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 团队 14 已关闭 · 只读 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 · 14 人 已关闭 · 只读 团队成员会话只能查看，不能再发送。 14 成员 12 已结束 2 未绑定 全部 14 需要处理 0 进行中 0 待验收 0 已结束 12 已结束 12 架 架构 双会话状态与发送路径 已结束 用时 1 小时 22 分 后 后端 写路径、故障与安全 已结束 用时 1 小时 20 分 前 前端 右栏承载与交互 已结束 用时 1 小时 17 分 测 测试 映射、写入校验与生命周期反例 已结束 用时 39 分钟 验 验收 独立验收与 9 分标准 已结束 用时 44 分钟 文 文档 功能边界与运行说明 已结束 用时 38 分钟 运 运维 部署与回滚路径 已结束 用时 22 分钟 安 安全 跨 workspace 写路径审计 已结束 用时 21 分钟 性 性能与稳定性 长会话、双挂载与流式更新 已结束 用时 28 分钟 交 交互 双会话交互与防误发 已结束 用时 42 分钟 数 数据迁移 旧 run.json 兼容 已结束 用时 9 分钟 发 发布 版本与升级窗口 已结束 用时 40 分钟 未绑定 2 契 契约测试 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 成员会话已被其他窗口占用，已停止绑定 未绑定 weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 项目操作 团队 14 人，团队已关闭，只读。打开团队视图 | 团队 14 人 · 团队已关闭，只读 搜索 工具面板 终端 更多 新建标签 负责人会话 给 weeco 负责人发消息 | 给 weeco 负责人 发消息… 添加附件 发送 团队与成员面板 关闭 关闭面板 团队概览 搜索团队成员 | 搜索成员或角色 按状态筛选 等待审批 + 运行失败 不含等待审批的成员 架构，已结束，双会话状态与发送路径，级别 高级，用时 1 小时 22 分，打开成员会话 | 打开"
+        }
+      }
+    },
+    "c": {
+      "14": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 团队，"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 架 后 前 团队 14 2 进行中 1 待批 1 失败 4 待验收 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 14 名成员 · 2 进行中 · 1 待批 · 1 失败 · 4 待验收 全部 14 待处理 2 待验收 4 已结束 4 需要你处理 2 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 已运行 1 小时 20 分 等待审批 运 运维 中级 成员运行失败：构建步骤退出 1 · 第 2 次尝试 运行失败 进行中 2 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 已运行 1 小时 22 分 运行中 前 前端 中级 右栏承载与交互 · 第 1 轮 · 已运行 1 小时 17 分 运行中 已提交 · 等待验收 4 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已提交（等待验收） 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已提交（等待验收） 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已提交（等待验收） 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已提交（等待验收） 已结束 4 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员 无法打开「契约测试」：weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 "
+        }
+      },
+      "40": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [],
+          "workspace": [],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 01 05 07 团队 40 10 进行中 5 待批 6 失败 12 待验收 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 40 名成员 · 10 进行中 · 5 待批 · 6 失败 · 12 待验收 全部 40 待处理 11 待验收 12 已结束 7 需要你处理 11 01 成员01 高级 后端轮次 · 第 1 轮 · 已运行 1 小时 32 分 等待审批 06 成员06 中级 成员运行失败 运行失败 10 成员10 高级 迁移轮次 · 第 1 轮 · 用时 55 分钟 等待审批 12 成员12 中级 成员运行失败 运行失败 18 成员18 中级 成员运行失败 运行失败 19 成员19 高级 交互轮次 · 第 1 轮 · 已运行 1 小时 14 分 等待审批 24 成员24 中级 成员运行失败 运行失败 28 成员28 高级 性能轮次 · 第 1 轮 · 用时 55 分钟 等待审批 30 成员30 中级 成员运行失败 运行失败 36 成员36 中级 成员运行失败 运行失败 37 成员37 高级 安全轮次 · 第 1 轮 · 已运行 56 分钟 等待审批 进行中 10 05 成员05 中级 文档轮次 · 第 2 轮 · 已运行 1 小时 28 分 运行中 07 成员07 高级 安全轮次 · 第 1 轮 · 已运行 1 小时 26 分 运行中 11 成员11 中级 后端轮次 · 第 2 轮 · 已运行 1 小时 22 分 运行中 13 成员13 高级 测试轮次 · 第 1 轮 · 已运行 1 小时 20 分 运行中 17 成员17 中级 安全轮次 · 第 2 轮 · 已运行 1 小时 16 分 运行中 23 成员23 中级 测试轮次 · 第 2 轮 · 已运行 1 小时 10 分 运行中 25 成员25 高级 文档轮次 · 第 1 轮 · 已运行 1 小时 8 分 运行中 29 成员29 中级 交互轮次 · 第 2 轮 · 已运行 1 小时 4 分"
+        },
+        "afterToast": null
+      },
+      "closed": {
+        "before": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 · 已关闭 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 14 名成员 · 团队已关闭 · 只读 团队已关闭，成员会话只读；仍可查看。 全部 14 已结束 12 已结束 12 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 用时 1 小时 22 分 已结束 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 用时 1 小时 20 分 已结束 前 前端 中级 右栏承载与交互 · 第 1 轮 · 用时 1 小时 17 分 已结束 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已结束 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已结束 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已结束 运 运维 中级 部署与回滚路径 · 第 1 轮 · 用时 22 分钟 已结束 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 团队已关闭，14 名成员，只读，展开团队 | 团队已关闭，成员会话只读 给 weeco 负责人发消息 | 团队已关闭，只读 添加附件 发送 关闭团队浮层 搜索成员或角色 | 搜索成员"
+        },
+        "afterToast": {
+          "pane": [],
+          "session": [],
+          "gate": [],
+          "runJson": [
+            "run.json",
+            "run.json",
+            "run.json"
+          ],
+          "workspace": [
+            "workspace",
+            "workspace",
+            "workspace"
+          ],
+          "excerpt": "bh Better Herdr 新建会话 ⌘N 项目 3 个运行中 会员增长与结算重构 2 weeco 负责人 运行中 团队原型 空闲 支付重构 1 退款对账 运行中 文档站 0 已连接 · 4310 weeco 负责人 会员增长与结算重构 · main · w4K:p1 w weeco 负责人 团 团队原型 + 团队条要能承载 10 人以上：成员状态可扫读，别再用一条横向滚动塞满；点成员仍然在右栏打开同一个会话。 w weeco 负责人 Claude 我把工作拆成架构、服务端写路径、前端承载三条线，另外安排测试、验收和文档跟进。等待审批的后端需要先处理，失败的运维需要重新派发。 先出几个原型我对比一下，重点是大团队的可读性和视觉层级。 weeco status · 团队与成员 已读取 团队 · 已关闭 DeepSeek-V4.1-Flash high 团队 会员增长与结算重构 14 名成员 · 团队已关闭 · 只读 团队已关闭，成员会话只读；仍可查看。 全部 14 已结束 12 已结束 12 架 架构 高级 双会话状态与发送路径 · 第 2 轮 · 用时 1 小时 22 分 已结束 后 后端 高级 写路径、故障与安全 · 第 2 轮 · 用时 1 小时 20 分 已结束 前 前端 中级 右栏承载与交互 · 第 1 轮 · 用时 1 小时 17 分 已结束 测 测试 高级 映射、写入校验与生命周期反例 · 第 1 轮 · 用时 39 分钟 已结束 验 验收 高级 独立验收与 9 分标准 · 第 1 轮 · 用时 44 分钟 已结束 文 文档 中级 功能边界与运行说明 · 第 1 轮 · 用时 38 分钟 已结束 运 运维 中级 部署与回滚路径 · 第 1 轮 · 用时 22 分钟 已结束 安 安全 高级 跨 workspace 写路径审计 · 第 1 轮 · 用时 21 分钟 已结束 性 性能与稳定性 高级 长会话、双挂载与流式更新 · 第 1 轮 · 用时 28 分钟 已结束 交 交互 高级 双会话交互与防误发 · 第 1 轮 · 用时 42 分钟 已结束 数 数据迁移 中级 旧 run.json 兼容 · 第 1 轮 · 用时 9 分钟 已结束 发 发布 中级 版本与升级窗口 · 第 1 轮 · 用时 40 分钟 已结束 未绑定 2 契 契约测试 中级 weeco 未记录这个成员的会话，无法绑定 未绑定 观 观察员 中级 成员会话已被其他窗口占用，已停止绑定 未绑定 共 14 名成员 无法打开「契约测试」：weeco 未记录这个成员的会话，无法绑定 项目与会话 项目操作 项目操作 项目操作 搜索 工具面板 终端 更多 新建标签 负责人会话 团队已关闭，14 名成员，只读，展开团队 | 团队已关闭，成员会话只读 给 weeco 负责人发消息 | 团队已关闭"
+        }
+      }
+    }
+  },
+  "shared": {
+    "back": {
+      "a": {
+        "320": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        },
+        "390": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        }
+      },
+      "b": {
+        "320": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        },
+        "390": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        }
+      },
+      "c": {
+        "320": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        },
+        "390": {
+          "w": 44,
+          "h": 44,
+          "display": "grid"
+        }
+      }
+    },
+    "subline": {
+      "visible": true,
+      "h": 13,
+      "w": 89,
+      "lh": "normal",
+      "ws": "nowrap",
+      "sw": 163,
+      "cw": 89,
+      "overflow": "hidden"
+    }
+  }
+}
