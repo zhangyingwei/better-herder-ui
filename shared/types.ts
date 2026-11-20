@@ -146,6 +146,49 @@ export interface UiState { activePanelId?: string; activeSessionId?: string; col
  */ projectAliases?: Record<string, string> }
 export interface RuntimeInfo { name: string; version: string; status: string; detail: string }
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; /** The terminal frame this failed send could not read; the person resolves it with keys. */ terminal?: string; createdAt: string }
+/** A weeco member as recorded in run.json, resolved against the live Herdr snapshot. */
+export type TeamMemberState = 'running' | 'submitted' | 'failed' | 'closed' | 'unknown';
+export type TeamMemberIdentity = 'session' | 'pane-only' | 'mismatch' | 'none';
+export interface TeamMemberView {
+  key: string;
+  name: string;
+  role?: string;
+  level?: string;
+  kind?: AgentKind;
+  model?: string;
+  effort?: string;
+  /** The workflow state weeco recorded; `running` alone does not mean the Agent is alive. */
+  state: TeamMemberState;
+  turn?: number;
+  attempts?: number;
+  live: boolean;
+  /** Only `session` proves this live Agent is the member; pane ids are reused. */
+  identity: TeamMemberIdentity;
+  /** Present only when `identity === 'session'`; the client uses it to filter the snapshot. */
+  agentId?: string;
+  panelId?: string;
+  projectId?: string;
+  status?: Status;
+  inputReady?: boolean;
+  blocked?: boolean;
+  canRead: boolean;
+  canSend: boolean;
+  reason?: string;
+  startedAt?: string;
+  lastActivityAt?: string;
+  endedAt?: string;
+}
+export interface TeamView {
+  runId: string;
+  leadPaneId: string;
+  leadPanelId: string;
+  title?: string;
+  closed: boolean;
+  ambiguous?: boolean;
+  /** run.json mtime, for display/caching only. */
+  updatedAt: string;
+  members: TeamMemberView[];
+}
 export interface Snapshot { projects: Project[]; sessions: Session[]; panels: Panel[]; agents: Agent[]; messages: Message[]; runs: Run[]; pending: PendingMessage[]; backgroundTasks: BackgroundTaskInfo[]; /** Read-only terminal-browser panes discovered in live Herdr tabs. */ browserPanes: BrowserPane[]; /** Plain terminal panes with no Agent and no terminal-browser. */ terminalPanes: TerminalPane[]; /** Every Herdr pane id in visual order, so tabs can interleave Agents and other panes. */ paneOrder: string[]; ui: UiState; capabilities: AgentCapability[]; runtime: RuntimeInfo; seq: number }
 export type Entity = 'projects' | 'sessions' | 'panels' | 'agents' | 'messages' | 'runs' | 'backgroundTasks';
 /**

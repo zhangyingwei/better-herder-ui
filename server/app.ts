@@ -30,6 +30,7 @@ import { checkedLabel, normalizeLine, parseQuestionMenu, parseScreen, reviewing,
 import { parseClaudeInput, pastePlaceholder, previewClaudeInput, sameClaudeInput, switchModelPrompt, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
 import { VERSION } from './cli.js';
+import { discoverTeam, sameSession } from './weeco-runs.js';
 import type { AgentCapability, AgentKind, ArchivedProject, AnswerResponse, Message, PanelUi, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { agentAdapter } from './agents/index.js';
 import { dispatchAnswer } from './agents/answer-dispatch.js';
@@ -1233,6 +1234,12 @@ export async function createApp(options: AppOptions) {
     const ticket = randomBytes(24).toString('hex'); tickets.set(ticket, Date.now() + 30000); return { ticket };
   });
   app.get('/api/state', async () => { await source.refreshFresh(); return transportSnapshot(); });
+  // The team belongs to the lead conversation, not to the caller: the lead Agent
+  // is resolved from the live snapshot and members are bound by native session.
+  app.get<{ Querystring: { agentId?: string } }>('/api/weeco/team', async request => {
+    const lead = agent(request.query.agentId ?? '');
+    return { team: await discoverTeam(lead, snapshot()) };
+  });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: VERSION, persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
   /** Validate a full replacement list for the settings page. */
   async function rootList(value: unknown): Promise<string[]> {
@@ -2207,7 +2214,11 @@ export async function createApp(options: AppOptions) {
   });
   app.post<{ Params: { id: string } }>('/api/agents/:id/messages', async request => {
     const input = object(request.body), content = text(input.content, 100000).trim(), requestId = text(input.requestId, 128); if (!content || !requestId) fail('消息内容不能为空');
-    const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts, input.confirm === true])).digest('hex');
+    // A member surface can outlive the native session it was opened for. When the
+    // caller names the session it approved, a reused pane is refused before
+    // anything is admitted instead of delivering to the new occupant.
+    const expectedSession = optionalText(input.expectedSession, 4096);
+    const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts, input.confirm === true, expectedSession])).digest('hex');
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
     const result = (async () => {
@@ -2216,6 +2227,7 @@ export async function createApp(options: AppOptions) {
       // used to provide the same gap.
       await Promise.resolve();
       readyForQueue(); const target = agent(request.params.id);
+      if (expectedSession && !sameSession(expectedSession, target.sessionId)) fail('成员会话已变化，请重新打开团队', 409, 'session_mismatch');
       if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
       const owner = project(panel(target.panelId).projectId);
       const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
