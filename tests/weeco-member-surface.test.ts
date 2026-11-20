@@ -19,6 +19,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Agent, Panel, Session, TeamMemberView, TeamView } from '../shared/types.js';
 import { discoverTeam, resolveMemberClaim, weecoRunsRoot } from '../server/weeco-runs.js';
+import { teamCounts, teamGroups, teamMemberDuration, teamMemberStatus, visibleTeamGroups } from '../src/team-capsule.js';
 
 const LEAD = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
@@ -245,11 +246,12 @@ test('a claim refuses an unowned panel, an empty session and path-shaped run ids
 type Component = (props: Record<string, unknown>) => unknown;
 const compiled = new Map<string, Component>();
 
-async function component(name: 'MemberPanel' | 'TeamRoster'): Promise<Component> {
+async function component(name: 'MemberPanel' | 'TeamCapsule' | 'TeamCapsuleBody'): Promise<Component> {
   const cached = compiled.get(name);
   if (cached) return cached;
-  const filename = fileURLToPath(new URL(`../src/components/${name}.tsx`, import.meta.url));
-  assert.equal(existsSync(filename), true, `${name}.tsx exists`);
+  const source = name === 'TeamCapsuleBody' ? 'TeamCapsule' : name;
+  const filename = fileURLToPath(new URL(`../src/components/${source}.tsx`, import.meta.url));
+  assert.equal(existsSync(filename), true, `${source}.tsx exists`);
   const result = await build({
     entryPoints: [filename], bundle: true, write: false, platform: 'node', format: 'cjs',
     jsx: 'automatic', external: ['react', 'react/jsx-runtime'], loader: { '.css': 'empty' },
@@ -323,20 +325,32 @@ test('MemberPanel measures a finished member to its recorded end', async () => {
   assert.match(html, /1 小时 30 分/);
 });
 
-test('the team strip does not report a running clock for a team whose members all finished', async () => {
-  const TeamRoster = await component('TeamRoster');
+test('the team capsule body never turns an accepted end into a live clock, nor invents one', async () => {
+  const TeamCapsuleBody = await component('TeamCapsuleBody');
   const finished = memberView({
-    canRead: false,
-    identity: 'none',
+    key: 'finished',
+    name: '已结束成员',
+    state: 'closed',
     // Far in the past so a now-based duration is unmistakably fabricated.
     startedAt: '2020-01-01T00:00:00.000Z',
     endedAt: '2020-01-01T01:30:00.000Z',
-    lastActivityAt: '2020-01-01T01:30:00.000Z',
   });
-  const html = renderToStaticMarkup(createElement(TeamRoster as never, { team: teamView([finished]), onOpenMember: () => {} }));
-  assert.equal(html.includes('已运行'), false, 'no member is running, so the strip must not show a live elapsed time');
-  assert.match(html, /总用时 1 小时 30 分/, 'the total comes from the accepted end');
-  assert.equal(html.includes('0/1 进行中'), true);
+  const running = memberView({
+    key: 'running',
+    name: '运行中成员',
+    state: 'running',
+    startedAt: new Date(Date.now() - 90 * 60_000 - 30_000).toISOString(),
+    lastActivityAt: new Date().toISOString(),
+  });
+  const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {
+    team: teamView([finished, running]),
+    mobile: false,
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.match(html, /用时 1 小时 30 分/, 'a finished member measures to its accepted end');
+  assert.match(html, /已运行 1 小时 30 分/, 'a running member measures to now');
+  assert.equal(html.includes('总用时'), false, 'the capsule has no fabricated team total');
 });
 
 test('MemberPanel never treats an attempt start as a finish', async () => {
@@ -358,4 +372,165 @@ test('MemberPanel never treats an attempt start as a finish', async () => {
   }));
   assert.equal(html.includes('用时'), false);
   assert.equal(html.includes('已运行'), false);
+});
+
+// --- C: team capsule / roster overlay ---------------------------------------
+
+function capsuleTeam(): TeamView {
+  const at = '2026-11-20T09:20:00.000Z';
+  const ended = '2026-11-20T10:00:00.000Z';
+  return teamView([
+    memberView({ key: 'arch', name: '架构', state: 'running', startedAt: at }),
+    memberView({ key: 'backend', name: '后端', state: 'running', blocked: true, startedAt: at }),
+    memberView({ key: 'frontend', name: '前端', state: 'running', startedAt: at }),
+    memberView({ key: 'qa', name: '测试', state: 'submitted', startedAt: at, endedAt: ended }),
+    memberView({ key: 'accept', name: '验收', state: 'submitted', startedAt: at, endedAt: ended }),
+    memberView({ key: 'docs', name: '文档', state: 'submitted', startedAt: at, endedAt: ended }),
+    memberView({ key: 'ux', name: '交互', state: 'submitted', startedAt: at, endedAt: ended }),
+    memberView({ key: 'ops', name: '运维', state: 'failed', reason: '成员运行失败：构建步骤退出 1', startedAt: at, endedAt: ended }),
+    memberView({ key: 'security', name: '安全', state: 'closed', startedAt: at, endedAt: ended }),
+    memberView({ key: 'performance', name: '性能', state: 'closed', startedAt: at, endedAt: ended }),
+    memberView({ key: 'migration', name: '迁移', state: 'closed', startedAt: at, endedAt: ended }),
+    memberView({ key: 'release', name: '发布', state: 'closed', startedAt: at, endedAt: ended }),
+    memberView({ key: 'contract', name: '契约', identity: 'pane-only', canRead: false, agentId: undefined, reason: 'weeco 未记录这个成员的会话，无法绑定' }),
+    memberView({ key: 'observer', name: '观察员', identity: 'mismatch', canRead: false, agentId: undefined, reason: '成员会话已被另一个窗口占用，已停止绑定' }),
+  ]);
+}
+
+function stressTeam(): TeamView {
+  const states = ['running', 'submitted', 'closed', 'submitted', 'running', 'failed'] as const;
+  return teamView(Array.from({ length: 40 }, (_, index) => {
+    const state = states[index % states.length];
+    return memberView({
+      key: `member-${index + 1}`,
+      name: `成员${String(index + 1).padStart(2, '0')}`,
+      state,
+      blocked: index % 9 === 0,
+      ...(state === 'closed' ? { startedAt: '2026-11-20T09:00:00.000Z', endedAt: '2026-11-20T10:00:00.000Z' } : {}),
+      ...(state === 'failed' ? { reason: '成员运行失败' } : {}),
+    });
+  }));
+}
+
+test('the capsule partition is additive: every member lands in exactly one group', () => {
+  const team = capsuleTeam();
+  const counts = teamCounts(team);
+  assert.deepEqual(
+    { total: counts.total, active: counts.active, blocked: counts.blocked, failed: counts.failed, submitted: counts.submitted, closed: counts.closed, unknown: counts.unknown, unbound: counts.unbound, attention: counts.attention },
+    { total: 14, active: 2, blocked: 1, failed: 1, submitted: 4, closed: 4, unknown: 0, unbound: 2, attention: 2 },
+  );
+  assert.equal(teamGroups(team).map(group => group.key).join(','), 'attention,running,submitted,closed,unbound');
+  assert.equal(teamGroups(team).reduce((total, group) => total + group.members.length, 0), 14);
+  assert.equal(new Set(teamGroups(team).flatMap(group => group.members.map(member => member.key))).size, 14, 'no member is listed twice');
+});
+
+test('blocked outranks running, a closed team is closed, and an unbound member stays unbound', () => {
+  const team = capsuleTeam();
+  const byKey = new Map(team.members.map(member => [member.key, member]));
+  assert.equal(teamMemberStatus(byKey.get('backend')!).key, 'blocked');
+  assert.equal(teamMemberStatus(byKey.get('qa')!).key, 'submitted');
+  assert.equal(teamMemberStatus(byKey.get('contract')!).key, 'unbound');
+  const closed = { ...team, closed: true };
+  const closedByKey = new Map(closed.members.map(member => [member.key, member]));
+  assert.equal(teamMemberStatus(closedByKey.get('arch')!, true).key, 'closed');
+  assert.equal(teamMemberStatus(closedByKey.get('contract')!, true).key, 'unbound');
+});
+
+test('a submitted member without a recorded end gets no duration; lastActivityAt is never a finish', () => {
+  const member = memberView({
+    key: 'submitted',
+    state: 'submitted',
+    startedAt: '2026-11-20T09:00:00.000Z',
+    lastActivityAt: '2026-11-20T09:20:00.000Z',
+  });
+  assert.equal(teamMemberDuration(member, Date.parse('2026-11-20T10:00:00.000Z')), null);
+  const finished = memberView({ ...member, endedAt: '2026-11-20T10:00:00.000Z' });
+  assert.deepEqual(teamMemberDuration(finished, Date.parse('2026-11-20T10:30:00.000Z')), { label: '用时', value: '1 小时' });
+});
+
+test('the 40-member roster is complete and search finds member 39', () => {
+  const team = stressTeam();
+  const groups = teamGroups(team);
+  assert.equal(teamCounts(team).total, 40);
+  assert.equal(groups.reduce((total, group) => total + group.members.length, 0), 40);
+  const found = visibleTeamGroups(groups, 'all', '成员39');
+  assert.equal(found.reduce((total, group) => total + group.members.length, 0), 1);
+  assert.equal(found[0].members[0].key, 'member-39');
+});
+
+test('the capsule body renders all 14 rows, the submitted wording and the unbound reason', async () => {
+  const TeamCapsuleBody = await component('TeamCapsuleBody');
+  const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {
+    team: capsuleTeam(),
+    mobile: false,
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.equal((html.match(/data-member=/g) ?? []).length, 14);
+  assert.match(html, /已提交（等待验收）/);
+  assert.equal(html.includes('已完成'), false);
+  assert.match(html, /未绑定/);
+  assert.match(html, /weeco 未记录这个成员的会话，无法绑定/);
+  assert.match(html, /data-state="unbound"/);
+  assert.match(html, /data-state="blocked"/);
+});
+
+test('the capsule body keeps 40 rows in the DOM while the ended group starts collapsed', async () => {
+  const TeamCapsuleBody = await component('TeamCapsuleBody');
+  const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {
+    team: stressTeam(),
+    mobile: false,
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.equal((html.match(/data-member=/g) ?? []).length, 40, 'search and row identity must not depend on virtualization');
+  assert.match(html, /team-rows[^>]*hidden/);
+});
+
+test('a closed team is read-only and never says 运行中', async () => {
+  const TeamCapsuleBody = await component('TeamCapsuleBody');
+  const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {
+    team: { ...capsuleTeam(), closed: true },
+    mobile: false,
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.match(html, /团队已关闭 · 仅可查看状态/);
+  assert.equal(html.includes('运行中'), false);
+  assert.match(html, /已结束/);
+});
+
+test('a failed member without a session stays in attention instead of disappearing into unbound', () => {
+  const failed = memberView({
+    key: 'failed-orphan',
+    name: '失败成员',
+    identity: 'none',
+    canRead: false,
+    agentId: undefined,
+    state: 'failed',
+    reason: '成员运行失败',
+  });
+  const status = teamMemberStatus(failed);
+  assert.equal(status.key, 'failed');
+  assert.equal(status.group, 'attention');
+  const counts = teamCounts(teamView([failed]));
+  assert.equal(counts.failed, 1);
+  assert.equal(counts.attention, 1);
+  assert.equal(counts.unbound, 0);
+});
+
+test('the capsule itself is a dialog trigger with the additive summary', async () => {
+  const TeamCapsule = await component('TeamCapsule');
+  const html = renderToStaticMarkup(createElement(TeamCapsule as never, {
+    team: capsuleTeam(),
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.match(html, /data-team-ui/);
+  assert.match(html, /aria-haspopup="dialog"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /2<\/b> 进行中/);
+  assert.match(html, /1<\/b> 待处理/);
+  assert.match(html, /1<\/b> 失败/);
+  assert.match(html, /4<\/b> 待验收/);
 });

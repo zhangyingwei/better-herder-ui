@@ -67,7 +67,7 @@ export function MemberPanel(props: MemberPanelProps) {
   const duration = memberDuration(member);
   const teamName = team.title ?? team.runId;
   const reason = member.reason ?? (agent ? '成员的会话身份尚未验证。' : '成员的 Agent 当前不在线。');
-  const backLabel = `返回团队列表：${teamName}`;
+  const backLabel = `返回团队：${teamName}`;
 
   return <section className={`member-panel${mobile ? ' is-mobile' : ''}`} aria-label={`与 ${member.name} 的成员会话`}>
     <header className="member-panel-head">

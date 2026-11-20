@@ -191,7 +191,7 @@ function memberView(
   let reason: string | undefined;
   if (!canRead) {
     if (!session) reason = 'weeco 未记录这个成员的会话，无法绑定';
-    else if (identity === 'mismatch') reason = '成员 pane 已被另一个会话使用，已停止绑定';
+    else if (identity === 'mismatch') reason = '成员会话已被另一个窗口占用，已停止绑定';
     else if (identity === 'none') reason = '找不到这个成员的实时 Agent';
   } else if (!canSend) {
     if (closed) reason = '团队已结束';

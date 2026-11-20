@@ -85,6 +85,8 @@ export interface ConversationProps {
   onLoadEarlier?: () => Promise<void>;
   /** Two mounts of the same Agent (center and right rail) keep independent scroll positions. */
   scrollKey?: string;
+  /** Lead-only content pinned directly above the composer (the weeco team capsule). */
+  aboveComposer?: ReactNode;
 }
 
 type ComposerToken = { kind: 'mention' | 'command'; query: string; start: number; end: number };
@@ -2564,6 +2566,7 @@ function ConversationContent(props: ConversationProps) {
         <span className="cv-drop-copy"><strong>松开以添加附件</strong><span>图片和文件会先上传，再随消息发送</span></span>
       </div>
     </div>}
+    {props.aboveComposer}
     <Composer {...props} inputRef={inputRef} apiRef={composerApi} activeRun={activeRun} onComposerGrow={onComposerGrow} />
   </section>;
 }

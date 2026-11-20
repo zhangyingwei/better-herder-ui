@@ -160,7 +160,7 @@ test('members bind by session, never by a reused pane', async t => {
   const mismatch = byKey.get('mismatch')!;
   assert.equal(mismatch.identity, 'mismatch');
   assert.equal(mismatch.canRead, false);
-  assert.match(mismatch.reason ?? '', /pane 已被另一个会话使用/);
+  assert.match(mismatch.reason ?? '', /已被另一个窗口占用/);
   const missing = byKey.get('missing')!;
   assert.equal(missing.identity, 'none');
   assert.equal(missing.canRead, false);
