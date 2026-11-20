@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Agent, Panel, Session } from '../shared/types.js';
-import { discoverTeam, sameSession, weecoRunsRoot } from './weeco-runs.js';
+import { discoverTeam, resolveMemberClaim, sameSession, weecoRunsRoot } from './weeco-runs.js';
 
 const LEAD = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
@@ -31,8 +31,8 @@ const leadAgent = agent(LEAD_PANE, LEAD_PANEL, LEAD);
 const panel: Panel = { id: LEAD_PANEL, projectId: 'project', sessionId: 'session', title: 'Tab 1', branch: 'main', createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z' };
 const session: Session = { id: 'session', projectId: 'project', title: '工作区', branch: 'main', createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z' };
 
-function snapshot(agents: Agent[] = [leadAgent]) {
-  return { agents, panels: [panel], sessions: [session] };
+function snapshot(agents: Agent[] = [leadAgent], panels: Panel[] = [panel]) {
+  return { agents, panels, sessions: [session] };
 }
 
 async function fixture(t: TestContext) {
@@ -219,6 +219,45 @@ test('a member waiting for input or queueing is not sendable', async t => {
   assert.equal(team!.members[0].canSend, false);
   assert.equal(team!.members[0].blocked, true);
   assert.match(team!.members[0].reason ?? '', /等待审批/);
+});
+
+test('identical run mtimes cannot name a newest run and fail closed', async t => {
+  const root = await fixture(t);
+  const tie = new Date('2026-11-20T02:00:00.000Z');
+  await writeRun(root, 'a', run({}, { id: 'a' }), tie);
+  await writeRun(root, 'b', run({}, { id: 'b' }), tie);
+  assert.equal(await discoverTeam(leadAgent, snapshot(), root), null);
+});
+
+test('a member claim binds the run, member key and native session', async t => {
+  const root = await fixture(t);
+  await writeRun(root, 'r-test', run({ coder: { kind: 'claude', session: MEMBER, state: 'running' } }));
+  const live = agent(MEMBER_PANE, 'w1:t2', MEMBER);
+  const memberPanel: Panel = { ...panel, id: 'w1:t2', projectId: 'project' };
+  const claim = await resolveMemberClaim('r-test', 'coder', snapshot([leadAgent, live], [panel, memberPanel]), root);
+  assert.ok(claim);
+  assert.equal(claim!.agentId, MEMBER_PANE);
+  assert.equal(claim!.panelId, 'w1:t2');
+  assert.equal(claim!.session, MEMBER);
+  assert.equal(await resolveMemberClaim('../runs', 'coder', snapshot([leadAgent, live], [panel, memberPanel]), root), null);
+  assert.equal(await resolveMemberClaim('r-test', 'missing', snapshot([leadAgent, live], [panel, memberPanel]), root), null);
+});
+
+test('a member claim refuses a reused pane, closed run, dead lead and empty session', async t => {
+  const root = await fixture(t);
+  const live = agent(MEMBER_PANE, 'w1:t2', MEMBER);
+  await writeRun(root, 'reused', run({ coder: { kind: 'claude', pane_id: MEMBER_PANE, session: MEMBER, state: 'running' } }));
+  const replacement = agent(MEMBER_PANE, 'w1:t2', '44444444-4444-4444-8444-444444444444');
+  assert.equal(await resolveMemberClaim('reused', 'coder', snapshot([leadAgent, replacement]), root), null);
+  await writeRun(root, 'closed', run({ coder: { kind: 'claude', session: MEMBER, state: 'running' } }, { closed: true }));
+  assert.equal(await resolveMemberClaim('closed', 'coder', snapshot([leadAgent, live]), root), null);
+  await writeRun(root, 'dead-lead', run({ coder: { kind: 'claude', session: MEMBER, state: 'running' } }));
+  assert.equal(await resolveMemberClaim('dead-lead', 'coder', { ...snapshot([live]), agents: [live] }, root), null);
+  await writeRun(root, 'no-session', run({ coder: { kind: 'claude', session: '', state: 'running' } }));
+  assert.equal(await resolveMemberClaim('no-session', 'coder', snapshot([leadAgent, live]), root), null);
+  // Two live agents with the same session are ambiguous; do not guess.
+  const twin = agent('w1:p9', 'w1:t9', MEMBER);
+  assert.equal(await resolveMemberClaim('reused', 'coder', snapshot([leadAgent, live, twin]), root), null);
 });
 
 test('malformed and non-object run files are skipped', async t => {

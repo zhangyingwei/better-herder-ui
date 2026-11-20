@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate, AnimatePresence, motion, MotionConfig, useAnimationControls, useMotionValue, usePresence, useReducedMotion } from 'motion/react';
-import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, Project, RestoredArchive, Session, Snapshot, StateEvent, UiState, WorktreeListing } from '../shared/types';
+import type { Agent, AgentCapability, AnswerResponse, ArchivedProject, FileChange, FileEntry, Message, Panel, PendingMessage, Project, RestoredArchive, Run, Session, Snapshot, StateEvent, TeamMemberView, TeamView, UiState, WorktreeListing } from '../shared/types';
 import { DEFAULT_PANEL_UI } from '../shared/types';
 import type { ClaudePermissionMode } from '../shared/permission-modes';
 import { CLAUDE_PERMISSION_MODES } from '../shared/permission-modes';
@@ -31,7 +31,7 @@ import { usePaneBackDrag } from './use-pane-back-drag';
 import { useTabSwipe } from './use-tab-swipe';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
-import { readOfflineSends, saveOfflineSends } from './offline-queue';
+import { readOfflineSends, saveOfflineSends, type OfflineSend } from './offline-queue';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
 import { ProjectPicker } from './components/ProjectPicker';
 import { TitleMeta } from './components/TitleMeta';
@@ -63,11 +63,22 @@ import { SettingsPage } from './components/SettingsPage';
 import { NoticeStack, useNotices } from './components/Notices';
 import { RestoreNotice } from './components/RestoreNotice';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
-import { Conversation } from './components/Conversation';
+import { Conversation, type ConversationProps } from './components/Conversation';
+import { MemberPanel } from './components/MemberPanel';
+import { TeamRoster } from './components/TeamRoster';
 import { AgentInbox } from './components/AgentInbox';
 const Tools = lazy(() => import('./components/Tools').then(module => ({ default: module.Tools })));
 
 type Draft = { text: string; contexts: string[] };
+/** The identity every member write carries; the server re-reads run.json for it. */
+type MemberClaim = { runId: string; memberKey: string; expectedSession: string };
+/**
+ * The right rail's member conversation is transient: it lives only in this view
+ * and is captured with the native session the person approved. A reused pane
+ * can change the Agent behind the id; `expectedSession` is what the server
+ * compares against before admitting anything.
+ */
+type MemberTarget = MemberClaim & { leadAgentId: string; agentId: string; panelId: string; projectId: string };
 type SidebarView = 'projects' | 'agents' | 'archive';
 const emptyDraft: Draft = { text: '', contexts: [] };
 /**
@@ -471,6 +482,10 @@ export default function App() {
   // Every avatar click returns the desktop rail to its list, including from an open detail.
   const [subagentListRequest, setSubagentListRequest] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  /** The active lead conversation's open weeco team; null when it has none. */
+  const [team, setTeam] = useState<TeamView | null>(null);
+  /** A member conversation shown beside the lead; transient, never persisted. */
+  const [memberTarget, setMemberTarget] = useState<MemberTarget | null>(null);
   const [keepKeyboardOpen, setKeepKeyboardOpen] = useState(loadKeepKeyboard);
   function changeKeepKeyboard(next: boolean) { setKeepKeyboardOpen(next); saveKeepKeyboard(next); }
   const mobile = useIsMobile();
@@ -982,6 +997,57 @@ export default function App() {
   const detectedCapability = state?.capabilities.find(c => c.kind === agent?.kind);
   const capability = agent?.inputReady === false ? { ...(detectedCapability ?? { kind: agent.kind, name: agent.name, models: [], reasoning: [], commands: [], supportsSubagents: false }), available: false, reason: agent.readOnlyReason } : detectedCapability;
   const herdrConnected = connected && state?.runtime.status === 'ready';
+  // The team strip belongs to the lead conversation. Poll while it is open: the
+  // server resolves run.json against the same live snapshot, and a member's
+  // workflow state changes without any Agent event of its own.
+  useEffect(() => {
+    if (!authenticated || !agent || agent.parentAgentId) { setTeam(null); return; }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const result = await api<{ team: TeamView | null }>(`/api/weeco/team?agentId=${encodeURIComponent(agent.id)}`);
+        if (!cancelled) setTeam(result.team);
+      } catch { /* A team lookup must never break the conversation it decorates. */ }
+    };
+    void load();
+    const timer = window.setInterval(load, 4000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [authenticated, agent?.id, agent?.sessionId, agent?.parentAgentId]);
+  // The member surface is meaningful only while its lead, run and native session
+  // still match. Anything else closes it instead of offering a stale write path.
+  useEffect(() => {
+    if (!memberTarget) return;
+    if (memberTarget.leadAgentId !== agent?.id) { setMemberTarget(null); return; }
+    // A team that disappeared (closed, tied mtimes, lead unbound) must not keep
+    // a member surface alive; the next poll with a real team starts clean.
+    if (!team || team.runId !== memberTarget.runId) { setMemberTarget(null); return; }
+    const current = team.members.find(member => member.key === memberTarget.memberKey);
+    if (!current?.canRead || current.agentId !== memberTarget.agentId) setMemberTarget(null);
+  }, [agent?.id, team, memberTarget]);
+  // The rail can be closed from the topbar or by navigation; a member surface
+  // must never survive it and reappear on the next unrelated open.
+  useEffect(() => {
+    if (memberTarget && !panelUi.toolOpen) setMemberTarget(null);
+  }, [memberTarget, panelUi.toolOpen]);
+  const teamMember: TeamMemberView | undefined = memberTarget && team?.runId === memberTarget.runId
+    ? team.members.find(member => member.key === memberTarget.memberKey)
+    : undefined;
+  const memberAgent = memberTarget ? state?.agents.find(item => item.id === memberTarget.agentId && !item.parentAgentId) : undefined;
+  const memberPanel = memberTarget ? state?.panels.find(item => item.id === memberTarget.panelId) : undefined;
+  const memberProject = memberTarget ? state?.projects.find(item => item.id === memberTarget.projectId) : undefined;
+  // Pane ids are reused. Only the session captured when the member was opened
+  // may receive this surface's writes; the server checks the same field.
+  const memberSessionValid = Boolean(memberAgent && memberTarget && memberAgent.sessionId === memberTarget.expectedSession);
+  const memberUsable = Boolean(memberTarget && teamMember?.canRead && memberAgent && memberSessionValid && memberPanel && memberProject);
+  const memberBlockReason = memberTarget && !memberUsable
+    ? memberAgent && teamMember?.canRead && !memberSessionValid ? '成员会话已变化，请重新打开团队' : teamMember?.reason ?? '成员当前不可操作'
+    : '';
+  const memberMessages = useMemo(() => memberTarget && state ? state.messages.filter(message => message.agentId === memberTarget.agentId) : [], [state?.messages, memberTarget?.agentId]);
+  const memberRuns = useMemo(() => memberTarget && state ? state.runs.filter(run => run.agentId === memberTarget.agentId) : [], [state?.runs, memberTarget?.agentId]);
+  const memberPending = useMemo(() => memberTarget && state ? state.pending.filter(item => item.agentId === memberTarget.agentId) : [], [state?.pending, memberTarget?.agentId]);
+  const memberMentionTargets = useMemo(() => state && memberPanel && memberProject
+    ? buildMentionTargets({ projects: state.projects, panels: state.panels, agents: state.agents, runs: state.runs, currentProjectId: memberProject.id, currentPanelId: memberPanel.id })
+    : [], [state?.projects, state?.panels, state?.agents, state?.runs, memberPanel?.id, memberProject?.id]);
   // `queued` means Herdr has the Agent blocked on the reader, not working; the
   // session row marks it as waiting so a spinner never stands for a stale wait.
   const liveRuns = state?.runs.filter(r => ['running', 'queued'].includes(r.status) && state.agents.some(a => a.id === r.agentId && !a.parentAgentId)) ?? [];
@@ -1011,6 +1077,9 @@ export default function App() {
   }
   function patchPanelUi(patch: ToolUiInput) {
     if (panel) patchPanelUiFor(panel.id, patch);
+    // The member conversation is a transient mode of the rail: every other
+    // destination (files, subagents, background) or a close leaves it.
+    if (patch.toolTab !== undefined || patch.selectedFile !== undefined || patch.toolOpen === false) setMemberTarget(null);
   }
   // The Agent tab switch is this view's own move before it reaches the shared
   // default. Both ids are written so a later browser selection knows where to
@@ -1029,6 +1098,23 @@ export default function App() {
     if (entry && entry.kind !== 'agent') { patchPanelUi({ activePaneId: id }); return; }
     chooseAgent(id);
   }
+  /**
+   * Open a team member in the rail. The native session is captured now: a later
+   * pane reuse changes the Agent behind this id, and the server refuses writes
+   * to any session other than the one recorded here.
+   */
+  function openMember(key: string) {
+    if (!team || !agent || team.leadPaneId !== agent.id) return;
+    const member = team.members.find(item => item.key === key);
+    const live = member?.canRead && member.agentId
+      ? stateRef.current?.agents.find(item => item.id === member.agentId && !item.parentAgentId)
+      : undefined;
+    const tab = live ? stateRef.current?.panels.find(item => item.id === live.panelId) : undefined;
+    const owner = tab ? stateRef.current?.projects.find(item => item.id === tab.projectId) : undefined;
+    if (!member || !live?.sessionId || !tab || !owner) return;
+    patchPanelUi({ toolOpen: true });
+    setMemberTarget({ leadAgentId: agent.id, runId: team.runId, memberKey: key, agentId: live.id, panelId: tab.id, projectId: owner.id, expectedSession: live.sessionId });
+  }
   function closeTools() {
     if (!panelUi.toolOpen) return;
     if (!mobile) { patchPanelUi({ toolOpen: false }); return; }
@@ -1041,6 +1127,7 @@ export default function App() {
   }
   /** Local navigation into a conversation; the server copy is written separately. */
   function showPanel(next: Panel) {
+    setMemberTarget(null);
     setSwipedPanel('');
     setLocalSessionId(next.sessionId);
     setLocalPanelId(next.id);
@@ -1145,22 +1232,24 @@ export default function App() {
       ? (previous.includes(target) ? previous : [...previous, target])
       : previous.filter(id => id !== target));
   }
-  function changeDraft(next: Draft) {
-    if (!agent) return;
-    const key = agent.id;
-    const queued = offlineSends.get(key);
+  function changeDraftFor(target: string, next: Draft) {
+    const queued = offlineSends.get(target);
     // Editing means the user no longer wants the old text sent automatically.
     if (queued && !sameDraft(next, queued.draft)) {
-      offlineSends.delete(key);
+      offlineSends.delete(target);
       saveOfflineSends(offlineSends);
-      setOfflineQueueState(key, false);
+      setOfflineQueueState(target, false);
     }
-    sendIds.current.delete(key);
-    setDrafts(previous => ({ ...previous, [key]: next }));
-    clearTimeout(draftTimers.current.get(key));
-    draftTimers.current.set(key, setTimeout(() => { draftTimers.current.delete(key); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [key]: next } }) }).then(() => setDraftSyncError('')).catch(e => { setDraftSyncError(shouldReportDraftSyncError(e, navigator.onLine) ? `草稿未同步：${userErrorText(e)}` : ''); }); }, 250));
+    sendIds.current.delete(target);
+    setDrafts(previous => ({ ...previous, [target]: next }));
+    clearTimeout(draftTimers.current.get(target));
+    draftTimers.current.set(target, setTimeout(() => { draftTimers.current.delete(target); void api('/api/ui', { method: 'PATCH', body: JSON.stringify({ drafts: { [target]: next } }) }).then(() => setDraftSyncError('')).catch(e => { setDraftSyncError(shouldReportDraftSyncError(e, navigator.onLine) ? `草稿未同步：${userErrorText(e)}` : ''); }); }, 250));
   }
-  async function submitDraft(target: string, draft: Draft, requestId: string, confirm: boolean): Promise<void> {
+  function changeDraft(next: Draft) {
+    if (!agent) return;
+    changeDraftFor(agent.id, next);
+  }
+  async function submitDraft(target: string, draft: Draft, requestId: string, confirm: boolean, claim?: MemberClaim): Promise<void> {
     // A sent message leaves the composer the instant you send it: the round-trip must not hold the
     // draft hostage while the text still reads as typed. A failure puts it straight back below.
     const clearDraft = () => {
@@ -1173,7 +1262,7 @@ export default function App() {
     try {
       // Admission is fast; the timeout only matters when the page was frozen and fetch never
       // settles. It is treated as a network error, so the same requestId is retried later.
-      const accepted = await api<{ pendingId?: string }>(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}) }), timeoutMs: 30000 });
+      const accepted = await api<{ pendingId?: string }>(`/api/agents/${target}/messages`, { method: 'POST', body: JSON.stringify({ content: draft.text, contexts: draft.contexts, requestId, ...(confirm ? { confirm: true } : {}), ...(claim ? { expectedSession: claim.expectedSession, runId: claim.runId, memberKey: claim.memberKey } : {}) }), timeoutMs: 30000 });
       if (accepted?.pendingId) {
         const pendingId = accepted.pendingId;
         window.setTimeout(() => {
@@ -1195,7 +1284,7 @@ export default function App() {
       throw error;
     }
   }
-  async function sendTo(target: string, confirm = false, stored?: { draft: Draft; requestId: string }): Promise<void> {
+  async function sendTo(target: string, confirm = false, stored?: OfflineSend, claim = stored?.claim): Promise<void> {
     const draft = stored?.draft ?? draftsRef.current[target] ?? emptyDraft;
     const requestId = stored?.requestId ?? sendIds.current.get(target) ?? createRequestId();
     sendIds.current.set(target, requestId);
@@ -1203,13 +1292,13 @@ export default function App() {
     saveOfflineSends(offlineSends);
     setOfflineQueueState(target, false);
     try {
-      await submitDraft(target, draft, requestId, confirm);
+      await submitDraft(target, draft, requestId, confirm, claim);
       sendIds.current.delete(target);
     } catch (error) {
       if (isNetworkError(error) && (draft.text.trim() || draft.contexts.length)) {
         // Keep the same requestId so a reconnect can retry idempotently. The composer's
         // status line and the offline bar already say the message is waiting.
-        offlineSends.set(target, { draft, requestId });
+        offlineSends.set(target, { draft, requestId, ...(claim ? { claim } : {}) });
         saveOfflineSends(offlineSends);
         setOfflineQueueState(target, true);
       }
@@ -1243,7 +1332,15 @@ export default function App() {
           }
           try {
             await sendToRef.current(target, false, entry);
-          } catch {
+          } catch (error) {
+            // The member's pane now belongs to another session: the retry can
+            // never succeed, so drop it instead of hammering the server.
+            if ((error as { code?: unknown })?.code === 'session_mismatch') {
+              offlineSends.delete(target);
+              saveOfflineSends(offlineSends);
+              setOfflineQueueState(target, false);
+              continue;
+            }
             // Still offline: keep the entry and wait for the next online/reconnect event.
             if (navigator.onLine) break;
           }
@@ -1259,14 +1356,14 @@ export default function App() {
     };
   }, [authenticated, connected]);
   /** Store a pasted or picked attachment beside the project; the draft references it as a context path. */
-  async function uploadFile(target: string, file: File) {
+  async function uploadFile(target: string, file: File, claim?: MemberClaim) {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result ?? ''));
       reader.onerror = () => reject(reader.error ?? new Error('无法读取文件'));
       reader.readAsDataURL(file);
     });
-    const result = await api<{ path: string; relativePath: string }>(`/api/agents/${target}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, content_type: file.type, data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }) });
+    const result = await api<{ path: string; relativePath: string }>(`/api/agents/${target}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, content_type: file.type, data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), ...(claim ? { expectedSession: claim.expectedSession, runId: claim.runId, memberKey: claim.memberKey } : {}) }) });
     return result.relativePath;
   }
   /** A create route may answer with the Panel itself or wrap it; both are the same record. */
@@ -1582,13 +1679,82 @@ export default function App() {
     } catch (e) { reportError(userErrorText(e)); }
     finally { setRefreshing(false); }
   }
-  const openFile = useCallback((input: string, change?: FileChange) => {
-    if (!project) return;
-    const reference = previewReference(input, project.path);
+  /** A member conversation previews files in its own project, never the lead's. */
+  function openFileIn(targetProject: Project, input: string, change?: FileChange) {
+    const reference = previewReference(input, targetProject.path);
     const changeLine = change?.located !== false ? change?.hunks.find(hunk => hunk.newStart > 0)?.newStart : undefined;
     // The server decides whether the preview scope admits this path; never drop it here.
-    setPreview({ project, path: reference.path.replace(/^\.\//, ''), line: reference.line ?? changeLine, ...(change ? { change } : {}) });
+    setPreview({ project: targetProject, path: reference.path.replace(/^\.\//, ''), line: reference.line ?? changeLine, ...(change ? { change } : {}) });
+  }
+  const openFile = useCallback((input: string, change?: FileChange) => {
+    if (project) openFileIn(project, input, change);
   }, [project]);
+  /**
+   * One binding for both mounts of a conversation. The center panel and the
+   * right rail must send, answer, stop and configure through the same handlers;
+   * a member surface only adds the session it approved.
+   */
+  function conversationPropsFor(
+    targetAgent: Agent,
+    targetPanel: Panel,
+    targetProject: Project,
+    targetMessages: Message[],
+    targetRuns: Run[],
+    targetPending: PendingMessage[],
+    targetMentions: ReturnType<typeof buildMentionTargets>,
+    claim: MemberClaim | undefined,
+    keyboard: boolean,
+    member: boolean,
+  ): ConversationProps {
+    const guarded = claim ? { expectedSession: claim.expectedSession, runId: claim.runId, memberKey: claim.memberKey } : {};
+    const post = (path: string, body: Record<string, unknown> = {}) => api(path, { method: 'POST', body: JSON.stringify({ ...body, ...guarded }), timeoutMs: 30000 });
+    const targetCapability = targetAgent.inputReady === false
+      ? { ...(state?.capabilities.find(c => c.kind === targetAgent.kind) ?? { kind: targetAgent.kind, name: targetAgent.name, models: [], reasoning: [], commands: [], supportsSubagents: false }), available: false, reason: targetAgent.readOnlyReason }
+      : state?.capabilities.find(c => c.kind === targetAgent.kind);
+    return {
+      agent: targetAgent,
+      messages: targetMessages,
+      runs: targetRuns,
+      project: targetProject,
+      capability: targetCapability,
+      draft: drafts[targetAgent.id] ?? emptyDraft,
+      connected: herdrConnected,
+      offlineQueued: offlineQueued.includes(targetAgent.id),
+      draftSyncError,
+      keepKeyboardOpen: keyboard,
+      onDraft: next => changeDraftFor(targetAgent.id, next),
+      onSend: confirm => sendTo(targetAgent.id, confirm, undefined, claim),
+      onUploadFile: file => uploadFile(targetAgent.id, file, claim),
+      onStop: async runId => { await post(`/api/runs/${runId}/stop`, { expectedAgentId: targetAgent.id }); },
+      onRetry: async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); },
+      onAnswer: input => api<AnswerResponse>(`/api/agents/${targetAgent.id}/input`, { method: 'POST', body: JSON.stringify({ ...input, ...guarded }), timeoutMs: 30000 }),
+      pending: targetPending,
+      onPendingSend: async pendingId => { await post(`/api/agents/${targetAgent.id}/pending/${pendingId}/send`); },
+      onPendingSubmit: async pendingId => { await post(`/api/agents/${targetAgent.id}/pending/${pendingId}/submit`); },
+      onPendingClear: async pendingId => { await post(`/api/agents/${targetAgent.id}/pending/${pendingId}/clear`); },
+      onPendingReconcile: async pendingId => { await post(`/api/agents/${targetAgent.id}/pending/${pendingId}/reconcile`); },
+      onPendingDiscard: async pendingId => { await post(`/api/agents/${targetAgent.id}/pending/${pendingId}/discard`); },
+      onPendingClearResend: async pendingId => { await api(`/api/agents/${targetAgent.id}/pending/${pendingId}/clear-resend`, { method: 'POST', body: JSON.stringify(guarded), timeoutMs: 60000 }); },
+      onPendingSubmitResend: async pendingId => { await api(`/api/agents/${targetAgent.id}/pending/${pendingId}/submit-resend`, { method: 'POST', body: JSON.stringify(guarded), timeoutMs: 60000 }); },
+      onConfigure: patch => api(`/api/agents/${targetAgent.id}`, { method: 'PATCH', body: JSON.stringify({ ...patch, ...guarded }) }).then(() => undefined),
+      onCancelConfig: async () => { await api(`/api/agents/${targetAgent.id}/config`, { method: 'DELETE', body: JSON.stringify(guarded) }); },
+      onOpenFile: (path, change) => openFileIn(targetProject, path, change),
+      onOpenBackgroundTask: taskId => {
+        setBackgroundFocus({ agentId: targetAgent.id, taskId, at: Date.now() });
+        if (member) setMemberTarget(null);
+        patchPanelUi({ toolOpen: true, toolTab: 'background' });
+      },
+      backgroundTasks: state?.backgroundTasks ?? [],
+      searchFiles: query => api<FileEntry[]>(`/api/projects/${targetProject.id}/search?q=${encodeURIComponent(query)}`),
+      listProjectFiles: path => api<FileEntry[]>(`/api/projects/${targetProject.id}/files?path=${encodeURIComponent(path)}`),
+      suggestionsDismissed: state?.ui.suggestionsDismissed.includes(targetPanel.id) ?? true,
+      onDismissSuggestions: () => void updateUi({ suggestionsDismissed: [...(state?.ui.suggestionsDismissed ?? []), targetPanel.id] }),
+      onLoadEarlier: () => loadEarlier(targetAgent.id),
+      listCommands: listAgentCommands,
+      mentionTargets: targetMentions,
+      ...(member ? { scrollKey: `member:${targetAgent.id}` } : {}),
+    };
+  }
   // Absolute files live outside the project tree, so the rail has nowhere to reveal them.
   function revealFileInTools(path: string) {
     if (!panel || isExternalFilePath(path)) return;
@@ -2332,6 +2498,8 @@ export default function App() {
             onSelectPanel={id => { const target = sessionPanels.find(item => item.id === id); if (target) void selectPanel(target); }}
             onCreateConversation={() => void newConversation(session.id)}
           /> : panel && paneTabsVisible(panes) && <PaneTabs panes={panes} activeId={selectedPaneId} completionSeen={completionSeen} attentionSeen={attentionSeen} closingId={closingPaneId} onSelect={id => choosePane(id)} onCloseAgent={item => setClosingAgent(item)} onClosePane={item => setClosingPane(item)} />)}
+          {/* A team decorates its lead conversation only; other conversations never inherit it. */}
+          {team && agent && team.leadPaneId === agent.id && <TeamRoster team={team} onOpenMember={openMember} />}
           <div key={panel?.id ?? 'none'} className={`conversation-switch${tabSwitchId === panel?.id ? ' is-switching' : ''}`}>
           {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : cliOpen && agent && panel ? <TerminalPaneView key={`cli:${agent.id}`} pane={{ id: agent.id }} mobile={mobile} scrollWithKeys label={`${agent.name} 命令行`} back={{ label: '返回对话', onBack: () => patchPanelUi({ cliOpen: false }) }} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} project={project!} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClearResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onPendingSubmitResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onCancelConfig={async () => { await api(`/api/agents/${agent.id}/config`, { method: 'DELETE' }); }} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} mentionTargets={mentionTargets} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
           {/* The split switcher floats over the conversation, not in the header. */}
@@ -2353,7 +2521,7 @@ export default function App() {
           />}
         </div>
         </section>
-        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense> : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? (memberTarget && teamMember && memberAgent && memberPanel && memberProject ? <MemberPanel key={`${memberTarget.runId}:${memberTarget.memberKey}`} team={team!} member={memberUsable ? teamMember : { ...teamMember, canRead: false, reason: memberBlockReason }} agent={memberUsable ? memberAgent : undefined} conversation={conversationPropsFor(memberAgent, memberPanel, memberProject, memberMessages, memberRuns, memberPending, memberMentionTargets, memberTarget, false, true)} mobile={mobile} onExit={() => { setMemberTarget(null); closeTools(); }} /> : <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense>) : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && !narrowTools && toolsVisible && panel ? panelWidthFromRatio(panelRatio, workspaceWidthRef.current || panelWorkspaceWidth) : 0} onDismiss={dismiss} />

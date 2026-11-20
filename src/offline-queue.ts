@@ -2,9 +2,18 @@ import type { DraftLike } from './offline-send.js';
 
 const STORAGE_KEY = 'better-herdr-offline-sends';
 
+/** The member identity an offline send must still match when it is retried. */
+export interface OfflineClaim {
+  expectedSession: string;
+  runId: string;
+  memberKey: string;
+}
+
 export interface OfflineSend {
   draft: DraftLike;
   requestId: string;
+  /** A member send is retried only into the run/member/session the person approved. */
+  claim?: OfflineClaim;
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -39,7 +48,17 @@ export function readOfflineSends(storage: StorageLike | undefined = defaultStora
       const contexts = (draft as { contexts?: unknown }).contexts;
       if (typeof text !== 'string' || !Array.isArray(contexts) || contexts.some(item => typeof item !== 'string')) continue;
       if (typeof requestId !== 'string' || !requestId) continue;
-      entries.set(agentId, { draft: { text, contexts: contexts as string[] }, requestId });
+      const rawClaim = (value as { claim?: unknown }).claim;
+      let claim: OfflineClaim | undefined;
+      if (rawClaim && typeof rawClaim === 'object' && !Array.isArray(rawClaim)) {
+        const candidate = rawClaim as { expectedSession?: unknown; runId?: unknown; memberKey?: unknown };
+        if (typeof candidate.expectedSession === 'string' && candidate.expectedSession
+          && typeof candidate.runId === 'string' && candidate.runId
+          && typeof candidate.memberKey === 'string' && candidate.memberKey) {
+          claim = { expectedSession: candidate.expectedSession, runId: candidate.runId, memberKey: candidate.memberKey };
+        }
+      }
+      entries.set(agentId, { draft: { text, contexts: contexts as string[] }, requestId, ...(claim ? { claim } : {}) });
     }
     return entries;
   } catch {

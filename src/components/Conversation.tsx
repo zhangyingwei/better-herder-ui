@@ -83,6 +83,8 @@ export interface ConversationProps {
   suggestionsDismissed: boolean;
   onDismissSuggestions: () => void;
   onLoadEarlier?: () => Promise<void>;
+  /** Two mounts of the same Agent (center and right rail) keep independent scroll positions. */
+  scrollKey?: string;
 }
 
 type ComposerToken = { kind: 'mention' | 'command'; query: string; start: number; end: number };
@@ -1739,6 +1741,8 @@ type UserAnchor = HistoryAnchor & { index?: number };
 
 function ConversationContent(props: ConversationProps) {
   const { agent, messages, runs, connected, onOpenFile, suggestionsDismissed, onDismissSuggestions } = props;
+  // A second mount of the same Agent must not share the first mount's scroll.
+  const scrollKey = props.scrollKey ?? agent.id;
   const mobile = useIsMobile();
   const mobileRef = useRef(mobile); mobileRef.current = mobile;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1748,7 +1752,7 @@ function ConversationContent(props: ConversationProps) {
   const composerApi = useRef<ComposerHandle>(null);
   const [fileDrag, setFileDrag] = useState(false);
   const fileDragDepth = useRef(0);
-  const [initialScroll] = useState(() => readScroll(agent.id));
+  const [initialScroll] = useState(() => readScroll(scrollKey));
   const following = useRef(initialScroll?.following ?? true);
   const inFlight = useRef(new Set<string>());
   const [showLatest, setShowLatest] = useState(false);
@@ -2031,7 +2035,7 @@ function ConversationContent(props: ConversationProps) {
     paddingEnd: 18,
     initialRect: { width: 780, height: 768 },
     initialOffset: () => following.current ? rows.length * 182 : initialScroll?.top ?? scrollRef.current?.scrollTop ?? 0,
-    initialMeasurementsCache: measuredRows.get(agent.id),
+    initialMeasurementsCache: measuredRows.get(scrollKey),
     anchorTo: 'end',
     followOnAppend: following.current,
     scrollEndThreshold: 72,
@@ -2217,7 +2221,7 @@ function ConversationContent(props: ConversationProps) {
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    const saved = readScroll(agent.id);
+    const saved = readScroll(scrollKey);
     following.current = saved?.following ?? true;
     if (virtualized) {
       if (following.current) virtualizer.scrollToEnd();
@@ -2225,10 +2229,10 @@ function ConversationContent(props: ConversationProps) {
     } else scroller.scrollTop = following.current ? scroller.scrollHeight : saved?.top ?? 0;
     setShowLatest(!following.current && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 72);
     return () => {
-      saveScroll(agent.id, { top: scroller.scrollTop, following: following.current });
-      if (virtualized) measuredRows.set(agent.id, virtualizer.takeSnapshot());
+      saveScroll(scrollKey, { top: scroller.scrollTop, following: following.current });
+      if (virtualized) measuredRows.set(scrollKey, virtualizer.takeSnapshot());
     };
-  }, [agent.id, virtualized, virtualizer]);
+  }, [agent.id, scrollKey, virtualized, virtualizer]);
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -2468,7 +2472,7 @@ function ConversationContent(props: ConversationProps) {
         if (Math.abs(scroller.scrollTop - jumpLand.current) <= 2) {
           jumping.current = false;
           clearTimeout(jumpTimer.current);
-          saveScroll(agent.id, { top: scroller.scrollTop, following: following.current });
+          saveScroll(scrollKey, { top: scroller.scrollTop, following: following.current });
         }
       } else {
         following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 72;
@@ -2476,7 +2480,7 @@ function ConversationContent(props: ConversationProps) {
         if (scroller.scrollTop < 240 && Date.now() - lastLoadAt.current > 800) void loadEarlier();
         // Storage writes are synchronous; a scroll gesture does not need every frame persisted.
         const now = Date.now();
-        if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(agent.id, { top: scroller.scrollTop, following: following.current }); }
+        if (now - lastScrollSave.current > 120) { lastScrollSave.current = now; saveScroll(scrollKey, { top: scroller.scrollTop, following: following.current }); }
       }
       scheduleCapsule();
     }}>

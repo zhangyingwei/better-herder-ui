@@ -44,6 +44,32 @@ test('a typed message and its draft survive the outbox round-trip', async t => {
   assert.equal(restored.receipts[0].state, 'typed_not_submitted');
 });
 
+test('the native session each message was admitted for survives the outbox', async t => {
+  const root = await directory(t);
+  const path = join(root, 'outbox.json');
+  await writeOutbox(path, {
+    pending: [pending('a', 'queued', '2026-01-01T00:00:01.000Z')],
+    receipts: [],
+    identities: { a: 'session-a', ghost: 'session-ghost' },
+  });
+  const restored = await readOutbox(path);
+  assert.deepEqual(restored.identities, { a: 'session-a', ghost: 'session-ghost' });
+});
+
+test('malformed outbox identities are dropped without losing the queue', async t => {
+  const root = await directory(t);
+  const path = join(root, 'outbox.json');
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    pending: [pending('a', 'queued', '2026-01-01T00:00:01.000Z')],
+    receipts: [],
+    identities: { a: 'session-a', empty: '', numeric: 7 },
+  }));
+  const restored = await readOutbox(path);
+  assert.deepEqual(restored.pending.map(item => item.id), ['a']);
+  assert.deepEqual(restored.identities, { a: 'session-a' });
+});
+
 test('a missing or malformed outbox is an empty outbox, not a boot failure', async t => {
   const root = await directory(t);
   assert.deepEqual(await readOutbox(join(root, 'missing.json')), { pending: [], receipts: [] });

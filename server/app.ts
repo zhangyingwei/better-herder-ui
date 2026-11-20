@@ -30,8 +30,9 @@ import { checkedLabel, normalizeLine, parseQuestionMenu, parseScreen, reviewing,
 import { parseClaudeInput, pastePlaceholder, previewClaudeInput, sameClaudeInput, switchModelPrompt, type ClaudeInputState } from './claude-input.js';
 import { readOutbox, writeOutbox, type OutboxReceipt } from './outbox.js';
 import { VERSION } from './cli.js';
-import { discoverTeam, sameSession } from './weeco-runs.js';
-import type { AgentCapability, AgentKind, ArchivedProject, AnswerResponse, Message, PanelUi, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
+import { discoverTeam, resolveMemberClaim, sameSession, weecoRunsRoot } from './weeco-runs.js';
+import { SESSION_MISMATCH, verifyExpectedSession } from './member-identity.js';
+import type { AgentCapability, AgentKind, ArchivedProject, AnswerResponse, Message, PanelUi, PendingAgentConfig, PendingInput, PendingMessage, PreviewScope, Project, Session, SlashCommand, Snapshot, UiState, WorktreeListing, WorktreeSummary } from '../shared/types.js';
 import { agentAdapter } from './agents/index.js';
 import { dispatchAnswer } from './agents/answer-dispatch.js';
 import type { AnswerChoice } from './agents/types.js';
@@ -41,6 +42,10 @@ function fail(message: string, statusCode = 400, code?: string): never { throw O
 const TRUST_REQUIRED = '此目录尚未信任，请确认后添加信任。';
 function equal(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容无效'); return value as Record<string, unknown>; }
+/** DELETE bodies are optional; an absent body must stay equivalent to an empty claim. */
+function optionalObject(value: unknown): Record<string, unknown> {
+  return value === undefined || value === null ? {} : object(value);
+}
 function text(value: unknown, max = 10000) { if (typeof value !== 'string' || value.length > max) fail('文本内容无效或过长'); return value; }
 function previewScope(value: unknown): PreviewScope {
   if (value === 'project' || value === 'roots' || value === 'any') return value;
@@ -152,7 +157,7 @@ function attachmentName(value: unknown): { base: string; extension: string } {
     extension: /^\.[a-z\d]{1,10}$/.test(extension) ? extension : '',
   };
 }
-export interface AppOptions { dataDir: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
+export interface AppOptions { dataDir: string; /** Where weeco run records live; tests point this at a temp directory. */ weecoRunsRoot?: string; /** Roots that allow creating workspaces, folders and worktree destinations. Missing means "seed from settings or defaults". */ trustedRoots?: string[]; /** Roots used only by `previewScope === "roots"`. Missing means "seed from settings or defaults". */ previewRoots?: string[]; token?: string; staticDir?: string; allowedOrigins?: string[]; herdrSocket?: string; herdr?: HerdrTransport; capabilities?: AgentCapability[]; readTranscript?: ConstructorParameters<typeof HerdrService>[3]; /** Test seam for terminal-browser pane discovery. */ browserPaneDiscovery?: ConstructorParameters<typeof HerdrService>[4]; tls?: { cert: Buffer; key: Buffer }; /** Public root certificate offered at `/api/ca.crt`. */ caCertPath?: string; push?: PushService; /** `development` swaps the install artwork so dev and production home-screen icons differ. */ variant?: 'development' | 'production'; /** How long a new-path answer waits for the terminal to confirm delivery. Tests shorten it. */ answerVerifyMs?: number }
 
 /**
  * Install-time artwork is the only thing a phone keeps from the page after it is
@@ -172,6 +177,7 @@ const DEV_STATIC_ALIASES: Record<string, string> = {
 export async function createApp(options: AppOptions) {
   await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
   const outboxPath = join(options.dataDir, 'outbox.json');
+  const teamRunsRoot = options.weecoRunsRoot ?? weecoRunsRoot();
   const restoredOutbox = await readOutbox(outboxPath);
   const token = options.token || randomBytes(32).toString('hex');
   const csrf = createHash('sha256').update(`${token}:csrf`).digest('hex');
@@ -273,6 +279,8 @@ export async function createApp(options: AppOptions) {
   const pending = new Map<string, PendingMessage[]>();
   /** Native CLI identity each admitted message was queued for; pane ids can be reused. */
   const admittedIdentities = new Map<string, string>();
+  /** Native identity a queued model/effort change was admitted for; applied only to the same session. */
+  const pendingConfigSessions = new Map<string, string>();
   /**
    * A prompt typed in the workbench is shown as a user message as soon as it is handed
    * to the Agent, not when its native transcript copy appears. Once that row lands it is
@@ -313,13 +321,21 @@ export async function createApp(options: AppOptions) {
       return [{ requestId, hash: entry.hash, pendingId: entry.pendingId, expires: entry.expires, state: current?.state ?? entry.state ?? 'sent' }];
     });
   }
+  function outboxIdentities(): Record<string, string> | undefined {
+    const entries: Record<string, string> = {};
+    for (const item of outboxPending()) {
+      const session = admittedIdentities.get(item.id);
+      if (session) entries[item.id] = session;
+    }
+    return Object.keys(entries).length ? entries : undefined;
+  }
   function queueOutboxWrite() {
     if (outboxClosed) return;
     // Serialize writes: an overlapping rename of the same temp file could leave a corrupt
     // outbox, and an unreadable outbox degrades to an empty queue on the next boot.
     outboxWriting = outboxWriting
       .catch(() => undefined)
-      .then(() => writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts() }))
+      .then(() => { const identities = outboxIdentities(); return writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts(), ...(identities ? { identities } : {}) }); })
       .catch(error => console.error('outbox-save-failed', error instanceof Error ? error.message : error));
   }
   function scheduleOutboxSave() {
@@ -343,7 +359,7 @@ export async function createApp(options: AppOptions) {
       await outboxWriting.catch(() => undefined);
       if (!outboxDirty) break;
       outboxDirty = false;
-      try { await writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts() }); }
+      try { const identities = outboxIdentities(); await writeOutbox(outboxPath, { pending: outboxPending(), receipts: outboxReceipts(), ...(identities ? { identities } : {}) }); }
       catch (error) { console.error('outbox-save-failed', error instanceof Error ? error.message : error); }
     }
     if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = undefined; }
@@ -360,6 +376,12 @@ export async function createApp(options: AppOptions) {
       : stored;
     const list = pending.get(item.agentId) ?? []; list.push(item); pending.set(item.agentId, list);
     if (item.state === 'unconfirmed' || item.state === 'typed_not_submitted') hydrateProvisional(item);
+  }
+  // The outbox keeps the native session each message was admitted for. Without
+  // this, a restart plus a reused pane would deliver queued text to the wrong Agent.
+  for (const item of allPending()) {
+    const session = restoredOutbox.identities?.[item.id];
+    if (session) admittedIdentities.set(item.id, session);
   }
   for (const stored of restoredOutbox.receipts) {
     if (stored.expires <= Date.now()) continue;
@@ -820,7 +842,7 @@ export async function createApp(options: AppOptions) {
     });
   }
   type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue' | 'typed';
-  async function deliver(target: { id: string; kind?: string }, item: PendingMessage, options: { clearForeignDraft?: boolean } = {}): Promise<DeliveryOutcome> {
+  async function deliver(target: { id: string; kind?: string }, item: PendingMessage, options: { clearForeignDraft?: boolean; expectedSession?: string } = {}): Promise<DeliveryOutcome> {
     // The pane id survived, but the native conversation behind it did not: never deliver
     // text admitted for the previous Agent into a freshly started one.
     // Only a known, different native conversation is a replacement. An identity that was
@@ -841,6 +863,15 @@ export async function createApp(options: AppOptions) {
     }
     // A failed send recorded what was sitting in the box; only that exact text may be cleared.
     const failedDraft = item.draft;
+    // A claim refused inside the lock is a stale surface, not a failed delivery: keep the
+    // queue item exactly as the client left it while the 409 propagates.
+    const beforeDelivery = {
+      state: item.state,
+      error: item.error,
+      draft: item.draft,
+      blockedBy: item.blockedBy,
+      terminal: item.terminal,
+    };
     item.state = 'sending'; delete item.error; delete item.draft; delete item.blockedBy; delete item.terminal; publishPending();
     showProvisional(item);
     let gate: ClaudeGateBlock | null = null;
@@ -851,6 +882,10 @@ export async function createApp(options: AppOptions) {
     const currentTyped = () => typedDraft;
     try {
       await withAgentLock(target.id, async () => {
+        // The pane id can be reused between admission and delivery; the last check
+        // inside the shared TUI lock runs before any key or prompt is sent.
+        if (options.expectedSession) await source.refreshFresh();
+        verifyExpectedSession(options.expectedSession ?? '', snapshot().agents.find(agent => agent.id === target.id && !agent.parentAgentId)?.sessionId);
         // A change requested in the composer owns the prompt surface until it is applied.
         if (configBlocking(target.id)) throw Object.assign(new Error('模型设置正在应用，请稍后发送。'), { requeue: true });
         gate = await claudeSendGate(target, item);
@@ -902,6 +937,20 @@ export async function createApp(options: AppOptions) {
         }
       });
     } catch (error) {
+      if ((error as { code?: unknown }).code === 'session_mismatch') {
+        item.state = beforeDelivery.state;
+        if (beforeDelivery.error === undefined) delete item.error;
+        else item.error = beforeDelivery.error;
+        if (beforeDelivery.draft === undefined) delete item.draft;
+        else item.draft = beforeDelivery.draft;
+        if (beforeDelivery.blockedBy === undefined) delete item.blockedBy;
+        else item.blockedBy = beforeDelivery.blockedBy;
+        if (beforeDelivery.terminal === undefined) delete item.terminal;
+        else item.terminal = beforeDelivery.terminal;
+        dropProvisional(item);
+        publishPending();
+        throw error;
+      }
       if ((error as { requeue?: boolean }).requeue) {
         dropProvisional(item);
         item.state = 'queued'; delete item.error; delete item.draft; delete item.blockedBy; delete item.terminal; publishPending();
@@ -1039,24 +1088,40 @@ export async function createApp(options: AppOptions) {
     }
     return { confirmed: false };
   }
+  /**
+   * A queued model/effort change keeps the native session it was admitted for.
+   * The queue outlives the request, so the claim must travel with it; otherwise
+   * a pane reused in the meantime would receive the /model keystrokes.
+   */
+  function setConfigState(targetId: string, config: PendingAgentConfig | null, expectedSession = '') {
+    source.setPendingConfig(targetId, config);
+    if (config?.state === 'queued') {
+      if (expectedSession) pendingConfigSessions.set(targetId, expectedSession);
+      else pendingConfigSessions.delete(targetId);
+    } else {
+      pendingConfigSessions.delete(targetId);
+    }
+  }
   /** Apply a model/effort request now, or queue it until Herdr reports the Agent idle. */
-  async function applyConfig(targetId: string, requested: AgentConfigPatch): Promise<{ ok: boolean; queued?: boolean; confirmed?: boolean; error?: string }> {
+  async function applyConfig(targetId: string, requested: AgentConfigPatch, expectedSession = ''): Promise<{ ok: boolean; queued?: boolean; confirmed?: boolean; error?: string }> {
     const target = liveAgent(targetId);
     if (!target) return { ok: false, error: 'Agent 不存在或已退出' };
+    verifyExpectedSession(expectedSession, target.sessionId);
     const capability = capabilities.find(item => item.kind === target.kind);
     if (!capability?.available) return { ok: false, error: capability?.reason || '这个 Agent 当前不可用' };
     const resolved = resolveConfig(target.kind, capability, requested);
     if ('error' in resolved) return { ok: false, error: resolved.error };
     if (!['idle', 'done'].includes(target.status) || target.inputReady === false || target.pendingInput) {
+      verifyExpectedSession(expectedSession, liveAgent(target.id)?.sessionId);
       // Coalesce repeated selections; the next idle refresh applies the latest one.
-      source.setPendingConfig(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined });
+      setConfigState(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined }, expectedSession);
       return { ok: true, queued: true };
     }
     // The transcript/launch value is the current baseline; a queued request has not been sent yet.
     const plan = configCommands(target.kind, { model: target.model, reasoning: target.reasoning }, resolved);
     if (plan.error) return { ok: false, error: plan.error };
-    if (!plan.commands.length) { source.setPendingConfig(target.id, null); return { ok: true, queued: false, confirmed: true }; }
-    source.setPendingConfig(target.id, { ...requested, state: 'sending' });
+    if (!plan.commands.length) { setConfigState(target.id, null); return { ok: true, queued: false, confirmed: true }; }
+    setConfigState(target.id, { ...requested, state: 'sending' });
     let commands: string[] = [];
     try {
       await withAgentLock(target.id, async () => {
@@ -1065,6 +1130,7 @@ export async function createApp(options: AppOptions) {
         // let /model land in a turn that had just begun.
         await source.refreshFresh();
         const current = liveAgent(target.id);
+        verifyExpectedSession(expectedSession, current?.sessionId);
         if (!current || !['idle', 'done'].includes(current.status) || current.inputReady === false || current.pendingInput) {
           throw Object.assign(new Error('Agent 正在处理当前轮次'), { requeue: true });
         }
@@ -1080,25 +1146,29 @@ export async function createApp(options: AppOptions) {
         for (const command of commands) await submitAgentText(current, command);
       });
     } catch (error) {
+      if ((error as { code?: unknown }).code === 'session_mismatch') {
+        setConfigState(target.id, null);
+        throw error;
+      }
       if ((error as { requeue?: boolean }).requeue) {
-        source.setPendingConfig(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined });
+        setConfigState(target.id, { ...source.pendingConfig(target.id), ...requested, state: 'queued', error: undefined }, expectedSession);
         return { ok: true, queued: true };
       }
       const message = error instanceof Error ? error.message : '切换失败';
-      source.setPendingConfig(target.id, { ...requested, state: 'error', error: message });
+      setConfigState(target.id, { ...requested, state: 'error', error: message });
       return { ok: false, error: message };
     }
-    if (!commands.length) { source.setPendingConfig(target.id, null); return { ok: true, queued: false, confirmed: true }; }
+    if (!commands.length) { setConfigState(target.id, null); return { ok: true, queued: false, confirmed: true }; }
     const verified = await verifyConfig(target, requested, resolved, commands);
     if (verified.error) {
-      source.setPendingConfig(target.id, { ...requested, state: 'error', error: verified.error });
+      setConfigState(target.id, { ...requested, state: 'error', error: verified.error });
       return { ok: false, error: verified.error };
     }
     source.setModelState(target.id, {
       ...(requested.model !== undefined ? { model: resolved.model } : {}),
       ...(requested.reasoning !== undefined ? { reasoning: resolved.reasoning } : {}),
     });
-    source.setPendingConfig(target.id, null);
+    setConfigState(target.id, null);
     void source.refreshFresh();
     return { ok: true, queued: false, confirmed: verified.confirmed };
   }
@@ -1114,7 +1184,13 @@ export async function createApp(options: AppOptions) {
         if (config.state !== 'queued') continue;
         const target = current.agents.find(agent => agent.id === agentId && !agent.parentAgentId);
         if (!target || !['idle', 'done'].includes(target.status) || target.inputReady === false || target.pendingInput) continue;
-        await applyConfig(agentId, { model: config.model, reasoning: config.reasoning });
+        try {
+          // The claim captured when the change was queued, not the pane's current session.
+          await applyConfig(agentId, { model: config.model, reasoning: config.reasoning }, pendingConfigSessions.get(agentId) ?? '');
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'session_mismatch') throw error;
+          setConfigState(agentId, null);
+        }
         break;
       }
       for (const [agentId, list] of pending) {
@@ -1194,7 +1270,7 @@ export async function createApp(options: AppOptions) {
           ? '连接已断开，请稍后重试。'
           : '操作未完成，请稍后重试。';
     // Only our own stable codes cross the API; filesystem error codes stay internal.
-    const answerCodes = new Set(['prompt_changed', 'not_waiting', 'request_id_reused', 'answer_not_supported', 'answer_unknown']);
+    const answerCodes = new Set(['prompt_changed', 'not_waiting', 'request_id_reused', 'answer_not_supported', 'answer_unknown', 'session_mismatch']);
     const code = error.code === 'trust_required' || (typeof error.code === 'string' && answerCodes.has(error.code)) ? error.code : undefined;
     reply.code(status).send({ error: message, ...(code ? { code } : {}) });
   });
@@ -1226,6 +1302,35 @@ export async function createApp(options: AppOptions) {
       .header('Cache-Control', 'no-cache')
       .send(certificate);
   });
+  /**
+   * A member surface names its run and member key. Resolve that claim from
+   * run.json and the live snapshot before any agent/run route can admit a
+   * message, type an answer, stop a turn, change a model or write an attachment.
+   * The per-route expectedSession checks still re-run after a refresh and
+   * inside the Agent lock; this closes the window where the roster was up to
+   * one poll old and the pane had already been reused.
+   */
+  app.addHook('preHandler', async request => {
+    const url = request.url;
+    if (!url.startsWith('/api/agents/') && !url.startsWith('/api/runs/')) return;
+    if (request.method === 'GET' || request.method === 'HEAD') return;
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return;
+    const input = body as Record<string, unknown>;
+    const runId = optionalText(input.runId, 128);
+    const memberKey = optionalText(input.memberKey, 200);
+    if (!runId && !memberKey) return;
+    if (!runId || !memberKey) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    const claim = await resolveMemberClaim(runId, memberKey, snapshot(), teamRunsRoot);
+    const expectedSession = optionalText(input.expectedSession, 4096);
+    if (!claim || !sameSession(expectedSession, claim.session)) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    const params = request.params as Record<string, string> | undefined;
+    if (url.startsWith('/api/agents/') && params?.id && params.id !== claim.agentId) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    if (url.startsWith('/api/runs/')) {
+      const expectedAgentId = optionalText(input.expectedAgentId, 4096);
+      if (!expectedAgentId || expectedAgentId !== claim.agentId) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    }
+  });
   app.get('/api/session', async () => ({ csrf }));
   app.post('/api/logout', async () => ({ ok: true }));
   app.post('/api/events-ticket', async () => {
@@ -1238,7 +1343,7 @@ export async function createApp(options: AppOptions) {
   // is resolved from the live snapshot and members are bound by native session.
   app.get<{ Querystring: { agentId?: string } }>('/api/weeco/team', async request => {
     const lead = agent(request.query.agentId ?? '');
-    return { team: await discoverTeam(lead, snapshot()) };
+    return { team: await discoverTeam(lead, snapshot(), teamRunsRoot) };
   });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: VERSION, persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
   /** Validate a full replacement list for the settings page. */
@@ -1366,6 +1471,25 @@ export async function createApp(options: AppOptions) {
   function session(id: string) { const value = snapshot().sessions.find(s => s.id === id); if (!value) fail('工作区不存在或已关闭', 404); return value; }
   function panel(id: string) { const value = snapshot().panels.find(p => p.id === id); if (!value) fail('对话不存在或已关闭', 404); return value; }
   function agent(id: string) { const value = snapshot().agents.find(a => a.id === id && !a.parentAgentId); if (!value) fail('Agent 不存在或已退出', 404); return value; }
+  /**
+   * Refuse a stale member surface against the cached snapshot before `ready()` can
+   * refresh, call transport or write a file. The route checks again after the refresh
+   * and once more inside the per-Agent lock.
+   */
+  function verifySessionClaim(agentId: string, expectedSession: string) {
+    if (!expectedSession) return;
+    verifyExpectedSession(expectedSession, agent(agentId).sessionId);
+  }
+  /** A stop names both the run's Agent and its native session; either mismatch is a stale view. */
+  function verifyStopClaim(runAgentId: string, expectedAgentId: string, expectedSession: string) {
+    if (expectedAgentId && runAgentId !== expectedAgentId) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    verifyExpectedSession(expectedSession, snapshot().agents.find(item => item.id === runAgentId && !item.parentAgentId)?.sessionId);
+  }
+  /** Herdr run ids are `${agentId}:herdr-run:…`; a vanished run still names its owner. */
+  function runAgentFromId(runId: string) {
+    const marker = runId.indexOf(':herdr-run:');
+    return marker > 0 ? runId.slice(0, marker) : '';
+  }
   /** A project groups every session on one canonical checkout. */
   function sessionsOf(projectId: string) { return snapshot().sessions.filter(item => item.projectId === projectId); }
   /** The session an old project-scoped call should target: the active one, then the last used, then the newest. */
@@ -1469,6 +1593,7 @@ export async function createApp(options: AppOptions) {
       terminalSessions.close(item.id);
       for (const [key, entry] of terminalTickets) if (entry.paneId === item.id) terminalTickets.delete(key);
       source.clearAgentConfig(item.id);
+      pendingConfigSessions.delete(item.id);
       for (const message of pending.get(item.id) ?? []) sentAt.delete(message.id);
       if (pending.delete(item.id)) dropped = true;
     }
@@ -2115,38 +2240,57 @@ export async function createApp(options: AppOptions) {
   });
   app.patch<{ Params: { id: string } }>('/api/agents/:id', async request => {
     const input = object(request.body), patch: AgentConfigPatch = {};
+    const expectedSession = optionalText(input.expectedSession, 4096);
     if (input.model !== undefined) patch.model = text(input.model, 256);
     if (input.reasoning !== undefined) patch.reasoning = text(input.reasoning, 32);
     if (patch.model === undefined && patch.reasoning === undefined) fail('没有可应用的设置');
+    verifySessionClaim(request.params.id, expectedSession);
     await ready();
     const target = agent(request.params.id);
-    const result = await applyConfig(target.id, patch);
+    verifyExpectedSession(expectedSession, target.sessionId);
+    const result = await applyConfig(target.id, patch, expectedSession);
     if (!result.ok) fail(result.error || '设置未应用', 409);
     return result;
   });
   app.delete<{ Params: { id: string } }>('/api/agents/:id/config', async request => {
-    await ready(); const target = agent(request.params.id);
-    const config = source.pendingConfig(target.id);
-    if (!config) return { ok: true, cancelled: false };
-    // A change already being typed into the terminal cannot be recalled safely.
-    if (config.state === 'sending') fail('模型设置正在切换，请稍后再试。', 409);
-    source.setPendingConfig(target.id, null);
-    // Messages queued behind this change were waiting on it; let them move on now.
-    void drainPending();
-    return { ok: true, cancelled: true };
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
+    await ready();
+    const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
+    return withAgentLock(target.id, async () => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+      const config = source.pendingConfig(target.id);
+      if (!config) return { ok: true, cancelled: false };
+      // A change already being typed into the terminal cannot be recalled safely.
+      if (config.state === 'sending') fail('模型设置正在切换，请稍后再试。', 409);
+      source.setPendingConfig(target.id, null);
+      pendingConfigSessions.delete(target.id);
+      // Messages queued behind this change were waiting on it; let them move on now.
+      void drainPending();
+      return { ok: true, cancelled: true };
+    });
   });
   app.delete<{ Params: { id: string } }>('/api/agents/:id', async request => {
-    await ready(); const target = agent(request.params.id);
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
+    await ready();
+    const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const peers = snapshot().agents.filter(item => item.panelId === target.panelId && !item.parentAgentId);
     // Native behavior (verified 2026-11-10, herdr 0.9.3): closing a tab's only pane
     // deletes the whole workspace, exactly like closing the last tab. Keep the guard
     // until Herdr offers a way to close just the Agent and leave a shell behind.
     if (peers.length <= 1) fail('这是对话的最后一个 Agent，关闭会删除整个对话，请改为关闭对话', 409);
-    if (['running', 'queued'].includes(target.status) && object(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
-    await transport.call('pane.close', { pane_id: target.id });
+    if (['running', 'queued'].includes(target.status) && optionalObject(request.body).force !== true) fail('这个 Agent 正在运行，关闭会终止它的进程，请先确认', 409);
+    await withAgentLock(target.id, async () => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+      await transport.call('pane.close', { pane_id: target.id });
+    });
     terminalSessions.close(target.id);
     for (const [key, entry] of terminalTickets) if (entry.paneId === target.id) terminalTickets.delete(key);
     source.clearAgentConfig(target.id);
+    pendingConfigSessions.delete(target.id);
     for (const item of pending.get(target.id) ?? []) sentAt.delete(item.id);
     if (pending.delete(target.id)) publishPending();
     const activeId = preferences.ui.panels[target.panelId]?.activeAgentId;
@@ -2218,6 +2362,7 @@ export async function createApp(options: AppOptions) {
     // caller names the session it approved, a reused pane is refused before
     // anything is admitted instead of delivering to the new occupant.
     const expectedSession = optionalText(input.expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     const digest = createHash('sha256').update(JSON.stringify([request.params.id, content, input.contexts, input.confirm === true, expectedSession])).digest('hex');
     for (const [id, value] of submissions) if (value.expires <= Date.now()) submissions.delete(id);
     const previous = submissions.get(requestId); if (previous) { if (previous.hash !== digest) fail('这次发送与之前的请求冲突，请重试', 409); return previous.result; }
@@ -2226,43 +2371,54 @@ export async function createApp(options: AppOptions) {
       // admission updates that entry instead of running before it exists. The removed refresh
       // used to provide the same gap.
       await Promise.resolve();
-      readyForQueue(); const target = agent(request.params.id);
-      if (expectedSession && !sameSession(expectedSession, target.sessionId)) fail('成员会话已变化，请重新打开团队', 409, 'session_mismatch');
-      if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
-      const owner = project(panel(target.panelId).projectId);
-      const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
-      if (paths.length) {
-        const root = await resolveProjectPath(owner.path);
-        for (const path of paths) await validateProjectFile(root, path);
-      }
-      if (content.startsWith('/')) {
-        if (paths.length) fail('斜杠命令不能附带文件上下文，请先移除附件。');
-        const commands = await commandsFor(target.kind, await resolveProjectPath(owner.path));
-        const typed = parseTypedCommand(commands, content);
-        if (typed) {
-          const form = commandForm(typed.command, typed.argument);
-          if (form?.interaction === 'terminal') fail('这个命令需要在 Herdr 终端中完成。', 409);
-          if (form?.interaction === 'dialog') fail('请使用输入框下方的模型与思考强度选择器。', 409);
-          if (typed.command.danger && input.confirm !== true) fail('这个命令会清空或结束当前会话，请确认后再发送。', 409);
+      readyForQueue();
+      return withAgentLock(request.params.id, async () => {
+        // Legacy pane-only callers keep the fast admission path. A member surface named a
+        // native session, so read the current one under the lock instead of trusting the poll.
+        if (expectedSession) await source.refreshFresh();
+        const target = agent(request.params.id);
+        // The lock serializes this workbench's writes, but Herdr can still restart the
+        // native conversation underneath it: re-read the identity immediately before
+        // admitting, so a stale claim cannot enter the queue.
+        verifyExpectedSession(expectedSession, target.sessionId);
+        if (target.inputReady === false && target.status !== 'queued') fail(target.readOnlyReason || '这个 Agent 暂时不能接收消息', 409);
+        const owner = project(panel(target.panelId).projectId);
+        const paths = Array.isArray(input.contexts) ? input.contexts.map(p => text(p, 4096)).slice(0, 20) : [];
+        if (paths.length) {
+          const root = await resolveProjectPath(owner.path);
+          for (const path of paths) await validateProjectFile(root, path);
         }
-      }
-      const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
-      // Pane ids are reused: remember which native CLI conversation admitted this text so a
-      // recycled pane cannot receive a message meant for the previous conversation.
-      admittedIdentities.set(item.id, target.sessionId ?? '');
-      const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
-      publishPending();
-      // The admission receipt is written whenever the accepted message changes state, so a
-      // restart can answer the same requestId without admitting a second copy.
-      const receipt = submissions.get(requestId);
-      if (receipt) { receipt.pendingId = item.id; receipt.state = item.state; scheduleOutboxSave(); }
-      // Admission is the acknowledgement; delivery is an observable state of its own. Holding the
-      // HTTP request open until Herdr sees a working/blocked turn turned every slow or ambiguous
-      // start into a failed send the user could only clear by refreshing.
-      void drainPending();
-      // `state` is a moment-in-time snapshot and may already be 'sending'; `accepted` is the
-      // stable admission receipt. Clients use pendingId and the event stream for the rest.
-      return { ok: true, accepted: true, pendingId: item.id, state: item.state, queued: item.state === 'queued' || item.state === 'unconfirmed' };
+        if (content.startsWith('/')) {
+          if (paths.length) fail('斜杠命令不能附带文件上下文，请先移除附件。');
+          const commands = await commandsFor(target.kind, await resolveProjectPath(owner.path));
+          const typed = parseTypedCommand(commands, content);
+          if (typed) {
+            const form = commandForm(typed.command, typed.argument);
+            if (form?.interaction === 'terminal') fail('这个命令需要在 Herdr 终端中完成。', 409);
+            if (form?.interaction === 'dialog') fail('请使用输入框下方的模型与思考强度选择器。', 409);
+            if (typed.command.danger && input.confirm !== true) fail('这个命令会清空或结束当前会话，请确认后再发送。', 409);
+          }
+        }
+        const item: PendingMessage = { id: randomUUID(), agentId: target.id, panelId: target.panelId, text: content, contexts: paths, state: 'queued', createdAt: new Date().toISOString() };
+        // Pane ids are reused: remember which native CLI conversation admitted this text so a
+        // recycled pane cannot receive a message meant for the previous conversation. An Agent
+        // without a native session has no identity to persist; it must not inherit a stale one.
+        if (target.sessionId) admittedIdentities.set(item.id, target.sessionId);
+        else admittedIdentities.delete(item.id);
+        const list = pending.get(target.id) ?? []; list.push(item); pending.set(target.id, list);
+        publishPending();
+        // The admission receipt is written whenever the accepted message changes state, so a
+        // restart can answer the same requestId without admitting a second copy.
+        const receipt = submissions.get(requestId);
+        if (receipt) { receipt.pendingId = item.id; receipt.state = item.state; scheduleOutboxSave(); }
+        // Admission is the acknowledgement; delivery is an observable state of its own. Holding the
+        // HTTP request open until Herdr sees a working/blocked turn turned every slow or ambiguous
+        // start into a failed send the user could only clear by refreshing.
+        void drainPending();
+        // `state` is a moment-in-time snapshot and may already be 'sending'; `accepted` is the
+        // stable admission receipt. Clients use pendingId and the event stream for the rest.
+        return { ok: true, accepted: true, pendingId: item.id, state: item.state, queued: item.state === 'queued' || item.state === 'unconfirmed' };
+      });
     })();
     const submission = { hash: digest, result, expires: Date.now() + requestReceiptTtlMs };
     submissions.set(requestId, submission);
@@ -2274,7 +2430,10 @@ export async function createApp(options: AppOptions) {
   });
   // Send now: hand a queued message to an Agent that is still busy, instead of waiting for idle.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/send', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sending') fail('消息正在发送', 409);
@@ -2288,7 +2447,7 @@ export async function createApp(options: AppOptions) {
       await source.refreshFresh();
       return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
     }
-    const outcome = await deliver(target, item);
+    const outcome = await deliver(target, item, { expectedSession });
     if (outcome === 'requeue') {
       await source.refreshFresh();
       return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
@@ -2301,13 +2460,17 @@ export async function createApp(options: AppOptions) {
   // Send the failed message again: Enter for whatever the box already holds, or the original
   // text when the box is empty. Never a blind second copy and never a text-match dead end.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/submit', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sent') return { ok: true, state: 'sent' as const };
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state !== 'typed_not_submitted') fail('这条消息不在输入框中，不能补发。', 409);
     const outcome = await withAgentLock(target.id, async (): Promise<'submitted' | 'redeliver'> => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
       // Two clients can click 补发 together; the first Enter moves the item out of typed.
       if (!allPending().includes(item)) fail('消息不在队列中', 404);
       if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
@@ -2344,7 +2507,7 @@ export async function createApp(options: AppOptions) {
         await source.refreshFresh();
         return { ok: true, state: 'sent' as const };
       }
-      const delivered = await deliver(target, item);
+      const delivered = await deliver(target, item, { expectedSession });
       if (delivered === 'requeue') {
         await source.refreshFresh();
         return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
@@ -2359,13 +2522,17 @@ export async function createApp(options: AppOptions) {
   });
   // Clear only the exact text this pending message left behind; never a draft we cannot identify.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/clear', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'sent') fail('这条消息已经发送，不能再清空输入框。', 409);
     if (item.state !== 'typed_not_submitted') fail('这条消息不在输入框中，不能清空。', 409);
     const cleared = await withAgentLock(target.id, async () => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
       if (!allPending().includes(item)) fail('消息不在队列中', 404);
       if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
       const box = await readClaudeBox(target.id);
@@ -2387,14 +2554,17 @@ export async function createApp(options: AppOptions) {
   // Resend after replacing a draft this message did not leave behind. The user sees the
   // draft text in the UI and confirms; only that exact text is ever cleared.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/clear-resend', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     if (target.kind !== 'claude') fail('只有 Claude 会把未发送的内容留在输入框里。', 400);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sending') fail('消息正在发送', 409);
     if (item.state === 'sent') fail('这条消息已经发送。', 409);
     if (item.state !== 'error' || item.draft === undefined) fail('这条消息不需要清空输入框，请直接重新发送。', 409);
-    const outcome = await deliver(target, item, { clearForeignDraft: true });
+    const outcome = await deliver(target, item, { clearForeignDraft: true, expectedSession });
     if (outcome === 'requeue') {
       await source.refreshFresh();
       return { ok: true, state: 'queued' as const, queued: true, waitingForConfig: true };
@@ -2407,7 +2577,10 @@ export async function createApp(options: AppOptions) {
   // Send the draft first, then queue this message behind that turn. Only Enter is pressed;
   // the draft itself is never retyped and is never destroyed.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/submit-resend', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     if (target.kind !== 'claude') fail('只有 Claude 会把未发送的内容留在输入框里。', 400);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
@@ -2417,6 +2590,7 @@ export async function createApp(options: AppOptions) {
     const live = snapshot().agents.find(entry => entry.id === target.id);
     if (!live || !['idle', 'done'].includes(live.status) || live.inputReady === false) fail('Agent 正在处理当前轮次，等它空闲后再试。', 409);
     await withAgentLock(target.id, async () => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
       if (!allPending().includes(item)) fail('消息不在队列中', 404);
       if (item.state !== 'error' || item.draft === undefined) fail('这条消息状态已变化，请刷新后重试。', 409);
       const box = await readClaudeBox(target.id);
@@ -2448,7 +2622,10 @@ export async function createApp(options: AppOptions) {
   });
   // Recheck an uncertain delivery without sending it again.
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/reconcile', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const item = (pending.get(target.id) ?? []).find(entry => entry.id === request.params.pendingId);
     if (!item) fail('消息不在队列中', 404);
     if (item.state === 'sent') return { ok: true, state: 'sent' as const };
@@ -2456,20 +2633,29 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'queued') return { ok: true, state: 'queued' as const };
     if (item.state === 'error') return { ok: true, state: 'error' as const, message: item.error || '发送失败' };
     if (item.state === 'typed_not_submitted') return { ok: true, state: 'typed_not_submitted' as const, message: item.error || TYPED_NOT_SUBMITTED_ERROR };
-    await source.refreshFresh();
-    if (landedNow(item)) {
+    // Checking delivery reads the pane and may dismiss the model-switch modal; hold the
+    // shared TUI lock so a second client cannot type while this probe names the session.
+    const reconciled = await withAgentLock(target.id, async (): Promise<{ kind: 'sent' } | { kind: 'box'; box: ClaudeBox }> => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+      await source.refreshFresh();
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+      if (landedNow(item)) return { kind: 'sent' };
+      // The transcript lagging is not the only reason a send stays unconfirmed: Claude can hold
+      // the prompt in its box when the typed Enter was lost. The message then never left, so
+      // offer 补发 instead of the same dead end. No text comparison: the box was empty right
+      // before this send typed into it, so whatever draft is there belongs to this message.
+      let box = await readClaudeBox(target.id);
+      if ((box.state.kind === 'unreadable' || box.state.kind === 'none') && switchModelPrompt(box.raw)) {
+        if (await resolveSwitchModelPrompt(target)) box = await readClaudeBox(target.id);
+      }
+      return { kind: 'box', box };
+    });
+    if (reconciled.kind === 'sent') {
       item.state = 'sent'; delete item.error; sentAt.set(item.id, Date.now());
       publishPending(); markProvisionalSent(item);
       return { ok: true, state: 'sent' as const };
     }
-    // The transcript lagging is not the only reason a send stays unconfirmed: Claude can hold
-    // the prompt in its box when the typed Enter was lost. The message then never left, so
-    // offer 补发 instead of the same dead end. No text comparison: the box was empty right
-    // before this send typed into it, so whatever draft is there belongs to this message.
-    let box = await readClaudeBox(target.id);
-    if ((box.state.kind === 'unreadable' || box.state.kind === 'none') && switchModelPrompt(box.raw)) {
-      if (await resolveSwitchModelPrompt(target)) box = await readClaudeBox(target.id);
-    }
+    const box = reconciled.box;
     if (box.state.kind === 'draft') {
       item.state = 'typed_not_submitted'; item.error = TYPED_NOT_SUBMITTED_ERROR;
       item.draft = previewClaudeInput(box.state.content); delete item.blockedBy;
@@ -2481,7 +2667,10 @@ export async function createApp(options: AppOptions) {
     return { ok: true, state: 'unconfirmed' as const, message: item.error };
   });
   app.post<{ Params: { id: string; pendingId: string } }>('/api/agents/:id/pending/:pendingId/discard', async request => {
+    const expectedSession = optionalText(optionalObject(request.body).expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const list = pending.get(target.id) ?? [];
     const index = list.findIndex(entry => entry.id === request.params.pendingId);
     if (index < 0) fail('消息不在队列中', 404);
@@ -2490,6 +2679,7 @@ export async function createApp(options: AppOptions) {
     if (item.state === 'typed_not_submitted') {
       // Deleting the warning must not leave the text in the TUI to merge with the next send.
       await withAgentLock(target.id, async () => {
+        verifyExpectedSession(expectedSession, agent(target.id).sessionId);
         if (!list.includes(item)) fail('消息不在队列中', 404);
         if (item.state !== 'typed_not_submitted') fail('这条消息状态已变化，请刷新后重试。', 409);
         await discardTypedItem(target, item);
@@ -2762,9 +2952,10 @@ export async function createApp(options: AppOptions) {
    * checks, a receipt, a per-Agent lock and post-send verification; without it every branch
    * keeps the legacy behaviour, including the immediate answered marker.
    */
-  async function answerQuestion(agentId: string, parsed: ParsedAnswer, opts: { newPath: boolean; promptId: string; requestId: string; contentKey: string; questionIndex?: number }): Promise<AnswerResponse | { ok: true }> {
+  async function answerQuestion(agentId: string, parsed: ParsedAnswer, opts: { newPath: boolean; promptId: string; requestId: string; contentKey: string; questionIndex?: number; expectedSession?: string }): Promise<AnswerResponse | { ok: true }> {
     const { keys, text: answer, option, cancel = false, toggle = false, submit = false, answered: answeredIndex } = parsed;
     await ready(); await source.refreshFresh(); const target = agent(agentId);
+    verifyExpectedSession(opts.expectedSession ?? '', target.sessionId);
     if (!target.pendingInput) fail('Agent 当前不在等待回答', 409, opts.newPath ? 'not_waiting' : undefined);
     const pending = target.pendingInput;
     // One fresh frame anchors identity, the content key verification compares, and the
@@ -2998,6 +3189,7 @@ export async function createApp(options: AppOptions) {
   }
   app.post<{ Params: { id: string } }>('/api/agents/:id/input', async request => {
     const input = object(request.body);
+    const expectedSession = optionalText(input.expectedSession, 4096);
     const raw = input.keys === undefined ? [] : Array.isArray(input.keys) ? input.keys : fail('按键格式不正确');
     const keys = raw.filter((key): key is string => typeof key === 'string' && answerKeys.has(key));
     if (keys.length !== raw.length) fail('包含不支持的按键');
@@ -3035,14 +3227,19 @@ export async function createApp(options: AppOptions) {
     };
     // A key press can target a screen no question describes (a model-switch dialog, a picker):
     // the failed message carries its frame, and the same card that renders a question shows it.
+    verifySessionClaim(request.params.id, expectedSession);
     if (keys.length && !answer.trim() && option === undefined && !cancel && !toggle && !submit) {
       await ready(); await source.refreshFresh();
       const target = agent(request.params.id);
+      verifyExpectedSession(expectedSession, target.sessionId);
       if (!snapshot().agents.find(entry => entry.id === target.id)?.pendingInput) {
         const pendingId = input.pendingId === undefined ? '' : text(input.pendingId, 64);
         const item = pendingId ? (pending.get(target.id) ?? []).find(entry => entry.id === pendingId) : undefined;
         if (item?.terminal !== undefined) {
-          await withAgentLock(target.id, () => transport.call('agent.send_keys', { target: target.id, keys }, 5000));
+          await withAgentLock(target.id, async () => {
+            verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+            await transport.call('agent.send_keys', { target: target.id, keys }, 5000);
+          });
           await new Promise(resolve => setTimeout(resolve, 180));
           const frame = await readAgentScreen(target.id, 'visible').catch(() => '');
           const screen = frame.replace(/\s+$/, '').split('\n').slice(-40).join('\n');
@@ -3055,9 +3252,9 @@ export async function createApp(options: AppOptions) {
         }
       }
     }
-    if (!requestId) return answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '', contentKey: '' });
+    if (!requestId) return withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: false, promptId: '', requestId: '', contentKey: '', expectedSession }));
     // ONE REQUEST ID, ONE PAYLOAD. A different payload under the same id is refused, never sent.
-    const digest = createHash('sha256').update(JSON.stringify([request.params.id, promptId, contentKey, answeredIndex ?? null, requestQuestionIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify([request.params.id, expectedSession, promptId, contentKey, answeredIndex ?? null, requestQuestionIndex ?? null, option ?? null, toggle, submit, cancel, keys, answer])).digest('hex');
     for (const [id, value] of answers) if (value.expires <= Date.now()) answers.delete(id);
     const key = answerKey(request.params.id, requestId);
     const previous = answers.get(key);
@@ -3072,7 +3269,7 @@ export async function createApp(options: AppOptions) {
     }
     // Write the receipt before anything can reach the terminal.
     const submission: AnswerSubmission = { digest, expires: Date.now() + answerReceiptTtl, result: Promise.resolve({ ok: true } as const) };
-    const result = withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: true, promptId, requestId, contentKey, ...(requestQuestionIndex === undefined ? {} : { questionIndex: requestQuestionIndex as number }) }));
+    const result = withAgentLock(request.params.id, () => answerQuestion(request.params.id, parsed, { newPath: true, promptId, requestId, contentKey, expectedSession, ...(requestQuestionIndex === undefined ? {} : { questionIndex: requestQuestionIndex as number }) }));
     submission.result = result;
     answers.set(key, submission);
     result.then(
@@ -3087,10 +3284,13 @@ export async function createApp(options: AppOptions) {
   // Pasted or picked files: store them beside the project and hand back the path the
   // prompt should mention. Herdr's prompt channel is text-only, so the Agent reads the file.
   app.post<{ Params: { id: string } }>('/api/agents/:id/attachments', { bodyLimit: Math.ceil(maxAttachmentBytes / 3) * 4 + 1024 * 1024 }, async request => {
+    const input = object(request.body);
+    const expectedSession = optionalText(input.expectedSession, 4096);
+    verifySessionClaim(request.params.id, expectedSession);
     await ready(); const target = agent(request.params.id);
+    verifyExpectedSession(expectedSession, target.sessionId);
     const owner = project(panel(target.panelId).projectId);
     if (!owner.path) fail('项目没有可用目录，无法保存附件', 409);
-    const input = object(request.body);
     const encoded = text(input.data_base64, Math.ceil(maxAttachmentBytes / 3) * 4 + 8);
     const data = Buffer.from(encoded, 'base64');
     if (!data.length) fail('附件内容为空');
@@ -3102,22 +3302,53 @@ export async function createApp(options: AppOptions) {
     const claimedImage = imageTypes.has(String(input.content_type ?? '')) || imageExtensions.has(extension);
     if (!image && claimedImage) fail('图片内容与格式不匹配，只支持 PNG、JPEG、GIF 或 WebP 图片');
     const directory = join(owner.path, attachmentDirectory);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     const path = join(directory, `${stamp}-${randomUUID().slice(0, 8)}-${base}${image ? `.${attachmentExtensions[image]}` : extension}`);
-    await writeFile(path, data, { mode: 0o600 });
+    // The file must not outlive the native session it was uploaded for: hold the TUI
+    // lock and re-read the identity immediately before the first filesystem write.
+    await withAgentLock(target.id, async () => {
+      verifyExpectedSession(expectedSession, agent(target.id).sessionId);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(path, data, { mode: 0o600 });
+    });
     // The composer references the file by its project-relative path so a message
     // carries it as a context file instead of pasting it into the prompt text.
     return { ok: true, path, relativePath: normalizeRelativePath(relative(owner.path, path)) };
   });
   app.post<{ Params: { id: string } }>('/api/runs/:id/stop', async request => {
     const runId = request.params.id;
+    const input = optionalObject(request.body);
+    const expectedAgentId = optionalText(input.expectedAgentId, 4096);
+    const expectedSession = optionalText(input.expectedSession, 4096);
+    // A cached stop must not answer a different member surface: validate the claim
+    // before touching the shared in-flight result.
+    const claimedRun = snapshot().runs.find(r => r.id === runId);
+    if (claimedRun) verifyStopClaim(claimedRun.agentId, expectedAgentId, expectedSession);
+    else {
+      const owner = runAgentFromId(runId);
+      if (owner) verifyStopClaim(owner, expectedAgentId, expectedSession);
+    }
     for (const [id, value] of stoppingRuns) if (value.expires <= Date.now()) stoppingRuns.delete(id);
     const pending = stoppingRuns.get(runId); if (pending) return pending.result;
     const result = (async () => {
-      await ready(); const run = snapshot().runs.find(r => r.id === runId); if (!run) fail('运行状态已变化，请刷新后重试', 404);
+      await ready(); const run = snapshot().runs.find(r => r.id === runId);
+      if (!run) {
+        // The run id changed with the native session, but it still names the Agent the
+        // caller meant: a stale member surface gets 409 instead of a misleading 404.
+        const owner = runAgentFromId(runId);
+        if (owner) verifyStopClaim(owner, expectedAgentId, expectedSession);
+        fail('运行状态已变化，请刷新后重试', 404);
+      }
+      // `ready()` refreshed the snapshot; the run's Agent and session must still be
+      // the ones the caller saw, even when the run has already settled.
+      verifyStopClaim(run.agentId, expectedAgentId, expectedSession);
       if (!['running', 'queued'].includes(run.status)) return { ok: true, alreadySettled: true };
-      agent(run.agentId); await transport.call('agent.send_keys', { target: run.agentId, keys: ['ctrl+c'] }); await source.refreshFresh(); return { ok: true };
+      agent(run.agentId);
+      await withAgentLock(run.agentId, async () => {
+        verifyStopClaim(run.agentId, expectedAgentId, expectedSession);
+        await transport.call('agent.send_keys', { target: run.agentId, keys: ['ctrl+c'] });
+      });
+      await source.refreshFresh(); return { ok: true };
     })();
     stoppingRuns.set(runId, { result, expires: Date.now() + 30000 }); return result;
   });
@@ -3384,6 +3615,7 @@ export async function createApp(options: AppOptions) {
       terminalSessions.close(agent.id);
       for (const [key, entry] of terminalTickets) if (entry.paneId === agent.id) terminalTickets.delete(key);
       source.clearAgentConfig(agent.id);
+      pendingConfigSessions.delete(agent.id);
       for (const item of pending.get(agent.id) ?? []) { sentAt.delete(item.id); admittedIdentities.delete(item.id); }
       if (pending.delete(agent.id)) dropped = true;
     }

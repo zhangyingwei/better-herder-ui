@@ -25,6 +25,21 @@ test('a queued send survives a reload with its draft and request id', () => {
   ]]);
 });
 
+test('a member retry keeps the run, member and native session it was approved for', () => {
+  const store = storage();
+  const entries = new Map<string, OfflineSend>([
+    ['member-pane', { draft: { text: '继续', contexts: [] }, requestId: 'request-2', claim: { expectedSession: 'session-2', runId: 'r-2', memberKey: 'coder' } }],
+  ]);
+  saveOfflineSends(entries, store);
+  const restored = readOfflineSends(store);
+  assert.deepEqual(restored.get('member-pane')?.claim, { expectedSession: 'session-2', runId: 'r-2', memberKey: 'coder' });
+});
+
+test('a malformed claim falls back to the unguarded entry', () => {
+  const store = storage({ 'better-herdr-offline-sends': JSON.stringify([['agent', { draft: { text: 'x', contexts: [] }, requestId: 'x', claim: { expectedSession: 7 } }]]) });
+  assert.equal(readOfflineSends(store).get('agent')?.claim, undefined);
+});
+
 test('malformed persistence is ignored instead of breaking boot', () => {
   assert.equal(readOfflineSends(storage({ 'better-herdr-offline-sends': '{not json' })).size, 0);
   assert.equal(readOfflineSends(storage({ 'better-herdr-offline-sends': JSON.stringify([['agent', { draft: { text: 1, contexts: [] }, requestId: 'x' }]]) })).size, 0);

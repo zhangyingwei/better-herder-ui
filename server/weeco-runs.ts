@@ -144,6 +144,9 @@ function chooseRun(records: Array<{ mtimeMs: number; dir: string; run: WeecoRunR
   });
   if (!candidates.length) return null;
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Identical mtimes cannot name the newest run. Fail closed: showing one of
+  // them would let a write land in a team the person did not choose.
+  if (candidates.length > 1 && candidates[0].mtimeMs === candidates[1].mtimeMs) return null;
   return { selected: candidates[0], ambiguous: candidates.length > 1 };
 }
 
@@ -218,6 +221,62 @@ function memberView(
     ...(lastActivityAt ? { lastActivityAt } : {}),
     ...(acceptedAt ? { endedAt: acceptedAt } : {}),
   };
+}
+
+/** A write path's proof that this Agent is the member the caller opened. */
+export interface MemberClaim {
+  runId: string;
+  memberKey: string;
+  agentId: string;
+  panelId: string;
+  projectId: string;
+  /** The member's native session, compared to the caller's claim. Never sent to clients. */
+  session: string;
+}
+
+/**
+ * Re-read one run.json and bind `memberKey` to the live Agent whose native
+ * session it recorded. This is the server-side half of the member surface:
+ * a pane id captured a moment ago is not proof, only the session is. Any
+ * ambiguity (closed run, dead lead, empty session, reused pane, two matches)
+ * returns null and the caller refuses the write.
+ */
+export async function resolveMemberClaim(
+  runId: string,
+  memberKey: string,
+  snapshot: TeamSnapshot,
+  root = weecoRunsRoot(),
+): Promise<MemberClaim | null> {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(runId) || runId === '.' || runId === '..') return null;
+  if (!memberKey || memberKey.length > 200) return null;
+  let run: WeecoRunRecord;
+  try {
+    const parsed = JSON.parse(await readFile(join(root, runId, 'run.json'), 'utf8')) as WeecoRunRecord;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    run = parsed;
+  } catch {
+    return null;
+  }
+  if (run.closed === true) return null;
+  const leadPaneId = stringValue(run.lead_pane);
+  const leadSession = stringValue(run.lead_session);
+  const lead = snapshot.agents.find(agent => agent.id === leadPaneId && !agent.parentAgentId);
+  if (!lead || !sameSession(leadSession, lead.sessionId)) return null;
+  const members = run.members && typeof run.members === 'object' && !Array.isArray(run.members)
+    ? run.members as Record<string, WeecoMemberRecord>
+    : {};
+  const member = members[memberKey];
+  if (!member || typeof member !== 'object' || Array.isArray(member)) return null;
+  const session = stringValue(member.session);
+  const kind = stringValue(member.kind);
+  if (!session) return null;
+  const candidates = snapshot.agents.filter(agent => !agent.parentAgentId && agent.sessionId
+    && sameSession(agent.sessionId, session) && (!kind || agent.kind === kind));
+  if (candidates.length !== 1) return null;
+  const live = candidates[0];
+  const owner = snapshot.panels.find(panel => panel.id === live.panelId);
+  if (!owner) return null;
+  return { runId, memberKey, agentId: live.id, panelId: live.panelId, projectId: owner.projectId, session };
 }
 
 /** Resolve the open weeco team whose lead is this exact live Agent. */

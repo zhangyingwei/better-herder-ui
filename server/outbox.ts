@@ -20,6 +20,8 @@ export interface OutboxReceipt {
 export interface OutboxState {
   pending: PendingMessage[];
   receipts: OutboxReceipt[];
+  /** Native session each admitted message was queued for, keyed by pending id. */
+  identities?: Record<string, string>;
 }
 
 const STATES = new Set<PendingMessage['state']>(['queued', 'sending', 'sent', 'unconfirmed', 'error', 'typed_not_submitted']);
@@ -51,6 +53,15 @@ function validReceipt(value: unknown): value is OutboxReceipt {
     && typeof value.state === 'string' && STATES.has(value.state as PendingMessage['state']);
 }
 
+function validIdentities(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const entries: [string, string][] = [];
+  for (const [pendingId, session] of Object.entries(value)) {
+    if (pendingId && typeof session === 'string' && session.length > 0 && session.length <= 4096) entries.push([pendingId, session]);
+  }
+  return Object.fromEntries(entries);
+}
+
 /** Invalid or truncated JSON is treated as an empty outbox; old messages must not block boot. */
 export async function readOutbox(path: string): Promise<OutboxState> {
   try {
@@ -61,7 +72,8 @@ export async function readOutbox(path: string): Promise<OutboxState> {
     // queues intact without needing the original map shape on disk.
     pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const receipts = Array.isArray(parsed.receipts) ? parsed.receipts.filter(validReceipt) : [];
-    return { pending, receipts };
+    const identities = validIdentities(parsed.identities);
+    return { pending, receipts, ...(Object.keys(identities).length ? { identities } : {}) };
   } catch {
     return { pending: [], receipts: [] };
   }
@@ -71,6 +83,6 @@ export async function readOutbox(path: string): Promise<OutboxState> {
 export async function writeOutbox(path: string, state: OutboxState): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${process.pid}-${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify({ version: 1, pending: state.pending, receipts: state.receipts }), { mode: 0o600 });
+  await writeFile(temporary, JSON.stringify({ version: 1, pending: state.pending, receipts: state.receipts, ...(state.identities && Object.keys(state.identities).length ? { identities: state.identities } : {}) }), { mode: 0o600 });
   await rename(temporary, path);
 }

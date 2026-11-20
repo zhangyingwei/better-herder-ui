@@ -4819,3 +4819,139 @@ test('a stale archive reopens a linked checkout and adds its extra sessions', as
   assert.ok(linkedSession);
   assert.equal(f.server.snapshot().projects.find(item => item.id === linkedSession!.projectId)?.path, checkout);
 });
+
+// --- member identity gate -------------------------------------------------
+// A member surface names the native session it was opened for. Every write route
+// must refuse a replacement pane before admission, transport or a file write.
+
+const memberSession = 'fixture-original-session';
+const replacementSession = 'fixture-replacement-session';
+
+test('member writes refuse a stale native session before transport', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const run = f.server.snapshot().runs.find(item => item.agentId === A1);
+  assert.ok(run, 'the working fixture produces a running record');
+  // Herdr reused the pane: the native conversation behind A1 is no longer the one
+  // the client opened. The next request must not reach that new conversation.
+  f.herdr.native.panes[0].agent_session!.value = replacementSession;
+  const before = {
+    prompts: f.herdr.callsFor('agent.prompt').length,
+    keys: f.herdr.callsFor('agent.send_keys').length,
+    closes: f.herdr.callsFor('pane.close').length,
+    projects: await readdir(join(f.root, 'one')),
+  };
+  const stale = (response: { statusCode: number; json: () => any }) => {
+    assert.equal(response.statusCode, 409, JSON.stringify(response.json()));
+    assert.equal(response.json().code, 'session_mismatch');
+  };
+
+  stale(await f.call('POST', `/api/agents/${A1}/messages`, { content: '不要发错人', requestId: 'gate-stale-message', expectedSession: memberSession }));
+  stale(await f.call('POST', `/api/agents/${A1}/input`, { text: 'yes', expectedSession: memberSession }));
+  stale(await f.call('PATCH', `/api/agents/${A1}`, { model: 'sonnet', expectedSession: memberSession }));
+  stale(await f.call('DELETE', `/api/agents/${A1}/config`, { expectedSession: memberSession }));
+  stale(await f.call('DELETE', `/api/agents/${A1}`, { expectedSession: memberSession }));
+  for (const action of ['send', 'submit', 'clear', 'clear-resend', 'submit-resend', 'reconcile', 'discard']) {
+    stale(await f.call('POST', `/api/agents/${A1}/pending/missing/${action}`, { expectedSession: memberSession }));
+  }
+  stale(await f.call('POST', `/api/runs/${encodeURIComponent(run.id)}/stop`, { expectedAgentId: A1, expectedSession: memberSession }));
+  stale(await f.call('POST', `/api/agents/${A1}/attachments`, { name: 'note.txt', content_type: 'text/plain', data_base64: Buffer.from('note').toString('base64'), expectedSession: memberSession }));
+
+  assert.equal(f.herdr.callsFor('agent.prompt').length, before.prompts, 'no prompt reached the replacement pane');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, before.keys, 'no key reached the replacement pane');
+  assert.equal(f.herdr.callsFor('pane.close').length, before.closes, 'the replacement Agent was not closed');
+  assert.deepEqual(await readdir(join(f.root, 'one')), before.projects, 'a refused attachment leaves no file or directory');
+  assert.equal(f.server.snapshot().pending.some(item => item.text === '不要发错人'), false, 'a refused message was not admitted');
+});
+
+test('a write without an expected session keeps pane-only behavior', async t => {
+  const f = await setup(t);
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '老客户端', requestId: 'gate-legacy-send' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.equal(sent.json().accepted, true);
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').length === 1, 'the legacy send to reach the pane');
+  assert.equal(f.herdr.callsFor('agent.prompt').at(-1)?.params.text, '老客户端');
+});
+
+test('the same request id under a different session claim is refused, not replayed', async t => {
+  const f = await setup(t);
+  await f.call('GET', '/api/state');
+  const first = await f.call('POST', `/api/agents/${A1}/messages`, { content: '幂等身份', requestId: 'gate-replay-001', expectedSession: memberSession });
+  assert.equal(first.statusCode, 200, first.body);
+  await waitUntil(() => f.herdr.callsFor('agent.prompt').length === 1, 'the first copy to land');
+
+  // UUIDs are case-insensitive to `sameSession`, so both claims name the live session
+  // while the raw request payload (and therefore the digest) differs.
+  const second = await f.call('POST', `/api/agents/${A1}/messages`, { content: '幂等身份', requestId: 'gate-replay-001', expectedSession: memberSession.toUpperCase() });
+  assert.equal(second.statusCode, 409, second.body);
+  assert.match(second.json().error, /冲突/);
+  const third = await f.call('POST', `/api/agents/${A1}/messages`, { content: '幂等身份', requestId: 'gate-replay-001', expectedSession: memberSession });
+  assert.equal(third.statusCode, 200, third.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1, 'a replay never sends the text again');
+  assert.equal(f.server.snapshot().pending.filter(item => item.text === '幂等身份').length, 1);
+});
+
+test('a member surface names run and member key; a stale run claim never reaches transport', async t => {
+  const runsRoot = await realpath(await mkdtemp(join(tmpdir(), 'bh-weeco-runs-')));
+  t.after(() => rm(runsRoot, { recursive: true, force: true }));
+  const f = await setup(t, false, undefined, { weecoRunsRoot: runsRoot });
+  // A second live Agent in the lead's tab is the team member.
+  f.herdr.native.panes.push({
+    pane_id: 'member-pane', workspace_id: W1, tab_id: T1, cwd: join(f.root, 'one'),
+    agent: 'claude', agent_status: 'idle', interactive_ready: true, revision: 0,
+    agent_session: { agent: 'claude', kind: 'id', source: 'fixture', value: 'fixture-member-session' },
+  });
+  await f.call('GET', '/api/state');
+  assert.ok(f.server.snapshot().agents.some(item => item.id === 'member-pane'), 'the member pane is live');
+  const runDir = join(runsRoot, 'r-member');
+  await mkdir(runDir, { recursive: true });
+  await writeFile(join(runDir, 'run.json'), JSON.stringify({
+    id: 'r-member', lead_pane: A1, lead_session: memberSession, tab_id: T1,
+    members: { coder: { name: 'coder', kind: 'claude', pane_id: 'member-pane', session: 'fixture-member-session', state: 'running' } },
+  }));
+  const claim = { runId: 'r-member', memberKey: 'coder', expectedSession: 'fixture-member-session' };
+  const before = f.herdr.callsFor('agent.prompt').length;
+  const staleClaims = [
+    { ...claim, runId: 'missing-run' },
+    { ...claim, memberKey: 'missing-member' },
+    { ...claim, expectedSession: 'another-session' },
+  ];
+  for (const [index, stale] of staleClaims.entries()) {
+    const response = await f.call('POST', '/api/agents/member-pane/messages', { content: `不要发错人${index}`, requestId: `member-claim-${index}`, ...stale });
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(response.json().code, 'session_mismatch');
+  }
+  // The claim must name the member's real pane, not any other live Agent.
+  const wrongAgent = await f.call('POST', `/api/agents/${A1}/messages`, { content: '错 pane', requestId: 'member-claim-4', ...claim });
+  assert.equal(wrongAgent.statusCode, 409, wrongAgent.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, before, 'no stale claim reached transport');
+  assert.equal(f.server.snapshot().pending.some(item => item.text.startsWith('不要发错人')), false);
+
+  // Herdr reuses the member pane: the recorded session is gone and the claim is refused.
+  f.herdr.native.panes.find(item => item.pane_id === 'member-pane')!.agent_session!.value = replacementSession;
+  const reused = await f.call('POST', '/api/agents/member-pane/messages', { content: '复用后', requestId: 'member-claim-5', ...claim });
+  assert.equal(reused.statusCode, 409, reused.body);
+  assert.equal(f.herdr.callsFor('agent.prompt').length, before);
+});
+
+test('stop requires the run agent and the native session to match', async t => {
+  const f = await setup(t);
+  f.herdr.native.panes[0].agent_status = 'working';
+  await f.call('GET', '/api/state');
+  const run = f.server.snapshot().runs.find(item => item.agentId === A1);
+  assert.ok(run);
+  const url = `/api/runs/${encodeURIComponent(run.id)}/stop`;
+  const wrongAgent = await f.call('POST', url, { expectedAgentId: 'another-agent', expectedSession: memberSession });
+  assert.equal(wrongAgent.statusCode, 409, wrongAgent.body);
+  assert.equal(wrongAgent.json().code, 'session_mismatch');
+  const wrongSession = await f.call('POST', url, { expectedAgentId: A1, expectedSession: replacementSession });
+  assert.equal(wrongSession.statusCode, 409, wrongSession.body);
+  assert.equal(wrongSession.json().code, 'session_mismatch');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'a refused stop sends no ctrl+c');
+
+  const stopped = await f.call('POST', url, { expectedAgentId: A1, expectedSession: memberSession });
+  assert.equal(stopped.statusCode, 200, stopped.body);
+  assert.deepEqual(stopped.json(), { ok: true });
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['ctrl+c'] }]);
+});
