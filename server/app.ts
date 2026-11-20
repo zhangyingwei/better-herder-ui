@@ -1097,7 +1097,8 @@ export async function createApp(options: AppOptions) {
     source.setPendingConfig(targetId, config);
     if (config?.state === 'queued') {
       if (expectedSession) pendingConfigSessions.set(targetId, expectedSession);
-      else pendingConfigSessions.delete(targetId);
+      // A claim-less update keeps an existing pin: it can only tighten the
+      // binding, and dropping it would let a reused pane receive the command.
     } else {
       pendingConfigSessions.delete(targetId);
     }
@@ -1344,6 +1345,21 @@ export async function createApp(options: AppOptions) {
   app.get<{ Querystring: { agentId?: string } }>('/api/weeco/team', async request => {
     const lead = agent(request.query.agentId ?? '');
     return { team: await discoverTeam(lead, snapshot(), teamRunsRoot) };
+  });
+  // The roster polls; a member can be reused in between. Before the rail renders
+  // a transcript, re-prove the pane still belongs to the member's recorded session.
+  app.get<{ Querystring: { runId?: string; memberKey?: string; agentId?: string; expectedSession?: string } }>('/api/weeco/member', async request => {
+    const runId = optionalText(request.query.runId, 128);
+    const memberKey = optionalText(request.query.memberKey, 200);
+    const agentId = optionalText(request.query.agentId, 200);
+    const expectedSession = optionalText(request.query.expectedSession, 4096);
+    if (!runId || !memberKey || !agentId || !expectedSession) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    // This check exists to prevent *reading* a reused pane's transcript, so it
+    // must start from a freshly polled snapshot rather than the last cache.
+    await ready();
+    const claim = await resolveMemberClaim(runId, memberKey, snapshot(), teamRunsRoot);
+    if (!claim || claim.agentId !== agentId || !sameSession(expectedSession, claim.session)) fail(SESSION_MISMATCH, 409, 'session_mismatch');
+    return { ok: true, agentId: claim.agentId, panelId: claim.panelId, projectId: claim.projectId };
   });
   app.get('/api/diagnostics', async () => ({ runtime: snapshot().runtime, capabilities, activeRuns: snapshot().runs.filter(r => ['running', 'queued'].includes(r.status)).length, node: process.version, version: VERSION, persistence: '界面偏好；已受理未投递消息（outbox.json）；无对话历史存储' }));
   /** Validate a full replacement list for the settings page. */

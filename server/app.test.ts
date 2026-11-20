@@ -4911,6 +4911,12 @@ test('a member surface names run and member key; a stale run claim never reaches
     members: { coder: { name: 'coder', kind: 'claude', pane_id: 'member-pane', session: 'fixture-member-session', state: 'running' } },
   }));
   const claim = { runId: 'r-member', memberKey: 'coder', expectedSession: 'fixture-member-session' };
+  const opened = await f.call('GET', `/api/weeco/member?runId=r-member&memberKey=coder&agentId=member-pane&expectedSession=fixture-member-session`);
+  assert.equal(opened.statusCode, 200, opened.body);
+  assert.equal(opened.json().agentId, 'member-pane');
+  const openedStale = await f.call('GET', `/api/weeco/member?runId=r-member&memberKey=coder&agentId=member-pane&expectedSession=another-session`);
+  assert.equal(openedStale.statusCode, 409, openedStale.body);
+  assert.equal(openedStale.json().code, 'session_mismatch');
   const before = f.herdr.callsFor('agent.prompt').length;
   const staleClaims = [
     { ...claim, runId: 'missing-run' },
@@ -4932,6 +4938,8 @@ test('a member surface names run and member key; a stale run claim never reaches
   f.herdr.native.panes.find(item => item.pane_id === 'member-pane')!.agent_session!.value = replacementSession;
   const reused = await f.call('POST', '/api/agents/member-pane/messages', { content: '复用后', requestId: 'member-claim-5', ...claim });
   assert.equal(reused.statusCode, 409, reused.body);
+  const reopenStale = await f.call('GET', `/api/weeco/member?runId=r-member&memberKey=coder&agentId=member-pane&expectedSession=fixture-member-session`);
+  assert.equal(reopenStale.statusCode, 409, reopenStale.body);
   assert.equal(f.herdr.callsFor('agent.prompt').length, before);
 });
 

@@ -484,6 +484,8 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   /** The active lead conversation's open weeco team; null when it has none. */
   const [team, setTeam] = useState<TeamView | null>(null);
+  /** Bumped when an open-member check finds the roster stale; the poll runs now. */
+  const [teamRefresh, setTeamRefresh] = useState(0);
   /** A member conversation shown beside the lead; transient, never persisted. */
   const [memberTarget, setMemberTarget] = useState<MemberTarget | null>(null);
   const [keepKeyboardOpen, setKeepKeyboardOpen] = useState(loadKeepKeyboard);
@@ -1012,7 +1014,7 @@ export default function App() {
     void load();
     const timer = window.setInterval(load, 4000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [authenticated, agent?.id, agent?.sessionId, agent?.parentAgentId]);
+  }, [authenticated, agent?.id, agent?.sessionId, agent?.parentAgentId, teamRefresh]);
   // The member surface is meaningful only while its lead, run and native session
   // still match. Anything else closes it instead of offering a stale write path.
   useEffect(() => {
@@ -1103,7 +1105,7 @@ export default function App() {
    * pane reuse changes the Agent behind this id, and the server refuses writes
    * to any session other than the one recorded here.
    */
-  function openMember(key: string) {
+  async function openMember(key: string) {
     if (!team || !agent || team.leadPaneId !== agent.id) return;
     const member = team.members.find(item => item.key === key);
     const live = member?.canRead && member.agentId
@@ -1112,6 +1114,15 @@ export default function App() {
     const tab = live ? stateRef.current?.panels.find(item => item.id === live.panelId) : undefined;
     const owner = tab ? stateRef.current?.projects.find(item => item.id === tab.projectId) : undefined;
     if (!member || !live?.sessionId || !tab || !owner) return;
+    // The roster can be one poll old. Prove the recorded member session still
+    // owns this pane before reading its transcript, not only before writing.
+    try {
+      await api(`/api/weeco/member?runId=${encodeURIComponent(team.runId)}&memberKey=${encodeURIComponent(key)}&agentId=${encodeURIComponent(live.id)}&expectedSession=${encodeURIComponent(live.sessionId)}`);
+    } catch (error) {
+      reportError(userErrorText(error), 'weeco-member-open');
+      setTeamRefresh(previous => previous + 1);
+      return;
+    }
     patchPanelUi({ toolOpen: true });
     setMemberTarget({ leadAgentId: agent.id, runId: team.runId, memberKey: key, agentId: live.id, panelId: tab.id, projectId: owner.id, expectedSession: live.sessionId });
   }
