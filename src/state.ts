@@ -13,18 +13,31 @@ function blockKey(block: MessageBlock): string {
     case 'thinking': return `thinking:${block.text}`;
   }
 }
+/** A user text that is exactly `/name [args]` is the bubble a command block replaces. */
+function typedCommand(text: string): { name: string; args: string } | null {
+  const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return match ? { name: `/${match[1]}`, args: (match[2] ?? '').trim() } : null;
+}
+const sameCommand = (block: Extract<MessageBlock, { type: 'command' }>, command: { name: string; args: string }) =>
+  block.name === command.name && (block.args ?? '').trim() === command.args;
 /**
  * The same native message can arrive twice with different completeness: a page can
  * split a message across two JSONL records, and the live tail can be shorter than an
  * older page. Merge keeps `newer`'s metadata, replaces matching blocks in place, and
  * appends newer-only blocks, so no block is ever lost and none is duplicated.
+ *
+ * A first-seen prompt is a text bubble that the transcript later upgrades to a command
+ * block; that is the same sentence, not a second block, so the text gives way to the chip.
  */
 export function mergeMessage(older: Message, newer: Message): Message {
   const newerByKey = new Map<string, MessageBlock>();
   for (const block of newer.blocks) if (!newerByKey.has(blockKey(block))) newerByKey.set(blockKey(block), block);
+  const commands = newer.blocks.filter((block): block is Extract<MessageBlock, { type: 'command' }> => block.type === 'command');
   const used = new Set<string>();
   const blocks: MessageBlock[] = [];
   for (const block of older.blocks) {
+    const command = block.type === 'text' ? typedCommand(block.text) : null;
+    if (command && commands.some(item => sameCommand(item, command))) continue;
     const key = blockKey(block);
     const replacement = newerByKey.get(key);
     if (replacement) { blocks.push(replacement); used.add(key); }

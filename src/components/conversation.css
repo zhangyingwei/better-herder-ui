@@ -34,7 +34,6 @@
 .cv-message { min-width: 0; font-size: var(--text-xl); line-height: 1.85; overflow-wrap: anywhere; }
 .cv-message > * + * { margin-top: 12px; }
 .cv-message-user { align-self: flex-end; max-width: 84%; padding: 12px 17px; border-radius: 18px; background: #f3f3f0; }
-.cv-message-user:has(.cv-command-chip) { align-self: flex-end; max-width: 100%; padding: 0; background: transparent; }
 /* A member's task brief is system-run context, so it takes a full-width card instead of a bubble. */
 .cv-message-user:has(.cv-task-brief) { align-self: stretch; max-width: 100%; padding: 0; background: transparent; }
 .cv-task-brief { min-width: 0; color: var(--cv-muted); font-size: var(--text-base); }
@@ -65,10 +64,9 @@ details.cv-teammate > summary { cursor: pointer; }
 .cv-teammate-preview { grid-column: 1 / -1; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: #77776f; font-size: var(--text-base); line-height: 1.55; }
 .cv-teammate-body { margin-top: 8px; max-height: min(56vh, 480px); overflow: auto; overscroll-behavior: contain; }
 .cv-teammate.is-static > .cv-teammate-body { max-height: none; }
-.cv-command-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 9px; border: 1px solid #e5e5df; border-radius: var(--radius-md); background: var(--color-surface); color: #62625a; font-size: var(--text-md); }
-.cv-command-chip > svg { flex: none; width: 14px; height: 14px; color: var(--color-muted-mid); }
-.cv-command-chip code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-md)/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.cv-command-chip > span { flex: none; color: #a0a098; font-size: var(--text-sm); }
+/* A slash command is your message: the bubble stays the same and only the command name is monospace. */
+.cv-command-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-command-name { margin-right: 7px; font-family: var(--cv-mono); font-size: .94em; font-weight: 500; color: #45453f; }
 .cv-user-text { white-space: pre-wrap; }
 /* A new message rises into place. One curve for content, one for chrome; never both at once.
    No scaling: a message that grows as it arrives reads as the layout jumping. */

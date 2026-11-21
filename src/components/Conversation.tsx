@@ -500,7 +500,8 @@ function Block({ block, project, user, changes, onOpenFile, onOpenBackgroundTask
         <div><strong>{question.question}</strong>{!!question.options.length && <span className="cv-interaction-options">{question.options.map(option => option.label).join(' · ')}</span>}</div>
       </div>)}
     </div> : null;
-    case 'command': return <div className="cv-command-chip"><Icon name="tool" /><code title={`${block.name}${block.args ? ` ${block.args}` : ''}`}>{block.name}{block.args ? ` ${block.args}` : ''}</code><span>命令</span></div>;
+    // A slash command is what you said; it keeps your bubble and only the command itself is monospace.
+    case 'command': return <div className="cv-command-text"><code className="cv-command-name">{block.name}</code>{block.args ?? ''}</div>;
     // A picture the Agent read is part of the answer, not a step in its process trace.
     case 'image': return <InlineImage project={project} path={block.path} onOpen={onOpenFile} />;
     case 'file': return <button type="button" className="cv-file-card" onClick={() => onOpenFile(block.path, block.change)} title={block.path}>

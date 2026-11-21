@@ -540,10 +540,11 @@ test('card shapes come from prompt.kind, never from the Agent kind or a legacy c
   assert.doesNotMatch(terminal, /cv-pending-options/);
 });
 
-test('user slash commands render as a compact chip', () => {
+test('user slash commands keep the message bubble and read as one sentence', () => {
   const html = render({ messages: [{ id: 'command', panelId: 'p', agentId: 'a', role: 'user', createdAt: '', blocks: [{ type: 'command', name: '/compact', args: 'keep tests' }] }] });
-  assert.match(html, /class="cv-command-chip"/);
-  assert.match(html, /\/compact keep tests/);
+  assert.match(html, /class="cv-message cv-message-user"/, 'the command stays inside your own bubble');
+  assert.match(html, /<div class="cv-command-text"><code class="cv-command-name">\/compact<\/code>keep tests<\/div>/);
+  assert.doesNotMatch(html, /cv-command-chip|>命令</, 'no separate card, icon or label');
 });
 
 test('tool, thinking, and changed file blocks keep their content', () => {
