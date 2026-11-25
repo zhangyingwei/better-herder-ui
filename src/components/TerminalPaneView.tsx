@@ -8,6 +8,9 @@ import { Icon } from '../ui';
 import { installTerminalCjkFont, installTerminalSupersampling } from './terminal-cjk-font';
 import { installTerminalImeAnchor } from './terminal-ime';
 import { TERMINAL_CJK_SAMPLE } from './terminal-cjk-sample';
+import { TerminalKeyBar } from './TerminalKeyBar';
+import { dispatchTerminalKey } from '../terminal-keys';
+import { takeTerminalPages, terminalPageStep } from '../terminal-scroll';
 import './terminal-pane.css';
 
 /**
@@ -66,50 +69,84 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
   }, [pane.id]);
 
   // Phones have no wheel event, and an Agent TUI keeps its scroll in its own
-  // model instead of terminal scrollback. Translate a vertical swipe (and the
-  // desktop wheel for that view) into the keys the TUI already understands;
-  // a plain terminal turns the swipe into a wheel so Ghostty scrolls its
-  // scrollback. The listener sits on the stage, before Ghostty's host handler.
+  // model instead of terminal scrollback: it repaints in place and emits no
+  // line feeds, so Ghostty's history stays empty. Translate a vertical swipe
+  // (and the desktop wheel for that view) into PageUp/PageDown, one key per
+  // half-viewport of travel so the content tracks the finger. A plain terminal
+  // turns the swipe into a wheel and coasts after release, like a native
+  // scroller. The listener sits on the stage, before Ghostty's host handler.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const host = () => stage.querySelector<HTMLElement>('.terminal-pane-host');
     const pageKey = (key: 'PageUp' | 'PageDown') => {
-      const target = host();
-      if (!target) return;
-      (target.querySelector('textarea') ?? target).dispatchEvent(new KeyboardEvent('keydown', {
-        key, code: key, bubbles: true, cancelable: true,
-      }));
+      dispatchTerminalKey(stage, { key, code: key });
     };
-    const wheelStep = 100;
-    const touchStep = 120;
-    let wheelAccumulator = 0;
-    let touchAccumulator = 0;
+    /** Signed pixels waiting for the next whole PageUp/PageDown. */
+    let pageTravel = 0;
     let tracking = false;
     let scrolled = false;
     let lastX = 0;
     let lastY = 0;
+    let lastMoveAt = 0;
+    let velocity = 0;
+    let momentumFrame = 0;
+
+    const stopMomentum = () => {
+      if (momentumFrame) cancelAnimationFrame(momentumFrame);
+      momentumFrame = 0;
+    };
+
+    const pageBy = (target: HTMLElement, distance: number) => {
+      pageTravel += distance;
+      const batch = takeTerminalPages(pageTravel, terminalPageStep(target.clientHeight));
+      pageTravel = batch.remainder;
+      const key = batch.pages > 0 ? 'PageDown' : 'PageUp';
+      for (let index = 0; index < Math.abs(batch.pages); index += 1) pageKey(key);
+    };
+
+    const wheelBy = (target: HTMLElement, deltaY: number) => {
+      target.dispatchEvent(new WheelEvent('wheel', {
+        deltaY, deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        bubbles: true, cancelable: true, clientX: lastX, clientY: lastY,
+      }));
+    };
+
+    const startMomentum = (target: HTMLElement, initial: number) => {
+      stopMomentum();
+      let speed = initial;
+      let travelled = 0;
+      // A flick may coast for at most two screens; the decay alone stops it.
+      const limit = Math.max(240, target.clientHeight * 2);
+      const tick = () => {
+        speed *= 0.92;
+        if (Math.abs(speed) < 0.04 || travelled >= limit) { momentumFrame = 0; return; }
+        const delta = speed * 16;
+        travelled += Math.abs(delta);
+        wheelBy(target, delta);
+        momentumFrame = requestAnimationFrame(tick);
+      };
+      momentumFrame = requestAnimationFrame(tick);
+    };
+
     const onWheel = (event: WheelEvent) => {
       if (!scrollWithKeys || event.ctrlKey) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       const delta = event.deltaY * unit;
       if (!delta) return;
+      const target = host();
+      if (!target) return;
       event.preventDefault();
       event.stopPropagation();
-      wheelAccumulator += delta;
-      let sent = 0;
-      while (Math.abs(wheelAccumulator) >= wheelStep && sent < 3) {
-        pageKey(wheelAccumulator < 0 ? 'PageUp' : 'PageDown');
-        wheelAccumulator -= Math.sign(wheelAccumulator) * wheelStep;
-        sent += 1;
-      }
-      if (sent >= 3) wheelAccumulator = 0;
+      pageBy(target, delta);
     };
     const onTouchStart = (event: TouchEvent) => {
+      stopMomentum();
+      velocity = 0;
+      lastMoveAt = performance.now();
       if (event.touches.length !== 1) { tracking = false; return; }
       const touch = event.touches[0]!;
       lastX = touch.clientX; lastY = touch.clientY;
-      touchAccumulator = 0;
       scrolled = false;
       tracking = true;
     };
@@ -128,43 +165,43 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
       if (event.cancelable) event.preventDefault();
       event.stopPropagation();
       scrolled = true;
+      const now = performance.now();
+      // Smoothed release velocity in px/ms; a pause before lifting is not a flick.
+      velocity = velocity * 0.6 + (dy / Math.max(1, now - lastMoveAt)) * 0.4;
+      lastMoveAt = now;
       lastX = touch.clientX; lastY = touch.clientY;
       const target = host();
       if (!target) return;
-      if (scrollWithKeys) {
-        touchAccumulator += dy;
-        let sent = 0;
-        while (Math.abs(touchAccumulator) >= touchStep && sent < 2) {
-          pageKey(touchAccumulator > 0 ? 'PageDown' : 'PageUp');
-          touchAccumulator -= Math.sign(touchAccumulator) * touchStep;
-          sent += 1;
-        }
-        if (sent >= 2) touchAccumulator = 0;
-      } else {
-        target.dispatchEvent(new WheelEvent('wheel', {
-          deltaY: dy, deltaMode: WheelEvent.DOM_DELTA_PIXEL,
-          bubbles: true, cancelable: true, clientX: touch.clientX, clientY: touch.clientY,
-        }));
-      }
+      if (scrollWithKeys) pageBy(target, dy);
+      else wheelBy(target, dy);
     };
-    // A swipe must not end as a synthetic click on a terminal link.
-    const onTouchEnd = (event: TouchEvent) => {
-      if (scrolled && event.cancelable) event.preventDefault();
+    const finishTouch = (event: TouchEvent, coast: boolean) => {
+      const wasScrolled = scrolled;
+      // A swipe must not end as a synthetic click on a terminal link.
+      if (wasScrolled && event.cancelable) event.preventDefault();
       tracking = false;
-      touchAccumulator = 0;
       scrolled = false;
+      const target = host();
+      const flick = coast && performance.now() - lastMoveAt <= 90 ? velocity : 0;
+      velocity = 0;
+      // Page-key scrolling is already discrete; only the native buffer coasts.
+      if (!wasScrolled || scrollWithKeys || !coast || !target || Math.abs(flick) < 0.35) return;
+      startMomentum(target, flick);
     };
+    const onTouchEnd = (event: TouchEvent) => finishTouch(event, true);
+    const onTouchCancel = (event: TouchEvent) => finishTouch(event, false);
     stage.addEventListener('wheel', onWheel, { passive: false, capture: true });
     stage.addEventListener('touchstart', onTouchStart, { passive: true });
     stage.addEventListener('touchmove', onTouchMove, { passive: false });
     stage.addEventListener('touchend', onTouchEnd, { passive: false });
-    stage.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    stage.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
+      stopMomentum();
       stage.removeEventListener('wheel', onWheel, { capture: true });
       stage.removeEventListener('touchstart', onTouchStart);
       stage.removeEventListener('touchmove', onTouchMove);
       stage.removeEventListener('touchend', onTouchEnd);
-      stage.removeEventListener('touchcancel', onTouchEnd);
+      stage.removeEventListener('touchcancel', onTouchCancel);
     };
   }, [pane.id, scrollWithKeys]);
 
@@ -306,5 +343,11 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
       {notice && <div className="terminal-pane-notice"><InlineNotice tone="error" retry={notice.retry ? retry : undefined}>{notice.text}</InlineNotice></div>}
       <span className="terminal-pane-fps" ref={fpsRef} title="终端输出帧率">out -- fps</span>
     </div>
+    {/* The phone keyboard cannot send Esc, arrows or control chords; the bar
+        sits above it and sends the same keydown a hardware keyboard would. */}
+    {mobile && <TerminalKeyBar
+      disabled={engine !== 'ready' || !ticket || Boolean(failure)}
+      onKey={(spec, modifiers) => { dispatchTerminalKey(stageRef.current, spec, modifiers); }}
+    />}
   </div>;
 }
