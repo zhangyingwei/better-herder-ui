@@ -177,8 +177,14 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
     };
     const finishTouch = (event: TouchEvent, coast: boolean) => {
       const wasScrolled = scrolled;
-      // A swipe must not end as a synthetic click on a terminal link.
-      if (wasScrolled && event.cancelable) event.preventDefault();
+      if (wasScrolled) {
+        // Ghostty focuses its hidden textarea on the canvas' touchend. That
+        // listener sits on the target, so a bubbling handler is too late: the
+        // software keyboard would open every time a swipe ends. Stop the event
+        // in the capture phase, before it reaches the canvas.
+        event.stopPropagation();
+        if (event.cancelable) event.preventDefault();
+      }
       tracking = false;
       scrolled = false;
       const target = host();
@@ -193,15 +199,17 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
     stage.addEventListener('wheel', onWheel, { passive: false, capture: true });
     stage.addEventListener('touchstart', onTouchStart, { passive: true });
     stage.addEventListener('touchmove', onTouchMove, { passive: false });
-    stage.addEventListener('touchend', onTouchEnd, { passive: false });
-    stage.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    // Capture phase: a swipe must reach finishTouch before the canvas' own
+    // touchend can focus the textarea and raise the keyboard.
+    stage.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
+    stage.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
     return () => {
       stopMomentum();
       stage.removeEventListener('wheel', onWheel, { capture: true });
       stage.removeEventListener('touchstart', onTouchStart);
       stage.removeEventListener('touchmove', onTouchMove);
-      stage.removeEventListener('touchend', onTouchEnd);
-      stage.removeEventListener('touchcancel', onTouchCancel);
+      stage.removeEventListener('touchend', onTouchEnd, { capture: true });
+      stage.removeEventListener('touchcancel', onTouchCancel, { capture: true });
     };
   }, [pane.id, scrollWithKeys]);
 
