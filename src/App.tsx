@@ -115,8 +115,9 @@ function useRetained<T>(value: T | undefined): T | undefined {
  * layout: a desktop card, an ordinary phone sheet, or the wide/settings
  * full-screen page (which is the same card size on the desktop).
  */
-function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
+function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true, maximizable = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean; maximizable?: boolean }) {
   const mobile = useIsMobile();
+  const [maximized, setMaximized] = useState(false);
   // Call sites render the dialog conditionally. AnimatePresence keeps this
   // component mounted for the exit; the engine animates once `open` drops, and
   // the outer presence is released after the longest surface exit so the
@@ -140,11 +141,14 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
     size={size}
     title={title}
     onClose={onClose}
-    className={modalClassNames({ mobile, wide, alert, picker, settings })}
+    className={modalClassNames({ mobile, wide, alert, picker, settings, maximized })}
     scrimClassName="modal-scrim"
     // The desktop card keeps its corner close button (and the settings/picker
     // header rules keyed on .icon-button); phones get Cancel/Done from the engine.
-    navTrailing={mobile ? undefined : <button type="button" className="icon-button ui-overlay-close" aria-label="关闭对话框" onClick={onClose}><Icon name="close" size={18} /></button>}
+    navTrailing={mobile ? undefined : <div className="modal-head-actions">
+      {maximizable && wide && <button type="button" className="icon-button modal-maximize" title={maximized ? '还原预览窗口' : '最大化预览窗口'} aria-label={maximized ? '还原预览窗口' : '最大化预览窗口'} aria-pressed={maximized} onClick={() => setMaximized(value => !value)}><Icon name={maximized ? 'collapse' : 'expand'} size={17} /></button>}
+      <button type="button" className="icon-button ui-overlay-close" aria-label="关闭对话框" onClick={onClose}><Icon name="close" size={18} /></button>
+    </div>}
     initialFocus={initialFocus}
     description={alert ? children : undefined}
   >{children}</Overlay>;
@@ -2364,7 +2368,7 @@ export default function App() {
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-project-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, projects: previous.projects.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {renamingSession && <RenameSessionDialog key={`rename-session-${renamingSession.id}`} session={renamingSession} onClose={() => setRenamingSession(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, sessions: previous.sessions.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
-    {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
+    {preview && <Modal key="file-preview" wide maximizable title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
     {splitTarget && splitPanel && <SplitMenu
       dialog={splitTarget.dialog}

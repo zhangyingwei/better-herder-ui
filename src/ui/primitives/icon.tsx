@@ -11,7 +11,7 @@ import './icon.css';
  */
 export const ICON_NAMES = [
   'alert', 'alert-circle', 'archive', 'arrow', 'back', 'bell', 'brain', 'branch', 'browser',
-  'camera', 'check', 'chevron', 'chevron-down', 'clock', 'close', 'diff', 'disk', 'down',
+  'camera', 'check', 'chevron', 'chevron-down', 'clock', 'close', 'collapse', 'diff', 'disk', 'down', 'expand',
   'file', 'fit', 'folder', 'folder-open', 'folder-plus', 'forward', 'gear', 'globe',
   'go', 'image', 'install', 'link', 'lock', 'menu', 'more', 'panel', 'plus',
   'preview', 'refresh', 'reload', 'retry', 'search', 'send', 'source', 'spark',
@@ -85,6 +85,9 @@ const PATHS: Record<IconName, ReactNode> = {
   reload: <path d="M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 19.8 11M4.2 13A8 8 0 0 0 17.9 17.9" />,
   source: <path d="m9 7-5 5 5 5M15 7l5 5-5 5" />,
   'chevron-down': <path d="m6 9 6 6 6-6" />,
+  // File preview window: take the viewport, or return to the wide card.
+  expand: <><path d="M14 4h6v6" /><path d="M20 4 13 11" /><path d="M10 20H4v-6" /><path d="M4 20l7-7" /></>,
+  collapse: <><path d="M20 10h-6V4" /><path d="M14 10l7-7" /><path d="M4 14h6v6" /><path d="M10 14l-7 7" /></>,
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name' | 'width' | 'height' | 'viewBox' | 'fill' | 'stroke' | 'strokeWidth'> {
