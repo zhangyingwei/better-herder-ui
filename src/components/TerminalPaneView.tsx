@@ -10,7 +10,10 @@ import { installTerminalImeAnchor } from './terminal-ime';
 import { TERMINAL_CJK_SAMPLE } from './terminal-cjk-sample';
 import { TerminalKeyBar } from './TerminalKeyBar';
 import { dispatchTerminalKey } from '../terminal-keys';
-import { takeTerminalPages, terminalPageStep } from '../terminal-scroll';
+import type { TerminalScrollState } from '../../shared/terminal-scroll';
+import { TerminalScrollQueue } from '../terminal-scroll-queue';
+import { installTerminalGeometryAccess } from './terminal-geometry';
+import { installTerminalGestures } from './terminal-gestures';
 import './terminal-pane.css';
 
 /**
@@ -24,20 +27,12 @@ const GhosttyTerminal = lazy(() => import('@gkoreli/ghostty-vt-js/react').then(m
 
 type EngineState = 'loading' | 'ready' | 'error';
 
-export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: {
+export function TerminalPaneView({ pane, mobile, back, label }: {
   pane: Pick<TerminalPane, 'id'>;
   mobile: boolean;
   /** An Agent's CLI sits inside a conversation; this pill returns to the transcript. */
   back?: { label: string; onBack: () => void };
   label?: string;
-  /**
-   * The Agent TUIs draw with absolute cursor moves in the normal screen, so
-   * their viewport never grows terminal scrollback. They do understand
-   * PageUp/PageDown, so the wheel and a phone swipe are translated to those
-   * keys instead of moving an empty buffer. Plain terminals keep the engine's
-   * own scrollback and wheel scrolling.
-   */
-  scrollWithKeys?: boolean;
 }) {
   const [engine, setEngine] = useState<EngineState>('loading');
   const [engineError, setEngineError] = useState('');
@@ -45,6 +40,8 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
   const [ticketError, setTicketError] = useState('');
   const [failure, setFailure] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [scrollAttempt, setScrollAttempt] = useState(0);
+  const [scrollIssue, setScrollIssue] = useState<{ text: string; error: boolean }>();
   const stageRef = useRef<HTMLDivElement>(null);
   // The overlay counts output frames that actually reached this pane. Ghostty's
   // render loop runs every rAF tick (120 on a ProMotion display) even with no
@@ -68,150 +65,62 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
     return () => window.clearInterval(timer);
   }, [pane.id]);
 
-  // Phones have no wheel event, and an Agent TUI keeps its scroll in its own
-  // model instead of terminal scrollback: it repaints in place and emits no
-  // line feeds, so Ghostty's history stays empty. Translate a vertical swipe
-  // (and the desktop wheel for that view) into PageUp/PageDown, one key per
-  // half-viewport of travel so the content tracks the finger. A plain terminal
-  // turns the swipe into a wheel and coasts after release, like a native
-  // scroller. The listener sits on the stage, before Ghostty's host handler.
+  // Herdr owns history; the mirror's local buffer is only a screen replay.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const host = () => stage.querySelector<HTMLElement>('.terminal-pane-host');
-    const pageKey = (key: 'PageUp' | 'PageDown') => {
-      dispatchTerminalKey(stage, { key, code: key });
-    };
-    /** Signed pixels waiting for the next whole PageUp/PageDown. */
-    let pageTravel = 0;
-    let tracking = false;
-    let scrolled = false;
-    let lastX = 0;
-    let lastY = 0;
-    let lastMoveAt = 0;
-    let velocity = 0;
-    let momentumFrame = 0;
+    let active = true;
+    let ready = false;
+    let state: TerminalScrollState | undefined;
+    let position = { column: 1, row: 1 };
+    const path = `/api/panes/${encodeURIComponent(pane.id)}/terminal-scroll`;
+    setScrollIssue(undefined);
 
-    const stopMomentum = () => {
-      if (momentumFrame) cancelAnimationFrame(momentumFrame);
-      momentumFrame = 0;
-    };
-
-    const pageBy = (target: HTMLElement, distance: number) => {
-      pageTravel += distance;
-      const batch = takeTerminalPages(pageTravel, terminalPageStep(target.clientHeight));
-      pageTravel = batch.remainder;
-      const key = batch.pages > 0 ? 'PageDown' : 'PageUp';
-      for (let index = 0; index < Math.abs(batch.pages); index += 1) pageKey(key);
-    };
-
-    const wheelBy = (target: HTMLElement, deltaY: number) => {
-      target.dispatchEvent(new WheelEvent('wheel', {
-        deltaY, deltaMode: WheelEvent.DOM_DELTA_PIXEL,
-        bubbles: true, cancelable: true, clientX: lastX, clientY: lastY,
-      }));
-    };
-
-    const startMomentum = (target: HTMLElement, initial: number) => {
-      stopMomentum();
-      let speed = initial;
-      let travelled = 0;
-      // A flick may coast for at most two screens; the decay alone stops it.
-      const limit = Math.max(240, target.clientHeight * 2);
-      const tick = () => {
-        speed *= 0.92;
-        if (Math.abs(speed) < 0.04 || travelled >= limit) { momentumFrame = 0; return; }
-        const delta = speed * 16;
-        travelled += Math.abs(delta);
-        wheelBy(target, delta);
-        momentumFrame = requestAnimationFrame(tick);
-      };
-      momentumFrame = requestAnimationFrame(tick);
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      if (!scrollWithKeys || event.ctrlKey) return;
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-      const delta = event.deltaY * unit;
-      if (!delta) return;
-      const target = host();
-      if (!target) return;
-      event.preventDefault();
-      event.stopPropagation();
-      pageBy(target, delta);
-    };
-    const onTouchStart = (event: TouchEvent) => {
-      stopMomentum();
-      velocity = 0;
-      lastMoveAt = performance.now();
-      if (event.touches.length !== 1) { tracking = false; return; }
-      const touch = event.touches[0]!;
-      lastX = touch.clientX; lastY = touch.clientY;
-      scrolled = false;
-      tracking = true;
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      if (!tracking || event.touches.length !== 1) return;
-      const touch = event.touches[0]!;
-      const dy = lastY - touch.clientY;
-      const dx = lastX - touch.clientX;
-      // Keep taps working: only a deliberate vertical drag becomes a scroll.
-      if (Math.abs(dy) < 8) return;
-      // A horizontal drag belongs to the pane swipe, not to scrolling.
-      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
-        lastX = touch.clientX; lastY = touch.clientY;
-        return;
+    const showState = (value: TerminalScrollState) => {
+      state = value;
+      setScrollIssue(value.mode === 'unavailable'
+        ? { text: value.message || '当前没有可滚动的历史内容。', error: false }
+        : undefined);
+      if (value.mode === 'unavailable') gestures.cancel();
+      else if (value.mode === 'history') {
+        if (value.offsetFromBottom === 0) gestures.stopAtBoundary(1);
+        if (value.offsetFromBottom === value.maxOffsetFromBottom) gestures.stopAtBoundary(-1);
       }
-      if (event.cancelable) event.preventDefault();
-      event.stopPropagation();
-      scrolled = true;
-      const now = performance.now();
-      // Smoothed release velocity in px/ms; a pause before lifting is not a flick.
-      velocity = velocity * 0.6 + (dy / Math.max(1, now - lastMoveAt)) * 0.4;
-      lastMoveAt = now;
-      lastX = touch.clientX; lastY = touch.clientY;
-      const target = host();
-      if (!target) return;
-      if (scrollWithKeys) pageBy(target, dy);
-      else wheelBy(target, dy);
     };
-    const finishTouch = (event: TouchEvent, coast: boolean) => {
-      const wasScrolled = scrolled;
-      if (wasScrolled) {
-        // Ghostty focuses its hidden textarea on the canvas' touchend. That
-        // listener sits on the target, so a bubbling handler is too late: the
-        // software keyboard would open every time a swipe ends. Stop the event
-        // in the capture phase, before it reaches the canvas.
-        event.stopPropagation();
-        if (event.cancelable) event.preventDefault();
-      }
-      tracking = false;
-      scrolled = false;
-      const target = host();
-      const flick = coast && performance.now() - lastMoveAt <= 90 ? velocity : 0;
-      velocity = 0;
-      // Page-key scrolling is already discrete; only the native buffer coasts.
-      if (!wasScrolled || scrollWithKeys || !coast || !target || Math.abs(flick) < 0.35) return;
-      startMomentum(target, flick);
+    const showError = (error: unknown) => {
+      ready = false;
+      gestures.cancel();
+      setScrollIssue({ text: userErrorText(error), error: true });
     };
-    const onTouchEnd = (event: TouchEvent) => finishTouch(event, true);
-    const onTouchCancel = (event: TouchEvent) => finishTouch(event, false);
-    stage.addEventListener('wheel', onWheel, { passive: false, capture: true });
-    stage.addEventListener('touchstart', onTouchStart, { passive: true });
-    stage.addEventListener('touchmove', onTouchMove, { passive: false });
-    // Capture phase: a swipe must reach finishTouch before the canvas' own
-    // touchend can focus the textarea and raise the keyboard.
-    stage.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
-    stage.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
+    const queue = new TerminalScrollQueue<TerminalScrollState>({
+      send: lines => api<TerminalScrollState>(path, {
+        method: 'POST', body: JSON.stringify({ lines, ...position }), timeoutMs: 8000,
+      }),
+      onState: showState,
+      onError: showError,
+    });
+    const gestures = installTerminalGestures(stage, {
+      scroll: (lines, cell) => {
+        if (!ready) return;
+        position = cell;
+        // Re-read capability on new movement even after an empty-history state:
+        // a shell may have produced history since the preceding request.
+        queue.enqueue(lines);
+      },
+      cancelPending: direction => queue.cancelPending(direction),
+      viewportRows: () => state?.viewportRows ?? 0,
+    });
+    void api<TerminalScrollState>(path, { timeoutMs: 8000 }).then(value => {
+      if (!active) return;
+      ready = true;
+      showState(value);
+    }).catch(error => { if (active) showError(error); });
     return () => {
-      stopMomentum();
-      stage.removeEventListener('wheel', onWheel, { capture: true });
-      stage.removeEventListener('touchstart', onTouchStart);
-      stage.removeEventListener('touchmove', onTouchMove);
-      stage.removeEventListener('touchend', onTouchEnd, { capture: true });
-      stage.removeEventListener('touchcancel', onTouchCancel, { capture: true });
+      active = false;
+      queue.dispose();
+      gestures.dispose();
     };
-  }, [pane.id, scrollWithKeys]);
+  }, [pane.id, attempt, scrollAttempt]);
 
   // The WASM is one static file; preflight it here so a missing asset is a
   // sentence in the pane instead of an unhandled rejection inside the widget.
@@ -246,6 +155,7 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
       : Promise.resolve();
     void Promise.all([import('@gkoreli/ghostty-vt-js/browser-terminal').then(module => {
       installTerminalImeAnchor(module.Terminal);
+      installTerminalGeometryAccess(module.Terminal);
       return module.init();
     }), fonts])
       .then(() => { if (active) setEngine('ready'); })
@@ -308,9 +218,8 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
             lineHeight: mobile ? 1.34 : 1.3,
             padding: mobile ? 9 : 8,
             cursorBlink: true,
-            // Keep enough history for the wheel/trackpad to move through a
-            // normal-screen TUI. 0 made every gesture a no-op.
-            scrollback: 5000,
+            // Full mirror frames are not PTY history. Herdr owns the scrollback.
+            scrollback: 0,
             // The workbench is a warm light surface, so the terminal keeps the
             // paper background instead of introducing a second dark theme.
             // ANSI colours follow GitHub Light: its red/green/blue stay
@@ -349,6 +258,7 @@ export function TerminalPaneView({ pane, mobile, back, label, scrollWithKeys }: 
       {engine === 'loading' && <div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}
       {engine === 'ready' && !ticket && !ticketError && <div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在连接终端…</InlineNotice></div>}
       {notice && <div className="terminal-pane-notice"><InlineNotice tone="error" retry={notice.retry ? retry : undefined}>{notice.text}</InlineNotice></div>}
+      {!notice && scrollIssue && <div className="terminal-pane-notice"><InlineNotice tone={scrollIssue.error ? 'error' : 'info'} retry={() => setScrollAttempt(value => value + 1)}>{scrollIssue.text}</InlineNotice></div>}
       <span className="terminal-pane-fps" ref={fpsRef} title="终端输出帧率">out -- fps</span>
     </div>
     {/* The phone keyboard cannot send Esc, arrows or control chords; the bar

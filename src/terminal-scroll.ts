@@ -1,44 +1,78 @@
-/**
- * Page-key scrolling for Agent TUIs.
- *
- * Agent CLIs repaint their whole viewport with absolute cursor moves and emit
- * no line feeds, so the terminal's own scrollback stays empty (verified against
- * Claude Code's live stream: zero `\n`/`\r` frames). They do understand
- * PageUp/PageDown, and one key scrolls about half a viewport.
- *
- * Mapping one half-viewport of finger/wheel travel to one key makes the content
- * follow the gesture 1:1. The old fixed 100/120px threshold sent a page per
- * 100px, so a normal wheel notch jumped half a screen and fast swipes dropped
- * their remainder.
- */
+/** Accumulate fractional rows instead of rounding each trackpad event away. */
+export class TerminalLineAccumulator {
+  private remainder = 0;
+  private mode = 0;
 
-/** Distance that earns one PageUp/PageDown: half the visible terminal, with a floor for tiny panes. */
-export function terminalPageStep(viewportHeight: number): number {
-  const height = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 240;
-  return Math.max(84, Math.round(height / 2));
-}
-
-export interface TerminalPageBatch {
-  /** Whole pages to send; the sign says direction (positive = toward newer output). */
-  pages: number;
-  /** Travel not yet spent, so the next move continues from the same place. */
-  remainder: number;
-}
-
-/**
- * How many whole pages a scroll distance contains.
- *
- * The remainder is carried, not discarded, so a gesture that ends mid-step is
- * finished by the next one instead of feeling like it hit a dead zone. The cap
- * keeps one pathological event from queueing a storm of keys; the unconsumed
- * distance still stays in the accumulator for the following events.
- */
-export function takeTerminalPages(distance: number, step: number, maxPages = 12): TerminalPageBatch {
-  if (!Number.isFinite(distance) || distance === 0) {
-    return { pages: 0, remainder: Number.isFinite(distance) ? distance : 0 };
+  add(delta: number, mode: number, lineHeight: number, viewportRows: number): number {
+    if (!Number.isFinite(delta)) return 0;
+    let rows: number;
+    if (mode === 1) rows = delta;
+    else if (mode === 2) {
+      if (!Number.isFinite(viewportRows) || viewportRows <= 0) return 0;
+      rows = delta * viewportRows;
+    } else {
+      if (!Number.isFinite(lineHeight) || lineHeight <= 0) return 0;
+      rows = delta / lineHeight;
+    }
+    if (!Number.isFinite(rows)) return 0;
+    if (mode !== this.mode) this.reset();
+    this.mode = mode;
+    const total = this.remainder + rows;
+    // Floating-point addition of e.g. twenty 0.1-row events must still earn 2 rows.
+    const whole = Math.trunc(total + Math.sign(total) * 1e-9);
+    this.remainder = Math.abs(total - whole) < 1e-9 ? 0 : total - whole;
+    return whole === 0 ? 0 : whole;
   }
-  const safeStep = Number.isFinite(step) && step >= 24 ? step : 84;
-  const whole = Math.trunc(distance / safeStep);
-  const pages = Math.max(-maxPages, Math.min(maxPages, whole));
-  return { pages, remainder: distance - pages * safeStep };
+
+  reset(): void { this.remainder = 0; }
+
+  discard(direction: number): void {
+    if (Math.sign(this.remainder) === Math.sign(direction)) this.reset();
+  }
+}
+
+/** Choose the axis once; only the initial slop distinguishes a drag from a tap. */
+export class TerminalTouchTracker {
+  private axis: 'idle' | 'pending' | 'horizontal' | 'vertical' = 'idle';
+  private startX = 0;
+  private startY = 0;
+  private lastY = 0;
+  private lastAt = 0;
+  private velocity = 0;
+
+  start(x: number, y: number, at: number): void {
+    this.axis = 'pending';
+    this.startX = x;
+    this.startY = this.lastY = y;
+    this.lastAt = at;
+    this.velocity = 0;
+  }
+
+  move(x: number, y: number, at: number): { claimed: boolean; pixels: number } {
+    if (this.axis === 'pending') {
+      const dx = Math.abs(x - this.startX), dy = Math.abs(y - this.startY);
+      if (Math.max(dx, dy) < 8) return { claimed: false, pixels: 0 };
+      this.axis = dy >= dx ? 'vertical' : 'horizontal';
+    }
+    if (this.axis !== 'vertical') return { claimed: false, pixels: 0 };
+    const pixels = this.lastY - y;
+    this.velocity = this.velocity * 0.6 + pixels / Math.max(1, at - this.lastAt) * 0.4;
+    this.lastY = y;
+    this.lastAt = at;
+    return { claimed: true, pixels };
+  }
+
+  finish(at: number, cancelled = false): { consumed: boolean; velocity: number } {
+    const consumed = this.axis === 'vertical';
+    const velocity = consumed && !cancelled && at - this.lastAt <= 90 ? this.velocity : 0;
+    this.axis = 'idle';
+    this.velocity = 0;
+    return { consumed, velocity };
+  }
+}
+
+/** Integrating the decay makes equal time travel equally on 60/120Hz screens. */
+export function terminalMomentumStep(velocity: number, elapsedMs: number): { velocity: number; pixels: number } {
+  const decay = Math.exp(-Math.max(0, elapsedMs) / 180);
+  return { velocity: velocity * decay, pixels: velocity * 180 * (1 - decay) };
 }

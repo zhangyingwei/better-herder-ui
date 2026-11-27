@@ -1,14 +1,15 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { TerminalClientFrame, TerminalGrid, TerminalServerFrame } from '../shared/terminal-pane.js';
 import { normalizeTerminalGrid } from '../shared/terminal-pane.js';
+import { TERMINAL_SCROLL_MAX_LINES, type TerminalScrollRequest } from '../shared/terminal-scroll.js';
 
 /**
  * One Herdr terminal stream, driven through `herdr terminal session control`.
  *
  * Herdr owns the terminal and hands us newline-delimited JSON records:
  * `terminal.frame` carries base64 ANSI bytes and `terminal.closed` ends the
- * stream. We answer on stdin with `terminal.input`, `terminal.resize` and
- * `terminal.release`, so no PTY or native module is needed anywhere.
+ * stream. We answer on stdin with `terminal.input`, `terminal.resize`,
+ * `terminal.scroll` and `terminal.release`, so no PTY or native module is needed.
  *
  * All browsers watching one pane share this single controller: only one
  * controller may own a terminal's input and size. A replay buffer lets a client
@@ -27,7 +28,7 @@ export interface TerminalClient {
 
 export type TerminalRecord =
   | { type: 'frame'; chunk: Buffer; bytes: number; full: boolean }
-  | { type: 'closed' };
+  | { type: 'closed'; reason?: string };
 
 /** Decode one stdout line from the controller. Unknown records are ignored. */
 export function parseTerminalRecord(line: string): TerminalRecord | undefined {
@@ -37,7 +38,9 @@ export function parseTerminalRecord(line: string): TerminalRecord | undefined {
   catch { return undefined; }
   if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined;
   const value = record as Record<string, unknown>;
-  if (value.type === 'terminal.closed') return { type: 'closed' };
+  // The close reason is the only explanation Herdr gives: "already has an attached
+  // client; retry with --takeover" tells us both why and how to recover.
+  if (value.type === 'terminal.closed') return { type: 'closed', reason: typeof value.reason === 'string' ? value.reason : '' };
   if (value.type !== 'terminal.frame' || typeof value.bytes !== 'string') return undefined;
   // Herdr always sends base64. Rejecting malformed input here keeps a corrupt
   // frame from becoming garbage on the browser's canvas.
@@ -108,9 +111,26 @@ type ReadyResult = { ok: true } | { ok: false; message: string };
 
 interface ReplayChunk { data: string; bytes: number; full: boolean }
 
+/**
+ * One controller can own a terminal at a time. Herdr refuses a second one with
+ * `terminal attach failed: … already has an attached client; retry with --takeover`.
+ * Keep the person's readable diagnosis instead of the generic "cannot connect".
+ */
+function closedMessage(reason: string): string {
+  if (/already has an attached client/i.test(reason)) return '终端正被其他窗口占用，请关闭占用它的窗口后重试。';
+  if (/detached/i.test(reason)) return '终端被其他窗口接管了，请重新打开终端分屏。';
+  return '终端无法连接。';
+}
+
 export class TerminalSession {
   readonly paneId: string;
-  private readonly child: ChildProcessWithoutNullStreams;
+  private child!: ChildProcessWithoutNullStreams;
+  private readonly binary: string;
+  private readonly socketPath: string;
+  private readonly spawn: SpawnTerminal;
+  /** Ignore stdout/exit events from a controller that was replaced by the takeover retry. */
+  private generation = 0;
+  private tookOver = false;
   private readonly clients = new Map<TerminalClient, TerminalGrid>();
   private readonly replay: ReplayChunk[] = [];
   /** UTF-8 may split a character across controller frames; decode the byte stream, not each frame. */
@@ -143,28 +163,39 @@ export class TerminalSession {
     this.releaseCloseMs = options.releaseCloseMs ?? RELEASE_CLOSE_MS;
     this.maxReplayBytes = options.maxReplayBytes ?? MAX_REPLAY_BYTES;
     this.ready = new Promise<ReadyResult>(resolve => { this.settleReady = resolve; });
+    this.binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
+    this.socketPath = options.socketPath;
+    this.spawn = options.spawn ?? nodeSpawn;
+    this.spawnController();
+  }
 
-    const binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
-    this.child = (options.spawn ?? nodeSpawn)(binary, [
-      'terminal', 'session', 'control', options.paneId,
+  /** Start the controller; the takeover retry re-enters here with an exclusive claim. */
+  private spawnController(takeover = false): void {
+    const generation = ++this.generation;
+    this.stdoutBuffer = '';
+    this.firstFrameTimer = setTimeout(() => this.fail('终端连接超时，请稍后重试。'), this.firstFrameTimeoutMs);
+    this.firstFrameTimer.unref?.();
+    const args = [
+      'terminal', 'session', 'control', this.paneId,
       '--cols', String(this.geometryValue.cols),
       '--rows', String(this.geometryValue.rows),
-    ], {
-      env: { ...process.env, HERDR_SOCKET_PATH: options.socketPath },
+      ...(takeover ? ['--takeover'] : []),
+    ];
+    this.child = this.spawn(this.binary, args, {
+      env: { ...process.env, HERDR_SOCKET_PATH: this.socketPath },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
 
     this.child.stdout.setEncoding('utf8');
-    this.child.stdout.on('data', chunk => this.onStdout(String(chunk)));
+    this.child.stdout.on('data', chunk => { if (generation === this.generation) this.onStdout(String(chunk)); });
     this.child.stderr.setEncoding('utf8');
     this.child.stderr.on('data', chunk => {
+      if (generation !== this.generation) return;
       this.stderrTail = (this.stderrTail + String(chunk)).slice(-STDERR_TAIL_CHARS);
     });
-    this.child.on('error', error => this.fail(`无法启动终端：${error.message}`));
-    this.child.on('exit', code => this.onProcessExit(code));
-    this.firstFrameTimer = setTimeout(() => this.fail('终端连接超时，请稍后重试。'), this.firstFrameTimeoutMs);
-    this.firstFrameTimer.unref?.();
+    this.child.on('error', error => { if (generation === this.generation) this.fail(`无法启动终端：${error.message}`); });
+    this.child.on('exit', code => { if (generation === this.generation) this.onProcessExit(code); });
   }
 
   get geometry(): TerminalGrid { return { ...this.geometryValue }; }
@@ -209,6 +240,28 @@ export class TerminalSession {
     } else if (frame.kind === 'kill') this.release();
   }
 
+  /** Route logical wheels through Herdr's current VT mode, never guessed PTY bytes. */
+  async scroll(request: TerminalScrollRequest): Promise<void> {
+    if (!Number.isSafeInteger(request.lines) || Math.abs(request.lines) > TERMINAL_SCROLL_MAX_LINES) throw new Error('滚动行数无效。');
+    if (request.lines === 0) return;
+    const ready = await this.ready;
+    if (!ready.ok) throw new Error(ready.message);
+    if (this.closed || this.released || this.clients.size === 0) throw new Error('终端连接已关闭，请重新打开终端。');
+    const { cols, rows } = this.geometryValue;
+    const command = JSON.stringify({
+      type: 'terminal.scroll', source: 'wheel',
+      direction: request.lines < 0 ? 'up' : 'down', lines: 1,
+      column: Math.max(0, Math.min(cols - 1, (request.column ?? Math.ceil(cols / 2)) - 1)),
+      row: Math.max(0, Math.min(rows - 1, (request.row ?? Math.ceil(rows / 2)) - 1)),
+    }) + '\n';
+    // Herdr 0.9.3 applies `lines` only to host history. Mouse-reporting apps get
+    // one wheel per command, so preserving merged gesture steps requires this
+    // bounded batch of unit commands. Await the pipe write; never retry it.
+    await new Promise<void>((resolve, reject) => {
+      this.child.stdin.write(command.repeat(Math.abs(request.lines)), error => error ? reject(error) : resolve());
+    });
+  }
+
   /** Stop the controller now; used by the server on shutdown. */
   dispose(): void {
     this.released = true;
@@ -234,7 +287,7 @@ export class TerminalSession {
   private onRecord(line: string): void {
     const record = parseTerminalRecord(line);
     if (!record || this.closed) return;
-    if (record.type === 'closed') { this.finish(null); return; }
+    if (record.type === 'closed') { this.onControllerClosed(record.reason ?? ''); return; }
     if (!this.settled) {
       this.settled = true;
       if (this.firstFrameTimer) clearTimeout(this.firstFrameTimer);
@@ -292,6 +345,26 @@ export class TerminalSession {
     }
   }
 
+  /**
+   * A pane another client already controls is the common, recoverable close: Herdr
+   * answers "already has an attached client; retry with --takeover", and a stream that
+   * is detached before its first frame is the same contention seen from the other side.
+   * Retry once with that claim, before the first frame only, so a terminal that later
+   * loses its stream is still reported as an exit instead of reopening in the background.
+   */
+  private onControllerClosed(reason: string): void {
+    if (this.closed) return;
+    if (!this.settled && !this.tookOver && /already has an attached client|detached/i.test(reason)) {
+      this.tookOver = true;
+      this.clearTimers();
+      this.stderrTail = '';
+      this.discardChild();
+      this.spawnController(true);
+      return;
+    }
+    this.finish(null, reason);
+  }
+
   private fail(message: string): void {
     if (!this.settled) {
       this.settled = true;
@@ -308,14 +381,20 @@ export class TerminalSession {
     this.finish(code);
   }
 
-  private finish(code: number | null): void {
+  /** A replaced controller must not keep its claim on the terminal. */
+  private discardChild(): void {
+    try { this.child.stdin.end(); } catch { /* already closed */ }
+    try { this.child.kill(); } catch { /* already gone */ }
+  }
+
+  private finish(code: number | null, reason = ''): void {
     if (this.closed) return;
     this.closed = true;
     this.exitCode = code;
     this.clearTimers();
     if (!this.settled) {
       this.settled = true;
-      this.settleReady({ ok: false, message: this.stderrTail.trim() || '终端无法连接。' });
+      this.settleReady({ ok: false, message: this.stderrTail.trim() || closedMessage(reason) });
     } else if (!this.released) {
       this.broadcast({ kind: 'exit', code });
       const message = this.stderrTail.trim();
@@ -392,6 +471,13 @@ export class TerminalPaneSessions {
 
   detach(paneId: string, client: TerminalClient): void {
     this.sessions.get(paneId)?.detach(client);
+  }
+
+  /** Reuse the connected view's controller; scrolling must never take over a pane. */
+  async scroll(paneId: string, request: TerminalScrollRequest): Promise<void> {
+    const session = this.sessions.get(paneId);
+    if (!session?.usable) throw new Error('终端尚未连接，请等待画面出现后重试。');
+    await session.scroll(request);
   }
 
   /** Drop one pane's controller immediately; the pane itself is going away. */

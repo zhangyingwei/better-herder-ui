@@ -19,8 +19,13 @@ class FakeChild extends EventEmitter {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
   readonly written: string[] = [];
+  writeError?: Error;
   readonly stdin = {
-    write: (chunk: string) => { this.written.push(String(chunk)); return true; },
+    write: (chunk: string, callback?: (error?: Error) => void) => {
+      this.written.push(String(chunk));
+      queueMicrotask(() => callback?.(this.writeError));
+      return true;
+    },
     end: () => undefined,
   };
   killed = false;
@@ -28,14 +33,16 @@ class FakeChild extends EventEmitter {
 }
 
 interface Harness {
-  child: FakeChild;
+  /** The newest controller; a takeover retry replaces the previous one. */
+  readonly child: FakeChild;
+  readonly children: FakeChild[];
   session: TerminalSession;
   commands: { command: string; args: string[]; options: Record<string, unknown> }[];
   exited: Promise<void>;
 }
 
 function harness(overrides: Partial<ConstructorParameters<typeof TerminalSession>[0]> = {}): Harness {
-  const child = new FakeChild();
+  const children: FakeChild[] = [];
   const commands: Harness['commands'] = [];
   let resolveExit!: () => void;
   const exited = new Promise<void>(resolve => { resolveExit = resolve; });
@@ -48,12 +55,17 @@ function harness(overrides: Partial<ConstructorParameters<typeof TerminalSession
     releaseCloseMs: 20,
     spawn: ((command: string, args: string[], options: Record<string, unknown>) => {
       commands.push({ command, args, options });
+      const child = new FakeChild();
+      children.push(child);
       return child as unknown as ChildProcessWithoutNullStreams;
     }) as never,
     ...overrides,
   });
   session.onExit = resolveExit;
-  return { child, session, commands, exited };
+  return {
+    get child() { return children[children.length - 1]!; },
+    children, session, commands, exited,
+  };
 }
 
 function client() {
@@ -70,7 +82,8 @@ test('terminal records carry the controller bytes and ignore junk', () => {
   assert.deepEqual((record as { chunk: Buffer }).chunk, raw);
   assert.equal((record as { bytes: number }).bytes, raw.length);
   assert.equal((record as { full: boolean }).full, true);
-  assert.deepEqual(parseTerminalRecord(JSON.stringify({ type: 'terminal.closed' })), { type: 'closed' });
+  assert.deepEqual(parseTerminalRecord(JSON.stringify({ type: 'terminal.closed' })), { type: 'closed', reason: '' });
+  assert.deepEqual(parseTerminalRecord(JSON.stringify({ type: 'terminal.closed', reason: 'detached' })), { type: 'closed', reason: 'detached' });
   assert.equal(parseTerminalRecord(''), undefined);
   assert.equal(parseTerminalRecord('not json'), undefined);
   assert.equal(parseTerminalRecord(JSON.stringify({ type: 'terminal.frame', bytes: 'not base64!' })), undefined);
@@ -91,6 +104,44 @@ test('browser frames are validated and their grid is clamped', () => {
   assert.equal(parseTerminalClientFrame({ kind: 'input', data: 'x'.repeat(256 * 1024 + 1) }), undefined);
   assert.equal(parseTerminalClientFrame({ kind: 'write', data: 'x' }), undefined);
   assert.equal(parseTerminalClientFrame(null), undefined);
+});
+
+test('logical scrolling preserves every merged wheel step and translates cell coordinates', async () => {
+  const { child, session } = harness();
+  const viewer = client();
+  const attached = session.attach(viewer, { cols: 80, rows: 24 });
+  child.stdout.write(frame('screen', true));
+  await attached;
+  try {
+    assert.equal(typeof session.scroll, 'function', 'the shared controller must expose logical scrolling');
+    await session.scroll({ lines: -3, column: 11, row: 6 });
+    const commands = child.written.flatMap(text => text.trim().split('\n').map(line => JSON.parse(line)));
+    assert.deepEqual(commands, Array.from({ length: 3 }, () => ({ type: 'terminal.scroll', source: 'wheel', direction: 'up', lines: 1, column: 10, row: 5 })),
+      'Herdr 0.9.3 emits one application wheel per command, so merged steps must not collapse');
+    await session.scroll({ lines: 1, column: 100000, row: 100000 });
+    assert.deepEqual(JSON.parse(child.written.at(-1)!.trim()), { type: 'terminal.scroll', source: 'wheel', direction: 'down', lines: 1, column: 79, row: 23 },
+      'coordinates must stay within the current zero-based terminal grid');
+    const count = child.written.length;
+    await session.scroll({ lines: 0 });
+    assert.equal(child.written.length, count, 'zero movement must not send any command');
+  } finally { session.dispose(); }
+});
+
+test('logical scroll refuses disconnected viewers and reports write failure without replay', async () => {
+  const { child, session } = harness();
+  const viewer = client();
+  const attached = session.attach(viewer, { cols: 80, rows: 24 });
+  child.stdout.write(frame('screen', true));
+  await attached;
+  try {
+    assert.equal(typeof session.scroll, 'function', 'logical scrolling must use the existing controller');
+    child.writeError = new Error('pipe closed');
+    await assert.rejects(session.scroll({ lines: -2 }), /pipe closed/, 'stdin failure must reach the HTTP caller');
+    assert.equal(child.written.length, 1, 'an uncertain write must not be retried');
+    session.detach(viewer);
+    await assert.rejects(session.scroll({ lines: 1 }), /连接|关闭/, 'no viewers means there is no active scrolling target');
+    assert.equal(child.written.length, 1, 'detached views must not send scrolling');
+  } finally { session.dispose(); }
 });
 
 test('input and resize commands keep bytes exact', () => {
@@ -125,7 +176,7 @@ test('a full frame is the replay, later frames stream, and input/resize reach th
   child.stdout.write(frame('\x1b[2Jhello', true));
   await attached;
   assert.deepEqual(one.frames[0], { kind: 'attached', sessionId: 'w1K:p1', geometry: { cols: 100, rows: 30 }, replay: '\x1b[2Jhello' });
-  assert.ok(commands[0].args.includes('--cols'));
+  assert.ok(commands[0].args.includes('--cols'), 'the controller must negotiate its initial grid');
 
   child.stdout.write(frame('\r\nworld'));
   await tick();
@@ -197,6 +248,58 @@ test('a second viewer shrinks the shared grid and a release follows the last one
   assert.equal(child.written.some(value => JSON.parse(value).type === 'terminal.release'), true);
   child.emit('exit', 0);
   await exited;
+});
+
+test('a pane another client already controls is retried with takeover', async () => {
+  const h = harness();
+  const one = client();
+  const attached = h.session.attach(one, { cols: 80, rows: 24 });
+  // Herdr's exact refusal: the pid is incidental, the sentence is what we match.
+  h.child.stdout.write(JSON.stringify({ type: 'terminal.closed', reason: 'terminal attach failed: terminal term_1 already has an attached client; retry with --takeover' }) + '\n');
+  await tick();
+  assert.equal(h.children.length, 2, 'the refused controller is replaced once');
+  assert.equal(h.children[0]!.killed, true, 'the replaced controller is stopped');
+  assert.deepEqual(h.commands[1]!.args.at(-1), '--takeover', 'the retry asks for exclusive control');
+  h.child.stdout.write(frame('taken over', true));
+  await attached;
+  assert.deepEqual(one.frames[0], { kind: 'attached', sessionId: 'w1K:p1', geometry: { cols: 80, rows: 24 }, replay: 'taken over' }, 'the retry connects the viewer');
+});
+
+test('a second refusal after takeover explains the occupied terminal', async () => {
+  const h = harness();
+  const one = client();
+  const attached = h.session.attach(one, { cols: 80, rows: 24 });
+  const reason = JSON.stringify({ type: 'terminal.closed', reason: 'terminal attach failed: already has an attached client; retry with --takeover' }) + '\n';
+  h.child.stdout.write(reason);
+  await tick();
+  h.child.stdout.write(reason);
+  await attached;
+  assert.deepEqual(one.frames, [{ kind: 'error', message: '终端正被其他窗口占用，请关闭占用它的窗口后重试。' }]);
+});
+
+test('a stream detached after the first frame is an exit, not a takeover retry', async () => {
+  const h = harness();
+  const one = client();
+  const attached = h.session.attach(one, { cols: 80, rows: 24 });
+  h.child.stdout.write(frame('hello', true));
+  await attached;
+  h.child.stdout.write(JSON.stringify({ type: 'terminal.closed', reason: 'detached' }) + '\n');
+  await tick();
+  assert.equal(h.children.length, 1, 'a live stream is never respawned behind the viewer');
+  assert.deepEqual(one.frames.at(-1), { kind: 'exit', code: null });
+});
+
+test('a detached stream that never produced a frame is retried, then explained', async () => {
+  const h = harness();
+  const one = client();
+  const attached = h.session.attach(one, { cols: 80, rows: 24 });
+  const detached = JSON.stringify({ type: 'terminal.closed', reason: 'detached' }) + '\n';
+  h.child.stdout.write(detached);
+  await tick();
+  assert.deepEqual(h.commands[1]!.args.at(-1), '--takeover', 'detachment before the first frame is contention');
+  h.child.stdout.write(detached);
+  await attached;
+  assert.deepEqual(one.frames, [{ kind: 'error', message: '终端被其他窗口接管了，请重新打开终端分屏。' }]);
 });
 
 test('a controller that exits before its first frame explains itself', async () => {
