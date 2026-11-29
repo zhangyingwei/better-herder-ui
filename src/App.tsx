@@ -1894,6 +1894,17 @@ export default function App() {
   const overlayOpen = useOverlayOpen() || Boolean(createOpen || closingProject || purgingProject || closingPanel || closingAgent || closingPane || worktreeCreateFor || archivingProject || settingsOpen || preview || menuProject || sessionMenu || splitTarget || closingSession || renamingSession || panelMenu || renamingPanel);
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
+  // Scrolling the phone's list means the person chose to browse, not to close:
+  // put any open swipe action back so a revealed button cannot linger.
+  useEffect(() => {
+    if (!mobile) return;
+    const host = listPageRef.current;
+    if (!host) return;
+    const resetSwipe = () => setSwipedPanel(previous => previous ? '' : previous);
+    // Scroll does not bubble; capture it from the list's scrolling descendants.
+    host.addEventListener('scroll', resetSwipe, true);
+    return () => host.removeEventListener('scroll', resetSwipe, true);
+  }, [mobile]);
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen || overlayOpenRef.current) return;
