@@ -1895,16 +1895,40 @@ export default function App() {
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
   // Scrolling the phone's list means the person chose to browse, not to close:
-  // put any open swipe action back so a revealed button cannot linger.
+  // put any open swipe action back so a revealed button cannot linger. iOS can
+  // defer scroll events during momentum, so a clearly vertical drag on the list
+  // resets the row as soon as it starts; the scroll itself is the fallback.
+  //
+  // The sidebar only exists once the first snapshot has arrived, so bind after
+  // that rather than during the startup screen's first render.
+  const listMounted = !loading && authenticated && Boolean(state);
   useEffect(() => {
-    if (!mobile) return;
+    if (!mobile || !listMounted) return;
     const host = listPageRef.current;
     if (!host) return;
     const resetSwipe = () => setSwipedPanel(previous => previous ? '' : previous);
+    let start: { x: number; y: number } | null = null;
+    const trackStart = (event: TouchEvent) => {
+      start = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+    };
+    const resetOnVertical = (event: TouchEvent) => {
+      if (!start || event.touches.length !== 1) return;
+      const dx = event.touches[0].clientX - start.x;
+      const dy = event.touches[0].clientY - start.y;
+      if (Math.abs(dy) < 8 || Math.abs(dy) <= Math.abs(dx) * 1.2) return;
+      start = null;
+      resetSwipe();
+    };
     // Scroll does not bubble; capture it from the list's scrolling descendants.
+    host.addEventListener('touchstart', trackStart, { capture: true, passive: true });
+    host.addEventListener('touchmove', resetOnVertical, { capture: true, passive: true });
     host.addEventListener('scroll', resetSwipe, true);
-    return () => host.removeEventListener('scroll', resetSwipe, true);
-  }, [mobile]);
+    return () => {
+      host.removeEventListener('touchstart', trackStart, { capture: true });
+      host.removeEventListener('touchmove', resetOnVertical, { capture: true });
+      host.removeEventListener('scroll', resetSwipe, true);
+    };
+  }, [mobile, listMounted]);
   // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
   useEffect(() => {
     if (!mobile || !panelUi.toolOpen || overlayOpenRef.current) return;
@@ -2714,7 +2738,14 @@ function ConversationRow({ panel, selected, activity, unread, attention, canClos
   const time = new Date(panel.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   return <div className={`panel-item ${selected ? 'selected' : ''}`}>
     {canClose && <div className="panel-swipe-action"><button type="button" aria-label={`关闭 ${panel.title}`} onClick={onClose} onFocus={() => { if (!open) onOpenChange(true); }}>关闭</button></div>}
-    <motion.div ref={surface} className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => { draggedAt.current = Date.now(); onOpenChange(info.offset.x < -36 || info.velocity.x < -420); }}>
+    <motion.div ref={surface} className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => {
+        draggedAt.current = Date.now();
+        const shouldOpen = info.offset.x < -36 || info.velocity.x < -420;
+        onOpenChange(shouldOpen);
+        // A scroll or a fresh touch may have closed the row mid-gesture; the
+        // drag owns x while it runs, so put it back now that the drag is over.
+        if (!shouldOpen) void controls.start({ x: 0, transition: { type: 'spring', stiffness: 460, damping: 42 } });
+      }}>
       <ListRow
         className={`panel-row ${selected ? 'selected' : ''}`}
         aria-current={selected ? 'page' : undefined}
