@@ -29,6 +29,7 @@ import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { initialMobilePane, projectCardExpanded, sessionCardExpanded, sessionRowIsCurrent, shouldPopPane, usesEdgeBackGesture, type MobilePane } from './mobile-pane';
 import { usePaneBackDrag } from './use-pane-back-drag';
 import { useTabSwipe } from './use-tab-swipe';
+import { useRowSwipeGuard } from './use-row-swipe';
 import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { readOfflineSends, saveOfflineSends, type OfflineSend } from './offline-queue';
@@ -126,8 +127,9 @@ function useRetained<T>(value: T | undefined): T | undefined {
  * layout: a desktop card, an ordinary phone sheet, or the wide/settings
  * full-screen page (which is the same card size on the desktop).
  */
-function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean }) {
+function Modal({ title, children, onClose, wide = false, picker = false, settings = false, alert = false, focusInput = true, maximizable = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; picker?: boolean; settings?: boolean; alert?: boolean; focusInput?: boolean; maximizable?: boolean }) {
   const mobile = useIsMobile();
+  const [maximized, setMaximized] = useState(false);
   // Call sites render the dialog conditionally. AnimatePresence keeps this
   // component mounted for the exit; the engine animates once `open` drops, and
   // the outer presence is released after the longest surface exit so the
@@ -151,11 +153,14 @@ function Modal({ title, children, onClose, wide = false, picker = false, setting
     size={size}
     title={title}
     onClose={onClose}
-    className={modalClassNames({ mobile, wide, alert, picker, settings })}
+    className={modalClassNames({ mobile, wide, alert, picker, settings, maximized })}
     scrimClassName="modal-scrim"
     // The desktop card keeps its corner close button (and the settings/picker
     // header rules keyed on .icon-button); phones get Cancel/Done from the engine.
-    navTrailing={mobile ? undefined : <button type="button" className="icon-button ui-overlay-close" aria-label="关闭对话框" onClick={onClose}><Icon name="close" size={18} /></button>}
+    navTrailing={mobile ? undefined : <div className="modal-head-actions">
+      {maximizable && wide && <button type="button" className="icon-button modal-maximize" title={maximized ? '还原预览窗口' : '最大化预览窗口'} aria-label={maximized ? '还原预览窗口' : '最大化预览窗口'} aria-pressed={maximized} onClick={() => setMaximized(value => !value)}><Icon name={maximized ? 'collapse' : 'expand'} size={17} /></button>}
+      <button type="button" className="icon-button ui-overlay-close" aria-label="关闭对话框" onClick={onClose}><Icon name="close" size={18} /></button>
+    </div>}
     initialFocus={initialFocus}
     description={alert ? children : undefined}
   >{children}</Overlay>;
@@ -2553,7 +2558,7 @@ export default function App() {
     {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-project-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, projects: previous.projects.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {renamingSession && <RenameSessionDialog key={`rename-session-${renamingSession.id}`} session={renamingSession} onClose={() => setRenamingSession(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, sessions: previous.sessions.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
-    {preview && <Modal key="file-preview" wide title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
+    {preview && <Modal key="file-preview" wide maximizable title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
     {worktreeCreateFor && <WorktreeCreateDialog key={`worktree-create-${worktreeCreateFor.id}`} project={worktreeCreateFor} panels={state?.panels ?? []} onClose={() => setWorktreeCreateFor(undefined)} onEnter={result => { void enterWorktree(result); }} />}
     {splitTarget && splitPanel && <SplitMenu
       dialog={splitTarget.dialog}
@@ -2687,6 +2692,10 @@ function ConversationRow({ panel, selected, activity, unread, attention, canClos
 }) {
   const controls = useAnimationControls();
   const draggedAt = useRef(0);
+  const surface = useRef<HTMLDivElement>(null);
+  // A horizontal swipe owns the gesture; the vertical jitter of the same finger
+  // must not scroll the project list underneath.
+  useRowSwipeGuard(surface, mobile && canClose);
   // The revealed action is 76pt wide; the spring keeps the row attached to the finger.
   useEffect(() => {
     void controls.start({ x: mobile && open ? -76 : 0, transition: { type: 'spring', stiffness: 460, damping: 42 } });
@@ -2694,7 +2703,7 @@ function ConversationRow({ panel, selected, activity, unread, attention, canClos
   const time = new Date(panel.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   return <div className={`panel-item ${selected ? 'selected' : ''}`}>
     {canClose && <div className="panel-swipe-action"><button type="button" aria-label={`关闭 ${panel.title}`} onClick={onClose} onFocus={() => { if (!open) onOpenChange(true); }}>关闭</button></div>}
-    <motion.div className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => { draggedAt.current = Date.now(); onOpenChange(info.offset.x < -36 || info.velocity.x < -420); }}>
+    <motion.div ref={surface} className="panel-swipe-content" drag={mobile && canClose ? 'x' : false} dragDirectionLock dragConstraints={{ left: -76, right: 0 }} dragElastic={0.08} dragMomentum={false} style={mobile ? { touchAction: 'pan-y' } : undefined} animate={controls} onDragStart={() => { draggedAt.current = Date.now(); }} onDragEnd={(_, info) => { draggedAt.current = Date.now(); onOpenChange(info.offset.x < -36 || info.velocity.x < -420); }}>
       <ListRow
         className={`panel-row ${selected ? 'selected' : ''}`}
         aria-current={selected ? 'page' : undefined}

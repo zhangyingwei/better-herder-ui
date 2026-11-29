@@ -58,9 +58,52 @@
 }
 .terminal-pane-loading{position:absolute;left:16px;right:16px;top:14px;z-index:2}
 .terminal-pane-notice{position:absolute;left:16px;right:16px;bottom:12px;z-index:2;justify-content:flex-start}
+/* Phones only: the software keyboard has no Esc, arrows or control chords.
+   The bar is absent on desktop, where the hardware keyboard supplies them. */
+.terminal-pane-keys{display:none}
 
 @media (max-width:959px){
-  .terminal-pane-loading,.terminal-pane-notice{left:10px;right:10px}
+  .terminal-pane-keys{
+    position:relative;z-index:3;flex:none;display:flex;flex-direction:column;gap:4px;
+    padding:3px 8px calc(3px + var(--safe-bottom));
+    border-top:1px solid var(--color-line);
+    background:rgba(250,250,247,.96);
+    -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
+  }
+  /* The keyboard covers the home-indicator inset; adding it again leaves a gap. */
+  :root[data-keyboard="open"] .terminal-pane-keys{padding-bottom:3px}
+  .terminal-pane-keys.is-disabled{opacity:.6}
+  .terminal-pane-keys-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+  .terminal-pane-keys-panel{
+    position:absolute;left:0;right:0;bottom:100%;display:flex;flex-direction:column;gap:4px;
+    padding:6px 8px 5px;border-top:1px solid var(--color-line);
+    background:rgba(250,250,247,.97);
+    -webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);
+    box-shadow:0 -10px 24px -18px rgba(38,38,36,.38);
+  }
+  .terminal-pane-key{
+    flex:none;display:inline-flex;align-items:center;justify-content:center;
+    height:38px;min-width:36px;padding:0 6px;
+    border:1px solid rgba(60,60,67,.18);border-radius:7px;background:#fff;
+    box-shadow:0 1px 0 rgba(60,60,67,.14);
+    font-family:var(--font-ios);font-size:calc(13px * var(--ui-text-scale));font-weight:500;
+    line-height:1;letter-spacing:-.01em;color:var(--color-ink);
+    -webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
+    user-select:none;-webkit-user-select:none;touch-action:manipulation;
+  }
+  .terminal-pane-key.is-modifier{min-width:40px}
+  .terminal-pane-key.is-compact{min-width:32px;padding:0 5px}
+  .terminal-pane-key.is-wide{flex:1 1 40px;min-width:40px}
+  .terminal-pane-key.is-active{background:var(--color-accent-soft);border-color:var(--color-accent-line);color:var(--color-accent-ink);box-shadow:inset 0 1px 2px rgba(60,60,67,.08)}
+  .terminal-pane-key.is-more{min-width:32px;padding:0 5px;color:var(--color-muted-strong)}
+  .terminal-pane-key.is-more .ui-icon{transition:transform 160ms ease}
+  .terminal-pane-key.is-more[aria-expanded="true"] .ui-icon{transform:rotate(180deg)}
+  .terminal-pane-key:active:not(:disabled){background:var(--color-fill-strong);transform:scale(.97)}
+  .terminal-pane-keys-row.is-combos .terminal-pane-key{
+    min-width:32px;padding:0 4px;font-family:var(--font-mono);font-size:calc(11.5px * var(--ui-text-scale));
+  }
   .terminal-pane-fps{top:7px;right:8px;padding:3px 6px}
   .terminal-pane-back{top:7px;left:10px;height:24px;padding:0 9px 0 5px}
+  .terminal-pane-loading,.terminal-pane-notice{left:10px;right:10px}
 }
+

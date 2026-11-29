@@ -1036,3 +1036,11 @@ button.panel-row.ui-row:hover:not(:disabled) { background: transparent; }
   .sidebar .worktree-new-text > span{font-size:var(--text-2xl);color:#4c6c58}
   .sidebar .worktree-new-text small{font-size:calc(11.5px * var(--ui-text-scale));color:var(--color-muted-faint)}
 }
+
+/* The file preview is a window: it can take the desktop viewport and return to
+   the 1080×820 card. Phones are already full screen, so the toggle is desktop-only. */
+.modal-wide{transition:width var(--dur-slow) var(--ease-pane),height var(--dur-slow) var(--ease-pane)}
+.modal-wide.is-maximized{width:calc(100vw - 24px);height:calc(100dvh - 24px);max-width:none;max-height:none}
+.modal-scrim:has(.modal-wide.is-maximized){padding:12px}
+.modal-head-actions{display:flex;align-items:center;gap:2px}
+.modal-head-actions .ui-overlay-close{margin-left:0}

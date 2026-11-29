@@ -184,6 +184,45 @@ test('file, interaction and command blocks dedupe by their stable keys', () => {
   assert.deepEqual(merged.blocks[3], { type: 'file', path: 'src/b.ts', added: 2, removed: 0 }, 'a newer-only file block appends');
 });
 
+test('a slash command bubble gives way to the transcript command block', () => {
+  const user = { role: 'user' as const };
+  const merged = mergeMessage(
+    blockMessage('m1', [{ type: 'text', text: '/weeco 开始实施吧，做好测试收口和闭环。' }], user),
+    blockMessage('m1', [{ type: 'command', name: '/weeco', args: '开始实施吧，做好测试收口和闭环。' }], user),
+  );
+  assert.deepEqual(merged.blocks, [{ type: 'command', name: '/weeco', args: '开始实施吧，做好测试收口和闭环。' }], 'the same sentence is not kept twice');
+
+  const noArgs = mergeMessage(
+    blockMessage('m1', [{ type: 'text', text: '/compact' }], user),
+    blockMessage('m1', [{ type: 'command', name: '/compact' }], user),
+  );
+  assert.deepEqual(noArgs.blocks, [{ type: 'command', name: '/compact' }], 'a bare command also replaces its text bubble');
+});
+
+test('an already duplicated command message heals on the next merge', () => {
+  const user = { role: 'user' as const };
+  const command = { type: 'command' as const, name: '/model', args: 'opus' };
+  const healed = mergeMessage(
+    blockMessage('m1', [{ type: 'text', text: '/model opus' }, command], user),
+    blockMessage('m1', [command], user),
+  );
+  assert.deepEqual(healed.blocks, [command], 'the stale text copy is dropped');
+});
+
+test('a different command or a prose mention keeps its text block', () => {
+  const different = mergeMessage(
+    blockMessage('m1', [{ type: 'text', text: '/model sonnet' }]),
+    blockMessage('m1', [{ type: 'command', name: '/model', args: 'opus' }]),
+  );
+  assert.deepEqual(different.blocks.map(block => block.type), ['text', 'command'], 'different arguments are different messages');
+
+  const prose = mergeMessage(
+    blockMessage('m1', [{ type: 'text', text: '请运行 /model opus' }]),
+    blockMessage('m1', [{ type: 'command', name: '/model', args: 'opus' }]),
+  );
+  assert.deepEqual(prose.blocks.map(block => block.type), ['text', 'command'], 'prose that mentions a command is not a command');
+});
+
 test('a message upsert merges blocks instead of replacing a fuller copy', () => {
   const older = blockMessage('m1', [{ type: 'thinking', text: '推理' }, { type: 'tool', id: 'call-1', name: 'Bash', target: 'npm test', status: 'running' }]);
   const state = { seq: 1, messages: [older] } as unknown as Snapshot;
