@@ -1,51 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as scroll from '../src/terminal-scroll.js';
 
-import { takeTerminalPages, terminalPageStep } from '../src/terminal-scroll.js';
+function accumulator() {
+  assert.equal(typeof scroll.TerminalLineAccumulator, 'function', 'scrolling needs a line accumulator, not half-screen page keys');
+  return new scroll.TerminalLineAccumulator();
+}
 
-test('a page costs half the visible terminal, with a floor for tiny panes', () => {
-  assert.equal(terminalPageStep(600), 300, 'half a 600px pane earns one PageUp');
-  assert.equal(terminalPageStep(180), 90, 'small panes still use half their height');
-  assert.equal(terminalPageStep(80), 84, 'a collapsed pane keeps a usable minimum');
-  assert.equal(terminalPageStep(0), 120, 'an unmeasured pane falls back to a sane height');
-  assert.equal(terminalPageStep(Number.NaN), 120, 'junk measurements do not become the step');
+test('one row of pixel travel responds without waiting for half a screen', () => {
+  const travel = accumulator();
+  assert.equal(travel.add(-24, 0, 20, 32), -1);
+  assert.equal(travel.add(-16, 0, 20, 32), -1, 'unspent pixels complete the following row');
 });
 
-test('one half-viewport of travel sends exactly one page', () => {
-  const step = terminalPageStep(600);
-  assert.deepEqual(takeTerminalPages(300, step), { pages: 1, remainder: 0 }, 'a half-screen drag pages once');
-  assert.deepEqual(takeTerminalPages(-300, step), { pages: -1, remainder: 0 }, 'the sign sets the direction');
+test('many small trackpad deltas preserve the same distance as one event', () => {
+  const travel = accumulator();
+  let lines = 0;
+  for (let i = 0; i < 20; i++) lines += travel.add(-2, 0, 20, 32);
+  assert.equal(lines, -2, 'twenty tiny events must not be individually rounded to zero');
+  assert.equal(accumulator().add(-40, 0, 20, 32), lines);
 });
 
-test('leftover travel is carried instead of dropped', () => {
-  const step = 300;
-  const first = takeTerminalPages(240, step);
-  assert.deepEqual(first, { pages: 0, remainder: 240 }, 'a short drag waits instead of snapping');
-  const second = takeTerminalPages(first.remainder + 120, step);
-  assert.deepEqual(second, { pages: 1, remainder: 60 }, 'the following movement finishes the page');
-  assert.equal(second.remainder, 60, 'the remainder survives for the next gesture');
+test('wheel units distinguish pixels, lines and visible pages', () => {
+  assert.equal(accumulator().add(-3, 1, 20, 32), -3);
+  assert.equal(accumulator().add(1, 2, 20, 32), 32);
+  assert.equal(accumulator().add(-1000, 0, 20, 32), -50, 'fast movement keeps all earned rows');
 });
 
-test('a fast gesture sends every page it earned', () => {
-  assert.deepEqual(takeTerminalPages(900, 300), { pages: 3, remainder: 0 }, 'a three-half-screen flick is not capped to two');
-  assert.deepEqual(takeTerminalPages(1500, 300), { pages: 5, remainder: 0 }, 'long flicks keep pace with the finger');
+test('opposite travel cancels sub-row remainder, and a new gesture clears it', () => {
+  const travel = accumulator();
+  assert.equal(travel.add(-8, 0, 20, 32), 0);
+  assert.equal(travel.add(8, 0, 20, 32), 0);
+  assert.equal(travel.add(20, 0, 20, 32), 1);
+  travel.add(-18, 0, 20, 32);
+  travel.reset();
+  assert.equal(travel.add(-4, 0, 20, 32), 0, 'old gesture travel cannot trigger a new one');
 });
 
-test('a pathological event cannot queue an unbounded key storm', () => {
-  const batch = takeTerminalPages(30_000, 300);
-  assert.equal(batch.pages, 12, 'one event sends at most a dozen pages');
-  assert.equal(batch.remainder, 30_000 - 12 * 300, 'the unconsumed distance is kept, not silently discarded');
+test('changing wheel units does not dilute a discrete line event with old pixel remainder', () => {
+  const travel = accumulator();
+  travel.add(24, 0, 20, 32);
+  assert.equal(travel.add(-3, 1, 20, 32), -3, 'three line units must remain three lines after a pixel gesture');
 });
 
-test('direction changes cancel like a native scroller', () => {
-  const step = 300;
-  const up = takeTerminalPages(-120, step);
-  const backDown = takeTerminalPages(up.remainder + 120, step);
-  assert.deepEqual(backDown, { pages: 0, remainder: 0 }, 'a short reversal returns to where the gesture started');
+test('a boundary discards only the fractional travel pointing outside history', () => {
+  const travel = accumulator();
+  travel.add(18, 0, 20, 32);
+  assert.equal(typeof travel.discard, 'function', 'boundary handling must clear outward fractional travel');
+  travel.discard(1);
+  assert.equal(travel.add(-20, 0, 20, 32), -1, 'outward remainder cannot cancel a full reverse line');
+  travel.add(-12, 0, 20, 32);
+  travel.discard(1);
+  assert.equal(travel.add(-8, 0, 20, 32), -1, 'inward fractional travel survives the opposite boundary');
 });
 
-test('invalid input never emits a page', () => {
-  assert.deepEqual(takeTerminalPages(Number.NaN, 300), { pages: 0, remainder: 0 }, 'NaN is ignored');
-  assert.deepEqual(takeTerminalPages(300, 0), { pages: 3, remainder: 48 }, 'a broken step falls back to a safe one');
-  assert.deepEqual(takeTerminalPages(0, 300), { pages: 0, remainder: 0 }, 'zero distance sends nothing');
+test('invalid measurements and non-finite motion produce no scroll', () => {
+  const travel = accumulator();
+  for (const value of [NaN, Infinity, -Infinity]) assert.equal(travel.add(value, 0, 20, 32), 0);
+  assert.equal(travel.add(-40, 0, 0, 32), 0);
+  assert.equal(travel.add(-40, 0, NaN, 32), 0);
+  assert.equal(travel.add(-1, 2, 20, 0), 0);
+  assert.equal(travel.add(-20, 0, 20, 32), -1, 'invalid input does not poison the accumulator');
 });

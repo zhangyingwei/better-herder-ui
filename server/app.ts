@@ -13,6 +13,7 @@ import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserPaneMirror } from './browser-pane-mirror.js';
 import { TerminalPaneSessions, type TerminalClient, type TerminalSession } from './terminal-sessions.js';
+import { createTerminalScroll, parseTerminalScrollRequest } from './terminal-scroll.js';
 import { parseTerminalClientFrame, type TerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
 import { resolveHerdrSocketPath } from './herdr-socket.js';
 import { compress, preferredEncoding } from './compression.js';
@@ -255,6 +256,8 @@ export async function createApp(options: AppOptions) {
     socketPath: resolveHerdrSocketPath({ socketPath: options.herdrSocket }),
     binary: process.env.BETTER_HERDR_BIN,
   });
+  /** Keep native offsets; delegate application scrolling to the existing controller. */
+  const terminalScroll = createTerminalScroll(transport, (paneId, request) => terminalSessions.scroll(paneId, request));
   /** One live mirror per connection; closing the socket stops its screencast. */
   const paneMirrors = new Set<BrowserPaneMirror>();
   const submissions = new Map<string, { hash: string; result: Promise<unknown>; expires: number; pendingId?: string; state?: PendingMessage['state'] }>();
@@ -3443,16 +3446,32 @@ export async function createApp(options: AppOptions) {
   // ticket this one is reusable within its short lifetime. It is still bound to
   // one pane and minted only for an authenticated, same-origin client. An Agent
   // pane uses the same stream: its tab's CLI is a real Herdr terminal.
-  app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-ticket', async request => {
+  /** A pane the workbench can show as a terminal: a plain terminal or a top-level Agent. */
+  function terminalPaneFor(paneId: string) {
     const current = snapshot();
-    const pane = current.terminalPanes.find(item => item.id === request.params.paneId)
-      ?? current.agents.find(item => item.id === request.params.paneId && !item.parentAgentId);
+    return current.terminalPanes.find(item => item.id === paneId)
+      ?? current.agents.find(item => item.id === paneId && !item.parentAgentId);
+  }
+  app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-ticket', async request => {
+    const pane = terminalPaneFor(request.params.paneId);
     if (!pane) fail('终端不存在或已关闭', 404);
     for (const [key, entry] of terminalTickets) if (entry.expires <= Date.now()) terminalTickets.delete(key);
     if (terminalTickets.size >= 64) fail('实时连接请求过多，请稍后重试', 429);
     const ticket = randomBytes(24).toString('hex');
     terminalTickets.set(ticket, { expires: Date.now() + 10 * 60_000, paneId: pane.id });
     return { ticket };
+  });
+  // Scrolling lives server-side because the browser mirror has no real history
+  // and no truthful mouse/alternate-screen mode; Herdr owns the only viewport
+  // that can be moved without guessing input for the program.
+  app.get<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-scroll', async request => {
+    if (!terminalPaneFor(request.params.paneId)) fail('终端不存在或已关闭', 404);
+    return terminalScroll.read(request.params.paneId);
+  });
+  app.post<{ Params: { paneId: string } }>('/api/panes/:paneId/terminal-scroll', async request => {
+    if (!terminalPaneFor(request.params.paneId)) fail('终端不存在或已关闭', 404);
+    const scroll = parseTerminalScrollRequest(request.body);
+    return terminalScroll.scroll(request.params.paneId, scroll);
   });
   if (options.staticDir) {
     const root = resolve(options.staticDir);
