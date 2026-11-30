@@ -669,6 +669,22 @@ export async function createApp(options: AppOptions) {
     const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
     return match ? { name: `/${match[1]}`, args: (match[2] ?? '').trim() } : null;
   }
+  /** The transcript chip that records this exact slash command, when the CLI logged one. */
+  function commandChip(message: Message, command: { name: string; args: string } | null) {
+    if (!command) return undefined;
+    return message.blocks.find(block => block.type === 'command' && block.name === command.name && (block.args ?? '').trim() === command.args);
+  }
+  /**
+   * Herdr delivers prompts as a paste, so a slash-leading message can be recorded as plain
+   * text (`<pasted_content>`) instead of a command chip. Both are the same sentence and must
+   * claim the pending bubble; otherwise the optimistic bubble and the transcript row both stay.
+   */
+  function recordsPrompt(message: Message, item: PendingMessage, command: { name: string; args: string } | null) {
+    if (commandChip(message, command)) return true;
+    const body = messageText(message);
+    // Agents may wrap the prompt; anything much longer is a different message.
+    return body.startsWith(item.text) || (body.includes(item.text) && body.length <= item.text.length + 2048);
+  }
   /**
    * Match each visible prompt to the transcript row that recorded it. The transcript is
    * the authority, but it arrives a poll later; claiming keeps the bubble's stable id
@@ -689,15 +705,13 @@ export async function createApp(options: AppOptions) {
       const match = value.messages.find(message => {
         if (message.agentId !== entry.item.agentId || message.role !== 'user' || claimed.has(message.id)) return false;
         if (message.createdAt && Date.parse(message.createdAt) < after) return false;
-        if (command) return message.blocks.some(block => block.type === 'command' && block.name === command.name && (block.args ?? '').trim() === command.args);
-        const body = messageText(message);
-        // Agents may wrap the prompt; anything much longer is a different message.
-        return body.startsWith(entry.item.text) || (body.includes(entry.item.text) && body.length <= entry.item.text.length + 2048);
+        return recordsPrompt(message, entry.item, command);
       });
       if (match) {
         entry.claimed = match.id; entry.claimedAt = Date.now(); claimed.add(match.id);
-        // The command chip is richer than the text the composer showed for a moment.
-        if (command) entry.message.blocks = match.blocks;
+        // A command chip is richer than the text the composer showed for a moment, but a
+        // pasted text row is the same sentence; only a real chip replaces the bubble.
+        if (commandChip(match, command)) entry.message.blocks = match.blocks;
       }
     }
   }
@@ -839,9 +853,7 @@ export async function createApp(options: AppOptions) {
       if (message.agentId !== item.agentId || message.role !== 'user') return false;
       const at = Date.parse(message.createdAt);
       if (Number.isFinite(at) && Number.isFinite(since) && at < since) return false;
-      if (command) return message.blocks.some(block => block.type === 'command' && block.name === command.name && (block.args ?? '').trim() === command.args);
-      const body = messageText(message);
-      return body.startsWith(item.text) || (body.includes(item.text) && body.length <= item.text.length + 2048);
+      return recordsPrompt(message, item, command);
     });
   }
   type DeliveryOutcome = 'sent' | 'unconfirmed' | 'error' | 'requeue' | 'typed';

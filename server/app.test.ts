@@ -3099,6 +3099,21 @@ test('a slash command bubble becomes the transcript chip instead of repeating it
   assert.deepEqual(messages[0].blocks, [{ type: 'command', name: '/compact', args: '' }]);
 });
 
+test('a pasted slash-leading prompt keeps one bubble when the transcript records it as text', async t => {
+  let transcript: Message[] = [];
+  const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
+  const text = '/weeco 现在，在ask user 的时候，我们提交答案的时候，还是会经常有问题。';
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: text, requestId: 'pasted-command' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  // Herdr pastes the prompt into the TUI, so Claude records a text row wrapped in
+  // <pasted_content>; the parser unwraps it to the same sentence, not a command chip.
+  transcript = [{ id: 'native-pasted', panelId: T1, agentId: A1, role: 'user', blocks: [{ type: 'text', text }], createdAt: new Date().toISOString() }];
+  await f.server.source.refreshFresh();
+  const messages = f.server.snapshot().messages.filter(message => message.agentId === A1);
+  assert.equal(messages.length, 1, 'the pasted prompt must render once, not as a permanent queue bubble plus its transcript row');
+  assert.deepEqual(messages[0].blocks, [{ type: 'text', text }]);
+});
+
 test('a background task exposes the output file its transcript names', async t => {
   let transcript: Message[] = [];
   const f = await setup(t, false, async () => ({ messages: transcript, source: 'native' }));
