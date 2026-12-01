@@ -44,6 +44,14 @@ export interface AnswerDispatchInput {
   verifyMs?: number;
   /** Delay between verification re-reads. */
   pollMs?: number;
+  /**
+   * How long to let the terminal repaint after a key or text before reading it. A fast
+   * sequence of keys can outrun Claude's render loop; reading immediately then replans
+   * against the previous frame and sends the same move again (a cursor overshoots the
+   * target and can land on "Chat about this"). Tests that update the frame synchronously
+   * pass 0 here.
+   */
+  settleMs?: number;
 }
 
 export interface AnswerDispatchResult {
@@ -56,6 +64,8 @@ export interface AnswerDispatchResult {
 
 const DEFAULT_POLL_MS = 80;
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Enough for Claude's render loop to repaint a moved cursor before the next read. */
+const DEFAULT_SETTLE_MS = 120;
 
 /**
  * Drive one serialized answer. Returns once the adapter confirms the asking ended
@@ -83,6 +93,7 @@ export async function dispatchAnswer(input: AnswerDispatchInput): Promise<Answer
   const maxSteps = Math.max(1, Math.floor(Number(execution.maxSteps) || 1));
   const timeoutMs = Math.max(1, Number(execution.timeoutMs) || DEFAULT_TIMEOUT_MS);
   const pollMs = Math.max(1, Math.floor(Number(input.pollMs) || DEFAULT_POLL_MS));
+  const settleMs = Math.max(0, Math.floor(Number(input.settleMs ?? DEFAULT_SETTLE_MS) || 0));
   const verifyMs = Math.max(0, Number(input.verifyMs ?? timeoutMs));
   const stepDeadline = Date.now() + timeoutMs;
   const before = typeof input.before === 'string' ? input.before : '';
@@ -128,6 +139,11 @@ export async function dispatchAnswer(input: AnswerDispatchInput): Promise<Answer
       } else {
         return result('unknown');
       }
+
+      // Let the TUI repaint before planning against its screen. Without this, a run of
+      // cursor moves can read the pre-move frame each time and send the same direction
+      // again, overshooting the target row.
+      if (settleMs) await sleep(settleMs);
 
       sent.push(step);
       current = await read(hooks, paneId);

@@ -37,10 +37,10 @@ export function claudeAnswer(prompt: AgentPrompt, choice: AnswerChoice): AnswerE
           const sentKeys = sent.filter(step => step?.kind === 'key').length;
           return sentKeys < choice.keys.length ? key(choice.keys[sentKeys]) : undefined;
         }
-        if ('text' in choice) return planText(screen, choice.text, options, question, sent);
-        if ('toggle' in choice) return planOption(screen, choice.toggle, true, options, sent);
-        if ('option' in choice) return planOption(screen, choice.option, false, options, sent);
-        if ('submit' in choice && choice.submit === true) return planSubmit(screen, options, sent);
+        if ('text' in choice) return planText(screen, choice.text, options, question, sent, prompt);
+        if ('toggle' in choice) return planOption(screen, choice.toggle, true, options, sent, prompt, question);
+        if ('option' in choice) return planOption(screen, choice.option, false, options, sent, prompt, question);
+        if ('submit' in choice && choice.submit === true) return planSubmit(screen, options, sent, prompt, question);
         return undefined;
       } catch {
         return undefined;
@@ -119,8 +119,11 @@ function planOption(
   toggle: boolean,
   options: AgentPromptOption[],
   sent: AnswerStep[],
+  prompt: AgentPrompt,
+  question: AgentPromptQuestion | undefined,
 ): AnswerStep | undefined {
   if (!Number.isInteger(target) || target < 0 || target >= options.length) return undefined;
+  if (!onSameQuestion(screen, prompt, question, false)) return undefined;
   const menu = parseQuestionMenu(screen);
   if (menu) {
     const current = typeof menu.current === 'number' ? menu.current : 0;
@@ -145,26 +148,41 @@ function planOption(
   return sentCount < sequence.length ? key(sequence[sentCount]) : undefined;
 }
 
-function planSubmit(screen: string, options: AgentPromptOption[], sent: AnswerStep[]): AnswerStep | undefined {
-  const menu = parseQuestionMenu(screen);
+function planSubmit(
+  screen: string,
+  options: AgentPromptOption[],
+  sent: AnswerStep[],
+  prompt: AgentPrompt,
+  question: AgentPromptQuestion | undefined,
+): AnswerStep | undefined {
+  if (!onSameQuestion(screen, prompt, question, true)) return undefined;
   const review = reviewing(screen);
+  // A review page that reports unanswered questions would cancel the whole asking when
+  // confirmed (Claude records "no answer"); the plan never presses Enter on it.
+  if (review && /some questions are unanswered/i.test(screen)) return undefined;
+  const menu = parseQuestionMenu(screen);
+  const frame = parseScreen(screen);
   const enters = sent.filter(step => step?.kind === 'key' && step.value === 'enter').length;
   if (menu) {
-    const current = typeof menu.current === 'number' ? menu.current : 0;
-    const target = typeof menu.submit === 'number' ? menu.submit : current;
+    // The Submit row is the only commit target; without a parsed one the plan must not guess
+    // with an Enter on whatever row the cursor happens to be on.
+    const target = menu.submit;
+    const current = typeof menu.current === 'number' ? menu.current : undefined;
+    if (target === undefined || current === undefined) return undefined;
     if (current !== target) return key(target > current ? 'down' : 'up');
+    // A bare Submit row shares its index with the numbered row after it (Chat about this);
+    // the highlight itself must be on the action row before Enter.
+    if (!onSubmitRow(frame, current)) return undefined;
     // The Submit row opens Claude's review screen; a second Enter submits it.
     if (review) return enters >= 2 ? undefined : key('enter');
     return enters >= 1 ? undefined : key('enter');
   }
-  const frame = parseScreen(screen);
   const row = frame && typeof frame.submit === 'number' ? frame.base + frame.submit : undefined;
   if (row !== undefined && optionRowsMatch(frame, options)) {
     const sequence = [...anchor(options.length), ...moves(row), 'enter'];
     const sentCount = sent.filter(step => step?.kind === 'key').length;
     if (sentCount < sequence.length) return key(sequence[sentCount]);
   }
-  if (review && enters < 2) return key('enter');
   return undefined;
 }
 
@@ -174,52 +192,127 @@ function planText(
   options: AgentPromptOption[],
   question: AgentPromptQuestion | undefined,
   sent: AnswerStep[],
+  prompt: AgentPrompt,
 ): AnswerStep | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   if (question?.custom === false) return undefined;
   const multi = question?.multiSelect === true;
   const textSent = sent.some(step => step?.kind === 'text');
-  const keysBeforeText: AnswerStep[] = [];
+  const clearedK = sent.some(step => step?.kind === 'key' && step.value === 'ctrl+k');
+  const clearedU = sent.some(step => step?.kind === 'key' && step.value === 'ctrl+u');
   const keysAfterText: AnswerStep[] = [];
   let seenText = false;
   for (const step of sent) {
     if (step?.kind === 'text') { seenText = true; continue; }
-    if (step?.kind !== 'key') continue;
-    if (seenText) keysAfterText.push(step);
-    else keysBeforeText.push(step);
+    if (step?.kind !== 'key' || !seenText) continue;
+    keysAfterText.push(step);
   }
   const menu = parseQuestionMenu(screen);
-  if (menu) {
-    const current = typeof menu.current === 'number' ? menu.current : 0;
-    if (!textSent) {
-      if (menu.custom === undefined) return undefined; // preview questions have no custom row
+  if (!textSent) {
+    // The route's identity check and this first key are separate reads: if the TUI advanced
+    // to another question meanwhile, typing would land in that question's draft row.
+    if (!onSameQuestion(screen, prompt, question, false)) return undefined;
+    if (menu) {
+      const current = typeof menu.current === 'number' ? menu.current : undefined;
+      if (menu.custom === undefined || current === undefined) return undefined;
       if (current !== menu.custom) return key(menu.custom > current ? 'down' : 'up');
+      // A retried answer keeps the previous draft in the row: empty it, once per key, before
+      // typing. An empty editor would otherwise take the new text after the old one.
+      if (menu.drafted && !clearedK) return key('ctrl+k');
+      if ((menu.drafted || clearedK) && !clearedU) return key('ctrl+u');
       return { kind: 'text', value };
     }
-    // After typing, the draft replaces the "Type something." row, so `custom` disappears
-    // from the parsed menu; the Submit row is the remaining anchor.
-    if (multi) {
-      if (typeof menu.submit !== 'number') return undefined;
-      if (current !== menu.submit) return key(menu.submit > current ? 'down' : 'up');
-      return keysAfterText.some(step => step.value === 'enter') ? undefined : key('enter');
-    }
-    return keysAfterText.some(step => step.value === 'enter') ? undefined : key('enter');
+    // Clearing the draft can blank the focused row and drop it from the numbered block; the
+    // clear keys already accepted prove where the text still goes.
+    if (clearedK && !clearedU) return key('ctrl+u');
+    if (clearedK && clearedU) return { kind: 'text', value };
+    return undefined;
+  }
+  // After typing, the draft row no longer advertises itself as the custom row. Only continue
+  // while the screen still shows this question: a new question must not receive our keys.
+  const identity = claudeScreenIdentity(screen, prompt);
+  if (!reviewing(screen) && (!identity.head || !sameQuestion(identity.head, question?.question ?? ''))) {
+    return undefined;
   }
   const frame = parseScreen(screen);
-  const clipped = optionRowsMatch(frame, options);
-  if (!textSent) {
-    if (clipped) {
-      const focus = [...anchor(options.length), ...moves(options.length)];
-      if (keysBeforeText.length < focus.length) return key(focus[keysBeforeText.length]);
-    }
-    return { kind: 'text', value };
+  if (!menu || !frame) return undefined;
+  const custom = menu.custom;
+  let shown: string | undefined;
+  if (custom !== undefined) {
+    shown = rowAt(frame, custom)?.label;
+  } else {
+    // A screen without "Chat about this" is only usable when the cursor sits on the row right
+    // after the listed options and that row holds the text we just typed.
+    if (menu.current === undefined || menu.current !== options.length) return undefined;
+    shown = rowAt(frame, menu.current)?.label;
   }
+  if (shown === undefined || !showsDraft(shown, value)) return undefined;
   if (multi) {
-    // The custom row is checked by typing; the Submit row sits directly below it.
-    const tail = ['down', 'enter'];
-    return keysAfterText.length < tail.length ? key(tail[keysAfterText.length]) : undefined;
+    if (menu.submit === undefined || menu.current === undefined) return undefined;
+    if (menu.current !== menu.submit) return key(menu.submit > menu.current ? 'down' : 'up');
+    // Typing checks the custom row; the commit only goes to the proven Submit row, never to
+    // the numbered row that shares its index (Chat about this).
+    if (!onSubmitRow(frame, menu.current)) return undefined;
+    return keysAfterText.some(step => step.value === 'enter') ? undefined : key('enter');
   }
+  const current = menu.current;
+  if (current === undefined) return undefined;
+  const focus = custom ?? options.length;
+  if (current !== focus) return key(focus > current ? 'down' : 'up');
   return keysAfterText.some(step => step.value === 'enter') ? undefined : key('enter');
+}
+
+/** The visible question line still names the question this answer belongs to. */
+function sameQuestion(head: string, question: string): boolean {
+  const shown = head.replace(/\s+/g, ' ').trim();
+  const asked = question.replace(/\s+/g, ' ').trim();
+  return Boolean(shown && asked) && (shown.includes(asked) || asked.includes(shown));
+}
+
+/**
+ * Whether the visible asking still belongs to the question this plan answers. A review page is
+ * the continuation of the current asking; a different question (or dialog) ends the plan so the
+ * dispatcher verifies the advance instead of sending keys onto the next screen.
+ */
+function onSameQuestion(
+  screen: string,
+  prompt: AgentPrompt,
+  question: AgentPromptQuestion | undefined,
+  allowReview: boolean,
+): boolean {
+  if (reviewing(screen)) return allowReview;
+  const identity = claudeScreenIdentity(screen, prompt);
+  // A clipped frame has no visible identity; its numbered rows are matched by the caller's own
+  // fallbacks, so only a positively different visible question stops the plan here.
+  if (!identity.key) return true;
+  if (identity.kind === 'trust') return prompt.kind === 'trust';
+  if (!question?.question) return true;
+  return sameQuestion(identity.head, question.question);
+}
+
+/** The custom row holds the text just typed; a narrow terminal may truncate it to a prefix. */
+function showsDraft(shown: string, expected: string): boolean {
+  const visible = normalizeLine(shown);
+  const typed = normalizeLine(expected);
+  if (!visible || !typed) return false;
+  if (visible === typed) return true;
+  return visible.length >= Math.min(4, typed.length) && typed.startsWith(visible);
+}
+
+/**
+ * The highlighted row is the action row itself, not a numbered row with the same index.
+ * A bare `Next`/`Submit` sets `submitSelected`; a numbered `Next` is never a submit row.
+ */
+function onSubmitRow(frame: ParsedScreen | null, current: number | undefined): boolean {
+  if (!frame || current === undefined) return false;
+  if (frame.submitSelected && frame.submit === current) return true;
+  const row = rowAt(frame, current);
+  return Boolean(row?.selected && /^[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?$/i.test(row.label));
+}
+
+/** Menu indices are relative to the block base; never index `block` positionally. */
+function rowAt(frame: ParsedScreen, index: number): ParsedScreen['block'][number] | undefined {
+  return frame.block.find(row => row.index === index + frame.base);
 }
 
 function verifyScreen(prompt: AgentPrompt, before: string, after: string): 'applied' | 'pending' | 'stale' {
@@ -230,10 +323,19 @@ function verifyScreen(prompt: AgentPrompt, before: string, after: string): 'appl
     const afterIdentity = claudeScreenIdentity(after, prompt);
     // Nothing we can fingerprint before the send; the dispatcher's other witnesses decide.
     if (!beforeIdentity.key) return 'pending';
-    if (!afterIdentity.key) return 'applied';
-    if (beforeIdentity.key === afterIdentity.key) return 'pending';
+    if (!afterIdentity.key) {
+      // Ordinary output may contain numbered lines. Only a frame that still shows a highlight
+      // (a menu mid-redraw) is not proof the asking left; anything else is applied.
+      return parseScreen(after)?.active ? 'pending' : 'applied';
+    }
     // Claude's review screen is part of the answer flow, not a different prompt.
     if (afterIdentity.kind === 'review') return 'pending';
+    // The same question is still on screen: draft typing, checkbox toggles and cursor moves
+    // are answering steps, even though they change labels/custom/submit.
+    if (beforeIdentity.head && afterIdentity.head
+      && beforeIdentity.kind === afterIdentity.kind
+      && beforeIdentity.head === afterIdentity.head) return 'pending';
+    if (beforeIdentity.key === afterIdentity.key) return 'pending';
     return 'stale';
   } catch {
     return 'pending';

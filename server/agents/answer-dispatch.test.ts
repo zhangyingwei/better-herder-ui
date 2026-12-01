@@ -174,3 +174,42 @@ test('the validated identity is echoed back to the route', async () => {
   assert.equal(result.promptId, 'prompt-1');
   assert.equal(result.questionIndex, 2);
 });
+
+test('a slow TUI repaint is absorbed by the default settle instead of repeating a move', async () => {
+  // Claude's render loop paints a moved cursor a few frames after the key. Reading at once
+  // returns the previous frame, the plan repeats the move, and the cursor overshoots the
+  // submit row onto "Chat about this" (seen in the live 2.1.332 run).
+  let cursor = 0;
+  let paintAt = 0;
+  const keysSent: string[][] = [];
+  const transport: AnswerDispatchHooks = {
+    async read() {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      // Repaint lag: until paintAt, the old cursor is still on screen.
+      return `asking cursor=${Date.now() >= paintAt ? cursor : Math.max(0, cursor - 1)}`;
+    },
+    async sendKeys(_paneId, keys) {
+      keysSent.push(keys);
+      if (keys[0] === 'down') cursor += 1;
+      else if (keys[0] === 'enter') cursor = 3;
+      paintAt = Date.now() + 30;
+    },
+    async sendText() {},
+  };
+  const result = await dispatchAnswer({
+    execution: execution({
+      next: state => {
+        const shown = Number(/cursor=(\d+)/.exec(state.current ?? '')?.[1] ?? 0);
+        if (shown < 2) return { kind: 'key', value: 'down' };
+        if (shown === 2) return { kind: 'key', value: 'enter' };
+        return undefined;
+      },
+      verify: (_before, after) => after === 'asking cursor=3' ? 'applied' : 'pending',
+    }),
+    paneId: 'pane-1',
+    before: 'asking cursor=0',
+    hooks: transport,
+  });
+  assert.equal(result.outcome, 'applied', 'the answer completes once the submit row is reached');
+  assert.deepEqual(keysSent, [['down'], ['down'], ['enter']], 'each move is sent once, never repeated from a stale frame');
+});

@@ -1664,25 +1664,361 @@ test('an older highlighted menu in the transcript never moves the current cursor
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['enter'] }, 'the first option is already selected');
 });
 
+// Claude Code 2.1.332 AskUserQuestion layouts captured in `.weeco/tasks/live-evidence.md`:
+// a multi-question tab advances with a bare `Next`, a single-question one commits with `Submit`.
+const tabRule = '────────────────────────────────────────────────────────';
+const multiTwoTab = [
+  tabRule,
+  '←  ☐ Fruits  ☐ Fix  ✔ Submit  →',
+  '',
+  'Pick fruits?',
+  '',
+  '❯ 1. [ ] Apple',
+  '         Choose apple',
+  '  2. [ ] Pear',
+  '         Choose pear',
+  '  3. [ ] Type something',
+  '     Next',
+  tabRule,
+  '  4. Chat about this',
+  '',
+  'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+].join('\n');
+const multiTwoChecked = multiTwoTab.replace('❯ 1. [ ] Apple', '❯ 1. [✔] Apple');
+const multiTwoSecondQuestion = [
+  tabRule,
+  '←  ☐ Fruits  ☒ Fix  ✔ Submit  →',
+  '',
+  'Pick one?',
+  '',
+  '❯ 1. X',
+  '         Choose X',
+  '  2. Y',
+  '         Choose Y',
+  '  3. Type something',
+  '     Submit',
+  tabRule,
+  '  4. Chat about this',
+  '',
+  'Enter to select · ↑/↓ to navigate · Esc to cancel',
+].join('\n');
+const multiSingleTab = [
+  tabRule,
+  '←  ☐ Test  ✔ Submit  →',
+  '',
+  'Space or Enter?',
+  '',
+  '❯ 1. [ ] Alpha',
+  '         Choose Alpha',
+  '  2. [ ] Beta',
+  '         Choose Beta',
+  '  3. [ ] Type something',
+  '     Submit',
+  tabRule,
+  '  4. Chat about this',
+  '',
+  'Enter to select · ↑/↓ to navigate · Esc to cancel',
+].join('\n');
+const draftedMultiNext = [
+  tabRule,
+  '←  ☒ Multi  ☐ Single  ✔ Submit  →',
+  '',
+  'Pick two?',
+  '',
+  '  1. [ ] A',
+  '         Choose A',
+  '  2. [ ] B',
+  '         Choose B',
+  '❯ 3. [✔] 草稿M',
+  '     Next',
+  tabRule,
+  '  4. Chat about this',
+  '',
+  'Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in VS Code · Esc to cancel',
+].join('\n');
+// Verifier counterexample: the highlighted row scrolled above a narrow viewport, so only
+// plain numbered rows remain. `Beta` is visible and unticked; row 1 is off-screen.
+const clippedEmpty = [
+  'Pick some',
+  '',
+  '  2. [ ] Beta',
+  '  3. [ ] Type something',
+  '     Submit',
+  '───────────────',
+  '  4. Chat about this',
+].join('\n');
+const clippedBetaChecked = clippedEmpty.replace('  2. [ ] Beta', '  2. [✔] Beta');
+// Claude's page after confirming an empty multi-select: it must never receive another Enter.
+const warningReviewPage = 'Review your answers\n⚠ Some questions are unanswered\n\n❯ 1. Submit answers\n  2. Cancel';
+
 test('multi-select toggles with space and submits through the Submit row', async t => {
   const f = await setup(t);
-  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'Fast' }, { label: 'Safe' }, { label: 'Cheap' }] }];
+  const questions = [{ question: 'Space or Enter?', multiSelect: true, options: [{ label: 'Alpha' }, { label: 'Beta' }] }];
   const snapshot = f.server.source.snapshot.bind(f.server.source);
   t.mock.method(f.server.source, 'snapshot', () => ({
     ...snapshot(),
     agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
   }));
-  f.herdr.output.set(A1, 'Pick some\n❯ 1. Fast\n  2. Safe\n  3. Cheap\n  4. Submit\n');
-  const toggled = await f.call('POST', `/api/agents/${A1}/input`, { option: 2, toggle: true });
+  // Live evidence (2.1.332): Space ticks the current row (`[✔]`); Enter does too, but Space
+  // cannot advance or commit if the cursor parse is wrong, so it stays the toggle key.
+  f.herdr.output.set(A1, multiSingleTab);
+  const toggled = await f.call('POST', `/api/agents/${A1}/input`, { option: 1, toggle: true });
   assert.equal(toggled.statusCode, 200, toggled.body);
-  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'down', 'space'] }, 'a multi-select row toggles instead of submitting');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'space'] }, 'a multi-select row toggles instead of submitting');
 
+  f.herdr.output.set(A1, multiSingleTab.replace('❯ 1. [ ] Alpha', '❯ 1. [✔] Alpha'));
   const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
   assert.equal(submitted.statusCode, 200, submitted.body);
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: ['down', 'down', 'down', 'enter'] }, 'submit moves to the Submit row first');
 
   const mixed = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, option: 0 });
   assert.equal(mixed.statusCode, 400, mixed.body);
+});
+
+test('an empty multi-select refuses to advance from Next/Submit and sends no key', async t => {
+  const f = await setup(t);
+  const questions = [
+    { question: 'Pick fruits?', multiSelect: true, options: [{ label: 'Apple' }, { label: 'Pear' }] },
+    { question: 'Pick one?', options: [{ label: 'X' }, { label: 'Y' }] },
+  ];
+  const prompt: AgentPrompt = { ...adapterPrompt, title: 'Pick fruits?', questions };
+  pinPending(t, f, { questions, callId: 'ask', prompt });
+  f.herdr.output.set(A1, multiTwoTab);
+  const promptId = await promptIdFor(f, multiTwoTab);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+
+  // The production path carries a prompt and is planned by the adapter, so it must be gated too.
+  const structured = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-empty-next-1', promptId });
+  assert.equal(structured.statusCode, 409, structured.body);
+  assert.equal(structured.json<{ code?: string }>().code, 'empty_selection');
+  assert.match(structured.json<{ error: string }>().error, /若已勾选，请把光标移到已勾选的选项上/);
+
+  // A legacy request without requestId has no receipt and must be refused the same way.
+  const legacy = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(legacy.statusCode, 409, legacy.body);
+  assert.equal(legacy.json<{ code?: string }>().code, 'empty_selection');
+  assert.match(legacy.json<{ error: string }>().error, /若已勾选，请把光标移到已勾选的选项上/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'an empty commit must not press Next or Submit');
+  assert.equal(marked.mock.calls.length, 0);
+});
+
+test('a clipped multi-select with no visible tick is refused before any key', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 200 });
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'Alpha' }, { label: 'Beta' }] }];
+  const prompt: AgentPrompt = { id: 'ask', kind: 'question', title: 'Pick some', questions, allowCancel: true, source: 'native', confidence: 'exact' };
+  pinPending(t, f, { questions, callId: 'ask', prompt });
+  f.herdr.output.set(A1, clippedEmpty);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+
+  // A clipped frame cannot mint a prompt id (no active cursor), so the new-path request carries
+  // only requestId — exactly what the snapshot exposes for this asking.
+  const structured = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-clipped-empty' });
+  assert.equal(structured.statusCode, 409, structured.body);
+  assert.equal(structured.json<{ code?: string }>().code, 'empty_selection');
+  assert.match(structured.json<{ error: string }>().error, /若已勾选，请把光标移到已勾选的选项上/);
+
+  const legacy = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(legacy.statusCode, 409, legacy.body);
+  assert.equal(legacy.json<{ code?: string }>().code, 'empty_selection');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'a clipped empty commit must not send up/down/enter');
+  assert.equal(marked.mock.calls.length, 0, 'a refused commit is not marked answered');
+});
+
+test('a clipped multi-select with a visible tick still submits', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'Alpha' }, { label: 'Beta' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, clippedBetaChecked);
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').at(-1)?.params, { target: A1, keys: [...Array(5).fill('up'), 'down', 'down', 'down', 'enter'] }, 'the visible tick proves the selection; the clipped Submit row is still reachable');
+});
+
+test('a warning review page never receives a confirming Enter', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'Alpha' }, { label: 'Beta' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  f.herdr.output.set(A1, warningReviewPage);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 409, submitted.body);
+  assert.equal(submitted.json<{ code?: string }>().code, 'empty_selection');
+  const option = await f.call('POST', `/api/agents/${A1}/input`, { option: 0 });
+  assert.equal(option.statusCode, 409, option.body);
+  assert.equal(option.json<{ code?: string }>().code, 'empty_selection');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'neither submit nor option may touch the warning page');
+  assert.equal(marked.mock.calls.length, 0, 'the warning page is never reported as answered');
+});
+
+test('an adapter answer that opens the warning review is not confirmed', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 200 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+
+  // The warning page is already in front of the adapter: no plan may touch it.
+  f.herdr.output.set(A1, warningReviewPage);
+  const directSubmit = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'warn-direct-submit' });
+  assert.equal(directSubmit.statusCode, 409, directSubmit.body);
+  assert.equal(directSubmit.json<{ code?: string }>().code, 'empty_selection');
+  const directOption = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'warn-direct-option' });
+  assert.equal(directOption.statusCode, 409, directOption.body);
+  assert.equal(directOption.json<{ code?: string }>().code, 'empty_selection');
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'the adapter must not send on the warning page');
+  assert.equal(marked.mock.calls.length, 0);
+
+  // A plan whose answer opens the warning page must not confirm it.
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, warningReviewPage); };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-warn-review', promptId });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(response.json<{ code?: string }>().code, 'empty_selection');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').slice(sends).map(call => call.params.keys), [['enter']], 'the warning page must not receive a second Enter');
+  assert.equal(marked.mock.calls.length, 0, 'an unconfirmed warning review stays retryable');
+});
+
+test('a drafted custom row advances from Next as the multi-select selection', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [
+    { question: 'Pick two?', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] },
+    { question: 'Pick one?', options: [{ label: 'X' }, { label: 'Y' }] },
+  ];
+  pinPending(t, f, { questions, callId: 'ask' });
+  f.herdr.output.set(A1, draftedMultiNext);
+  const promptId = await promptIdFor(f, draftedMultiNext);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, multiTwoSecondQuestion); };
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-draft-next', promptId });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'enter']], 'the draft row is already ticked; only Next remains');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]], 'only the answered question is marked');
+});
+
+test('Submit advances through a bare Next and is delivered once the next question appears', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [
+    { question: 'Pick fruits?', multiSelect: true, options: [{ label: 'Apple' }, { label: 'Pear' }] },
+    { question: 'Pick one?', options: [{ label: 'X' }, { label: 'Y' }] },
+  ];
+  pinPending(t, f, { questions, callId: 'ask' });
+  f.herdr.output.set(A1, multiTwoChecked);
+  const promptId = await promptIdFor(f, multiTwoChecked);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, multiTwoSecondQuestion); };
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-next-0001', promptId });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'down', 'down', 'enter']], 'the cursor walks from Apple to the bare Next, then Enter advances');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]], 'the next question must stay visible: mark only this index, never all');
+});
+
+test('an adapter-driven Next advance is delivered from the head change, marking only this index', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [
+    { question: 'Pick fruits?', multiSelect: true, options: [{ label: 'Apple' }, { label: 'Pear' }] },
+    { question: 'Pick one?', options: [{ label: 'X' }, { label: 'Y' }] },
+  ];
+  const prompt: AgentPrompt = { ...adapterPrompt, title: 'Pick fruits?', questions };
+  pinPending(t, f, { questions, callId: 'ask', prompt });
+  f.herdr.output.set(A1, multiTwoChecked);
+  const promptId = await promptIdFor(f, multiTwoChecked);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const pearCursor = multiTwoChecked.replace('❯ 1. [✔] Apple', '  1. [✔] Apple').replace('  2. [ ] Pear', '❯ 2. [ ] Pear');
+  const customCursor = pearCursor.replace('❯ 2. [ ] Pear', '  2. [ ] Pear').replace('  3. [ ] Type something', '❯ 3. [ ] Type something');
+  const nextCursor = customCursor.replace('❯ 3. [ ] Type something', '  3. [ ] Type something').replace('     Next', '     ❯ Next');
+  // The second question is a preview: numbered rows, no advance row, so the plan stops on it.
+  const secondPreview = 'Pick one?\n  1. X\n❯ 2. Y\n';
+  let downs = 0;
+  f.herdr.onSendKeys = params => {
+    const keys = params.keys as string[];
+    if (keys.length === 1 && keys[0] === 'down') downs += 1;
+    if (downs === 1 && keys[0] === 'down') f.herdr.output.set(A1, pearCursor);
+    if (downs === 2 && keys[0] === 'down') f.herdr.output.set(A1, customCursor);
+    if (downs === 3 && keys[0] === 'down') f.herdr.output.set(A1, nextCursor);
+    if (keys.includes('enter')) f.herdr.output.set(A1, secondPreview);
+  };
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-next-adapter', promptId });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down'], ['down'], ['down'], ['enter']], 'the adapter proves the highlight on Next before its Enter');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]], 'the head changed to the next question; only this index is marked');
+});
+
+test('an adapter Next advance stops on a complete second question and leaves it answerable', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 500 });
+  const questions = [
+    { question: 'Pick fruits?', multiSelect: true, options: [{ label: 'Apple' }, { label: 'Pear' }] },
+    { question: 'Pick one?', options: [{ label: 'X' }, { label: 'Y' }] },
+  ];
+  const prompt: AgentPrompt = { ...adapterPrompt, title: 'Pick fruits?', questions };
+  pinPending(t, f, { questions, callId: 'ask', prompt });
+  f.herdr.output.set(A1, multiTwoChecked);
+  const identity = await f.server.source.promptIdentity(A1, multiTwoChecked);
+  assert.ok(identity?.promptId && identity.contentKey, 'the first question must expose a prompt and content key');
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  const pearCursor = multiTwoChecked.replace('❯ 1. [✔] Apple', '  1. [✔] Apple').replace('  2. [ ] Pear', '❯ 2. [ ] Pear');
+  const customCursor = pearCursor.replace('❯ 2. [ ] Pear', '  2. [ ] Pear').replace('  3. [ ] Type something', '❯ 3. [ ] Type something');
+  const nextCursor = customCursor.replace('❯ 3. [ ] Type something', '  3. [ ] Type something').replace('     Next', '     ❯ Next');
+  let downs = 0;
+  let enters = 0;
+  f.herdr.onSendKeys = params => {
+    const keys = params.keys as string[];
+    if (keys.length === 1 && keys[0] === 'down') downs += 1;
+    if (downs === 1 && keys[0] === 'down') f.herdr.output.set(A1, pearCursor);
+    if (downs === 2 && keys[0] === 'down') f.herdr.output.set(A1, customCursor);
+    if (downs === 3 && keys[0] === 'down') f.herdr.output.set(A1, nextCursor);
+    if (keys.includes('enter')) {
+      enters += 1;
+      // The first Enter advances to the second question's complete menu (its own Submit row).
+      f.herdr.output.set(A1, multiTwoSecondQuestion);
+    }
+  };
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true, answered: 0, requestId: 'answer-next-complete', promptId: identity.promptId, contentKey: identity.contentKey });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.equal(submitted.json().outcome, 'delivered');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down'], ['down'], ['down'], ['enter']], 'nothing may be sent on the second question');
+  assert.equal(enters, 1, 'the plan must stop after the Enter that advanced');
+  assert.deepEqual(marked.mock.calls.map(call => call.arguments.slice(0, 3)), [[A1, 'ask', 0]], 'only the answered question is marked, never all');
+  assert.match(f.herdr.output.get(A1) ?? '', /Pick one\?/, 'the second question stays on screen');
+
+  // The next question keeps answering: an option answer on index 1 is still accepted.
+  const answered = 'All tests passed.\n✻ Worked for 3s';
+  f.herdr.onSendKeys = params => { if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, answered); };
+  const secondId = await promptIdFor(f, multiTwoSecondQuestion);
+  const second = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 1, requestId: 'answer-next-second', promptId: secondId });
+  assert.equal(second.statusCode, 200, second.body);
+  assert.equal(second.json().outcome, 'delivered');
+});
+
+test('a Submit without a locatable Next/Submit row is refused instead of pressing the cursor row', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // A checked list with no advance/submit row: Enter would tick whatever row the cursor holds.
+  f.herdr.output.set(A1, 'Pick some\n❯ 1. [✔] A\n  2. [ ] B\n');
+  const sends = f.herdr.callsFor('agent.send_keys').length;
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.match(response.json<{ error: string }>().error, /推进\/提交行/);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, sends, 'no blind Enter may reach the cursor row');
 });
 
 test('a bare Submit row without a number is still reachable from the cursor', async t => {
@@ -1738,6 +2074,21 @@ test('submitting from the review screen presses Enter once', async t => {
   assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['enter'] }], 'an already-open review screen must not be confirmed twice');
 });
 
+test('a review screen whose cursor sits on Cancel moves up before Enter', async t => {
+  const f = await setup(t);
+  const questions = [{ question: 'Pick some', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }];
+  const snapshot = f.server.source.snapshot.bind(f.server.source);
+  t.mock.method(f.server.source, 'snapshot', () => ({
+    ...snapshot(),
+    agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
+  }));
+  // The highlight is on "2. Cancel": a bare Enter here would cancel the whole answer.
+  f.herdr.output.set(A1, 'Review your answers\n ● Pick some\n   → A, B\n\nReady to submit your answers?\n\n  1. Submit answers\n❯ 2. Cancel\n');
+  const submitted = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
+  assert.equal(submitted.statusCode, 200, submitted.body);
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params), [{ target: A1, keys: ['up', 'enter'] }], 'the cursor must reach Submit before the confirming Enter');
+});
+
 test('a final single-select answer confirms the review screen too', async t => {
   const f = await setup(t);
   const questions = [{ question: 'Pick a path', options: [{ label: 'Fast' }, { label: 'Safe' }] }];
@@ -1770,9 +2121,9 @@ test('a review heading in the transcript never draws a stray Enter', async t => 
     ...snapshot(),
     agents: snapshot().agents.map(agent => agent.id === A1 ? { ...agent, pendingInput: { questions, callId: 'ask' } } : agent),
   }));
-  // The phrase sits in the transcript above; the live menu at the bottom has no review screen.
+  // The phrase sits in the transcript above; the live menu has its own Submit row and no review screen.
   const transcript = ['Review your answers', ' ● Pick some', '   → A, B', '', 'Ready to submit your answers?', ...Array(12).fill('… earlier output …')].join('\n');
-  f.herdr.output.set(A1, `${transcript}\nPick some\n❯ 1. [ ] A\n  2. [ ] B\n`);
+  f.herdr.output.set(A1, `${transcript}\nPick some\n❯ 1. [✔] A\n  2. [ ] B\n     Submit\n`);
   const response = await f.call('POST', `/api/agents/${A1}/input`, { submit: true });
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(f.herdr.callsFor('agent.send_keys').length, 1, 'only the Submit-row navigation is sent');
@@ -1871,6 +2222,7 @@ test('a toggle is only applied after the checkbox flips, and a submit walk waits
   const toggled = await f.call('POST', `/api/agents/${A1}/input`, { option: 2, toggle: true, answered: 0, requestId: 'answer-toggle-0001', promptId });
   assert.equal(toggled.statusCode, 200, toggled.body);
   assert.equal(toggled.json().outcome, 'applied');
+  assert.deepEqual(f.herdr.callsFor('agent.send_keys').map(call => call.params.keys), [['down', 'down', 'space']], '2.1.332 ticks with Space and the checkbox flip is the witness');
   assert.equal(marked.mock.calls.length, 0, 'a toggle is not an answer');
 
   // The same prompt id is still valid: toggles do not end the asking.
@@ -1925,6 +2277,23 @@ test('a menu whose labels changed between render and answer is refused', async t
   assert.equal(response.statusCode, 409, response.body);
   assert.equal(response.json().code, 'prompt_changed');
   assert.equal(f.herdr.callsFor('agent.send_keys').length, sends);
+});
+
+test('a draft reshaping the same question is never delivered', async t => {
+  const f = await setup(t, false, undefined, { answerVerifyMs: 200 });
+  pinPending(t, f, { questions: singleQuestion, callId: 'ask', prompt: adapterPrompt });
+  f.herdr.output.set(A1, singleScreen);
+  const promptId = await promptIdFor(f, singleScreen);
+  const marked = t.mock.method(f.server.source, 'markInputAnsweredFor');
+  // The plan sends Enter and the same question's frame then grows a draft row. That shape
+  // change must not hide the card: the terminal is still waiting on this question.
+  f.herdr.onSendKeys = params => {
+    if ((params.keys as string[]).includes('enter')) f.herdr.output.set(A1, 'Pick a path\n  1. Fast\n❯ 2. Safe\n  3. 我的回答\n');
+  };
+  const response = await f.call('POST', `/api/agents/${A1}/input`, { option: 0, answered: 0, requestId: 'answer-stale-draft', promptId });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(response.json().code, 'answer_unknown');
+  assert.equal(marked.mock.calls.length, 0, 'a still-waiting question must stay retryable');
 });
 
 // A narrow pane wraps every option, which makes the question taller than the viewport. The
