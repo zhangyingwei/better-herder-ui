@@ -1286,7 +1286,7 @@ export async function createApp(options: AppOptions) {
           ? '连接已断开，请稍后重试。'
           : '操作未完成，请稍后重试。';
     // Only our own stable codes cross the API; filesystem error codes stay internal.
-    const answerCodes = new Set(['prompt_changed', 'not_waiting', 'request_id_reused', 'answer_not_supported', 'answer_unknown', 'session_mismatch']);
+    const answerCodes = new Set(['prompt_changed', 'not_waiting', 'request_id_reused', 'answer_not_supported', 'answer_unknown', 'session_mismatch', 'empty_selection']);
     const code = error.code === 'trust_required' || (typeof error.code === 'string' && answerCodes.has(error.code)) ? error.code : undefined;
     reply.code(status).send({ error: message, ...(code ? { code } : {}) });
   });
@@ -2769,9 +2769,27 @@ export async function createApp(options: AppOptions) {
       return next.index === row.index && Boolean(shown) && (shown.startsWith(row.label) || row.label.startsWith(shown));
     }));
   }
-  /** The Submit row's absolute 0-based row, including a clipped block whose top scrolled away. */
+  /** The advance/submit row's absolute 0-based row, including a clipped block whose top scrolled away. */
   function submitRowOf(parsed: ParsedScreen | null): number | undefined {
     return parsed && parsed.submit !== undefined ? parsed.base + parsed.submit : undefined;
+  }
+  const emptySelectionMessage = '请先勾选至少一个选项；若已勾选，请把光标移到已勾选的选项上再提交。';
+  /**
+   * Would this multi-select commit be empty? Claude lets the cursor walk to a bare `Next`
+   * (multi-question tab) or `Submit` even when nothing is ticked, then reports "Some questions
+   * are unanswered" and the tool result becomes "not answered". A typed custom row counts as
+   * a tick. Unlike the menu parser this does not need an active cursor: a clipped frame's
+   * visible rows are still evidence, and an off-screen tick is refused conservatively
+   * (moving the cursor back makes it visible; a cancelled answer cannot be undone).
+   */
+  function emptyMultiSelection(screen: string, pending: PendingInput, answered?: number, questionIndex?: number): boolean {
+    const parsed = parseScreen(screen);
+    const question = pending.questions?.[answered ?? questionIndex ?? 0];
+    if (!parsed || !question?.multiSelect || reviewing(screen)) return false;
+    if (parsed.drafted) return false;
+    const custom = parsed.custom === undefined ? undefined : parsed.base + parsed.custom;
+    const optionCount = question.options?.length ?? 0;
+    return !parsed.block.some(row => (row.index < optionCount || row.index === custom) && checkedLabel(row.label));
   }
   /**
    * Claude's selection list clamps at the first row, so enough Up presses always land on option 1.
@@ -2798,19 +2816,26 @@ export async function createApp(options: AppOptions) {
   }
   const moves = (delta: number) => Array.from({ length: Math.abs(delta) }, () => delta > 0 ? 'down' : 'up');
   /**
-   * The visible frame lags behind a typed answer by a beat. Waiting until the custom row holds
-   * the draft keeps the Submit arithmetic anchored to the cursor's real position.
+   * The visible frame lags behind a typed answer by a beat. The menu is only usable once the
+   * frame carries an advance/submit row (bare Next or Submit) and the custom row no longer
+   * advertises "Type something.": a draft row keeps a `custom` index but is marked `drafted`,
+   * so both shapes are recognised.
    */
   async function typedMenu(paneId: string): Promise<Menu | null> {
     for (let attempt = 0; attempt < 10; attempt++) {
       const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
       const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
       const menu = parseQuestionMenu(screen);
-      if (menu && menu.custom === undefined) return menu;
+      if (menu && menu.submit !== undefined && (menu.custom === undefined || menu.drafted === true)) return menu;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     return null;
   }
+  /**
+   * Claude's warning page after an empty multi-select commit: it holds a review menu, but
+   * confirming it submits the prompt with "not answered" and cannot be undone. Never Enter it.
+   */
+  const warningReview = (screen: string) => reviewing(screen) && /some questions are unanswered/i.test(screen);
   /**
    * Multi-select submit is two steps in Claude Code: the Submit row opens a "Review your
    * answers" screen, and only a second Enter actually submits. The panel has to walk that
@@ -2818,13 +2843,13 @@ export async function createApp(options: AppOptions) {
    * Only the bottom of the screen counts: the phrase also appears in the transcript above,
    * where an old numbered list must never receive a stray Enter.
    */
-  async function reviewMenu(paneId: string): Promise<Menu | null> {
+  async function reviewMenu(paneId: string): Promise<{ menu: Menu; screen: string } | null> {
     for (let attempt = 0; attempt < 6; attempt++) {
       const read = await transport.call<any>('agent.read', { target: paneId, source: 'visible', format: 'text', strip_ansi: true });
       const screen = String(read.read?.text ?? read.output?.text ?? read.text ?? read.content ?? '');
       if (reviewing(screen)) {
         const menu = parseQuestionMenu(screen);
-        if (menu?.submit !== undefined) return menu;
+        if (menu?.submit !== undefined) return { menu, screen };
       }
       await new Promise(resolve => setTimeout(resolve, 120));
     }
@@ -2833,7 +2858,10 @@ export async function createApp(options: AppOptions) {
   /** Answers can end on the review screen; leaving it open keeps the Agent blocked forever. */
   async function confirmReview(paneId: string): Promise<void> {
     const review = await reviewMenu(paneId);
-    if (review) await transport.call('agent.send_keys', { target: paneId, keys: [...moves((review.submit ?? review.current) - review.current), 'enter'] });
+    if (!review) return;
+    // The warning page means the commit had no selection; confirming it answers "not answered".
+    if (warningReview(review.screen)) fail(emptySelectionMessage, 409, 'empty_selection');
+    await transport.call('agent.send_keys', { target: paneId, keys: [...moves((review.menu.submit ?? review.menu.current) - review.menu.current), 'enter'] });
   }
   /** Cancelling sends Esc only while a highlighted native menu is still on screen; blind keys would land in the Agent's composer. */
   async function menuOnScreen(paneId: string, options: { label: string }[] = []): Promise<boolean> {
@@ -2952,10 +2980,21 @@ export async function createApp(options: AppOptions) {
       if (marker !== undefined) source.markInputAnsweredFor(target.id, pending.callId ?? '', marker, expectedContentKey);
       return { ok: true, outcome: 'delivered', requestId: opts.requestId, ...(dispatched.promptId ? { promptId: dispatched.promptId } : {}), ...(resolvedQuestionIndex === undefined ? {} : { questionIndex: resolvedQuestionIndex }) };
     };
-    if (dispatched.outcome === 'applied' || (dispatched.outcome === 'stale' && dispatched.sent.length > 0)) {
-      // A screen that moved on *after* our keys is how Claude advances to the next question
-      // in a multi-question prompt; the legacy path also treats a changed asking as delivered.
-      return delivered();
+    if (dispatched.outcome === 'applied') return delivered();
+    if (dispatched.outcome === 'stale' && dispatched.sent.length > 0) {
+      // Keys were sent, but the frame changed shape before verification. A draft replacing
+      // the custom row looks like that while the same question still waits, so a shape
+      // change alone must not hide the card. Only a screen that no longer shows this asking
+      // (gone, the next question after a bare Next, or the review page) may count as delivered.
+      const beforeShape = source.digestFor(target.id, beforeScreen, pending).shape;
+      const currentScreen = await readVisibleScreen(target.id).catch(() => '');
+      // A warning review means the commit had no selection; it must never be confirmed.
+      if (warningReview(currentScreen)) fail(emptySelectionMessage, 409, 'empty_selection');
+      const currentShape = source.digestFor(target.id, currentScreen, pending).shape;
+      const sameAsking = Boolean(beforeShape && currentShape && currentShape.kind !== 'review' && currentShape.head === beforeShape.head);
+      if (!sameAsking && await waitForAnswer(target.id, pending, expectedContentKey, 'completion') === 'delivered') return delivered();
+      await source.refreshFresh();
+      fail('无法确认回答是否生效，请检查对话内容后重试。', 502, 'answer_unknown');
     }
     if (dispatched.outcome === 'stale') {
       // The asking was replaced before anything was sent: refuse instead of acting on it.
@@ -2968,7 +3007,8 @@ export async function createApp(options: AppOptions) {
       // still planned every answering key above and the answer was not left pending.
       const review = await reviewMenu(target.id);
       if (review) {
-        await transport.call('agent.send_keys', { target: target.id, keys: [...moves((review.submit ?? review.current) - review.current), 'enter'] });
+        if (warningReview(review.screen)) fail(emptySelectionMessage, 409, 'empty_selection');
+        await transport.call('agent.send_keys', { target: target.id, keys: [...moves((review.menu.submit ?? review.menu.current) - review.menu.current), 'enter'] });
         source.forgetTerminal(target.id);
         if (await waitForAnswer(target.id, pending, expectedContentKey, 'completion') === 'delivered') return delivered();
       }
@@ -3022,6 +3062,11 @@ export async function createApp(options: AppOptions) {
         fail('问题已经更新，请按最新选项回答。', 409, 'prompt_changed');
       }
       currentPromptId = identity.promptId || opts.promptId;
+      // A structured prompt skips the legacy branches below, so the warning page and the empty
+      // selection check must gate the adapter plan too: a bare Next/Submit accepts Enter with
+      // nothing ticked, and confirming the warning page answers "not answered".
+      if ((parsed.submit || parsed.option !== undefined) && warningReview(beforeScreen)) fail(emptySelectionMessage, 409, 'empty_selection');
+      if (parsed.submit && emptyMultiSelection(beforeScreen, pending, answeredIndex, questionIndex)) fail(emptySelectionMessage, 409, 'empty_selection');
     }
     // A structured prompt whose identity still matches is answered by its adapter plan; the
     // dispatcher re-reads the screen between steps. Raw terminal prompts and choices the
@@ -3069,6 +3114,8 @@ export async function createApp(options: AppOptions) {
         const optionIndex = option as number;
         if (toggle) checkedBefore = preShape?.rows[optionIndex]?.checked;
         const located = await locateMenu(target.id);
+        // The warning review means the commit had no selection; it must never receive keys.
+        if (warningReview(located.screen)) fail(emptySelectionMessage, 409, 'empty_selection');
         const expected = expectedOptions(pending, answeredIndex, questionIndex);
         // A menu whose highlighted row scrolled above a narrow viewport still lists its options.
         const clipped = !located.menu && optionRowsMatch(located.parsed, expected);
@@ -3086,7 +3133,8 @@ export async function createApp(options: AppOptions) {
           const row = located.parsed?.block.find(item => item.index === optionIndex);
           checkedBefore = row ? checkedLabel(row.label) : undefined;
         }
-        // Multi-select rows toggle with space; a plain enter would submit the cursor row instead.
+        // Claude 2.1.332 ticks the current multi-select row with Space (Enter does too, but
+        // Space cannot advance/commit if the cursor parse is wrong), so every Agent keeps space.
         await transport.call('agent.send_keys', { target: target.id, keys: located.menu
           ? [...moves(optionIndex - located.menu.current), toggle ? 'space' : 'enter']
           : [...anchorToFirst(expected.length), ...moves(optionIndex), toggle ? 'space' : 'enter'] });
@@ -3099,8 +3147,9 @@ export async function createApp(options: AppOptions) {
           if (answeredIndex !== undefined) delivered = answeredIndex as number;
         }
       } else if (submit) {
-        // Multi-select commits through a Submit row when the terminal shows one; otherwise enter
-        // confirms the current cursor. Never guess with a horizontal key, which does nothing there.
+        // A multi-select commit needs a proven advance/submit row (bare Next for a
+        // multi-question tab, bare Submit for a single question). Claude's cursor can sit on
+        // Cancel or a draft row, so Enter on whatever is highlighted commits the wrong thing.
         const located = await locateMenu(target.id);
         const screen = located.screen;
         const menu = located.menu;
@@ -3113,14 +3162,22 @@ export async function createApp(options: AppOptions) {
           if (!snapshot().agents.find(item => item.id === target.id)?.pendingInput) fail('这个问题已经失效，Agent 已继续；界面已更新', 409, opts.newPath ? 'not_waiting' : undefined);
           fail('没有定位到等待回答的菜单，请在终端中处理', 409, opts.newPath ? 'prompt_changed' : undefined);
         }
-        const targetRow = menu ? (menu.submit ?? menu.current) : clippedSubmit!;
+        if (menu && menu.submit === undefined) fail('没有定位到推进/提交行，请在 Herdr 终端中确认这次提交', 409, opts.newPath ? 'answer_not_supported' : undefined);
         const wasReview = reviewing(screen);
+        // A request that lands on the warning page must not confirm it: that answers "not answered".
+        if (warningReview(screen)) fail(emptySelectionMessage, 409, 'empty_selection');
+        // An empty multi-select must not reach a bare Next/Submit: Claude advances, warns
+        // "Some questions are unanswered", and the tool result becomes "not answered".
+        if (emptyMultiSelection(screen, pending, answeredIndex, questionIndex)) fail(emptySelectionMessage, 409, 'empty_selection');
+        const targetRow = menu ? menu.submit! : clippedSubmit!;
         await transport.call('agent.send_keys', { target: target.id, keys: menu
           ? [...moves(targetRow - menu.current), 'enter']
           : [...anchorToFirst(expected.length), ...moves(targetRow), 'enter'] });
         if (!menu) clippedRows = visibleRows(parsed, expected.length);
-        // The Submit row only opens Claude's review screen; an unconfirmed review leaves the
-        // Agent blocked even though the panel already marked the question answered.
+        // On a multi-question tab the bare Next line advances to the next question; on the
+        // last question (and a single-question prompt) Submit opens Claude's review screen.
+        // An unconfirmed review leaves the Agent blocked even though the panel already
+        // marked the question answered.
         if (!wasReview) await confirmReview(target.id);
         completion = true;
         if (answeredIndex !== undefined) delivered = answeredIndex as number;
@@ -3159,9 +3216,10 @@ export async function createApp(options: AppOptions) {
             // Clipped multi-select: Submit sits directly below the custom row.
             await transport.call('agent.send_keys', { target: target.id, keys: ['down', 'enter'] });
           } else {
-            // Typing already checked the custom row; Enter would uncheck it. Commit through Submit.
+            // Typing already checked the custom row; Enter would uncheck it. Commit through
+            // the advance/submit row.
             const submitMenu = await typedMenu(target.id);
-            if (submitMenu?.submit === undefined) fail('没有定位到多选的提交行，请在 Herdr 中确认这次选择', 409, opts.newPath ? 'prompt_changed' : undefined);
+            if (submitMenu?.submit === undefined) fail('没有定位到多选的推进/提交行，请在 Herdr 中确认这次选择', 409, opts.newPath ? 'prompt_changed' : undefined);
             await transport.call('agent.send_keys', { target: target.id, keys: [...moves(submitMenu.submit - submitMenu.current), 'enter'] });
           }
         } else {

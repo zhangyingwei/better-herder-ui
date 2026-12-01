@@ -4,7 +4,7 @@
  * visible prompt, and so the identity rules can be tested without a Fastify app.
  */
 export type MenuRow = { selected: boolean; index: number; label: string };
-export type Menu = { current: number; count: number; custom?: number; submit?: number };
+export type Menu = { current: number; count: number; custom?: number; submit?: number; drafted?: boolean };
 
 export interface ParsedScreen {
   rows: MenuRow[];
@@ -22,6 +22,8 @@ export interface ParsedScreen {
   current?: number;
   custom?: number;
   submit?: number;
+  /** Whether the custom row holds a previously typed draft instead of "Type something.". */
+  drafted: boolean;
   options: MenuRow[];
 }
 
@@ -56,15 +58,17 @@ export function reviewing(screen: string): boolean {
 export function parseScreen(screen: string): ParsedScreen | null {
   const rows: MenuRow[] = [];
   const rowLines: number[] = [];
-  // Submit usually has no number of its own; it follows "Type something" as a bare row.
+  // Submit/Next usually has no number of its own; it follows "Type something" as a bare row.
   let submitAt: number | undefined;
-  let submitSelected = false;
+  let actionAt: number | undefined;
+  let actionSelected = false;
   const lines = screen.split('\n');
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
-    const action = /^\s*([❯›>])?\s*[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?\s*$/i.exec(line);
+    const action = /^\s*([❯›>])?\s*[✔✓☑]?\s*(?:submit(?:\s+answers)?|next|confirm|提交|确认)\.?\s*$/i.exec(line);
     if (action) {
-      if (action[1]) submitSelected = true;
+      actionAt = lineIndex;
+      actionSelected = !!action[1];
       submitAt = rows.length;
       continue;
     }
@@ -73,26 +77,59 @@ export function parseScreen(screen: string): ParsedScreen | null {
     rows.push({ selected: !!match[1], index: Number(match[2]) - 1, label: match[3].trim() });
     rowLines.push(lineIndex);
   }
-  if (!rows.length) return submitSelected || submitAt !== undefined
-    ? { rows, startLine: 0, block: [], base: 0, special: -1, labelledSubmit: -1, end: 0, submitAt, submitSelected, active: submitSelected, options: [] }
+  // A pure action menu (a review page with an unnumbered "Submit answers") has no numbered rows.
+  if (!rows.length) return actionAt !== undefined
+    ? {
+      rows, startLine: 0, block: [], base: 0, special: -1, labelledSubmit: -1, end: 0, submitAt,
+      submitSelected: actionSelected, active: actionSelected, current: 0, submit: 0, drafted: false, options: [],
+    }
     : null;
   let start = rows.length - 1;
   while (start > 0 && rows[start - 1].index === rows[start].index - 1) start--;
   const block = rows.slice(Math.max(0, start));
   const base = block[0]?.index ?? 0;
-  const special = block.findIndex(row => /^(?:\[[ xX✔✓-]?\]\s*)?(?:Type something\.?|Chat about this)$/i.test(row.label));
+  const startLine = rowLines[Math.max(0, start)] ?? 0;
+  const specialRow = /^(?:\[[ xX✔✓-]?\]\s*)?Type something\.?$/i;
+  const chatRow = /^(?:\[[ xX✔✓-]?\]\s*)?Chat about this$/i;
+  let special = block.findIndex(row => specialRow.test(row.label));
+  const chat = block.findIndex(row => chatRow.test(row.label));
+  // Typed into, the custom row shows the draft instead of "Type something.". The rule above
+  // "Chat about this" (or the unnumbered Submit directly above it) is the only proof left that
+  // this row was the answer field; the row itself is not one of the question's options.
+  let drafted = false;
+  if (special < 0 && chat >= 2
+    && !/^[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?$/i.test(block[chat - 1].label)) {
+    const from = rowLines[start + chat - 1];
+    const to = rowLines[start + chat];
+    const between = from !== undefined && to !== undefined ? lines.slice(from + 1, to) : [];
+    const divided = between.some(line => /^\s*─{3,}\s*$/.test(line)
+      || /^\s*(?:[❯›>]\s*)?(?:submit(?:\s+answers)?|next)\.?\s*$/i.test(line));
+    if (divided) {
+      special = chat - 1;
+      drafted = true;
+    }
+  }
   const labelledSubmit = block.findIndex(row => /^[✔✓☑]?\s*(?:submit(?:\s+answers)?|confirm|提交|确认)\.?$/i.test(row.label));
-  // Rows after the first action row (custom answer / submit) are not choices.
-  const end = [special, labelledSubmit].filter(index => index >= 0).reduce((left, index) => Math.min(left, index), block.length);
+  // Rows after the first action row (custom answer / submit / chat) are not choices.
+  const end = [special, chat, labelledSubmit]
+    .filter(index => index >= 0)
+    .reduce((left, index) => Math.min(left, index), block.length);
   const options = block.slice(0, end);
-  const bare = submitAt !== undefined ? submitAt - start : undefined;
-  const submit = bare !== undefined && bare <= block.length ? bare : labelledSubmit >= 0 ? block[labelledSubmit].index - base : undefined;
+  // Only an action row below this block's first numbered row belongs to it; a transcript
+  // above keeps its own old "❯ Next"/"Submit" line out of the current menu.
+  const actionHere = actionAt !== undefined && actionAt > startLine;
+  const submitSelected = actionHere && actionSelected;
+  const bare = actionHere && submitAt !== undefined ? submitAt - start : undefined;
+  const submit = bare !== undefined && bare >= 0 && bare <= block.length
+    ? bare
+    : labelledSubmit >= 0 ? block[labelledSubmit].index - base : undefined;
   const selected = block.find(row => row.selected);
   const current = selected ? selected.index - base : submit;
-  const custom = special >= 0 && /Type something/i.test(block[special].label) ? block[special].index - base : undefined;
+  const custom = special >= 0 ? block[special].index - base : undefined;
   return {
-    rows, startLine: rowLines[Math.max(0, start)] ?? 0, block, base, special, labelledSubmit, end,
-    submitAt, submitSelected, active: Boolean(selected) || submitSelected, current, custom, submit, options,
+    rows, startLine, block, base, special, labelledSubmit, end,
+    submitAt: actionHere ? submitAt : undefined, submitSelected,
+    active: Boolean(selected) || submitSelected, current, custom, submit, drafted, options,
   };
 }
 
@@ -108,6 +145,7 @@ export function parseQuestionMenu(screen: string): Menu | null {
     count: parsed.options.length,
     ...(parsed.custom === undefined ? {} : { custom: parsed.custom }),
     ...(parsed.submit === undefined ? {} : { submit: parsed.submit }),
+    ...(parsed.drafted ? { drafted: true } : {}),
   };
 }
 
