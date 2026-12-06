@@ -228,7 +228,7 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
   const offsets = new Map<string, number>();
   const tools = new Map<string, PendingTool>();
   const interactions = new Map<string, Extract<MessageBlock, { type: 'interaction' }>>();
-  function message(row: RecordLine, role: 'user' | 'assistant', nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
+  function message(row: RecordLine, role: Message['role'], nativeId: unknown, blocks: MessageBlock[]): Message | undefined {
     if (!blocks.length) return;
     const id = text(nativeId) || `${input.kind}:${sessionId}:${row.line}`;
     // A message can span several records; only the earliest one is a valid page boundary.
@@ -354,6 +354,13 @@ export function collector(input: TranscriptInput, sessionId: string, headerTime 
     const block: MessageBlock = args ? { type: 'command', name, args } : { type: 'command', name };
     message(row, 'user', nativeId, [block]);
   }
-  return { message, tool, result, notification, content, command, messages: () => [...messages.values()], notifications: () => notices, messageOffsets: () => Object.fromEntries(offsets) };
+  /**
+   * A CLI-owned status note about the turn, not an utterance by either side (an interrupted
+   * turn, a session that ended mid-turn). It renders as a system row, never as a user bubble.
+   */
+  function note(row: RecordLine, nativeId: unknown, value: string) {
+    if (value) message(row, 'system', nativeId, [{ type: 'text', text: value }]);
+  }
+  return { message, tool, result, notification, content, command, note, messages: () => [...messages.values()], notifications: () => notices, messageOffsets: () => Object.fromEntries(offsets) };
 }
 

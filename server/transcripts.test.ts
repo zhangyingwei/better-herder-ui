@@ -158,6 +158,23 @@ test('a pasted member brief loses its transport wrapper', async t => {
   assert.deepEqual((await f.read(f.input)).messages[0].blocks, [{ type: 'text', text: brief }]);
 });
 
+test('Claude harness interrupt rows become system notes, never user messages', async t => {
+  const f = await fixture(t);
+  await jsonl(f.claudePath(), [
+    f.claude('user', { uuid: 'u1', message: { role: 'user', content: 'Do the thing' } }),
+    // The CLI writes the marker as one text block on 2.1.333 and as a string on older logs.
+    f.claude('user', { uuid: 'i1', rowSource: 'harness', interruptedMessageId: 'msg-1', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }),
+    f.claude('user', { uuid: 'i2', rowSource: 'harness', message: { role: 'user', content: '[Request interrupted by user for tool use]' } }),
+  ]);
+  const result = await f.read(f.input);
+  assert.deepEqual(result.messages.map(message => [message.id, message.role]), [['u1', 'user'], ['i1', 'system'], ['i2', 'system']]);
+  assert.deepEqual(result.messages.map(message => message.blocks), [
+    [{ type: 'text', text: 'Do the thing' }],
+    [{ type: 'text', text: '本轮已中断' }],
+    [{ type: 'text', text: '本轮在工具调用时被中断' }],
+  ]);
+});
+
 test('Claude edit results carry the native structured patch on the file card', async t => {
   const f = await fixture(t);
   await jsonl(f.claudePath(), [

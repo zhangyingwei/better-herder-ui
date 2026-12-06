@@ -40,6 +40,21 @@ const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
 const PASTED_CONTENT = /^\s*<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>\s*$/;
 const LOCAL_STDOUT = /^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
 const LOCAL_COMMAND_META = /^<local-command-(?:caveat|stderr)>/;
+/**
+ * Claude records a turn that never finished as a harness-owned `user` text row: nobody typed
+ * these words, so they become a system note instead of a user bubble. The CLI puts the same
+ * texts into tool results too; the collector already consumes those as results.
+ */
+const HARNESS_NOTES: { pattern: RegExp; note: string }[] = [
+  { pattern: /^\[Request interrupted by user\]$/, note: '本轮已中断' },
+  { pattern: /^\[Request interrupted by user for tool use\]$/, note: '本轮在工具调用时被中断' },
+  { pattern: /^\[Request interrupted: the session ended before this agent finished\./, note: '会话提前结束，本轮未完成' },
+  { pattern: /^\[This turn ended before it finished\.\]$/, note: '本轮未完成' },
+];
+function harnessNote(raw: string): string | null {
+  const value = raw.trim();
+  return HARNESS_NOTES.find(entry => entry.pattern.test(value))?.note ?? null;
+}
 /** Claude records slash commands as user rows; they are UI output, not conversation messages. */
 function claudeCommand(raw: string): { name: string; args: string } | null {
   if (!COMMAND_ROW.test(raw)) return null;
@@ -75,6 +90,15 @@ export function parseClaudeTranscript(records: RecordLine[], input: TranscriptIn
     // A finished background task is also recorded as a system user row; the queue row above
     // already updated its tool block, and this row would render as a raw <task-notification>.
     if (data.type === 'user' && text(object(data.origin).kind) === 'task-notification') continue;
+    // A turn cut short is a status note about the conversation, not something the user said.
+    // The CLI writes it as a string on some versions and as one text block on others.
+    if (data.type === 'user') {
+      const blocks = array(payload.content);
+      const plain = typeof payload.content === 'string' ? payload.content
+        : blocks.length === 1 && blocks[0].type === 'text' ? text(blocks[0].text) : '';
+      const note = plain ? harnessNote(plain) : null;
+      if (note) { out.note(row, data.uuid || payload.id, note); continue; }
+    }
     if (data.type === 'user' && typeof payload.content === 'string') {
       const raw = payload.content;
       const command = claudeCommand(raw);

@@ -3437,6 +3437,9 @@ export async function createApp(options: AppOptions) {
         verifyStopClaim(run.agentId, expectedAgentId, expectedSession);
         await transport.call('agent.send_keys', { target: run.agentId, keys: ['ctrl+c'] });
       });
+      // A native transcript only records that a turn was interrupted, never who interrupted
+      // it. This line lets a spontaneous interrupt be checked against a stop request.
+      console.warn(`[better-herdr] stop-run run=${runId} agent=${run.agentId} at=${new Date().toISOString()}`);
       await source.refreshFresh(); return { ok: true };
     })();
     stoppingRuns.set(runId, { result, expires: Date.now() + 30000 }); return result;
