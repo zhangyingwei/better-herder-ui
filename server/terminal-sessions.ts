@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:ch
 import type { TerminalClientFrame, TerminalGrid, TerminalServerFrame } from '../shared/terminal-pane.js';
 import { normalizeTerminalGrid } from '../shared/terminal-pane.js';
 import { TERMINAL_SCROLL_MAX_LINES, type TerminalScrollRequest } from '../shared/terminal-scroll.js';
+import { TerminalReplay } from './terminal-replay.js';
 
 /**
  * One Herdr terminal stream, driven through `herdr terminal session control`.
@@ -105,11 +106,14 @@ export interface TerminalSessionOptions {
   releaseGraceMs?: number;
   releaseCloseMs?: number;
   maxReplayBytes?: number;
+  readScreen?: (paneId: string) => Promise<string>;
+  snapshotTimeoutMs?: number;
 }
 
 type ReadyResult = { ok: true } | { ok: false; message: string };
 
-interface ReplayChunk { data: string; bytes: number; full: boolean }
+const DEFAULT_SNAPSHOT_TIMEOUT_MS = 1500;
+const MAX_SNAPSHOT_CHARS = 1024 * 1024;
 
 /**
  * One controller can own a terminal at a time. Herdr refuses a second one with
@@ -132,11 +136,15 @@ export class TerminalSession {
   private generation = 0;
   private tookOver = false;
   private readonly clients = new Map<TerminalClient, TerminalGrid>();
-  private readonly replay: ReplayChunk[] = [];
+  private readonly replay: TerminalReplay;
+  /** Incremented by a non-empty full frame, which is a complete screen baseline. */
+  private replayGeneration = 0;
+  private readonly readScreen: ((paneId: string) => Promise<string>) | undefined;
+  private readonly snapshotTimeoutMs: number;
+  /** Concurrent attaches share one Herdr read. */
+  private snapshotRead: Promise<string | undefined> | undefined;
   /** UTF-8 may split a character across controller frames; decode the byte stream, not each frame. */
   private readonly decoder = new TextDecoder('utf-8');
-  private replayBytes = 0;
-  private readonly maxReplayBytes: number;
   private readonly firstFrameTimeoutMs: number;
   private readonly releaseGraceMs: number;
   private readonly releaseCloseMs: number;
@@ -161,7 +169,9 @@ export class TerminalSession {
     this.firstFrameTimeoutMs = options.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
     this.releaseGraceMs = options.releaseGraceMs ?? RELEASE_GRACE_MS;
     this.releaseCloseMs = options.releaseCloseMs ?? RELEASE_CLOSE_MS;
-    this.maxReplayBytes = options.maxReplayBytes ?? MAX_REPLAY_BYTES;
+    this.replay = new TerminalReplay(options.maxReplayBytes ?? MAX_REPLAY_BYTES);
+    this.readScreen = options.readScreen;
+    this.snapshotTimeoutMs = options.snapshotTimeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS;
     this.ready = new Promise<ReadyResult>(resolve => { this.settleReady = resolve; });
     this.binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
     this.socketPath = options.socketPath;
@@ -194,7 +204,10 @@ export class TerminalSession {
       if (generation !== this.generation) return;
       this.stderrTail = (this.stderrTail + String(chunk)).slice(-STDERR_TAIL_CHARS);
     });
-    this.child.on('error', error => { if (generation === this.generation) this.fail(`无法启动终端：${error.message}`); });
+    this.child.on('error', error => {
+      if (generation !== this.generation) return;
+      this.fail(`无法启动终端：${error.message}`);
+    });
     this.child.on('exit', code => { if (generation === this.generation) this.onProcessExit(code); });
   }
 
@@ -210,12 +223,36 @@ export class TerminalSession {
       client.send({ kind: 'exit', code: this.exitCode });
       return;
     }
+    // A joining viewer must not register before its replay is ready: otherwise
+    // an output frame could arrive before `attached` and interleave the screen.
     this.cancelRelease();
+    // Read the snapshot before registering the client: output frames must never
+    // arrive before `attached`, and a late viewer should start from one screen.
+    let replay: string;
+    if (this.replay.truncated) {
+      const generation = this.replayGeneration;
+      const snapshot = await this.readScreenSnapshot();
+      // A non-empty full frame during the read is a fresher complete screen;
+      // the older snapshot must not overwrite it. This is the only frame that
+      // can arrive while the client is unregistered and still be missing from
+      // the snapshot.
+      if (generation !== this.replayGeneration && !this.replay.truncated && this.replay.text().length > 0) {
+        replay = this.replay.text();
+      } else {
+        replay = snapshot === undefined ? this.replay.fallbackText() : this.replay.snapshotText(snapshot);
+      }
+    } else {
+      replay = this.replay.text();
+    }
+    if (this.closed || this.released) {
+      client.send({ kind: 'exit', code: this.exitCode });
+      return;
+    }
     this.clients.set(client, normalizeTerminalGrid(viewport) ?? this.geometryValue);
     const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
     const changed = !sameTerminalGrid(geometry, this.geometryValue);
     if (changed) this.resize(geometry);
-    client.send({ kind: 'attached', sessionId: this.paneId, geometry: this.geometryValue, replay: this.replay.map(chunk => chunk.data).join('') });
+    client.send({ kind: 'attached', sessionId: this.paneId, geometry: this.geometryValue, replay });
     if (changed) this.broadcastGeometry(client);
   }
 
@@ -298,26 +335,44 @@ export class TerminalSession {
     // controller's bytes must become text here. A streaming decoder keeps a
     // character split across two terminal.frame records intact.
     const data = this.decoder.decode(record.chunk, { stream: true });
-    if (record.full) {
-      this.replay.length = 0;
-      this.replayBytes = 0;
-    }
-    this.replay.push({ data, bytes: record.bytes, full: record.full });
-    this.replayBytes += record.bytes;
-    this.trimReplay();
+    if (record.full && record.chunk.length > 0) this.replayGeneration++;
+    // The bounded replay only serves a joining viewer; live output is never
+    // dropped. A truncated replay is replaced by a screen snapshot on attach.
+    this.replay.append({ data, bytes: record.bytes, full: record.full });
     this.broadcast({ kind: 'output', data });
   }
 
-  /** Keep a replay that still paints a complete screen: start at the newest full frame. */
-  private trimReplay(): void {
-    if (this.replayBytes <= this.maxReplayBytes) return;
-    let newestFull = -1;
-    for (let index = this.replay.length - 1; index >= 0; index--) if (this.replay[index].full) { newestFull = index; break; }
-    if (newestFull > 0) {
-      const dropped = this.replay.splice(0, newestFull);
-      for (const chunk of dropped) this.replayBytes -= chunk.bytes;
+  /** One screen is all a mirror can show; the replay exists only to paint a joining viewer. */
+  private readScreenSnapshot(): Promise<string | undefined> {
+    // Concurrent attaches should share one Herdr read, not stampede it.
+    if (this.snapshotRead) return this.snapshotRead;
+    const pending = this.performSnapshotRead().finally(() => {
+      if (this.snapshotRead === pending) this.snapshotRead = undefined;
+    });
+    this.snapshotRead = pending;
+    return pending;
+  }
+
+  private async performSnapshotRead(): Promise<string | undefined> {
+    if (!this.readScreen) return undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), this.snapshotTimeoutMs);
+      timer.unref?.();
+    });
+    try {
+      const pending = this.readScreen(this.paneId);
+      // The timeout may win; a rejection after that must not become unhandled.
+      pending.catch(() => undefined);
+      const snapshot = await Promise.race([pending, timeout]);
+      if (typeof snapshot !== 'string' || snapshot.length === 0) return undefined;
+      if (snapshot.length > MAX_SNAPSHOT_CHARS) return undefined;
+      return snapshot;
+    } catch {
+      return undefined;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (this.replayBytes > this.maxReplayBytes) this.fail('终端输出过长，请重新打开终端分屏。');
   }
 
   private resize(grid: TerminalGrid): void {
@@ -436,6 +491,8 @@ export interface TerminalPaneSessionsOptions {
   spawn?: SpawnTerminal;
   firstFrameTimeoutMs?: number;
   releaseGraceMs?: number;
+  readScreen?: (paneId: string) => Promise<string>;
+  snapshotTimeoutMs?: number;
 }
 
 /** One shared controller per Herdr pane, across every browser client. */
@@ -461,6 +518,8 @@ export class TerminalPaneSessions {
         initialGrid: viewport,
         firstFrameTimeoutMs: this.options.firstFrameTimeoutMs,
         releaseGraceMs: this.options.releaseGraceMs,
+        readScreen: this.options.readScreen,
+        snapshotTimeoutMs: this.options.snapshotTimeoutMs,
       });
       this.sessions.set(paneId, session);
       session.onExit = () => { if (this.sessions.get(paneId) === session) this.sessions.delete(paneId); };

@@ -255,6 +255,19 @@ export async function createApp(options: AppOptions) {
   const terminalSessions = new TerminalPaneSessions({
     socketPath: resolveHerdrSocketPath({ socketPath: options.herdrSocket }),
     binary: process.env.BETTER_HERDR_BIN,
+    // A joining viewer needs one screen, not history: Herdr owns scrollback and
+    // its read API has no cursor. Only a truncated replay asks for this.
+    readScreen: async paneId => {
+      const response = await transport.call<{ read?: { text?: unknown } }>('pane.read', {
+        pane_id: paneId,
+        source: 'visible',
+        format: 'ansi',
+        strip_ansi: false,
+      }, 1200);
+      const text = response?.read?.text;
+      if (typeof text !== 'string') throw new Error('Herdr 未返回终端画面。');
+      return text;
+    },
   });
   /** Keep native offsets; delegate application scrolling to the existing controller. */
   const terminalScroll = createTerminalScroll(transport, (paneId, request) => terminalSessions.scroll(paneId, request));
