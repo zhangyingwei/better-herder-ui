@@ -92,8 +92,8 @@
   .ui-state.is-panel { max-width: 100%; padding: 36px 28px calc(44px + var(--safe-bottom)); }
   .ui-state.is-panel .ui-state-icon { width: 68px; height: 68px; margin-bottom: 20px; border-radius: var(--radius-3xl); }
   .ui-state.is-panel .ui-state-icon svg { width: 28px; height: 28px; }
-  .ui-state.is-panel .ui-state-copy strong { color: var(--color-ios-label); font-size: var(--text-4xl); line-height: 1.45; }
-  .ui-state.is-panel .ui-state-detail { max-width: 20em; margin-top: 8px; color: var(--color-ios-label-3); font-size: var(--text-2xl); line-height: 1.55; }
+  .ui-state.is-panel .ui-state-copy strong { color: var(--color-ink); font-size: var(--text-4xl); line-height: 1.45; }
+  .ui-state.is-panel .ui-state-detail { max-width: 20em; margin-top: 8px; color: var(--color-muted-mid); font-size: var(--text-2xl); line-height: 1.55; }
   .ui-state.is-inline .ui-state-icon svg { width: 16px; height: 16px; }
   .ui-state.is-inline .ui-state-copy strong { font-size: var(--text-xl); }
   .ui-state.is-inline .ui-state-detail { font-size: var(--text-lg); }

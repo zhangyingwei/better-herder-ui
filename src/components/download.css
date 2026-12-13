@@ -38,3 +38,8 @@
   .tools-download-error { padding: 9px 14px; font-size: var(--text-base, calc(12px * var(--ui-text-scale))); }
   .file-viewer-download-error { padding: 9px 16px; font-size: var(--text-base, calc(12px * var(--ui-text-scale))); }
 }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .file-viewer-download-spinner { animation: none; }
+}

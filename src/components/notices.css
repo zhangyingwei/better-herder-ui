@@ -146,3 +146,8 @@
 @media (prefers-contrast: more) {
   .notice-card { border-color: #6d6d63; background: var(--color-surface-raised); }
 }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .notice-spinner { animation: none; }
+}

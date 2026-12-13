@@ -140,14 +140,27 @@ details.cv-teammate > summary { cursor: pointer; }
 :where(.conversation) .cv-file-link:hover { background: #edf2f6; text-decoration-color: currentColor; }
 :where(.conversation) .cv-file-link:active { background: #e3ebf2; }
 .cv-markdown code .cv-file-link { font: inherit; }
-.cv-markdown code { font: .88em/1.6 var(--cv-mono); background: #f3f3f0; border-radius: var(--radius-xs); padding: 2px 4px; }
-.cv-markdown pre { max-width: 100%; overflow: auto; padding: 14px 16px; margin: 12px 0; background: #f7f7f4; border: 1px solid #ecece7; border-radius: 9px; line-height: 1.65; }
-.cv-markdown pre code { background: none; padding: 0; border-radius: 0; white-space: pre; overflow-wrap: normal; }
-.cv-markdown blockquote { margin: 12px 0; padding: 1px 0 1px 14px; border-left: 3px solid #deded7; color: #73736d; }
+.cv-markdown code { font: .88em/1.6 var(--font-mono); background: #f5f3ee; border: 1px solid #e9e5da; border-radius: var(--radius-xs); padding: 1px 5px; }
+/* Fenced code keeps its warm paper, now with one quiet bar for language and copy. */
+.cv-code-block { max-width: 100%; margin: 12px 0; overflow: hidden; border: 1px solid #ece8df; border-radius: 10px; background: #f7f5ef; }
+.cv-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 2px 6px 2px 12px; border-bottom: 1px solid #efece3; background: #f2efe7; }
+.cv-code-lang { color: #8d8779; font: var(--text-sm)/1.6 var(--font-mono); letter-spacing: .04em; }
+.cv-code-copy { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 6px; color: #77726a; font-size: var(--text-md); }
+.cv-code-copy:hover:not(:disabled) { background: #e8e4d9; color: #4d483f; }
+.cv-code-copy svg { width: 11px; height: 11px; }
+.cv-code-copy.is-copied { color: #54775b; }
+.cv-code-copy.is-failed { color: #a2553f; }
+.cv-code-block pre { max-width: 100%; overflow: auto; margin: 0; padding: 12px 14px; background: transparent; border: 0; border-radius: 0; line-height: 1.65; }
+.cv-markdown pre code { background: none; border: 0; padding: 0; border-radius: 0; white-space: pre; overflow-wrap: normal; font: var(--text-base)/1.65 var(--font-mono); }
+.cv-markdown blockquote { margin: 12px 0; padding: 10px 14px; border-left: 3px solid #d9c7a4; border-radius: 0 9px 9px 0; background: #fbf8f1; color: #6b6559; }
+.cv-markdown blockquote > :last-child { margin-bottom: 0; }
 .cv-markdown hr { border: 0; border-top: 1px solid var(--cv-line); margin: 20px 0; }
 .cv-markdown img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-md); }
-.cv-markdown table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; font-size: var(--text-lg); }
-.cv-markdown :is(td, th) { border: 1px solid var(--cv-line); padding: 6px 10px; text-align: left; }
+/* One rounded frame, a warm header and horizontal rules only. */
+.cv-markdown table { display: block; max-width: 100%; overflow: auto; border: 1px solid var(--cv-line); border-radius: 10px; border-collapse: separate; border-spacing: 0; background: var(--color-white); font-size: var(--text-lg); }
+.cv-markdown :is(td, th) { border: 0; border-bottom: 1px solid var(--cv-line); padding: 7px 11px; text-align: left; }
+.cv-markdown th { background: #faf7f0; color: #5f594d; font-weight: 600; }
+.cv-markdown tbody tr:last-child > :is(td, th) { border-bottom: 0; }
 .cv-thinking { color: var(--cv-muted); font-size: var(--text-base); }
 .cv-thinking summary { display: flex; align-items: center; gap: 7px; width: fit-content; cursor: pointer; list-style: none; }
 .cv-thinking summary::-webkit-details-marker { display: none; }
@@ -585,19 +598,7 @@ details.cv-teammate > summary { cursor: pointer; }
 .cv-interaction-options { display: block; margin-top: 2px; color: var(--cv-muted); }
 
 @media (max-width: 640px) {
-  .cv-scroll { padding: 56px 16px 14px; }
-  .cv-scroll.is-docked { padding-bottom: 52px; }
-  .cv-float-col { width: calc(100% - 32px); }
-  .cv-capsule { right: 8px; top: 12px; max-width: 78%; }
-  .cv-message-user { max-width: 92%; padding: 10px 14px; }
-  .cv-composer-area { padding-inline: 10px; }
-  .cv-bottom-dock { bottom: 8px; padding: 0 10px; }
-  .cv-running-stop { height: 32px; padding-inline: 13px 12px; }
-  .cv-composer { padding: 12px 12px 8px; border-radius: var(--radius-3xl); }
-  .cv-textarea { font-size: max(16px, var(--text-3xl)); }
-  .cv-suggestions { grid-template-columns: 1fr; gap: 6px; }
-  .cv-suggestion { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 12px; }
-  .cv-empty-hero { margin-bottom: 28px; }
+  /* Narrow-only corrections; everything phone-shaped now lives at 959px. */
   .cv-empty { min-height: 300px; padding-top: 6px; }
   .cv-popup-heading > span { display: none; }
 }
@@ -615,6 +616,20 @@ details.cv-teammate > summary { cursor: pointer; }
   .cv-running-label::after { display: none; }
 }
 @media (max-width: 959px) {
+  /* Phone layout starts at the same 959px breakpoint useIsMobile uses, so a
+     tablet never mixes mobile interaction with desktop spacing. */
+  .cv-scroll { padding: 56px 16px 14px; }
+  .cv-scroll.is-docked { padding-bottom: 52px; }
+  .cv-float-col { width: calc(100% - 32px); }
+  .cv-capsule { right: 8px; top: 12px; max-width: 78%; }
+  .cv-message-user { max-width: 92%; padding: 10px 14px; }
+  .cv-composer-area { padding-inline: 10px; }
+  .cv-bottom-dock { bottom: 8px; padding: 0 10px; }
+  .cv-running-stop { height: 32px; padding-inline: 13px 12px; }
+  .cv-composer { padding: 12px 12px 8px; border-radius: var(--radius-3xl); }
+  .cv-suggestions { grid-template-columns: 1fr; gap: 6px; }
+  .cv-suggestion { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 12px; }
+  .cv-empty-hero { margin-bottom: 28px; }
   .cv-composer-hint .is-offline, .cv-composer-hint .is-error { font-size: calc(11.5px * var(--cv-text-scale)); }
   .cv-icon-button, .cv-send { width: 44px; height: 44px; }
   .cv-context-chip button { width: 44px; height: 44px; }
@@ -647,6 +662,13 @@ details.cv-teammate > summary { cursor: pointer; }
   .cv-typed-notice-actions button { min-height: 40px; padding-inline: 14px; font-size: var(--text-lg); }
   .cv-pending-retry { min-height: 40px; }
   .cv-pending-jump { min-height: 44px; }
+  /* Chat-side touch targets: visual size stays, the hit area reaches 44px. */
+  .cv-send-failed, .cv-send-unconfirmed, .cv-send-typed, .cv-queue-action, .cv-queue-discard { position: relative; }
+  .cv-send-failed::after, .cv-send-unconfirmed::after, .cv-send-typed::after, .cv-queue-discard::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  .cv-queue-action::after { content: ''; position: absolute; inset: -9px 0; }
+  /* The code copy control joins the same 44px standard; the bar grows to hold it. */
+  .cv-code-bar { min-height: 44px; padding: 0 8px 0 12px; }
+  .cv-code-copy { min-width: 44px; min-height: 44px; padding: 0 12px; }
   .cv-pending { padding: 15px 14px; }
   .cv-pending-cancel { min-height: 40px; }
   .cv-pending-approval { padding: 15px 14px; }

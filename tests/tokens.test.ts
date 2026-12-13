@@ -8,7 +8,6 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const TOKENS_PATH = 'src/ui/tokens.css';
 const BUSINESS_CSS = [
   'src/styles.css',
-  'src/components/agent-switcher.css',
   'src/components/background-tasks.css',
   'src/components/conversation.css',
   'src/components/empty-state.css',
@@ -279,4 +278,35 @@ test('the conversation scope re-declares the complete text scale', () => {
     rootTextTokens,
     'the conversation scope must re-declare every --text-* token',
   );
+});
+
+/** WCAG 2.x relative luminance for an opaque #rrggbb colour. */
+function luminance(hex: string): number {
+  const value = hex.replace('#', '');
+  const channels = [0, 2, 4].map(offset => Number.parseInt(value.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map(channel => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function contrast(foreground: string, background: string): number {
+  const first = luminance(foreground);
+  const second = luminance(background);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+test('muted text tokens reach 4.5:1 on both paper surfaces and keep their order', () => {
+  const css = read(TOKENS_PATH);
+  const levels = ['--color-muted', '--color-muted-mid', '--color-muted-faint'].map(name => ({
+    name,
+    value: tokenValue(css, name),
+  }));
+  for (const { name, value } of levels) {
+    for (const background of ['#fafaf7', '#ffffff']) {
+      const ratio = contrast(value, background);
+      assert.ok(ratio >= 4.5, `${name} (${value}) is ${ratio.toFixed(2)}:1 on ${background}, below 4.5:1`);
+    }
+  }
+  // Strongest-to-faintest must stay monotonic, otherwise the three levels collapse.
+  const ratios = levels.map(level => contrast(level.value, '#fafaf7'));
+  assert.ok(ratios[0] > ratios[1] && ratios[1] > ratios[2], `levels must stay ordered: ${ratios.map(value => value.toFixed(2)).join(' > ')}`);
 });

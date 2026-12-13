@@ -162,13 +162,16 @@ test('the effort scale is one segmented track with a sliding thumb', () => {
   assert.equal(compiled.exports.levelHint('unknown-level'), '');
 });
 
-test('mobile renders an iOS sheet whose done action only closes it', () => {
+test('mobile renders an iOS sheet with a leading cancel action', () => {
   const html = render({ mobile: true, defaultOpen: true });
   assert.match(html, /class="ui-overlay-scrim is-dim" data-kind="sheet"/);
   assert.match(html, /cv-config-sheet" role="dialog" aria-modal="true"/);
   assert.match(html, /ui-overlay-grabber/);
   assert.match(html, /<h2 class="ui-overlay-title"[^>]*>模型与思考强度<\/h2>/);
-  assert.match(html, /class="ui-overlay-nav-action is-trailing">完成</);
+  // A selection sheet belongs to the "cancel on the left" rule; only full-screen
+  // pages use the trailing Done action.
+  assert.match(html, /class="ui-overlay-nav-action is-leading">取消</);
+  assert.doesNotMatch(html, /ui-overlay-nav-action is-trailing/);
   assert.doesNotMatch(html, /cv-sheet-cancel/);
   assert.match(html, /Model A/);
   assert.match(html, /Model B/);

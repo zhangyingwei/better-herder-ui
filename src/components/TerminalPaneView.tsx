@@ -47,6 +47,10 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
   // render loop runs every rAF tick (120 on a ProMotion display) even with no
   // new content, so its own frame callback would overstate the update rate.
   const fpsRef = useRef<HTMLSpanElement>(null);
+  // The engine initialises once per attempt. A breakpoint change may load the
+  // other layout's fonts, but must not tear the terminal (and its WebSocket) down.
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
 
   useEffect(() => {
     let sampleAt = performance.now();
@@ -142,11 +146,12 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
     // Supersample the canvas at 2x and let the compositor downscale it. Retina
     // displays already have a ratio >= 2 and are unchanged.
     const releaseSupersampling = installTerminalSupersampling();
+    const phone = mobileRef.current;
     const fonts = typeof document !== 'undefined' && document.fonts
       ? Promise.all([
         document.fonts.load('14px "Maple Mono Terminal"'),
         document.fonts.load('14px "Symbols Nerd Font Mono"'),
-        mobile ? Promise.resolve() : Promise.all([
+        phone ? Promise.resolve() : Promise.all([
           document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
           document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
         ]),
@@ -165,6 +170,17 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
         setEngineError(error instanceof Error ? error.message : String(error));
       });
     return () => { active = false; releaseSupersampling(); };
+  }, [attempt]);
+
+  // The new layout's face may arrive after the glyph atlas is painted; Ghostty
+  // cannot hot-swap it, so the switch takes effect the next time the terminal
+  // opens. Never trade the connection for a font.
+  useEffect(() => {
+    if (mobile || typeof document === 'undefined' || !document.fonts) return;
+    void Promise.all([
+      document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
+      document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
+    ]).catch(() => undefined);
   }, [attempt, mobile]);
 
   useEffect(() => {
@@ -194,7 +210,7 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
         ? { text: failure, retry: true }
         : undefined;
 
-  return <div className="terminal-pane" role="region" aria-label={label || '终端分屏'}>
+  return <div className="terminal-pane" role="region" aria-label={label || '终端分屏'} data-tab-swipe="ignore" data-edge-swipe="ignore">
     <div className="terminal-pane-stage" ref={stageRef}>
       {back && <button type="button" className="terminal-pane-back" onClick={back.onBack}><Icon name="back" size={12} />{back.label}</button>}
       {engine === 'ready' && ticket && <Suspense fallback={<div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}>

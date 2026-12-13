@@ -279,6 +279,6 @@ export function TeamCapsuleBody({ team, mobile, onOpenMember, onUnavailable }: T
       </div>
       <div className="team-list-fade" aria-hidden="true" />
     </div>
-    {mobile && <span className="team-sheet-hint">点成员会在右栏打开它的原生会话</span>}
+    {mobile && <span className="team-sheet-hint">点成员会打开它的原生会话</span>}
   </div>;
 }

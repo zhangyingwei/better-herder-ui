@@ -34,7 +34,7 @@ import { agentDeepLinkTarget, parseAgentDeepLink } from './deep-link';
 import { isNetworkError, sameDraft, shouldReportDraftSyncError } from './offline-send';
 import { readOfflineSends, saveOfflineSends, type OfflineSend } from './offline-queue';
 import { badgeCount, enablePush, setAppBadge, syncPushSubscription } from './push-client';
-import { ProjectPicker } from './components/ProjectPicker';
+const ProjectPicker = lazy(() => import('./components/ProjectPicker').then(module => ({ default: module.ProjectPicker })));
 import { TitleMeta } from './components/TitleMeta';
 import { folderName, forgetRecentProject, rememberRecentProject } from './recent-projects';
 import { previewReference } from './file-links';
@@ -53,14 +53,14 @@ import { SessionRail } from './components/SessionRail';
 import { SplitStack } from './components/SplitStack';
 import { SplitMenu } from './components/SplitMenu';
 import { PaneTabs } from './components/PaneTabs';
-import { BrowserPaneView } from './components/BrowserPaneView';
-import { TerminalPaneView } from './components/TerminalPaneView';
+const BrowserPaneView = lazy(() => import('./components/BrowserPaneView').then(module => ({ default: module.BrowserPaneView })));
+const TerminalPaneView = lazy(() => import('./components/TerminalPaneView').then(module => ({ default: module.TerminalPaneView })));
 import { isStalePaneId, mergePaneEntries, neighbourPaneId, paneTabsVisible, resolvePaneSelection, type ClosablePaneEntry } from './panes';
 import { AttentionBanner } from './components/AttentionBanner';
 import { EmptyState, PanelLoading } from './components/EmptyState';
 import { Wordmark } from './components/Wordmark';
 import { Startup } from './components/Startup';
-import { SettingsPage } from './components/SettingsPage';
+const SettingsPage = lazy(() => import('./components/SettingsPage').then(module => ({ default: module.SettingsPage })));
 import { NoticeStack, useNotices } from './components/Notices';
 import { RestoreNotice } from './components/RestoreNotice';
 const FileViewer = lazy(() => import('./components/FileViewer').then(module => ({ default: module.FileViewer })));
@@ -554,7 +554,7 @@ export default function App() {
   }, []);
   const load = useCallback(async () => {
     const session = await api<{ csrf: string }>('/api/session', { credentials: 'same-origin' }); setCsrf(session.csrf);
-    const snapshot = await api<Snapshot>('/api/state'); setState(current => current ? rebaseSnapshot(current, snapshot) : snapshot); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
+    const snapshot = await api<Snapshot>('/api/state'); setState(current => !current ? snapshot : snapshot.seq < current.seq ? current : rebaseSnapshot(current, snapshot)); setDrafts(snapshot.ui.drafts); setAuthenticated(true); setError(''); setBootError('');
   }, []);
   /**
    * The event socket is the live path, but a frozen PWA can miss frames while HTTP still works.
@@ -701,7 +701,7 @@ export default function App() {
     };
   }, [authenticated, syncState]);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) { setMenuProject(''); setSwipedPanel(''); if (mobile || narrowTools) patchPanelUi({ toolOpen: false }); } };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]:not(.right-tools)')) { setMenuProject(''); setSwipedPanel(''); if (mobile || narrowTools) patchPanelUi({ toolOpen: false }); } };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   });
   // The shared ui state is the default a new view opens at, not a cursor that drags
@@ -1010,11 +1010,17 @@ export default function App() {
   useEffect(() => {
     if (!authenticated || !agent || agent.parentAgentId) { setTeam(null); return; }
     let cancelled = false;
+    let inFlight = false;
     const load = async () => {
+      // A hidden PWA keeps burning battery/network on a poll nobody reads; an
+      // overlapping response must not overwrite a newer roster either.
+      if (inFlight || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      inFlight = true;
       try {
         const result = await api<{ team: TeamView | null }>(`/api/weeco/team?agentId=${encodeURIComponent(agent.id)}`);
         if (!cancelled) setTeam(result.team);
       } catch { /* A team lookup must never break the conversation it decorates. */ }
+      finally { inFlight = false; }
     };
     void load();
     const timer = window.setInterval(load, 4000);
@@ -1203,13 +1209,15 @@ export default function App() {
     setLocalSessionId(targetPanel.sessionId);
     setLocalPanelId(targetPanel.id);
     setLocalAgents(previous => ({ ...previous, [targetPanel.id]: target.id }));
+    // The rail's device-local copy wins over the shared snapshot, so the jump must
+    // write it too; otherwise an open rail (or a stale terminal/browser pane)
+    // survives the navigation and still covers the conversation.
+    setMemberTarget(null);
+    patchPanelUiFor(targetPanel.id, { activeAgentId: target.id, activePaneId: target.id, toolOpen: false });
     void updateUi({
       activePanelId: targetPanel.id,
       activeSessionId: targetPanel.sessionId,
       lastPanels: { [targetPanel.sessionId]: targetPanel.id },
-      panels: {
-        [targetPanel.id]: { ...DEFAULT_PANEL_UI, ...current.ui.panels[targetPanel.id], activeAgentId: target.id, toolOpen: false },
-      },
       ...(target.attentionSeq !== undefined ? { attentionSeen: { [target.id]: target.attentionSeq } } : {}),
     });
     return true;
@@ -1337,6 +1345,8 @@ export default function App() {
   }
   const sendToRef = useRef(sendTo);
   sendToRef.current = sendTo;
+  const reportErrorRef = useRef(reportError);
+  reportErrorRef.current = reportError;
   useEffect(() => {
     if (!authenticated) return;
     const retry = () => {
@@ -1368,7 +1378,14 @@ export default function App() {
               continue;
             }
             // Still offline: keep the entry and wait for the next online/reconnect event.
-            if (navigator.onLine) break;
+            if (isNetworkError(error) || !navigator.onLine) break;
+            // The server rejected a queued message for a reason a retry cannot fix
+            // (validation, changed prompt, gone Agent). Drop the queue entry and say
+            // why; silently breaking here looked like a successful auto-send.
+            offlineSends.delete(target);
+            saveOfflineSends(offlineSends);
+            setOfflineQueueState(target, false);
+            reportErrorRef.current(userErrorText(error), 'offline-send');
           }
         }
       })().finally(() => { retryingOffline.current = false; });
@@ -1700,7 +1717,7 @@ export default function App() {
     try {
       await api('/api/runtime/refresh', { method: 'POST', body: '{}' });
       const snapshot = await api<Snapshot>('/api/state');
-      setState(current => current ? rebaseSnapshot(current, snapshot) : snapshot);
+      setState(current => !current ? snapshot : snapshot.seq < current.seq ? current : rebaseSnapshot(current, snapshot));
       // The connection list below already shows the fresh result.
     } catch (e) { reportError(userErrorText(e)); }
     finally { setRefreshing(false); }
@@ -1929,27 +1946,28 @@ export default function App() {
       host.removeEventListener('scroll', resetSwipe, true);
     };
   }, [mobile, listMounted]);
-  // Dialogs own focus and the tab loop themselves. This only covers the tools rail.
+  // Dialogs own focus and the tab loop themselves. This covers the tools rail on
+  // phones and the desktop overlay rail alike.
   useEffect(() => {
-    if (!mobile || !panelUi.toolOpen || overlayOpenRef.current) return;
+    if (!(mobile || narrowTools) || !panelUi.toolOpen || overlayOpenRef.current) return;
     const overlay = rightRef.current;
     if (!overlay) return;
     const previous = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => overlay.querySelector<HTMLElement>('button:not(:disabled)')?.focus());
     return () => { cancelAnimationFrame(frame); if (previous?.isConnected) previous.focus(); };
-  }, [mobile, panelUi.toolOpen]);
+  }, [mobile, narrowTools, panelUi.toolOpen]);
   useEffect(() => {
     const trap = (event: KeyboardEvent) => {
       // Whether an overlay is open changes without this listener re-binding;
       // read it live so a dialog always keeps the keyboard.
       if (overlayOpenRef.current) return;
-      const overlay = mobile && panelUi.toolOpen ? rightRef.current : null;
+      const overlay = (mobile || narrowTools) && panelUi.toolOpen ? rightRef.current : null;
       if (!overlay || event.key !== 'Tab') return;
       const items = [...overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,[tabindex="0"]')]; const first = items[0], last = items.at(-1);
       if (!overlay.contains(document.activeElement) || (!event.shiftKey && document.activeElement === last)) { event.preventDefault(); first?.focus(); } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     };
     document.addEventListener('keydown', trap); return () => document.removeEventListener('keydown', trap);
-  }, [mobile, panelUi.toolOpen]);
+  }, [mobile, narrowTools, panelUi.toolOpen]);
   const toolsVisible = panelUi.toolOpen;
   const conversationOpen = mobile && mobilePane === 'conversation';
   paneOpenRef.current = conversationOpen;
@@ -2362,7 +2380,7 @@ export default function App() {
   // Authenticated but the first snapshot has not arrived yet.
   if (!state) return <Startup />;
   return <MotionConfig reducedMotion="user" transition={{ duration: .2, ease: [.22, 1, .36, 1] }}><div className={`workbench${conversationOpen ? ' is-conversation' : ''}${resizingSidebar ? ' is-resizing-sidebar' : ''}`}>
-    <aside ref={listPageRef} className={`sidebar${mobile ? ' mobile-list-page' : ''}`} aria-label="项目与工作区" inert={mobile && mobilePane === 'conversation'} aria-hidden={mobile && mobilePane === 'conversation' ? true : undefined} style={!mobile && sidebarWidth !== null ? { width: sidebarWidth, flexBasis: sidebarWidth } : undefined}>
+    <aside ref={listPageRef} className={`sidebar${mobile ? ' mobile-list-page' : ''}`} aria-label="项目与工作区" inert={(mobile && mobilePane === 'conversation') || (!mobile && narrowTools && panelUi.toolOpen)} aria-hidden={mobile && mobilePane === 'conversation' ? true : undefined} style={!mobile && sidebarWidth !== null ? { width: sidebarWidth, flexBasis: sidebarWidth } : undefined}>
       {!mobile && <div
         className="sidebar-resize-handle"
         role="separator"
@@ -2562,7 +2580,7 @@ export default function App() {
           {/* A team decorates its lead conversation only; the capsule lives
               directly above that conversation's composer. */}
           <div key={panel?.id ?? 'none'} className={`conversation-switch${tabSwitchId === panel?.id ? ' is-switching' : ''}`}>
-          {browserPane && panel ? <BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /> : terminalPane && panel ? <TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /> : cliOpen && agent && panel ? <TerminalPaneView key={`cli:${agent.id}`} pane={{ id: agent.id }} mobile={mobile} label={`${agent.name} 命令行`} back={{ label: '返回对话', onBack: () => patchPanelUi({ cliOpen: false }) }} /> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} project={project!} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClearResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onPendingSubmitResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onCancelConfig={async () => { await api(`/api/agents/${agent.id}/config`, { method: 'DELETE' }); }} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} mentionTargets={mentionTargets} aboveComposer={team && team.leadPaneId === agent.id ? <TeamCapsule key={team.runId} team={team} onOpenMember={openMember} onUnavailable={message => reportError(message, 'weeco-member-unavailable')} /> : undefined} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
+          {browserPane && panel ? <Suspense fallback={<PanelLoading label="正在打开浏览器分屏…" />}><BrowserPaneView key={browserPane.id} pane={browserPane} panelId={panel.id} mobile={mobile} /></Suspense> : terminalPane && panel ? <Suspense fallback={<PanelLoading label="正在打开终端…" />}><TerminalPaneView key={terminalPane.id} pane={terminalPane} mobile={mobile} /></Suspense> : cliOpen && agent && panel ? <Suspense fallback={<PanelLoading label="正在打开终端…" />}><TerminalPaneView key={`cli:${agent.id}`} pane={{ id: agent.id }} mobile={mobile} label={`${agent.name} 命令行`} back={{ label: '返回对话', onBack: () => patchPanelUi({ cliOpen: false }) }} /></Suspense> : agent && panel ? <Conversation key={agent.id} agent={agent} messages={activeMessages} runs={activeRuns} project={project!} capability={capability} draft={drafts[agent.id] ?? emptyDraft} connected={herdrConnected} offlineQueued={offlineQueued.includes(agent.id)} draftSyncError={draftSyncError} keepKeyboardOpen={keepKeyboardOpen} onDraft={changeDraft} onSend={send} onUploadFile={file => uploadFile(agent.id, file)} onStop={async runId => { await api(`/api/runs/${runId}/stop`, { method: 'POST', body: '{}' }); }} onRetry={async runId => { await api(`/api/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ requestId: createRequestId() }) }); }} onAnswer={input => api<AnswerResponse>(`/api/agents/${agent.id}/input`, { method: 'POST', body: JSON.stringify(input), timeoutMs: 30000 })} pending={activePending} onPendingSend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/send`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingSubmit={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClear={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingReconcile={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/reconcile`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingDiscard={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/discard`, { method: 'POST', body: '{}', timeoutMs: 30000 }); }} onPendingClearResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/clear-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onPendingSubmitResend={async pendingId => { await api(`/api/agents/${agent.id}/pending/${pendingId}/submit-resend`, { method: 'POST', body: '{}', timeoutMs: 60000 }); }} onConfigure={patch => api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then(() => undefined)} onCancelConfig={async () => { await api(`/api/agents/${agent.id}/config`, { method: 'DELETE' }); }} onOpenFile={openFile} onOpenBackgroundTask={taskId => { setBackgroundFocus({ agentId: agent.id, taskId, at: Date.now() }); patchPanelUi({ toolOpen: true, toolTab: 'background' }); }} backgroundTasks={state!.backgroundTasks ?? []} searchFiles={query => api<FileEntry[]>(`/api/projects/${project!.id}/search?q=${encodeURIComponent(query)}`)} listProjectFiles={path => api<FileEntry[]>(`/api/projects/${project!.id}/files?path=${encodeURIComponent(path)}`)} suggestionsDismissed={state!.ui.suggestionsDismissed.includes(panel.id)} onDismissSuggestions={() => void updateUi({ suggestionsDismissed: [...state!.ui.suggestionsDismissed, panel.id] })} onLoadEarlier={() => loadEarlier(agent.id)} listCommands={listAgentCommands} mentionTargets={mentionTargets} aboveComposer={team && team.leadPaneId === agent.id ? <TeamCapsule key={team.runId} team={team} onOpenMember={openMember} onUnavailable={message => reportError(message, 'weeco-member-unavailable')} /> : undefined} /> : panel ? <div className="agent-welcome view-enter"><span className="eyebrow">{project ? (project.worktree?.isLinked ? projectBranch(project, state.panels) || project.name : project.name) : ''}</span><h2>{launchTerminal ? '启动 Agent，或使用终端。' : '启动一个 Agent。'}</h2><p>{launchTerminal ? '当前对话还没有 Agent。启动一个，或直接使用这个对话的终端。' : '当前对话还没有 Agent。启动后，它的对话会显示在这里。'}</p><AgentChoices capabilities={state!.capabilities} busy={busy} launching={agentLaunching} error={agentError} permissionMode={launchPermissionMode} onPermissionMode={setLaunchPermissionMode} onChoose={(kind, mode) => void addAgent(kind, mode ? { permissionMode: mode } : {})} terminal={launchTerminal ? { onChoose: () => choosePane(launchTerminal.id) } : undefined} /></div> : <div className="welcome"><div className="welcome-symbol"><Glyph name="folder" size={30} /></div><p className="eyebrow">给好想法留一点空间</p><h2>把项目放在手边，<br />让工作向前。</h2><p>多项目并行，多个 Agent 协作。<br />对话、文件和项目预览，在同一个工作台。</p><button className="primary-button" onClick={() => { setError(''); setCreateOpen(true); }}><Glyph name="plus" size={16} />接入第一个项目</button><span className="local-note">本地优先 · 文件保留在你的机器上</span></div>}
           {/* The split switcher floats over the conversation, not in the header. */}
           {mobile && activeRailCard && <SplitStack
             card={activeRailCard}
@@ -2582,7 +2600,7 @@ export default function App() {
           />}
         </div>
         </section>
-        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile ? 'dialog' : undefined} aria-modal={mobile || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? (memberTarget && teamMember && memberAgent && memberPanel && memberProject ? <MemberPanel key={`${memberTarget.runId}:${memberTarget.memberKey}`} team={team!} member={memberUsable ? teamMember : { ...teamMember, canRead: false, reason: memberBlockReason }} agent={memberUsable ? memberAgent : undefined} conversation={conversationPropsFor(memberAgent, memberPanel, memberProject, memberMessages, memberRuns, memberPending, memberMentionTargets, memberTarget, false, true)} mobile={mobile} onExit={() => { setMemberTarget(null); closeTools(); }} /> : <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense>) : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
+        <AnimatePresence initial={false}>{toolsVisible && project && panel && <motion.aside initial={mobile ? false : toolsMotion.initial} animate={mobile ? undefined : toolsMotion.animate} exit={mobile ? undefined : toolsMotion.exit} transition={mobile ? undefined : toolsMotion.transition} ref={rightRef} className={`right-tools${!mobile && narrowTools ? ' tools-overlay' : ''}`} role={mobile || narrowTools ? 'dialog' : undefined} aria-modal={mobile || narrowTools || undefined} aria-label="工具面板" style={{ '--tool-width': `${panelUi.toolWidth}px`, ...(!mobile ? { '--panel-ratio': String(panelRatio) } : {}), ...(mobile ? { x: toolsX } : {}) } as React.CSSProperties}>{(!narrowTools || mobile) && <div className="resize-handle" role="separator" tabIndex={0} aria-label="调整工具面板宽度" aria-orientation="vertical" aria-valuemin={mobile ? 280 : 0} aria-valuemax={mobile ? 720 : 100} aria-valuenow={mobile ? panelUi.toolWidth : Math.round(panelRatio * 100)} onPointerDown={resizeRight} onDoubleClick={() => { if (mobile) { patchPanelUi({ toolWidth: 420 }); return; } const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; commitPanelWidth(panelWidthFromRatio(defaultPanelRatio(available), available), available); }} onKeyDown={e => { if (mobile) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); patchPanelUi({ toolWidth: Math.min(720, Math.max(280, panelUi.toolWidth + (e.key === 'ArrowLeft' ? 20 : -20))) }); } return; } if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); const available = mainRef.current?.getBoundingClientRect().width ?? workspaceWidthRef.current; if (e.key === 'Home') { commitPanelWidth(panelWidthRange(available).min, available); return; } if (e.key === 'End') { commitPanelWidth(panelWidthRange(available).max, available); return; } const current = panelWidthFromRatio(panelRatio, available); commitPanelWidth(current + (e.key === 'ArrowLeft' ? PANEL_KEYBOARD_STEP : -PANEL_KEYBOARD_STEP), available); }} />}{panelUi.toolOpen ? (memberTarget && teamMember && memberAgent && memberPanel && memberProject ? <MemberPanel key={`${memberTarget.runId}:${memberTarget.memberKey}`} team={team!} member={memberUsable ? teamMember : { ...teamMember, canRead: false, reason: memberBlockReason }} agent={memberUsable ? memberAgent : undefined} conversation={conversationPropsFor(memberAgent, memberPanel, memberProject, memberMessages, memberRuns, memberPending, memberMentionTargets, memberTarget, false, true)} mobile={mobile} onExit={() => { setMemberTarget(null); closeTools(); }} /> : <Suspense fallback={<PanelLoading label="正在打开工具面板…" />}><Tools subagentListRequest={subagentListRequest} project={project} panel={panel} agent={agent} agents={state!.agents} messages={state!.messages} runs={state!.runs} backgroundTasks={state!.backgroundTasks ?? []} focusTask={backgroundFocus?.agentId === agent?.id ? backgroundFocus : null} onFocusHandled={() => setBackgroundFocus(null)} revealAt={revealAt} fileSearch={fileSearch} onFileSearchHandled={() => setFileSearch(undefined)} fileTreeWidth={panelUi.fileTreeWidth} onFileTreeWidth={width => patchPanelUi({ fileTreeWidth: width })} ui={panelUi} onUi={patchPanelUi} onClose={closeTools} onOpenFile={openFile} mobile={mobile} /></Suspense>) : <div className="tools-drag-shell" aria-hidden="true" />}</motion.aside>}</AnimatePresence>
       </div>
     </main>
     <NoticeStack notices={notices} mobile={mobile} inset={!mobile && !narrowTools && toolsVisible && panel ? panelWidthFromRatio(panelRatio, workspaceWidthRef.current || panelWorkspaceWidth) : 0} onDismiss={dismiss} />
@@ -2590,7 +2608,7 @@ export default function App() {
         own exit, and the outer presence would keep it mounted under rename. */}
     {panelMenuTarget && renderPanelMenu(panelMenuTarget)}
     <AnimatePresence>
-    {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Modal>}
+    {createOpen && <Modal key="create" title="新建项目" picker onClose={() => { setCreateOpen(false); setError(''); }}><Suspense fallback={<PanelLoading label="正在打开项目选择…" />}><ProjectPicker busy={busy} error={error} projects={state?.projects ?? []} activeProjectId={project?.id} onSubmit={createProject} onClearError={() => setError('')} onCancel={() => { setCreateOpen(false); setError(''); }} /></Suspense></Modal>}
     {renamingProject && <RenameProjectDialog key={`rename-project-${renamingProject.id}`} project={renamingProject} onClose={() => setRenamingProject(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, projects: previous.projects.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {renamingSession && <RenameSessionDialog key={`rename-session-${renamingSession.id}`} session={renamingSession} onClose={() => setRenamingSession(undefined)} onRenamed={renamed => setState(previous => previous ? { ...previous, sessions: previous.sessions.map(item => item.id === renamed.id ? renamed : item) } : previous)} />}
     {preview && <Modal key="file-preview" wide maximizable title={folderName(preview.path) || '文件预览'} onClose={() => setPreview(undefined)}><Suspense fallback={<PanelLoading label="正在打开文件…" />}><FileViewer project={preview.project} path={preview.path} line={preview.line} change={preview.change} onOpenFile={openFile} onRevealInTools={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? revealFileInTools : undefined} onSearchFile={panel && project?.id === preview.project.id && !isExternalFilePath(preview.path) ? searchFileInTools : undefined} /></Suspense></Modal>}
@@ -2716,7 +2734,7 @@ export default function App() {
         { label: busy ? '关闭中…' : closingPane?.kind === 'browser' ? '关闭浏览器分屏' : '关闭终端', tone: 'destructive' as const, busy, onSelect: () => void closePane() },
       ]}
     />
-    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><SettingsPage connected={connected} capabilities={state?.capabilities ?? []} runningCount={liveRuns.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} keepKeyboardOpen={keepKeyboardOpen} onKeepKeyboardChange={changeKeepKeyboard} /></Modal>}
+    {settingsOpen && <Modal key="settings" title="设置" wide={mobile} settings focusInput={false} onClose={() => setSettingsOpen(false)}><Suspense fallback={<PanelLoading label="正在打开设置…" />}><SettingsPage connected={connected} capabilities={state?.capabilities ?? []} runningCount={liveRuns.length} refreshing={refreshing} onRefresh={() => void refreshCapabilities()} keepKeyboardOpen={keepKeyboardOpen} onKeepKeyboardChange={changeKeepKeyboard} /></Suspense></Modal>}
     </AnimatePresence>
   </div></MotionConfig>;
 }

@@ -701,3 +701,12 @@ button.settings-card-action:active:not(:disabled) { background: var(--color-fill
 .settings-cert-steps { margin: 0; padding: 0 14px 13px 32px; color: var(--color-muted); font-size: var(--text-md); line-height: 1.6; }
 .settings-cert-steps li + li { margin-top: 6px; }
 .settings-cert-steps li::marker { color: var(--color-muted-faint); }
+
+
+/* Reduced motion: a refresh in flight still shows a ring, the selected choice
+   still shows its check; only the loops and the tweens stop. */
+@media (prefers-reduced-motion: reduce) {
+  .settings-refresh.is-busy svg { animation: none; }
+  .settings-choice-check { transition: none; }
+  .settings-cert-chevron { transition: none; }
+}

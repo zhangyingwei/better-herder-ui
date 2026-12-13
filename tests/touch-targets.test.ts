@@ -66,3 +66,11 @@ test('session actions and topbar buttons are 44pt on touch layouts', () => {
   assert.match(rule, /\.session-add,\.session-more\{opacity:1;width:44px;height:44px\}/, 'iPad landscape session actions are 44');
   assert.match(rule, /\.topbar \.icon-button\{width:44px;height:44px\}/, 'iPad landscape topbar buttons are 44');
 });
+
+test('the phone terminal back pill keeps its 24px face inside a 44px hit band', () => {
+  const css = read('../src/components/terminal-pane.css');
+  assert.match(css, /\.terminal-pane-back\{top:7px;left:10px;height:24px/, 'the visible pill stays 24 high');
+  const band = block(css, '.terminal-pane-back::after{');
+  assert.match(band, /height:\s*44px/, 'an invisible 44px band is the real touch target');
+  assert.match(band, /left:\s*-8px;\s*right:\s*-8px/, 'the band widens the pill horizontally too');
+});

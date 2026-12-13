@@ -161,7 +161,7 @@ export function ConfigPicker({ capability, model, reasoning, pending, connected,
     {!mobile && <Popover open={open} onClose={close} title="模型与思考强度" anchor={triggerRef.current} placement="above" width={380} initialFocusRef={searchRef} className="cv-config-pop" footer={effort || statusDesktop ? <>{effort}{statusDesktop}</> : undefined}>
       <div className="cv-config-body">{search}{models}</div>
     </Popover>}
-    {mobile && <Sheet open={open} onClose={close} title="模型与思考强度" mobile={mobile} className="cv-config-sheet" footer={effort || statusMobile ? <>{effort}{statusMobile}</> : undefined}>
+    {mobile && <Sheet open={open} onClose={close} title="模型与思考强度" mobile={mobile} navAction="cancel" className="cv-config-sheet" footer={effort || statusMobile ? <>{effort}{statusMobile}</> : undefined}>
       <div className="cv-config-body">{search}{models}</div>
     </Sheet>}
   </div>;

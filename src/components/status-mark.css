@@ -61,3 +61,11 @@
   from { transform: scale(.55); opacity: .25; }
   to { transform: scale(1); opacity: 1; }
 }
+
+
+/* Reduced motion: the three running bars stand still at full height; shape
+   alone still says "running", and the unread check keeps its final stamp. */
+@media (prefers-reduced-motion: reduce) {
+  .status-mark.is-running i { animation: none; }
+  .status-mark.is-unread { animation: none; }
+}

@@ -1,4 +1,5 @@
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
+import { brotliCompress, constants, gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 
 export type ContentEncoding = 'br' | 'gzip';
 
@@ -18,9 +19,16 @@ export function preferredEncoding(header: string | undefined): ContentEncoding |
   return undefined;
 }
 
-/** Quality 3-5 keeps multi-megabyte snapshots to a few milliseconds of CPU while removing ~70% of the bytes. */
-export function compress(body: Buffer, encoding: ContentEncoding, quality = 4): Buffer {
+const brotli = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+/**
+ * Runs in libuv's thread pool, so a multi-megabyte snapshot does not hold the
+ * event loop while it is packed. Quality 3-5 keeps the CPU cost to a few
+ * milliseconds while removing ~70% of the bytes.
+ */
+export async function compress(body: Buffer, encoding: ContentEncoding, quality = 4): Promise<Buffer> {
   return encoding === 'br'
-    ? brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } })
-    : gzipSync(body, { level: 6 });
+    ? brotli(body, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } })
+    : gzipAsync(body, { level: 6 });
 }

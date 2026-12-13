@@ -61,3 +61,12 @@
 }
 
 .bg-task-log > .empty-state { margin: auto; padding: 16px 12px; }
+
+
+/* Reduced motion: the running dot keeps its colour and halo, the spinner its
+   static arc; no loop needs to finish before the state reads correctly. */
+@media (prefers-reduced-motion: reduce) {
+  .bg-task-row.is-running .bg-task-dot,
+  .bg-task-state.is-running .bg-task-dot,
+  .bg-task-spinner { animation: none; }
+}
