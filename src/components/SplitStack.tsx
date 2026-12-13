@@ -129,7 +129,7 @@ export function SplitStack({ card, tablet, completionSeen, attentionSeen, onSele
   </div>;
 
   return <>
-    <div className="split-stack" role="toolbar" aria-label="分屏">
+    <div className="split-stack" role="toolbar" aria-label="分屏" data-tab-swipe="ignore">
       {entries.map(entry => {
         const tone = paneTone(entry, completionSeen, attentionSeen);
         const active = entry.id === activeId;

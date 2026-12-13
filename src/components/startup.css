@@ -126,3 +126,18 @@
 
   .startup-label { font-size: var(--text-lg); }
 }
+
+
+/* Reduced motion: keep the wordmark, halo and waveform visible, but stop the
+   drift/breathe loops. The page must not read as frozen mid-animation. */
+@media (prefers-reduced-motion: reduce) {
+  .startup.startup-loading::before,
+  .startup-stage,
+  .startup-mark::before,
+  .startup.startup-loading .wordmark,
+  .startup-wave i { animation: none; }
+  .startup.startup-loading::before { opacity: .35; }
+  .startup-mark::before { opacity: .55; }
+  .startup.startup-loading .wordmark { opacity: 1; }
+  .startup-wave i { opacity: .55; transform: none; }
+}

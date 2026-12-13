@@ -7,9 +7,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
+import type { Plugin } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright';
+import type { Page } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
 import type { AgentCapability, AgentPrompt, AnswerRequest, SlashCommand } from '../shared/types.js';
 
@@ -828,6 +830,7 @@ test('a pending question lives in the transcript and a pill returns to it', { ti
     await app.page.locator('.cv-scroll').evaluate(node => { node.scrollTop = 0; });
     const pill = app.page.locator('.cv-pending-jump');
     await pill.waitFor({ state: 'visible' });
+    assert.equal(await pill.locator('svg path').getAttribute('d'), 'M12 4v16m-6-6 6 6 6-6', 'the pill points down at the question at the end of the stream');
     await pill.click();
     await app.page.waitForFunction(`(() => {
       const scroller = document.querySelector('.cv-scroll'), card = document.querySelector('.cv-pending-inline');
@@ -1269,9 +1272,17 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
   const tokens = readFileSync(new URL('../src/ui/tokens.css', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/components/conversation.css', import.meta.url), 'utf8');
   const imageCss = readFileSync(new URL('../src/components/inline-image.css', import.meta.url), 'utf8');
+  return serveBundle(bundle.outputFiles[0].text, width, height, tokens + css + imageCss);
+}
+
+/** One served probe page and its teardown. */
+interface BrowserApp { page: Page; errors: string[]; close: () => Promise<void> }
+
+/** Serves one compiled bundle with the real tokens and conversation styles. */
+async function serveBundle(script: string, width: number, height: number, css: string): Promise<BrowserApp> {
   const server = createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${tokens}${css}${imageCss}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, '<\\/script')}</script>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ headless: true });
@@ -1283,6 +1294,66 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
   await page.goto(`http://127.0.0.1:${address.port}`);
   await page.locator('textarea').waitFor();
   return { page, errors, close: async () => { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); } };
+}
+
+/** Counts real Markdown renders without touching production code. */
+const markdownCounter: Plugin = {
+  name: 'count-markdown-renders',
+  setup(api) {
+    api.onResolve({ filter: /^react-markdown$/ }, () => ({ path: 'markdown-counter', namespace: 'counter' }));
+    api.onLoad({ filter: /.*/, namespace: 'counter' }, () => ({
+      contents: `import React from 'react';
+        import Markdown from ${JSON.stringify(fileURLToPath(new URL('../node_modules/react-markdown/index.js', import.meta.url)))};
+        export default function CountedMarkdown(props) {
+          window.__markdownRenders = (window.__markdownRenders || 0) + 1;
+          return React.createElement(Markdown, props);
+        }`,
+      loader: 'js',
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    }));
+  },
+};
+
+/**
+ * A host that rebuilds its function props on every render, the way App does.
+ * Typing or any workbench state change re-renders it with fresh callback identities.
+ */
+async function openMemoProbe(width: number, messages: unknown[]): Promise<BrowserApp> {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Conversation } from './src/components/Conversation';
+        const state = ${JSON.stringify({ ...props(), messages })};
+        const root = createRoot(document.getElementById('root'));
+        window.qa = {};
+        Object.assign(state, {
+          onDraft: () => {},
+          onSend: async () => {}, onUploadFile: async () => '', onStop: async () => {}, onRetry: async () => {},
+          onAnswer: async () => ({ ok: true, outcome: 'delivered', requestId: 'r' }),
+          onConfigure: async () => {}, onCancelConfig: async () => {},
+          searchFiles: async () => [], listProjectFiles: async () => [], listCommands: async () => [],
+          onDismissSuggestions: () => {},
+        });
+        const stableOpenFile = state.onOpenFile;
+        function Host() {
+          const [, force] = React.useState(0);
+          React.useEffect(() => { window.qa.bump = () => force(n => n + 1); }, []);
+          return <Conversation {...state} onOpenFile={stableOpenFile} onOpenBackgroundTask={() => {}} onLoadEarlier={async () => {}} />;
+        }
+        root.render(<Host />);
+      `,
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      loader: 'tsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' },
+    plugins: [markdownCounter],
+  });
+  const tokens = readFileSync(new URL('../src/ui/tokens.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/components/conversation.css', import.meta.url), 'utf8');
+  const imageCss = readFileSync(new URL('../src/components/inline-image.css', import.meta.url), 'utf8');
+  return serveBundle(bundle.outputFiles[0].text, width, 800, tokens + css + imageCss);
 }
 
 /** A real PNG the browser can decode, so tests can assert the rendered size. */
@@ -2125,7 +2196,8 @@ test('the composer grows with its content and stops at the 170px ceiling', { tim
       const textarea = app.page.locator('textarea');
       const heightOf = () => textarea.evaluate(node => node.getBoundingClientRect().height);
       assert.equal(await app.page.evaluate(() => CSS.supports('field-sizing', 'content')), true, 'the test browser must exercise the field-sizing path');
-      assert.ok(Math.abs((await heightOf()) - 46) < 1, `${width}px: an empty composer keeps the two-row height`);
+      const emptyHeight = await heightOf();
+      assert.ok(Math.abs(emptyHeight - 46) < 1, `${width}px: an empty composer keeps the two-row height (got ${emptyHeight})`);
       await textarea.fill('one\ntwo\nthree\nfour');
       await app.page.waitForFunction(() => document.querySelector('textarea')!.getBoundingClientRect().height > 50);
       const grown = await heightOf();
@@ -2161,4 +2233,279 @@ test('an IME-confirming Enter never picks a model from the composer search', { t
     assert.deepEqual(await app.page.evaluate('window.qa.configs'), [{ model: 'model-b' }], 'a plain Enter still picks the first match');
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
+});
+
+test('arrow keys edit recalled history instead of overwriting it', { timeout: 60000 }, async () => {
+  const app = await openComposer(1200, 800);
+  try {
+    await app.page.evaluate(`localStorage.setItem('better-herdr-prompt-history:a', JSON.stringify(['newest entry', 'older entry']))`);
+    await app.page.reload();
+    const textarea = app.page.locator('textarea');
+    await textarea.waitFor();
+    await textarea.click();
+    await textarea.press('ArrowUp');
+    assert.equal(await textarea.inputValue(), 'newest entry', 'ArrowUp recalls the newest prompt');
+    await textarea.fill('edited draft');
+    await textarea.press('ArrowDown');
+    assert.equal(await textarea.inputValue(), 'edited draft', 'editing resets history browsing, so ArrowDown keeps the draft');
+
+    // A multi-line entry only answers the arrow on its first/last line.
+    await app.page.evaluate(`localStorage.setItem('better-herdr-prompt-history:a', JSON.stringify(['newest entry', 'middle\\nentry', 'oldest\\nentry']))`);
+    await app.page.reload();
+    await textarea.waitFor();
+    await textarea.click();
+    await textarea.press('ArrowUp');
+    assert.equal(await textarea.inputValue(), 'newest entry');
+    await textarea.press('ArrowUp');
+    assert.equal(await textarea.inputValue(), 'middle\nentry', 'a single-line prompt still walks back once');
+    await textarea.press('ArrowUp');
+    assert.equal(await textarea.inputValue(), 'middle\nentry', 'the caret is on the last line, so ArrowUp moves the caret instead of replacing the draft');
+    await textarea.evaluate(node => (node as HTMLTextAreaElement).setSelectionRange(0, 0));
+    await textarea.press('ArrowUp');
+    assert.equal(await textarea.inputValue(), 'oldest\nentry', 'from the first line ArrowUp walks further back');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('an empty suggestion list keeps focus in the composer on Tab', { timeout: 30000 }, async () => {
+  const app = await openComposer(1200, 800);
+  try {
+    const textarea = app.page.locator('textarea');
+    await textarea.click();
+    await textarea.type('/');
+    await app.page.locator('.cv-composer-popup').waitFor();
+    assert.equal(await app.page.locator('.cv-popup-option').count(), 0, 'the fixture has no matching command');
+    assert.match(await app.page.locator('.cv-popup-state').innerText(), /没有匹配的可用命令/);
+    await textarea.press('Tab');
+    await app.page.waitForTimeout(40);
+    assert.equal(await app.page.locator('.cv-composer-popup').count(), 1, 'an empty list does not close on Tab');
+    assert.equal(await app.page.evaluate(`document.activeElement === document.querySelector('textarea')`), true, 'focus stays in the field');
+    await textarea.press('Shift+Tab');
+    await app.page.waitForTimeout(40);
+    assert.equal(await app.page.locator('.cv-composer-popup').count(), 1, 'backward Tab stays in the field too');
+    await textarea.press('Escape');
+    await app.page.locator('.cv-composer-popup').waitFor({ state: 'detached' });
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('the run dock is silent and one live region announces each state change', { timeout: 60000 }, async () => {
+  const baseAgent = props().agent;
+  const run = { id: 'r1', panelId: 'p', agentId: 'a', status: 'running', steps: [], startedAt: new Date().toISOString(), requestId: 'req', prompt: '', contexts: [], userMessageId: 'u' };
+  const app = await openComposer(1200, 800);
+  try {
+    const live = app.page.locator('.cv-live-status');
+    const dock = app.page.locator('.cv-running-dock');
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: { ...baseAgent, status: 'running' }, runs: [run] })})`);
+    await dock.waitFor();
+    assert.equal(await dock.getAttribute('aria-live'), null, 'the running dock is not a live region');
+    assert.equal(await dock.getAttribute('role'), null, 'a timer container is not a status');
+    await app.page.waitForFunction(`document.querySelector('.cv-live-status').textContent === '开始运行'`);
+    await app.page.waitForTimeout(1200);
+    assert.equal(await live.innerText(), '开始运行', 'the elapsed clock never re-announces');
+    assert.equal(await app.page.locator('.cv-running-elapsed').getAttribute('role'), 'timer', 'the clock keeps its non-live timer role');
+
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: { ...baseAgent, status: 'queued', inputReady: false, pendingInput: { callId: 'ask', questions: [{ header: 'H', question: '需要回答的问题', options: [{ label: 'A' }] }] } } })})`);
+    await app.page.waitForFunction(`document.querySelector('.cv-live-status').textContent === 'Agent 正在等待你的回答'`);
+
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: { ...baseAgent, status: 'running' }, runs: [run] })})`);
+    await app.page.waitForFunction(`document.querySelector('.cv-live-status').textContent === '开始运行'`);
+
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: { ...baseAgent, status: 'idle' }, runs: [{ ...run, status: 'done' }] })})`);
+    await app.page.waitForFunction(`document.querySelector('.cv-live-status').textContent === '运行完成'`);
+
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ runs: [{ ...run, status: 'error' }] })})`);
+    await app.page.waitForFunction(`document.querySelector('.cv-live-status').textContent === '运行失败'`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('fenced code blocks carry their language and copy in place', { timeout: 60000 }, async () => {
+  const text = ['```ts', 'const x = 1;', '```', '', '```', 'plain text', '```'].join('\n');
+  const message = { id: 'code', agentId: 'a', panelId: 'p', role: 'assistant' as const, createdAt: '', blocks: [{ type: 'text' as const, text }] };
+  const html = render({ messages: [message] });
+  assert.match(html, /class="cv-code-block"/);
+  assert.match(html, /class="cv-code-lang">ts</);
+  assert.equal((html.match(/class="cv-code-copy is-idle" aria-live="polite"/g) ?? []).length, 2, 'every fence gets a local copy control');
+
+  const app = await openComposer(1200, 800, [], { messages: [message] });
+  try {
+    const blocks = app.page.locator('.cv-code-block');
+    await blocks.first().waitFor();
+    assert.equal(await blocks.count(), 2);
+    assert.equal(await blocks.nth(0).locator('.cv-code-lang').innerText(), 'ts');
+    assert.equal(await blocks.nth(1).locator('.cv-code-lang').count(), 0, 'a fence without a language shows no label');
+    assert.equal(await app.page.evaluate('document.querySelectorAll("button button").length'), 0);
+
+    await app.page.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.qa.copiedCode = value; } } })`);
+    await blocks.nth(0).locator('.cv-code-copy').click();
+    await app.page.waitForFunction(`document.querySelectorAll('.cv-code-block')[0].querySelector('.cv-code-copy').textContent.includes('已复制')`);
+    assert.equal(await app.page.evaluate('window.qa.copiedCode'), 'const x = 1;', 'the copied text is the fenced source without the trailing newline');
+    assert.equal(await blocks.nth(0).locator('.cv-code-copy').evaluate(element => element.classList.contains('is-copied')), true);
+
+    await app.page.evaluate(`navigator.clipboard.writeText = async () => { throw new Error('denied'); }`);
+    await blocks.nth(1).locator('.cv-code-copy').click();
+    await app.page.waitForFunction(`document.querySelectorAll('.cv-code-block')[1].querySelector('.cv-code-copy').textContent.includes('复制失败')`);
+    assert.equal(await blocks.nth(1).locator('.cv-code-copy').evaluate(element => element.classList.contains('is-failed')), true);
+    assert.equal(await app.page.evaluate('window.qa.sends.length'), 0, 'copying never sends the prompt');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('the code copy control keeps its compact desktop size and reaches 44px on phones', { timeout: 60000 }, async () => {
+  const message = { id: 'code', agentId: 'a', panelId: 'p', role: 'assistant' as const, createdAt: '', blocks: [{ type: 'text' as const, text: '```ts\nconst x = 1;\n```' }] };
+  const measure = async (width: number) => {
+    const app = await openComposer(width, 800, [], { messages: [message] });
+    try {
+      await app.page.locator('.cv-code-copy').waitFor();
+      return await app.page.evaluate(`(() => {
+        const button = document.querySelector('.cv-code-copy');
+        const bar = document.querySelector('.cv-code-bar').getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          width: rect.width, height: rect.height, barHeight: bar.height,
+          gap: document.querySelector('.cv-code-block pre').getBoundingClientRect().top - bar.bottom,
+          hit: hit === button || !!(hit instanceof Element && hit.closest('.cv-code-copy')),
+        };
+      })()`) as { width: number; height: number; barHeight: number; gap: number; hit: boolean };
+    } finally { await app.close(); }
+  };
+  const desktop = await measure(1200);
+  assert.ok(desktop.height < 44, `desktop keeps the compact copy height (${desktop.height}px)`);
+  assert.ok(desktop.barHeight < 44, `desktop keeps the compact bar (${desktop.barHeight}px)`);
+  const phone = await measure(390);
+  assert.ok(phone.width >= 44 && phone.height >= 44, `phone copy control is at least 44x44 (${phone.width}x${phone.height})`);
+  assert.ok(phone.barHeight >= 44, `the bar grows to hold the control (${phone.barHeight}px)`);
+  assert.ok(phone.gap >= 0, `the bar never covers the code (${phone.gap}px gap)`);
+  assert.equal(phone.hit, true, 'the centre of the control is hit-testable');
+});
+
+test('phone hot areas reach 44px while the chat glyphs keep their size', { timeout: 90000 }, async () => {
+  const pending = [{ id: 'q', agentId: 'a', panelId: 'p', text: '排队消息', contexts: [], state: 'queued' as const, createdAt: '' }];
+  const failed = { id: 'pending:f', agentId: 'a', panelId: 'p', role: 'user' as const, createdAt: '', pendingId: 'f', delivery: 'error' as const, deliveryError: '发送失败', blocks: [{ type: 'text' as const, text: 'hello' }] };
+  for (const [width, expanded] of [[390, true], [1200, false]] as const) {
+    const app = await openComposer(width, 800, [], { agent: { ...props().agent, status: 'running' }, pending, messages: [failed] });
+    try {
+      await app.page.locator('.cv-queue-discard').waitFor();
+      const sizes = await app.page.evaluate(`(() => {
+        const probe = selector => {
+          const element = document.querySelector(selector);
+          const rect = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top - 8);
+          return { width: rect.width, height: rect.height, hit: hit === element || !!(hit instanceof Element && hit.closest(selector)) };
+        };
+        return { failed: probe('.cv-send-failed'), discard: probe('.cv-queue-discard'), action: probe('.cv-queue-action') };
+      })()`) as Record<'failed' | 'discard' | 'action', { width: number; height: number; hit: boolean }>;
+      assert.equal(sizes.failed.width, 18, `${width}px: the failed mark keeps its 18px art`);
+      assert.equal(sizes.failed.height, 18);
+      assert.equal(sizes.discard.width, 24, `${width}px: the discard glyph keeps its 24px art`);
+      assert.equal(sizes.discard.height, 24);
+      assert.equal(sizes.action.height, 26, `${width}px: the queue action keeps its 26px height`);
+      assert.equal(sizes.failed.hit, expanded, `${width}px: failed-send hit area`);
+      assert.equal(sizes.discard.hit, expanded, `${width}px: discard hit area`);
+      assert.equal(sizes.action.hit, expanded, `${width}px: queue-action hit area`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('tablet widths use the phone layout instead of mixing scales', { timeout: 90000 }, async () => {
+  const message = { id: 'm', agentId: 'a', panelId: 'p', role: 'assistant' as const, createdAt: '', blocks: [{ type: 'text' as const, text: 'hello' }] };
+  const read = async (width: number) => {
+    const app = await openComposer(width, 800, [], { messages: [message] });
+    try {
+      return await app.page.evaluate(`(() => {
+        const style = selector => {
+          const element = document.querySelector(selector);
+          return element ? getComputedStyle(element) : null;
+        };
+        return { composer: style('.cv-composer-area')?.paddingLeft, scroll: style('.cv-scroll')?.paddingLeft };
+      })()`) as { composer?: string; scroll?: string };
+    } finally { await app.close(); }
+  };
+  for (const width of [700, 390]) {
+    const styles = await read(width);
+    assert.equal(styles.composer, '10px', `${width}px: composer inset is phone-sized`);
+    assert.equal(styles.scroll, '16px', `${width}px: transcript inset is phone-sized`);
+  }
+  const desktop = await read(1200);
+  assert.equal(desktop.composer, '24px', 'desktop keeps its composer inset');
+  assert.equal(desktop.scroll, '28px', 'desktop keeps its transcript inset');
+
+  const empty = await openComposer(700, 800);
+  try {
+    const layout = await empty.page.evaluate(`(() => {
+      const style = selector => getComputedStyle(document.querySelector(selector));
+      return { empty: style('.cv-empty').minHeight, columns: style('.cv-suggestions').gridTemplateColumns.split(' ').length };
+    })()`) as { empty: string; columns: number };
+    assert.equal(layout.empty, '310px', 'the 300px empty-state tweak stays below 640px');
+    assert.equal(layout.columns, 1, 'tablets get the single-column suggestions');
+    assert.deepEqual(empty.errors, []);
+  } finally { await empty.close(); }
+  const narrow = await openComposer(390, 800);
+  try {
+    assert.equal(await narrow.page.evaluate(`getComputedStyle(document.querySelector('.cv-empty')).minHeight`), '300px', 'the narrow tweak still applies at 390px');
+    assert.deepEqual(narrow.errors, []);
+  } finally { await narrow.close(); }
+});
+
+test('Markdown tables, quotes and inline code wear the warm reading surface', { timeout: 90000 }, async () => {
+  const markdown = ['| A | B |', '| --- | --- |', '| 1 | 2 |', '| 3 | 4 |', '', '> 引用文字', '', '正文里的 `code`'].join('\n');
+  for (const width of [1200, 390]) {
+    const app = await openComposer(width, 800);
+    try {
+      await app.page.evaluate(`window.qa.update(${JSON.stringify({ messages: [{ id: 'md', agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: markdown }] }] })})`);
+      await app.page.locator('.cv-markdown table').waitFor();
+      const styles = await app.page.evaluate(`(() => {
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        return {
+          tableBorder: style('.cv-markdown table').borderTopWidth,
+          tableRadius: style('.cv-markdown table').borderTopLeftRadius,
+          head: style('.cv-markdown th').backgroundColor,
+          cellLeft: style('.cv-markdown tbody tr:first-child td').borderLeftWidth,
+          cellBottom: style('.cv-markdown tbody tr:first-child td').borderBottomWidth,
+          quote: style('.cv-markdown blockquote').backgroundColor,
+          quoteBorder: style('.cv-markdown blockquote').borderLeftWidth,
+          codeFont: style('.cv-markdown p code').fontFamily,
+          codeBorder: style('.cv-markdown p code').borderTopWidth,
+        };
+      })()`) as Record<'tableBorder' | 'tableRadius' | 'head' | 'cellLeft' | 'cellBottom' | 'quote' | 'quoteBorder' | 'codeFont' | 'codeBorder', string>;
+      assert.equal(styles.tableBorder, '1px', `${width}px: the table keeps one outer frame`);
+      assert.equal(styles.tableRadius, '10px', `${width}px: the frame is rounded`);
+      assert.notEqual(styles.head, 'rgba(0, 0, 0, 0)', `${width}px: the header has a warm fill`);
+      assert.equal(styles.cellLeft, '0px', `${width}px: no vertical cell rules`);
+      assert.equal(styles.cellBottom, '1px', `${width}px: horizontal rules remain`);
+      assert.notEqual(styles.quote, 'rgba(0, 0, 0, 0)', `${width}px: quotes sit on a warm wash`);
+      assert.equal(styles.quoteBorder, '3px', `${width}px: the left accent remains`);
+      assert.match(styles.codeFont, /mono/i, `${width}px: inline code uses the mono token`);
+      assert.equal(styles.codeBorder, '1px', `${width}px: inline code has a hairline border`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a parent render with fresh callbacks never re-parses message Markdown', { timeout: 60000 }, async () => {
+  const countRenders = async (app: BrowserApp, bumps: number) => {
+    await app.page.evaluate('window.__markdownRenders = 0');
+    for (let index = 0; index < bumps; index++) await app.page.evaluate('window.qa.bump()');
+    await app.page.waitForTimeout(60);
+    return app.page.evaluate('window.__markdownRenders') as Promise<number>;
+  };
+  const textMessages = ['a1', 'a2'].map(id => ({ id, agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'text', text: `**${id}** answer` }] }));
+  const wide = await openMemoProbe(1200, textMessages);
+  try {
+    await wide.page.locator('article[data-message-id="a1"]').waitFor();
+    assert.equal(await countRenders(wide, 1), 0, 'one parent render with a fresh callback re-parses nothing');
+    assert.equal(await countRenders(wide, 4), 0, 'repeated parent renders stay parse-free');
+    assert.deepEqual(wide.errors, []);
+  } finally { await wide.close(); }
+
+  const processMessages = ['t1', 't2'].map(id => ({ id, agentId: 'a', panelId: 'p', role: 'assistant', createdAt: '', blocks: [{ type: 'thinking', text: `想一下 ${id}` }] }));
+  const phone = await openMemoProbe(390, processMessages);
+  try {
+    await phone.page.locator('.cv-activity').waitFor();
+    assert.equal(await countRenders(phone, 1), 0, 'a folded ProcessGroup also keeps its Markdown memoized');
+    assert.deepEqual(phone.errors, []);
+  } finally { await phone.close(); }
 });

@@ -41,9 +41,11 @@
   --color-ink-soft: #44443d;
   --color-ink-secondary: #55554c;
   --color-muted-strong: #6b6b63;
-  --color-muted: #8c8c83;
-  --color-muted-mid: #96968d;
-  --color-muted-faint: #a3a398;
+  /* ≥4.5:1 on #fafaf7 and #fff. The three levels keep their order
+     (4.93 / 4.71 / 4.51) instead of collapsing onto one grey. */
+  --color-muted: #6e6e64;
+  --color-muted-mid: #717167;
+  --color-muted-faint: #74746a;
   --color-placeholder: #b3b3a8;
 
   --color-surface: #fafaf7;

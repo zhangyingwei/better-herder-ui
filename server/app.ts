@@ -1300,7 +1300,7 @@ export async function createApp(options: AppOptions) {
     if (body.length < 1024) return payload;
     const encoding = preferredEncoding(request.headers['accept-encoding']);
     if (!encoding) return payload;
-    const packed = compress(body, encoding);
+    const packed = await compress(body, encoding);
     reply.header('Content-Encoding', encoding).header('Vary', 'Accept-Encoding').header('Content-Length', packed.length);
     return packed;
   });
@@ -3553,7 +3553,11 @@ export async function createApp(options: AppOptions) {
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: '接口不存在' });
       if (!['GET', 'HEAD'].includes(request.method)) return reply.code(405).send({ error: '请求方法不支持' });
-      const pathname = decodeURIComponent(request.url.split('?')[0]);
+      // Fastify rejects malformed percent escapes before routing, but the handler
+      // must not depend on that: an unparsable path stays a client error.
+      let pathname: string;
+      try { pathname = decodeURIComponent(request.url.split('?')[0]); }
+      catch { return reply.code(400).type('text/plain').send('请求路径无效'); }
       // A stale build without the dev artwork must not turn icons into the HTML
       // shell, so a missing alias falls back to the production file.
       const alias = options.variant === 'development' ? DEV_STATIC_ALIASES[pathname] : undefined;
@@ -3588,7 +3592,7 @@ export async function createApp(options: AppOptions) {
           const key = `${encoding}:${file}:${info?.mtimeMs ?? 0}:${info?.size ?? body.length}`;
           let packed = compressedAssets.get(key);
           if (!packed) {
-            packed = compress(body, encoding, 5);
+            packed = await compress(body, encoding, 5);
             if (compressedAssets.size >= 32) compressedAssets.delete(compressedAssets.keys().next().value!);
             compressedAssets.set(key, packed);
           }

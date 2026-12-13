@@ -51,6 +51,13 @@
 }
 .terminal-pane-back:hover{background:var(--color-surface)}
 .terminal-pane-back:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+/* The pill stays 24px tall; an invisible 44px band gives the thumb a target
+   without covering more terminal text than the visible button already does. */
+.terminal-pane-back::after{
+  content:"";position:absolute;left:-8px;right:-8px;top:50%;height:44px;
+  transform:translateY(-50%);border-radius:999px;
+}
+.terminal-pane-back{touch-action:manipulation}
 /* Desktop already has the topbar toggle; the phone needs the in-view way back. */
 @media (min-width:960px){.terminal-pane-back{display:none}}
 .terminal-pane-loading,.terminal-pane-notice{

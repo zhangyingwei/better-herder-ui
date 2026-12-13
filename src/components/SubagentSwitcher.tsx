@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInfo } from 'motion/react';
 import type { Agent, Message, Project, Run } from '../../shared/types';
+import { useOverlayState } from '../ui/primitives/overlay-stack';
 import { SubagentList } from './SubagentList';
 import { subagentMark, subagentStack } from '../subagents';
 import { useScrimDismiss } from '../scrim';
@@ -72,6 +73,18 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
   const [lastViewedId, setLastViewedId] = useState<string>();
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  const overlayId = useId();
+  // The one overlay stack owns Esc and tells App that a dialog is open, so the
+  // conversation's tab/edge gestures stay inert under the sheet. Esc follows
+  // the sheet's own rule: leave the detail first, then close.
+  useOverlayState({
+    id: overlayId,
+    active: true,
+    trap: true,
+    dismissible: true,
+    history: false,
+    close: () => { if (selectedRef.current) onSelect(undefined); else onClose(); },
+  });
   const reduced = useReducedMotion();
   const dragControls = useDragControls();
   const dismiss = useScrimDismiss(onClose);
@@ -81,7 +94,7 @@ function SubagentSheet({ agents, selected, onSelect, onClose, project, messages,
     dragListener: false,
     dragSnapToOrigin: true,
     dragConstraints: { top: 0, bottom: 0 },
-    dragElastic: { top: 0, bottom: 0.35 },
+    dragElastic: { top: 0, bottom: 1 },
     onDragEnd: (_: unknown, info: PanInfo) => {
       if (info.offset.y > 90 || info.velocity.y > 600) onClose();
     },

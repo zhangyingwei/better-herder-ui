@@ -45,7 +45,7 @@
    anchored popover on iPad portrait (the same content). */
 .pane-sheet{display:flex;flex-direction:column;padding-bottom:6px}
 .pane-sheet-sub{
-  margin:0;padding:9px 16px 10px;font-family:var(--font-mono);font-size:10.5px;
+  margin:0;padding:9px 16px 10px;font-family:var(--font-mono);font-size:var(--text-sm);
   color:var(--color-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .pane-sheet-add{
@@ -58,17 +58,17 @@
   background:var(--color-white);border:1px solid var(--color-accent-line);color:var(--color-accent-ink);
 }
 .pane-sheet-add-copy{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
-.pane-sheet-add-copy b{font-size:15px;font-weight:600;line-height:1.25;color:var(--color-accent-ink)}
+.pane-sheet-add-copy b{font-size:var(--text-2xl);font-weight:600;line-height:1.25;color:var(--color-accent-ink)}
 .pane-sheet-add-copy small{
-  font-size:10.5px;color:#7d8f7f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-size:var(--text-sm);color:#7d8f7f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.pane-sheet-chev{flex:none;font-size:14px;color:#8aa892}
+.pane-sheet-chev{flex:none;font-size:var(--text-xl);color:#8aa892}
 .pane-sheet-label{
-  padding:15px 18px 5px;font-size:10px;font-weight:650;letter-spacing:.08em;
+  padding:15px 18px 5px;font-size:var(--text-sm);font-weight:650;letter-spacing:.08em;
   text-transform:uppercase;color:var(--color-muted-faint);
 }
 .pane-sheet-empty{
-  margin:0;padding:8px 18px 12px;font-size:12.5px;line-height:1.55;color:var(--color-muted);
+  margin:0;padding:8px 18px 12px;font-size:var(--text-base);line-height:1.55;color:var(--color-muted);
 }
 .pane-list{display:flex;flex-direction:column;padding:0 0 4px}
 .pane-list-row-shell{display:flex;align-items:center;gap:2px}

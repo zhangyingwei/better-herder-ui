@@ -51,9 +51,9 @@
 .file-viewer-diff-number { flex: none; width: 42px; padding-right: 9px; color: var(--color-placeholder); font-size: var(--text-sm); text-align: right; user-select: none; }
 .file-viewer-diff-sign { flex: none; width: 16px; color: #a8a89e; text-align: center; user-select: none; }
 .file-viewer-diff-line code { padding: 0 14px 0 0; background: none; color: inherit; font: inherit; white-space: pre; }
-.file-viewer-diff-line.is-added { background: #f2f8f2; }
+.file-viewer-diff-line.is-added { background: #f2f8f2; box-shadow: inset 3px 0 0 #7fa584; }
 .file-viewer-diff-line.is-added .file-viewer-diff-sign { color: #54775b; }
-.file-viewer-diff-line.is-removed { background: #fbf2f0; }
+.file-viewer-diff-line.is-removed { background: #fbf2f0; box-shadow: inset 3px 0 0 #c98a7e; }
 .file-viewer-diff-line.is-removed .file-viewer-diff-sign { color: var(--color-error-text); }
 .file-viewer-diff-line.is-removed code { color: #7d655e; }
 .file-viewer-change-stats { display: inline-flex; gap: 6px; }
@@ -92,14 +92,20 @@
 .file-viewer-markdown h3 { font-size: 1.2em; }
 .file-viewer-markdown :is(p, ul, ol) { margin: .8em 0; }
 .file-viewer-markdown :is(ul, ol) { padding-left: 23px; }
-.file-viewer-markdown blockquote { margin: 16px 0; padding: 1px 16px; border-left: 3px solid #deded4; color: #858579; }
+.file-viewer-markdown blockquote { margin: 16px 0; padding: 10px 16px; border-left: 3px solid #d8d7c9; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: #f7f6ef; color: var(--color-muted); }
 .file-viewer-markdown code { padding: 2px 5px; border-radius: var(--radius-xs); background: #f3f3ed; font: .85em/1.8 var(--font-mono); }
 .file-viewer-markdown pre { max-width: 100%; overflow: auto; padding: 14px; border: 1px solid var(--color-line); border-radius: 7px; background: var(--color-surface); }
 .file-viewer-markdown pre code { padding: 0; background: none; white-space: pre; }
 .file-viewer-markdown hr { border: 0; border-top: 1px solid var(--color-line); }
 .file-viewer-markdown a, .file-viewer .file-viewer-link { padding: 0; border: 0; background: none; color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; text-align: left; overflow-wrap: anywhere; }
-.file-viewer-markdown table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
-.file-viewer-markdown :is(td, th) { border: 1px solid var(--color-line); padding: 6px 10px; }
+.file-viewer-markdown table { display: block; max-width: 100%; overflow: auto; border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-white); border-collapse: separate; border-spacing: 0; }
+.file-viewer-markdown :is(td, th) { border: 0; border-bottom: 1px solid var(--color-line); padding: 7px 12px; }
+.file-viewer-markdown thead th { background: #f7f6ef; color: var(--color-ink-secondary); font-weight: 600; }
+.file-viewer-markdown tbody tr:last-child td { border-bottom: 0; }
+.file-viewer-markdown thead th:first-child { border-top-left-radius: var(--radius-md); }
+.file-viewer-markdown thead th:last-child { border-top-right-radius: var(--radius-md); }
+.file-viewer-markdown tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius-md); }
+.file-viewer-markdown tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius-md); }
 .file-viewer-image-alt { color: var(--fv-muted); font-size: var(--text-base); }
 .file-viewer-frame { display: block; flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--color-white); }
 .file-viewer-image-wrap { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
@@ -171,23 +177,23 @@
 
 /* Inside the phone page sheet the preview is read at arm's length, so it follows iOS type and control sizes. */
 @media (max-width: 959px) {
-  .modal-wide .file-viewer { color: var(--color-ios-label); font-size: var(--text-2xl); }
-  .modal-wide .file-viewer-header { min-height: 44px; gap: 6px; padding: 0 4px 0 16px; border-bottom-color: var(--color-ios-line); }
-  .modal-wide .file-viewer-path { font: var(--text-base)/1.5 var(--font-mono); color: #6c6c70; }
-  .modal-wide .file-viewer-readonly { min-width: 24px; color: var(--color-ios-label-3); }
+  .modal-wide .file-viewer { color: var(--color-ink); font-size: var(--text-2xl); }
+  .modal-wide .file-viewer-header { min-height: 44px; gap: 6px; padding: 0 4px 0 16px; border-bottom: .5px solid var(--color-line); background: rgba(250, 250, 247, .88); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%); }
+  .modal-wide .file-viewer-path { font: var(--text-base)/1.5 var(--font-mono); color: var(--color-muted-strong); }
+  .modal-wide .file-viewer-readonly { min-width: 24px; color: var(--color-muted-mid); }
   .modal-wide .file-viewer-header .file-viewer-button { min-width: 44px; min-height: 44px; padding: 6px 10px; }
-  .modal-wide .file-viewer .file-viewer-button { min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: var(--radius-md); color: var(--color-ios-label-2); font-size: var(--text-2xl); }
-  .modal-wide .file-viewer .file-viewer-button[aria-pressed="true"] { background: #e9e9eb; color: var(--color-ios-label); }
+  .modal-wide .file-viewer .file-viewer-button { min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: var(--radius-md); color: var(--color-ink-secondary); font-size: var(--text-2xl); }
+  .modal-wide .file-viewer .file-viewer-button[aria-pressed="true"] { background: var(--color-fill-hover); color: var(--color-ink); }
   /* iOS segmented control for 预览 / 源码. */
-  .modal-wide .file-viewer-modes { padding: 2px; border-radius: 9px; background: #f0f0f2; }
-  .modal-wide .file-viewer-modes .ui-segment { min-width: 58px; min-height: 30px; padding: 0 12px; border-radius: 7px; color: var(--color-ios-label-2); font-size: var(--text-lg); font-weight: 500; }
-  .modal-wide .file-viewer-modes .ui-segment.is-selected { color: #000; }
+  .modal-wide .file-viewer-modes { padding: 2px; border-radius: 9px; background: var(--color-fill-strong); }
+  .modal-wide .file-viewer-modes .ui-segment { min-width: 58px; min-height: 30px; padding: 0 12px; border-radius: 7px; color: var(--color-ink-secondary); font-size: var(--text-lg); font-weight: 500; }
+  .modal-wide .file-viewer-modes .ui-segment.is-selected { color: var(--color-ink); }
   .modal-wide .file-viewer-notice { max-width: 100%; padding: 36px 30px calc(46px + var(--safe-bottom)); }
-  .modal-wide .file-viewer-notice-icon { width: 68px; height: 68px; margin-bottom: 20px; border-radius: var(--radius-3xl); background: #f2f2f0; color: var(--color-ios-label-3); box-shadow: inset 0 0 0 1px #e9e9e6; }
+  .modal-wide .file-viewer-notice-icon { width: 68px; height: 68px; margin-bottom: 20px; border-radius: var(--radius-3xl); background: var(--color-fill); color: var(--color-muted-mid); box-shadow: inset 0 0 0 1px var(--color-line); }
   .modal-wide .file-viewer-notice-icon svg { width: 28px; height: 28px; }
   .modal-wide .file-viewer-notice.is-error .file-viewer-notice-icon { background: #fcefeb; color: #b3261e; box-shadow: inset 0 0 0 1px #f4e1db; }
-  .modal-wide .file-viewer-notice strong { color: var(--color-ios-label); font-size: var(--text-4xl); font-weight: 600; line-height: 1.45; }
-  .modal-wide .file-viewer-notice-detail { max-width: 20em; color: var(--color-ios-label-3); font-size: var(--text-2xl); line-height: 1.55; }
+  .modal-wide .file-viewer-notice strong { color: var(--color-ink); font-size: var(--text-4xl); font-weight: 600; line-height: 1.45; }
+  .modal-wide .file-viewer-notice-detail { max-width: 20em; color: var(--color-muted-mid); font-size: var(--text-2xl); line-height: 1.55; }
   .modal-wide .file-viewer-notice strong + .file-viewer-notice-detail { margin-top: 8px; }
   .modal-wide .file-viewer-notice-action { min-height: 44px; margin-top: 22px; padding: 0 22px; border: 0; border-radius: var(--radius-xl); background: #e8f0e9; color: var(--color-accent-strong); font-size: var(--text-2xl); font-weight: 500; box-shadow: none; }
   .modal-wide .file-viewer .file-viewer-notice-action:active:not(:disabled) { background: #dce9de; }
@@ -197,40 +203,40 @@
   .modal-wide .file-viewer .file-viewer-notice-action.is-primary:active:not(:disabled) { background: #2c523d; }
   .modal-wide .file-viewer-notice .file-viewer-spinner { width: 26px; height: 26px; }
   .modal-wide .file-viewer-spinner { width: 16px; height: 16px; border-width: 2px; }
-  .modal-wide .file-viewer-code .cm-editor { color: var(--color-ios-label); font-size: var(--text-xl); line-height: 1.8; }
+  .modal-wide .file-viewer-code .cm-editor { color: var(--color-ink); font-size: var(--text-xl); line-height: 1.8; }
   .modal-wide .file-viewer-code .cm-content { padding: 12px 0 calc(36px + var(--safe-bottom)); }
   .modal-wide .file-viewer-code .cm-line { padding: 0 18px 0 12px; }
   .modal-wide .file-viewer-code .cm-gutters { font-size: var(--text-md); }
   .modal-wide .file-viewer-code .cm-lineNumbers .cm-gutterElement { min-width: 40px; padding-right: 10px; }
-  .modal-wide .file-viewer-markdown { padding: 18px 20px calc(34px + var(--safe-bottom)); color: var(--color-ios-label); font-size: var(--text-4xl); line-height: 1.72; }
-  .modal-wide .file-viewer-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--color-ios-label); letter-spacing: -.3px; }
+  .modal-wide .file-viewer-markdown { padding: 18px 20px calc(34px + var(--safe-bottom)); color: var(--color-ink); font-size: var(--text-4xl); line-height: 1.72; }
+  .modal-wide .file-viewer-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--color-ink); letter-spacing: -.3px; }
   .modal-wide .file-viewer-markdown h1 { font-size: calc(28px * var(--ui-text-scale)); }
   .modal-wide .file-viewer-markdown h2 { font-size: calc(22px * var(--ui-text-scale)); }
   .modal-wide .file-viewer-markdown h3 { font-size: calc(19px * var(--ui-text-scale)); }
   .modal-wide .file-viewer-markdown :is(ul, ol) { padding-left: 26px; }
-  .modal-wide .file-viewer-markdown blockquote { padding-left: 14px; color: #706f75; }
+  .modal-wide .file-viewer-markdown blockquote { padding-left: 14px; color: var(--color-muted); }
   .modal-wide .file-viewer-markdown code { font-size: .84em; }
   .modal-wide .file-viewer-markdown pre { padding: 12px 14px; border-radius: var(--radius-lg); }
   .modal-wide .file-viewer-markdown pre code { line-height: 1.6; }
   .modal-wide .file-viewer-markdown table { font-size: var(--text-2xl); }
-  .modal-wide .file-viewer-image-stage { padding: 12px; background-color: var(--color-ios-fill); }
-  .modal-wide .file-viewer-media { padding: 16px 16px calc(20px + var(--safe-bottom)); background: var(--color-ios-fill); }
+  .modal-wide .file-viewer-image-stage { padding: 12px; background-color: var(--color-fill); }
+  .modal-wide .file-viewer-media { padding: 16px 16px calc(20px + var(--safe-bottom)); background: var(--color-fill); }
   .modal-wide .file-viewer-media audio { width: 100%; }
-  .modal-wide .file-viewer-pill { bottom: 16px; padding: 2px; border-color: #3c3c4326; background: #fafaf8eb; box-shadow: 0 6px 24px #00000024; }
-  .modal-wide .file-viewer-pill > span { min-width: 46px; color: #6c6c70; font: var(--text-lg)/1 var(--font-mono); }
+  .modal-wide .file-viewer-pill { bottom: 16px; padding: 2px; border-color: var(--color-hairline); background: rgba(250, 250, 247, .92); box-shadow: 0 6px 24px #00000024; }
+  .modal-wide .file-viewer-pill > span { min-width: 46px; color: var(--color-muted-strong); font: var(--text-lg)/1 var(--font-mono); }
   .modal-wide .file-viewer-pill .file-viewer-button { min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: var(--radius-pill); }
-  .modal-wide .file-viewer-pill .file-viewer-button[aria-pressed="true"] { background: var(--color-white); color: #000; box-shadow: 0 1px 3px #0000001f; }
-  .modal-wide .file-viewer-pdf-stage { padding: 10px 10px calc(12px + var(--safe-bottom)); background: var(--color-ios-line); }
+  .modal-wide .file-viewer-pill .file-viewer-button[aria-pressed="true"] { background: var(--color-white); color: var(--color-ink); box-shadow: 0 1px 3px #0000001f; }
+  .modal-wide .file-viewer-pdf-stage { padding: 10px 10px calc(12px + var(--safe-bottom)); background: var(--color-fill); }
   .modal-wide .file-viewer-pdf-loading { font-size: var(--text-xl); }
-  .modal-wide .file-viewer-diff { color: var(--color-ios-label); font-size: var(--text-lg); line-height: 1.8; }
-  .modal-wide .file-viewer-diff-summary { min-height: 40px; padding: 0 16px; border-bottom-color: var(--color-ios-line); background: #fafafa; font-size: var(--text-base); }
-  .modal-wide .file-viewer-diff-notice { padding: 10px 16px; border-bottom-color: var(--color-ios-line); font-size: var(--text-lg); }
+  .modal-wide .file-viewer-diff { color: var(--color-ink); font-size: var(--text-lg); line-height: 1.8; }
+  .modal-wide .file-viewer-diff-summary { min-height: 40px; padding: 0 16px; border-bottom-color: var(--color-line); background: var(--color-surface); font-size: var(--text-base); }
+  .modal-wide .file-viewer-diff-notice { padding: 10px 16px; border-bottom-color: var(--color-line); font-size: var(--text-lg); }
   .modal-wide .file-viewer-diff-lines { padding-bottom: calc(28px + var(--safe-bottom)); }
-  .modal-wide .file-viewer-diff-hunk-head { padding: 4px 16px; background: var(--color-ios-fill); color: #6c6c70; font-size: var(--text-md); }
+  .modal-wide .file-viewer-diff-hunk-head { padding: 4px 16px; background: var(--color-fill); color: var(--color-muted-strong); font-size: var(--text-md); }
   .modal-wide .file-viewer-diff-number { width: 46px; padding-right: 10px; font-size: var(--text-md); }
   .modal-wide .file-viewer-diff-sign { width: 18px; }
   .modal-wide .file-viewer-diff-line code { padding-right: 16px; }
-  .modal-wide .file-viewer-meta { min-height: 0; padding: 9px 16px calc(9px + var(--safe-bottom)); border-top-color: var(--color-ios-line); color: var(--color-ios-label-3); font-size: var(--text-md); }
+  .modal-wide .file-viewer-meta { min-height: 0; padding: 9px 16px calc(9px + var(--safe-bottom)); border-top-color: var(--color-line); color: var(--color-muted-mid); font-size: var(--text-md); }
 }
 @media (max-width: 959px) and (hover: none) {
   .modal-wide .file-viewer .file-viewer-button:hover:not(:disabled) { background: transparent; }

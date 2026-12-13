@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Agent, BackgroundTaskInfo, FileEntry, Message, Panel, PanelUi, Project, Run, ToolTab } from '../../shared/types';
 import { FILE_SEARCH_RESULT_LIMIT } from '../../shared/file-search';
 import { api } from '../api';
@@ -13,7 +13,7 @@ import { userErrorText } from '../error-copy';
 import { Button, Field, IconButton, ListRow } from '../ui';
 import { BackgroundTasksPane } from './BackgroundTasks';
 import { EmptyState } from './EmptyState';
-import { FileViewer } from './FileViewer';
+const FileViewer = lazy(() => import('./FileViewer').then(module => ({ default: module.FileViewer })));
 import { SubagentBrowser } from './SubagentBrowser';
 import { ToolIcon as Icon } from './ToolIcon';
 import './tools.css';
@@ -333,7 +333,7 @@ function Files({ project, selectedFile, revealAt, searchRequest, onSearchHandled
         }}
       />}
       {!mobile && <section className="tools-file-view" aria-label="选中文件预览">
-        <FileViewer key={fileRevision} project={project} path={selectedFile} compact onOpenFile={onOpenFile} />
+        <Suspense fallback={<EmptyState loading icon="file" role="status" variant="inline" title="正在打开文件…" />}><FileViewer key={fileRevision} project={project} path={selectedFile} compact onOpenFile={onOpenFile} /></Suspense>
       </section>}
     </div>
   </div>;

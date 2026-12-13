@@ -18,13 +18,18 @@ export function BackgroundTaskOutput({ agentId, task }: { agentId: string; task:
   const following = useRef(true);
   useEffect(() => {
     let cancelled = false;
+    let inFlight = false;
     const load = async () => {
+      // A hidden page has nobody reading the log, and an overlapping response
+      // could paint older output over newer output.
+      if (inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
       try {
         const result = await readTaskOutput(agentId, task.id);
         if (!cancelled) setRead({ output: result.output, truncated: result.truncated });
       } catch (error) {
         if (!cancelled) setRead({ output: '', truncated: false, error: error instanceof Error ? error.message : '输出读取失败' });
-      }
+      } finally { inFlight = false; }
     };
     void load();
     if (task.status !== 'running') return () => { cancelled = true; };

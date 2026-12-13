@@ -3,6 +3,7 @@ import type { ClipboardEvent, DragEvent as ReactDragEvent, KeyboardEvent, ReactN
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ReactVirtualizer, VirtualItem } from '@tanstack/react-virtual';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Element, Root, RootContent } from 'hast';
@@ -273,6 +274,16 @@ export function parseTaskBrief(text: string): TaskBrief | null {
 
 const isActive = (status: Status) => status === 'running' || status === 'queued';
 
+/** Announced once per transition, never on the clock ticking inside the running dock. */
+const LIVE_PHASE_TEXT: Record<string, string> = {
+  running: '开始运行',
+  waiting: 'Agent 正在等待你的回答',
+  done: '运行完成',
+  failed: '运行失败',
+  stopped: '运行已停止',
+  idle: '',
+};
+
 /** Only a finished run with real timestamps gets a duration in the folded row. */
 function runDurationSeconds(run?: Run): number | undefined {
   if (!run?.endedAt) return undefined;
@@ -373,16 +384,76 @@ function rehypeFileLinks() {
   };
 }
 
-function Markdown({ text, onOpenFile }: { text: string; onOpenFile: ConversationProps['onOpenFile'] }) {
-  return <div className="cv-markdown"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeFileLinks, rehypeSanitize]} components={{
+// Stable plugin and option identities: a fresh array would defeat Markdown's memo.
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS = [rehypeFileLinks, rehypeSanitize];
+
+/** The raw text of a hast subtree; a fenced block's copy button needs the source, not the JSX. */
+function hastText(node: RootContent | Element): string {
+  if (node.type === 'text') return node.value;
+  if (node.type === 'element') return node.children.map(hastText).join('');
+  return '';
+}
+
+/** `ts` from the `language-ts` class react-markdown puts on a fenced block's code. */
+function codeLanguage(code: Element): string {
+  const classNames = code.properties?.className;
+  const names = Array.isArray(classNames) ? classNames.map(String) : typeof classNames === 'string' ? [classNames] : [];
+  for (const name of names) {
+    const match = /^language-(.+)$/u.exec(name);
+    if (match) return match[1];
+  }
+  return '';
+}
+
+/** Copies the fenced block in place; the button itself reports the outcome. */
+function CopyCodeButton({ text }: { text: string }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
+  async function copy() {
+    let next: 'copied' | 'failed';
+    try {
+      await navigator.clipboard.writeText(text);
+      next = 'copied';
+    } catch {
+      next = 'failed';
+    }
+    setState(next);
+    clearTimeout(resetTimer.current);
+    resetTimer.current = setTimeout(() => setState('idle'), 2000);
+  }
+  const label = state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : '复制';
+  return <button type="button" className={`cv-code-copy is-${state}`} aria-live="polite" onClick={() => void copy()}>
+    {state === 'copied' && <Icon name="check" />}
+    <span>{label}</span>
+  </button>;
+}
+
+const Markdown = memo(function Markdown({ text, onOpenFile }: { text: string; onOpenFile: ConversationProps['onOpenFile'] }) {
+  // The renderer table closes over `onOpenFile`; every other prop stays module-level.
+  const components = useMemo<Components>(() => ({
     a: ({ href, children, title }) => {
       const reference = href ? parseFileReference(href, { explicit: true }) : null;
       if (reference) return <FileLink reference={reference.reference} onOpenFile={onOpenFile}>{children}</FileLink>;
       return href ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
     },
     img: ({ src, alt, title }) => <img src={src} alt={alt ?? ''} title={title} loading="lazy" referrerPolicy="no-referrer" />,
-  }}>{text}</ReactMarkdown></div>;
-}
+    pre: ({ node, children }) => {
+      const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code') as Element | undefined;
+      const language = code ? codeLanguage(code) : '';
+      const source = code ? hastText(code).replace(/\n$/u, '') : '';
+      return <div className="cv-code-block">
+        <div className="cv-code-bar">
+          {language ? <span className="cv-code-lang">{language}</span> : <span />}
+          <CopyCodeButton text={source} />
+        </div>
+        <pre>{children}</pre>
+      </div>;
+    },
+  }), [onOpenFile]);
+  return <div className="cv-markdown"><ReactMarkdown skipHtml remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>{text}</ReactMarkdown></div>;
+});
 
 function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 'thinking' }>; onOpenFile: ConversationProps['onOpenFile'] }) {
   // Long thinking can be tens of kilobytes; parse its Markdown only when the reader opens it.
@@ -1478,13 +1549,19 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' && menuOpen) { event.preventDefault(); setDismissedToken(tokenKey); return; }
     if (!menuOpen && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      if (event.key === 'ArrowUp' && (historyIndex >= 0 || !draft.text.trim())) {
+      // History owns the arrow only from the first/last line of an unselected draft;
+      // inside a multi-line draft the caret must keep moving normally.
+      const input = event.currentTarget;
+      const collapsed = input.selectionStart === input.selectionEnd;
+      const onFirstLine = collapsed && !input.value.slice(0, input.selectionStart).includes('\n');
+      const onLastLine = collapsed && !input.value.slice(input.selectionEnd).includes('\n');
+      if (event.key === 'ArrowUp' && onFirstLine && (historyIndex >= 0 || !draft.text.trim())) {
         if (!history.length) return;
         event.preventDefault();
         browseHistory(1);
         return;
       }
-      if (event.key === 'ArrowDown' && historyIndex >= 0) {
+      if (event.key === 'ArrowDown' && onLastLine && historyIndex >= 0) {
         event.preventDefault();
         browseHistory(-1);
         return;
@@ -1500,10 +1577,10 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
       // move focus into the closing popover.
       event.preventDefault(); event.stopPropagation(); chooseOption(selectedIndex); return;
     }
-    // The autocomplete lives while the field has focus. Moving focus into the
-    // popover (the overlay's backward Tab) would blur the field and tear the
-    // list down, so a backward Tab is held at the field instead.
-    if (menuOpen && event.key === 'Tab' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); return; }
+    // The autocomplete lives while the field has focus. Any Tab — even with an
+    // empty list — must stay at the field: the overlay's Tab trap would move
+    // focus into the popover, blur the field and tear the list down.
+    if (menuOpen && event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); return; }
     // A phone keyboard has no Shift, so Enter must stay a newline there; the
     // send button is the only way to send. Desktop keeps Enter to send.
     if (event.key === 'Enter' && !event.shiftKey && !mobileLayout) { event.preventDefault(); void send(); }
@@ -1632,7 +1709,7 @@ export function Composer({ agent, capability, draft, connected, offlineQueued, d
           <div className="cv-textarea-highlight-inner" ref={highlightInnerRef}>{commandHighlight ? <><mark className="cv-command-tag">{commandHighlight.command}</mark><span>{commandHighlight.rest}</span></> : draft.text}</div>
         </div>
         <textarea ref={textareaRef} className={`cv-textarea${isComposing ? ' is-composing' : ''}`} aria-label="消息" role="combobox" aria-multiline="true" aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} aria-activedescendant={menuOpen && optionCount > 0 ? `${menuId}-${selectedIndex}` : undefined} aria-describedby={hintId} rows={2} placeholder={`向 ${agent.name} 发送消息，@ 引用文件或对话，/ 查看命令`} value={draft.text}
-          onChange={event => { setCaret(event.currentTarget.selectionStart); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
+          onChange={event => { setCaret(event.currentTarget.selectionStart); setHistoryIndex(-1); setDismissedToken(''); setSendError(''); onDraft({ ...draft, text: event.currentTarget.value }); }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={event => { setFocused(true); setCaret(event.currentTarget.selectionStart); }} onBlur={() => setFocused(false)} onPaste={pasteImages}
           onPointerDown={event => {
             // iOS scrolls the whole page to reveal a focused field before the keyboard settles.
@@ -1800,6 +1877,10 @@ function ConversationContent(props: ConversationProps) {
   // Functions in a ref keep MessageView memoized; the props themselves are rebuilt each render.
   const deliveryActions = useRef({ send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear, clearResend: props.onPendingClearResend, submitResend: props.onPendingSubmitResend });
   deliveryActions.current = { send: props.onPendingSend, reconcile: props.onPendingReconcile, discard: props.onPendingDiscard, submit: props.onPendingSubmit, clear: props.onPendingClear, clearResend: props.onPendingClearResend, submitResend: props.onPendingSubmitResend };
+  // App rebuilds these handlers every render; a ref keeps MessageView/ProcessGroup memoized.
+  const messageActions = useRef({ openBackgroundTask: props.onOpenBackgroundTask, loadEarlier: props.onLoadEarlier });
+  messageActions.current = { openBackgroundTask: props.onOpenBackgroundTask, loadEarlier: props.onLoadEarlier };
+  const openBackgroundTask = useCallback((taskId: string) => messageActions.current.openBackgroundTask(taskId), []);
   const openSendMenu = useCallback((message: Message) => { setSendMenuError(''); setSendMenuBusy(null); setSendMenuResolve(null); setSendMenu(message); }, []);
   // The failed message's frame is rendered by the same inline card as a parsed question.
   const helpItem = props.pending.findLast(item => item.state === 'error' && item.terminal !== undefined);
@@ -1903,15 +1984,28 @@ function ConversationContent(props: ConversationProps) {
     return () => clearTimeout(timer);
   }, [busy]);
   const showDock = busy || !dockSettled;
+  const latestRun = displayRuns.at(-1);
+  // One polite announcement per state change; the dock's elapsed clock must stay silent.
+  const livePhase = agent.pendingInput ? 'waiting' : busy ? 'running'
+    : latestRun ? latestRun.status === 'error' ? 'failed' : latestRun.status === 'cancelled' ? 'stopped' : 'done' : 'idle';
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const livePhaseRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = livePhaseRef.current;
+    livePhaseRef.current = livePhase;
+    if (previous === null || previous === livePhase) return;
+    setLiveAnnouncement(LIVE_PHASE_TEXT[livePhase] ?? '');
+  }, [livePhase]);
   const streamingMessageId = busy ? ownMessages.findLast(message => message.role === 'assistant' && (!activeRun || message.runId === activeRun.id))?.id : undefined;
   const loadEarlier = useCallback(async () => {
-    if (!props.onLoadEarlier || loadingEarlier.current || !agent.history?.hasMore) return;
+    const onLoadEarlier = messageActions.current.loadEarlier;
+    if (!onLoadEarlier || loadingEarlier.current || !agent.history?.hasMore) return;
     loadingEarlier.current = true;
     lastLoadAt.current = Date.now();
     following.current = false;
     const anchorId = firstMessageId.current;
     setEarlier('loading');
-    try { await props.onLoadEarlier(); setEarlier('idle'); }
+    try { await onLoadEarlier(); setEarlier('idle'); }
     catch { setEarlier('error'); }
     finally {
       loadingEarlier.current = false;
@@ -1945,7 +2039,7 @@ function ConversationContent(props: ConversationProps) {
         requestAnimationFrame(pin);
       }
     }
-  }, [props.onLoadEarlier, agent.history?.hasMore]);
+  }, [agent.history?.hasMore]);
   // A rail or capsule target can sit pages above the bounded window. Walk history until
   // it appears, then scroll; the cap keeps a broken page from spinning forever.
   useEffect(() => {
@@ -2418,8 +2512,8 @@ function ConversationContent(props: ConversationProps) {
     { title: '实现功能', description: '从一个明确目标开始', text: '请帮我实现一个功能，先确认需求与最小实现方案。' },
   ];
   const renderRowMessages = (row: ConversationRow) => row.messages.length > 1
-    ? <ProcessGroup messages={row.messages} agentName={agent.name} project={props.project} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
-    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} project={props.project} onOpenFile={onOpenFile} onOpenBackgroundTask={props.onOpenBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onReconcileDelivery={reconcileDelivery} onDiscardDelivery={discardDelivery} onSubmitDelivery={submitDelivery} onClearDelivery={clearDelivery} onClearResendDelivery={clearResendDelivery} onSubmitResendDelivery={submitResendDelivery} />;
+    ? <ProcessGroup messages={row.messages} agentName={agent.name} project={props.project} onOpenFile={onOpenFile} onOpenBackgroundTask={openBackgroundTask} backgroundTasks={props.backgroundTasks} streamingMessageId={streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} />
+    : row.messages[0] && <MessageView message={row.messages[0]} agentName={agent.name} project={props.project} onOpenFile={onOpenFile} onOpenBackgroundTask={openBackgroundTask} backgroundTasks={props.backgroundTasks} streaming={row.messages[0].id === streamingMessageId} onMount={mountMessage} durationSeconds={rowDuration(row)} mobile={mobile} onOpenSendMenu={openSendMenu} onRetryDelivery={retryDelivery} onReconcileDelivery={reconcileDelivery} onDiscardDelivery={discardDelivery} onSubmitDelivery={submitDelivery} onClearDelivery={clearDelivery} onClearResendDelivery={clearResendDelivery} onSubmitResendDelivery={submitResendDelivery} />;
 
   // Dropping a file is an attachment gesture, not a navigation gesture: dragging text
   // over the pane must stay untouched, so only drags carrying `Files` arm the overlay.
@@ -2514,9 +2608,9 @@ function ConversationContent(props: ConversationProps) {
         <Icon name="down" /><span className="cv-latest-text">回到最新</span>
       </button>
       {(agent.pendingInput || helpItem) && pendingAway && <button type="button" className="cv-pending-jump" onClick={jumpToPending}>
-        <Icon name="up" />{agent.pendingInput ? '回答问题' : '处理终端画面'}
+        <Icon name="down" />{agent.pendingInput ? '回答问题' : '处理终端画面'}
       </button>}
-      {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`} role="status" aria-live="polite">
+      {showDock && <div className={`cv-running-dock${busy ? '' : ' is-leaving'}`}>
         <div className="cv-running-pill">
           <span className="cv-running-orb" aria-hidden="true" />
           <span className="cv-running-label" data-text="正在进行中">正在进行中</span>
@@ -2527,6 +2621,7 @@ function ConversationContent(props: ConversationProps) {
         </div>
       </div>}
     </div>
+    <span className="cv-sr-only cv-live-status" role="status" aria-live="polite">{liveAnnouncement}</span>
     {/* Floating chrome (capsule, rail) anchors to the reading column via this centered ghost layer. */}
     <div className="cv-float-col">
       {capsule && <button type="button" ref={capsuleEl} style={{ opacity: 0 }} className={`cv-capsule${earlier !== 'idle' ? ' is-below-earlier' : ''}${capsule.leaving ? ' is-leaving' : ''}`} disabled={capsule.leaving} onClick={() => jumpToAnchor(capsule.id)} title={capsuleSnippet} aria-label={`回到我发的消息：${capsuleSnippet}`}>

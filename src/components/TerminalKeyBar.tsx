@@ -137,7 +137,7 @@ export function TerminalKeyBar({ disabled, onKey }: {
     ><Icon name="chevron-down" size={14} /></button>;
   };
 
-  return <div className={`terminal-pane-keys${disabled ? ' is-disabled' : ''}`} role="toolbar" aria-label="终端快捷键">
+  return <div className={`terminal-pane-keys${disabled ? ' is-disabled' : ''}`} role="toolbar" aria-label="终端快捷键" data-tab-swipe="ignore" data-edge-swipe="ignore">
     {expanded && <div className="terminal-pane-keys-panel">
       <div className="terminal-pane-keys-row" role="group" aria-label="更多终端按键">
         {TERMINAL_EXTRA_ROW.map(renderEntry)}

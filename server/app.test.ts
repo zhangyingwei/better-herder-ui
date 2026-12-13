@@ -579,6 +579,7 @@ test('large JSON and static assets compress when the client accepts it', async t
   assert.equal(brotli.headers['content-encoding'], 'br');
   assert.match(String(brotli.headers.vary), /Accept-Encoding/i);
   assert.ok(brotli.rawPayload.length < plain.rawPayload.length, 'brotli must shrink the snapshot');
+  assert.equal(Number(brotli.headers['content-length']), brotli.rawPayload.length, 'the packed length is declared');
   const decoded = JSON.parse(brotliDecompressSync(brotli.rawPayload).toString('utf8')) as Snapshot;
   assert.deepEqual(decoded.projects.map(project => project.id), [f.pid('one'), f.pid('two')]);
   assert.deepEqual(decoded.messages, plain.json<Snapshot>().messages);
@@ -595,6 +596,8 @@ test('large JSON and static assets compress when the client accepts it', async t
   const rawAsset = await f.server.app.inject({ url: '/assets/app.js' });
   assert.equal(rawAsset.headers['content-encoding'], undefined, 'a client without Accept-Encoding gets the original bytes');
   assert.equal(rawAsset.rawPayload.toString('utf8'), script);
+  const cachedAsset = await f.server.app.inject({ url: '/assets/app.js', headers: { 'accept-encoding': 'br' } });
+  assert.deepEqual(cachedAsset.rawPayload, asset.rawPayload, 'the second request is served from the compressed cache');
 
   // The service worker and manifest must revalidate; otherwise a stale worker or
   // manifest outlives the build that produced it.
@@ -612,6 +615,21 @@ test('large JSON and static assets compress when the client accepts it', async t
   await rm(join(staticDir, 'sw.js'));
   const gone = await f.server.app.inject({ url: '/sw.js' });
   assert.equal(gone.statusCode, 404, 'a missing worker must not fall back to index.html');
+});
+
+test('a malformed percent-encoded path is a client error, never a 500', async t => {
+  const staticDir = await realpath(await mkdtemp(join(tmpdir(), 'bh-static-bad-url-')));
+  t.after(() => rm(staticDir, { recursive: true, force: true }));
+  await mkdir(join(staticDir, 'assets'));
+  await writeFile(join(staticDir, 'index.html'), '<!doctype html><div id="root"></div>');
+  await writeFile(join(staticDir, 'assets', 'app.js'), 'export const value = 1;\n');
+  const f = await setup(t, false, undefined, { staticDir });
+
+  for (const url of ['/%E0%A4%A', '/%', '/%ZZ', '/assets/%C0%AF.js', '/api/%E0%A4%A']) {
+    const answer = await f.server.app.inject({ url });
+    assert.equal(answer.statusCode, 400, `${url} must be a client error`);
+    assert.doesNotMatch(answer.body, /Internal Server Error/i);
+  }
 });
 
 test('development swaps install artwork while production keeps the original', async t => {
