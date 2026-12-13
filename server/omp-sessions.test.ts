@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOmpSessionIndex, normalizeOmpTitle, ompSessionsRoot } from './omp-sessions.js';
@@ -61,6 +61,16 @@ test('OMP panes match the session whose title the terminal shows', async t => {
   assert.equal((await index.findForPane({ cwd: f.cwd, title: 'π > 重构登录页' }))?.path, wanted, 'Herdr keeps OMP prompt markers in the pane title');
   assert.equal((await index.findForPane({ cwd: f.cwd, title: '修复表格排序' }))?.path, other);
   assert.equal(await index.findForPane({ cwd: f.cwd, title: '这不是任何会话' }), undefined, 'an unknown title is not guessed from the cwd');
+});
+
+test('a symlinked cwd spelling still discovers the session', async t => {
+  const f = await fixture(t);
+  const link = join(f.base, 'linked-project');
+  try { await symlink(f.cwd, link, 'dir'); } catch { t.skip('symlinks are not available'); return; }
+  const path = await session(f.project, START, SESSION, { cwd: link }, { title: '链接目录' });
+  const index = createOmpSessionIndex(f.root, { scanTtlMs: 0, now: () => NOW });
+  // OMP records the logical path; Herdr reports the real one. They name the same directory.
+  assert.equal((await index.findForPane({ cwd: f.cwd, title: '链接目录' }))?.path, path);
 });
 
 test('a reused title resolves to the newest unclaimed session', async t => {

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, restoreWindowsRoot, samePath } from './native-path.js';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { canonicalPathSync, expandHomePath, isAbsolutePath, isHomePath, normalizeRelativePath, restoreWindowsRoot, samePath, sameRealPath } from './native-path.js';
 
 const winHome = String.raw`C:\Users\me`;
 
@@ -40,4 +43,31 @@ test('path equality is case-insensitive and separator-insensitive only on Window
   assert.equal(samePath('C:\\Users\\me\\', 'c:/users/me', true), true);
   assert.equal(samePath(winHome, String.raw`c:\users\me`, false), false);
   assert.equal(samePath('/Users/Me', '/Users/me', false), false);
+});
+
+test('a symlinked spelling and its target compare as one path', t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-native-path-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const directory = join(base, 'project');
+  const link = join(base, 'linked-project');
+  mkdirSync(join(directory, 'nested'), { recursive: true });
+  try { symlinkSync(directory, link, 'dir'); } catch { t.skip('symlinks are not available'); return; }
+  assert.equal(samePath(link, directory, false), false, 'literal comparison stays literal');
+  assert.equal(sameRealPath(link, directory, false), true, 'the target and its symlink are one path');
+  assert.equal(sameRealPath(join(link, 'nested'), join(directory, 'nested'), false), true, 'a path below the symlink resolves too');
+  assert.equal(canonicalPathSync(link), restoreWindowsRoot(realpathSync(directory)), 'canonicalPathSync follows the link');
+  assert.equal(canonicalPathSync(join(base, 'missing')), join(base, 'missing'), 'a missing path keeps its spelling');
+});
+
+test('a path created after a failed comparison is resolved on the next call', t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-native-path-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const target = join(base, 'target');
+  const later = join(base, 'later');
+  mkdirSync(target);
+  assert.equal(canonicalPathSync(later), later, 'a missing path keeps its spelling and must not be cached');
+  try { symlinkSync(target, later, 'dir'); } catch { t.skip('symlinks are not available'); return; }
+  assert.equal(canonicalPathSync(later), restoreWindowsRoot(realpathSync(target)), 'the newly created symlink is resolved');
+
+  assert.equal(sameRealPath(later, target, false), true, 'and path identity follows it');
 });

@@ -1,0 +1,2356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Better Herdr · Web 端团队展示原型</title>
+  <style>
+/* Layout: Full-bleed desktop workbench shell mirroring Better Herdr's warm-paper 780px centered conversation column, paired with a switchable Team surface (Plan A: composer-docked strip + full-width 780px roster drawer; Plan B: topbar entry + side-by-side right rail) and live MemberPanel inspector. */
+:root {
+  color-scheme: light;
+  --font-sans: "MiSans VF", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Better Herdr warm paper tokens */
+  --bg-page: #ffffff;
+  --bg-surface: #fafaf7;
+  --bg-raised: #fcfcf8;
+  --bg-chrome: #f6f6f3;
+  --bg-fill: #f2f2ee;
+  --bg-fill-hover: #ecece6;
+  --bg-fill-selected: #e3e3dc;
+
+  --ink-primary: #262622;
+  --ink-soft: #44443d;
+  --ink-secondary: #585850;
+  --ink-muted-strong: #6b6b63;
+  --ink-muted: #8c8c83;
+  --ink-faint: #a3a398;
+
+  --line: #eaeae5;
+  --line-strong: #deded6;
+
+  /* Semantic tones */
+  --accent: #3f7254;
+  --accent-ink: #35624a;
+  --accent-soft: #edf3ee;
+  --accent-line: #cfe0d3;
+
+  --warning: #9a7228;
+  --warning-ink: #8a6420;
+  --warning-dot: #c08a2f;
+  --warning-soft: #fbf2e3;
+  --warning-line: #ebd8b4;
+
+  --danger: #a64f44;
+  --danger-soft: #fbefeb;
+  --danger-line: #edcdc3;
+
+  --submitted-ink: #5d645f;
+  --submitted-dot: #7c8980;
+  --submitted-soft: #f2f4f1;
+  --submitted-line: #dfe4dd;
+
+  --action: #33352e;
+  --action-hover: #4d5145;
+
+  --ring-accent: 0 0 0 2.5px rgba(63, 114, 84, 0.16);
+  --shadow-composer: 0 2px 14px rgba(32, 32, 24, 0.05);
+  --shadow-drawer: 0 -10px 34px rgba(32, 32, 24, 0.09), 0 2px 10px rgba(32, 32, 24, 0.05);
+  --shadow-float: 0 2px 10px rgba(32, 32, 24, 0.06);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --col-max: 780px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button, input, textarea {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.48; }
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ── App shell ─────────────────────────────────────────────────── */
+.proto-root {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--bg-page);
+  position: relative;
+}
+
+/* ── Prototype control strip (top, collapsible) ───────────────── */
+.proto-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 42px;
+  padding: 6px 16px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  z-index: 20;
+}
+
+.proto-bar-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: -0.1px;
+  white-space: nowrap;
+}
+
+.proto-bar-tag i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+}
+
+.proto-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-fill);
+  border: 1px solid var(--line);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.proto-seg button {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ink-muted-strong);
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.proto-seg button:hover { color: var(--ink-primary); }
+.proto-seg button[aria-pressed="true"] {
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(24, 24, 18, 0.08);
+}
+
+.proto-seg-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.proto-bar-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proto-ghost-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-surface);
+  color: var(--ink-muted-strong);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.proto-ghost-btn:hover { background: var(--bg-page); color: var(--ink-primary); }
+
+.proto-restore-btn {
+  position: fixed;
+  top: 10px;
+  left: 16px;
+  z-index: 40;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-raised);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  box-shadow: var(--shadow-float);
+}
+
+/* ── Workbench topbar ──────────────────────────────────────────── */
+.wb-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 18px;
+  background: var(--bg-page);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.wb-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-fill);
+  color: var(--ink-muted-strong);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.wb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wb-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted-strong);
+  transition: background 120ms ease, color 120ms ease;
+}
+.wb-icon-btn:hover { background: var(--bg-fill); color: var(--ink-primary); }
+.wb-icon-btn.is-active { background: var(--bg-fill-selected); color: var(--ink-primary); }
+
+/* Plan B topbar team trigger */
+.topbar-team-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-surface);
+  color: var(--ink-soft);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.topbar-team-btn:hover { background: var(--bg-fill); border-color: #d2d2c8; }
+.topbar-team-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+}
+.topbar-team-btn.has-attention {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.topbar-team-avatars {
+  display: inline-flex;
+  align-items: center;
+}
+.topbar-team-ava {
+  width: 18px;
+  height: 18px;
+  margin-left: -5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-page);
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 650;
+  background: var(--bg-fill);
+  color: var(--ink-soft);
+}
+.topbar-team-ava:first-child { margin-left: 0; }
+.topbar-team-ava.is-running { background: var(--accent-soft); color: var(--accent-ink); }
+.topbar-team-ava.is-blocked { background: var(--warning-soft); color: var(--warning-ink); }
+.topbar-team-ava.is-failed { background: var(--danger-soft); color: var(--danger); }
+.topbar-team-ava.is-submitted { background: var(--submitted-soft); color: var(--submitted-ink); }
+
+.topbar-team-sep { color: var(--ink-faint); margin: 0 1px; }
+
+/* ── Main split workspace ──────────────────────────────────────── */
+.wb-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.wb-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg-page);
+}
+
+/* ── Conversation stream ───────────────────────────────────────── */
+.cv-scroll-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.cv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 24px 68px;
+  scrollbar-width: thin;
+}
+
+.cv-col {
+  width: 100%;
+  max-width: var(--col-max);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cv-user-msg {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 15px;
+  border-radius: 16px;
+  background: var(--bg-fill);
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.cv-think-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  padding: 2px 0;
+}
+
+.cv-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  padding: 3px 0;
+}
+
+.cv-tool-name {
+  font-weight: 600;
+  color: var(--ink-primary);
+  flex: none;
+}
+
+.cv-tool-cmd {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-muted-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cv-tool-state {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+}
+.cv-tool-state.is-running { color: var(--accent-ink); font-weight: 500; }
+
+.cv-prose {
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--ink-primary);
+}
+.cv-prose p { margin: 0 0 8px; }
+.cv-prose code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-fill);
+  color: var(--ink-soft);
+}
+
+/* Right-edge reading rail ticks (mirrors Better Herdr) */
+.cv-rail {
+  position: absolute;
+  top: 50%;
+  right: max(18px, calc((100% - var(--col-max)) / 2 - 46px));
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: none;
+}
+.cv-rail span {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: #deded6;
+}
+.cv-rail span.is-cur {
+  width: 20px;
+  background: var(--ink-secondary);
+}
+
+@media (max-width: 1020px) {
+  .cv-rail { display: none; }
+}
+
+/* Centered running dock above composer */
+.cv-running-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity 150ms ease;
+}
+
+.cv-running-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 7px 0 13px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-chrome);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.cv-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.cv-running-time {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.cv-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.cv-stop-btn:hover { background: #f6e2dc; }
+
+/* ── Composer region (centered 780px) ──────────────────────────── */
+.cv-bottom {
+  flex: none;
+  padding: 4px 24px 14px;
+  background: var(--bg-page);
+  position: relative;
+  z-index: 8;
+}
+
+.cv-composer-stack {
+  width: 100%;
+  max-width: var(--col-max);
+  margin: 0 auto;
+  position: relative;
+}
+
+/* ── PLAN A: Docked Team Bar integrated with 780px composer ────── */
+.team-dock-wrap {
+  position: relative;
+  margin-bottom: -16px;
+  padding-bottom: 16px;
+}
+
+.team-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px 21px 12px;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg-surface);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.team-dock-bar.is-drawer-open {
+  border-radius: 0;
+  border-top-color: var(--line);
+}
+
+.team-dock-bar.has-attention {
+  background: #fdfaf3;
+  border-color: var(--warning-line);
+}
+
+.team-dock-bar.is-closed {
+  background: var(--bg-chrome);
+  border-color: var(--line);
+}
+
+.team-dock-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 3px 6px 3px 2px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.team-dock-head:hover { background: var(--bg-fill); }
+
+.team-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-fill-selected);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.team-dock-title {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted-strong);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+
+.team-dock-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+  flex: none;
+}
+
+.team-dock-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  max-width: 230px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  min-width: 0;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.member-chip:hover {
+  border-color: #cfcfc5;
+  background: var(--bg-raised);
+}
+.member-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.member-chip.is-blocked {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+.member-chip.is-failed {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.member-chip.is-unbound {
+  border-style: dashed;
+  color: var(--ink-muted);
+  background: transparent;
+}
+
+.chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink-faint);
+}
+.chip-dot.is-running { background: var(--accent); animation: pulse-dot 1.8s ease-in-out infinite; }
+.chip-dot.is-blocked { background: var(--warning-dot); }
+.chip-dot.is-failed { background: var(--danger); }
+.chip-dot.is-submitted { background: var(--submitted-dot); }
+.chip-dot.is-closed { background: #b8b8ae; }
+
+.chip-name {
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-meta {
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  flex: none;
+}
+.member-chip.is-selected .chip-meta { color: var(--accent-ink); opacity: 0.85; }
+.member-chip.is-blocked .chip-meta { color: var(--warning-ink); }
+.member-chip.is-failed .chip-meta { color: var(--danger); }
+
+.team-dock-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--ink-muted-strong);
+  white-space: nowrap;
+  flex: none;
+}
+.team-dock-summary .s-warn { color: var(--warning-ink); font-weight: 560; }
+.team-dock-summary .s-err { color: var(--danger); font-weight: 560; }
+.team-dock-summary .s-run { color: var(--accent-ink); font-weight: 560; }
+
+.team-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  color: var(--ink-muted-strong);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+.team-dock-toggle:hover { background: var(--bg-fill-hover); color: var(--ink-primary); }
+.team-dock-toggle[aria-expanded="true"] {
+  background: var(--bg-fill-selected);
+  color: var(--ink-primary);
+}
+.team-dock-toggle svg { transition: transform 160ms ease; }
+.team-dock-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* ── PLAN A Expanded Drawer: Full 780px width, aligned to composer ─ */
+.team-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - 1px);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  max-height: min(440px, 58vh);
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-drawer);
+  overflow: hidden;
+  animation: drawer-rise 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes drawer-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.team-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+
+.team-drawer-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.team-drawer-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ink-primary);
+  letter-spacing: -0.2px;
+}
+
+.team-drawer-counts {
+  font-size: 12px;
+  color: var(--ink-muted-strong);
+}
+
+.team-drawer-close {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+  flex: none;
+}
+.team-drawer-close:hover { background: var(--bg-fill); color: var(--ink-primary); }
+
+/* Progressive toolbar: ONLY shown when members > 6 */
+.team-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+
+.team-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--bg-fill);
+  color: var(--ink-muted-strong);
+  font-size: 11.5px;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.filter-pill:hover { background: var(--bg-fill-hover); color: var(--ink-primary); }
+.filter-pill[aria-pressed="true"] {
+  background: var(--ink-primary);
+  color: var(--bg-page);
+  font-weight: 550;
+}
+.filter-pill .fp-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+.filter-pill.is-warn:not([aria-pressed="true"]) {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  border-color: var(--warning-line);
+}
+
+.team-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 210px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-page);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.team-search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--ring-accent);
+}
+.team-search-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  font-size: 12px;
+  color: var(--ink-primary);
+  outline: none !important;
+}
+.team-search-box input::placeholder { color: var(--ink-faint); }
+.team-search-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+}
+.team-search-clear:hover { background: var(--bg-fill); color: var(--ink-primary); }
+
+.team-closed-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 14px 0;
+  padding: 7px 11px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--warning-ink);
+  font-size: 12px;
+}
+
+/* Roster scroll body */
+.team-roster-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 14px;
+  scrollbar-width: thin;
+}
+
+.team-group { margin-bottom: 12px; }
+.team-group:last-child { margin-bottom: 0; }
+
+.team-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+  text-align: left;
+}
+.team-group-head.is-toggle:hover { color: var(--ink-primary); }
+.team-group-cnt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+.team-group-head .tg-caret { margin-left: auto; color: var(--ink-faint); }
+
+/* Small team (<=6): Spacious full-width rows with complete role descriptions */
+.team-list-wide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.member-row-wide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-page);
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.member-row-wide:hover:not(.is-unbound) {
+  border-color: #d4d4ca;
+  background: #fdfdf9;
+  box-shadow: 0 2px 8px rgba(32, 32, 24, 0.04);
+}
+.member-row-wide.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.member-row-wide.is-blocked {
+  border-color: var(--warning-line);
+  background: #fffcf6;
+}
+.member-row-wide.is-failed {
+  border-color: var(--danger-line);
+  background: #fffaf8;
+}
+.member-row-wide.is-unbound {
+  border-style: dashed;
+  background: var(--bg-surface);
+  opacity: 0.78;
+}
+
+.m-ava {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 650;
+  background: var(--bg-fill);
+  color: var(--ink-soft);
+}
+.m-ava.is-running { background: var(--accent-soft); color: var(--accent-ink); }
+.m-ava.is-blocked { background: var(--warning-soft); color: var(--warning-ink); }
+.m-ava.is-failed { background: var(--danger-soft); color: var(--danger); }
+.m-ava.is-submitted { background: var(--submitted-soft); color: var(--submitted-ink); }
+.m-ava.is-closed { background: var(--bg-fill); color: var(--ink-muted); }
+.m-ava.is-unbound { background: var(--bg-fill); color: var(--ink-faint); }
+
+.m-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.m-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.m-name {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-fill);
+  color: var(--ink-muted-strong);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.m-model {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.m-role {
+  font-size: 12px;
+  color: var(--ink-muted-strong);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.m-role.is-error { color: var(--danger); }
+.m-role.is-warn { color: var(--warning-ink); }
+
+.m-right {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  text-align: right;
+  padding-left: 8px;
+}
+
+.m-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  background: var(--bg-fill);
+  color: var(--ink-muted-strong);
+}
+.m-status-badge.is-running { background: var(--accent-soft); color: var(--accent-ink); }
+.m-status-badge.is-blocked { background: var(--warning-soft); color: var(--warning-ink); }
+.m-status-badge.is-failed { background: var(--danger-soft); color: var(--danger); }
+.m-status-badge.is-submitted { background: var(--submitted-soft); color: var(--submitted-ink); }
+
+.m-meta-line {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.m-open-hint {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-faint);
+  transition: transform 120ms ease, color 120ms ease;
+}
+.member-row-wide:hover:not(.is-unbound) .m-open-hint {
+  color: var(--accent-ink);
+  transform: translateX(2px);
+}
+
+/* Large team (>6) inside 780px drawer: crisp 2-column grid */
+.team-grid-dense {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 720px) {
+  .team-grid-dense { grid-template-columns: 1fr; }
+}
+
+.member-card-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg-page);
+  text-align: left;
+  min-width: 0;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.member-card-compact:hover:not(.is-unbound) {
+  border-color: #d2d2c8;
+  background: #fdfdf9;
+}
+.member-card-compact.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.member-card-compact.is-blocked { border-color: var(--warning-line); background: #fffcf6; }
+.member-card-compact.is-failed { border-color: var(--danger-line); background: #fffaf8; }
+.member-card-compact.is-unbound { border-style: dashed; opacity: 0.76; }
+
+.mc-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mc-top .m-ava { width: 24px; height: 24px; font-size: 11px; }
+.mc-top .m-name { font-size: 12.5px; }
+.mc-top .m-status-badge { margin-left: auto; padding: 1px 7px; font-size: 10.5px; }
+
+.mc-bottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mc-bottom .m-role {
+  -webkit-line-clamp: 1;
+  font-size: 11.5px;
+  flex: 1;
+  min-width: 0;
+}
+.mc-bottom .m-meta-line { font-size: 10.5px; flex: none; }
+
+/* ── Composer box ──────────────────────────────────────────────── */
+.cv-composer {
+  position: relative;
+  border: 1px solid #dfdfd8;
+  border-radius: 20px;
+  padding: 12px 14px 8px;
+  background: var(--bg-page);
+  box-shadow: var(--shadow-composer);
+  z-index: 2;
+}
+.cv-composer.is-disabled {
+  background: var(--bg-surface);
+  border-color: var(--line);
+}
+
+.cv-composer-input {
+  width: 100%;
+  min-height: 40px;
+  resize: none;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-primary);
+  outline: none;
+}
+.cv-composer-input::placeholder { color: var(--ink-faint); }
+
+.cv-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cv-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--ink-muted-strong);
+  font-size: 11.5px;
+}
+.cv-model-pill:hover { background: var(--bg-fill); }
+
+.cv-send-btn {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #dcdcd5;
+  color: var(--bg-page);
+}
+
+.cv-composer-hint {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+/* ── Right Rail (Plan B Team Roster + Shared MemberPanel) ──────── */
+.wb-rail {
+  flex: none;
+  width: 440px;
+  max-width: 48vw;
+  min-width: 320px;
+  border-left: 1px solid var(--line);
+  background: var(--bg-page);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  animation: rail-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rail-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@media (max-width: 900px) {
+  .wb-rail {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    z-index: 25;
+    border-left: 0;
+  }
+}
+
+/* Plan B: Right rail tabs */
+.rail-tabs-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+
+.rail-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 16px;
+}
+
+.rail-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.rail-tab.is-active {
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+.rail-tab-cnt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.rail-roster-head {
+  flex: none;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+.rail-roster-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ink-primary);
+}
+.rail-roster-head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-muted-strong);
+}
+
+/* MemberPanel inside right rail */
+.member-panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 6px 10px 6px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+
+.mp-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted-strong);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mp-back-btn:hover { background: var(--bg-fill); color: var(--ink-primary); }
+
+.mp-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mp-name {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quick switcher strip inside MemberPanel header! */
+.mp-switcher-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-raised);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mp-switcher-strip::-webkit-scrollbar { display: none; }
+
+.mp-switch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-page);
+  color: var(--ink-muted-strong);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+}
+.mp-switch-pill:hover { border-color: #cfcfc5; color: var(--ink-primary); }
+.mp-switch-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.mp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: thin;
+}
+
+.mp-task-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.mp-task-card strong {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-bottom: 3px;
+  font-weight: 600;
+}
+
+.mp-approval-card {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--warning-ink);
+  font-size: 12px;
+}
+.mp-approval-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+}
+.mp-btn-primary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--action);
+  color: var(--bg-page);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.mp-btn-secondary {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning-line);
+  background: var(--bg-page);
+  color: var(--warning-ink);
+  font-size: 11.5px;
+}
+
+.mp-composer {
+  flex: none;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+.mp-composer-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 11px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-page);
+}
+.mp-composer-box input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  outline: none;
+}
+.mp-composer-note {
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+/* Toast notice for unbound clicks */
+.toast-notice {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 9px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(32, 32, 24, 0.12);
+}
+
+.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-running-dot, .chip-dot.is-running { animation: none; }
+  .team-drawer, .wb-rail { animation: none; }
+}
+  </style>
+</head>
+<body>
+<div class="proto-root" id="app"></div>
+
+<script>
+(() => {
+  /* ── Datasets covering real 2-member screenshot case up to 40-member stress ── */
+  const SCENARIOS = {
+    '2': {
+      label: '2 人（截图还原）',
+      teamTitle: 'Case 命中后点击',
+      closed: false,
+      members: [
+        {
+          key: 'backend', name: 'backend', level: 'senior', model: 'DeepSeek-V4.1',
+          role: '实现 case 内置点击的后端字段、校验规则与流执行器持久化逻辑',
+          state: 'running', turn: 1, duration: '已运行 6 分 49 秒', shortDur: '6m49s',
+          canRead: true,
+          log: [
+            { kind: 'tool', name: 'Bash', cmd: 'go test ./internal/script/... -run TestFlowExecInlineTap' },
+            { kind: 'prose', text: '已完成 `GraphCase` 内置点击字段的 schema 校验与 `performWrite` 兼容迁移，正在跑全量回归测试并检查边缘分支。' }
+          ]
+        },
+        {
+          key: 'frontend', name: 'frontend', level: 'mid', model: 'DeepSeek-V4.1',
+          role: '实现 case 点击的编辑器开关、卡片状态展示与点击点位联动预览',
+          state: 'submitted', turn: 1, duration: '', shortDur: '待验收',
+          canRead: true,
+          log: [
+            { kind: 'tool', name: 'Bash', cmd: 'pnpm --filter frontend typecheck && pnpm test flow-case' },
+            { kind: 'prose', text: '已提交编辑器开关与卡片摘要样式，单元测试与类型检查全部通过，等待主控会话验收合并。' }
+          ]
+        }
+      ]
+    },
+    '5': {
+      label: '5 人（含待审批）',
+      teamTitle: 'Case 命中后点击 · 全链路交付',
+      closed: false,
+      members: [
+        {
+          key: 'qa-e2e', name: 'qa-e2e', level: 'mid', model: 'Claude-Sonnet',
+          role: '编写真机模拟器命中后点击的 E2E 回归用例并采集截图证据',
+          state: 'running', blocked: true, turn: 2, duration: '已运行 4 分 12 秒', shortDur: '待审批',
+          canRead: true,
+          pendingApproval: '请求执行命令：adb shell input tap 540 1280（需要审批设备操作权限）',
+          log: [
+            { kind: 'tool', name: 'Bash', cmd: 'pnpm test:e2e case-inline-tap.spec.ts' },
+            { kind: 'prose', text: '需要执行设备点击命令来验证实际命中坐标偏移，请批准后继续。' }
+          ]
+        },
+        {
+          key: 'backend', name: 'backend', level: 'senior', model: 'DeepSeek-V4.1',
+          role: '实现 case 内置点击的后端字段、校验规则与流执行器持久化逻辑',
+          state: 'running', turn: 1, duration: '已运行 6 分 49 秒', shortDur: '6m49s',
+          canRead: true,
+          log: [
+            { kind: 'prose', text: '后端字段与执行器已完成，正在补充并发重放场景的边界单测。' }
+          ]
+        },
+        {
+          key: 'frontend', name: 'frontend', level: 'mid', model: 'DeepSeek-V4.1',
+          role: '实现 case 点击的编辑器开关、卡片状态展示与点位联动预览',
+          state: 'submitted', turn: 1, duration: '', shortDur: '待验收',
+          canRead: true,
+          log: [
+            { kind: 'prose', text: '前端改动已提交，等待 lead 验收。' }
+          ]
+        },
+        {
+          key: 'schema-doc', name: 'schema-doc', level: 'junior', model: 'Haiku',
+          role: '同步更新 Flow DSL 协议文档与升级迁移说明',
+          state: 'submitted', turn: 1, duration: '', shortDur: '待验收',
+          canRead: true,
+          log: [
+            { kind: 'prose', text: '已补齐 `docs/flow-dsl.md` 字段定义与示例。' }
+          ]
+        },
+        {
+          key: 'perf-bench', name: 'perf-bench', level: 'senior', model: 'Claude-Opus',
+          role: '压测全局监听分组优先级匹配耗时，确认 P99 无回退',
+          state: 'closed', turn: 1, duration: '用时 3 分 18 秒', shortDur: '3m18s',
+          canRead: true,
+          log: [
+            { kind: 'prose', text: 'P99 耗时从 14.2ms 降至 8.9ms，验收已通过并关闭。' }
+          ]
+        }
+      ]
+    },
+    '14': {
+      label: '14 人（全状态）',
+      teamTitle: '工作台协议重构与全端验收',
+      closed: false,
+      members: [
+        { key: 'security-audit', name: 'security-audit', level: 'senior', model: 'Opus', role: '核查成员会话写入鉴权、expectedSession 防串话与越权路径', state: 'running', blocked: true, turn: 2, duration: '已运行 8 分 05 秒', shortDur: '待审批', canRead: true, pendingApproval: '请求读取 ~/.weeco/runs 审计日志目录，请审批。', log: [{ kind: 'prose', text: '等待目录读取权限以完成最后一项 claim 核查。' }] },
+        { key: 'win-build', name: 'win-build', level: 'mid', model: 'Sonnet', role: '验证 Windows 路径大小写规范化与原生会话绑定兼容', state: 'failed', turn: 2, attempts: 2, duration: '', shortDur: '失败', reason: 'Vitest 原生路径测试超时（native-path.test.ts 失败）', canRead: true, log: [{ kind: 'prose', text: '测试在 UNC 路径断言处失败，已记录堆栈，等待指示是否重试。' }] },
+        { key: 'backend-api', name: 'backend-api', level: 'senior', model: 'Opus', role: '实现 /api/weeco/team 增量缓存与半截 run.json 容错读取', state: 'running', turn: 1, duration: '已运行 11 分 22 秒', shortDur: '11m22s', canRead: true, log: [{ kind: 'prose', text: '正在补充并发重写 run.json 时的回退缓存单测。' }] },
+        { key: 'mobile-sheet', name: 'mobile-sheet', level: 'mid', model: 'Sonnet', role: '适配 iOS 底部 Sheet 手势下滑、安全区与 44px 点击热区', state: 'running', turn: 1, duration: '已运行 5 分 40 秒', shortDur: '5m40s', canRead: true, log: [{ kind: 'prose', text: '正在真机尺寸 390×844 下微调顶部导航动作。' }] },
+        { key: 'desktop-ui', name: 'desktop-ui', level: 'senior', model: 'Opus', role: '重构桌面端团队停靠条、同宽名册与右栏成员快切体验', state: 'submitted', turn: 2, duration: '', shortDur: '待验收', canRead: true, log: [{ kind: 'prose', text: '已提交桌面交互稿和状态收敛，待验收。' }] },
+        { key: 'a11y-check', name: 'a11y-check', level: 'mid', model: 'Sonnet', role: '检查键盘 Tab 循环、Esc 焦点回归与屏幕阅读器播报', state: 'submitted', turn: 1, duration: '', shortDur: '待验收', canRead: true, log: [{ kind: 'prose', text: '已完成无障碍回归，等待主控验收。' }] },
+        { key: 'offline-queue', name: 'offline-queue', level: 'mid', model: 'Sonnet', role: '持久化离线重试队列中的 runId 与 memberKey 防错发', state: 'submitted', turn: 1, duration: '', shortDur: '待验收', canRead: true, log: [{ kind: 'prose', text: '断网恢复重发用例已通过。' }] },
+        { key: 'docs-sync', name: 'docs-sync', level: 'junior', model: 'Haiku', role: '更新 docs/weeco-team.md 协议约束与 UI 交互文档', state: 'submitted', turn: 1, duration: '', shortDur: '待验收', canRead: true, log: [{ kind: 'prose', text: '文档已同步。' }] },
+        { key: 'dto-types', name: 'dto-types', level: 'mid', model: 'Sonnet', role: '定义 shared/types.ts 团队与成员只读 DTO 结构', state: 'closed', turn: 1, duration: '用时 4 分 02 秒', shortDur: '4m02s', canRead: true, log: [{ kind: 'prose', text: '已验收关闭。' }] },
+        { key: 'poll-cache', name: 'poll-cache', level: 'mid', model: 'Sonnet', role: '优化目录扫描 2s TTL 缓存，降低主进程 I/O 开销', state: 'closed', turn: 1, duration: '用时 3 分 15 秒', shortDur: '3m15s', canRead: true, log: [{ kind: 'prose', text: '已验收关闭。' }] },
+        { key: 'test-fixtures', name: 'test-fixtures', level: 'junior', model: 'Haiku', role: '构建多状态与 40 人大规模测试数据集', state: 'closed', turn: 1, duration: '用时 2 分 40 秒', shortDur: '2m40s', canRead: true, log: [{ kind: 'prose', text: '已验收关闭。' }] },
+        { key: 'perf-trace', name: 'perf-trace', level: 'senior', model: 'Opus', role: '采样虚拟滚动与重渲染帧率，消除切换卡顿', state: 'closed', turn: 1, duration: '用时 5 分 08 秒', shortDur: '5m08s', canRead: true, log: [{ kind: 'prose', text: '已验收关闭。' }] },
+        { key: 'contract-test', name: 'contract-test', level: 'mid', model: 'Sonnet', role: '跨进程契约测试与会话身份校验', state: 'unknown', turn: 1, duration: '', shortDur: '未绑定', canRead: false, reason: 'weeco 未记录这个成员的会话，无法绑定', log: [] },
+        { key: 'legacy-migrator', name: 'legacy-migrator', level: 'junior', model: 'Haiku', role: '旧版 run.json 兼容迁移脚本检查', state: 'unknown', turn: 1, duration: '', shortDur: '未绑定', canRead: false, reason: '成员会话已被另一个窗口占用，已停止绑定', log: [] }
+      ]
+    },
+    '40': {
+      label: '40 人（大规模）',
+      teamTitle: '全仓模块并行迁移（40 成员）',
+      closed: false,
+      members: (() => {
+        const list = [];
+        const roles = [
+          '重构核心路由鉴权中间件与错误码映射',
+          '补齐前端表单校验状态与无障碍键盘流',
+          '迁移历史快照读取逻辑至增量游标接口',
+          '编写并发锁竞争与异常恢复集成测试',
+          '清理过期 CSS 硬编码色值并接入 tokens'
+        ];
+        const levels = ['senior', 'mid', 'junior'];
+        for (let i = 1; i <= 40; i++) {
+          const pad = String(i).padStart(2, '0');
+          let state = 'closed', blocked = false, canRead = true, reason = '', dur = `用时 ${2 + (i % 7)} 分 ${10 + (i % 45)} 秒`, shortDur = `${2 + (i % 7)}m`;
+          if (i <= 3) { state = 'running'; blocked = true; dur = `已运行 ${3 + i} 分 14 秒`; shortDur = '待审批'; }
+          else if (i <= 6) { state = 'failed'; dur = ''; shortDur = '失败'; reason = `模块 #${pad} 单测断言失败，需人工复核`; }
+          else if (i <= 14) { state = 'running'; dur = `已运行 ${4 + (i % 9)} 分 28 秒`; shortDur = `${4 + (i % 9)}m`; }
+          else if (i <= 24) { state = 'submitted'; dur = ''; shortDur = '待验收'; }
+          else if (i === 40) { state = 'unknown'; canRead = false; dur = ''; shortDur = '未绑定'; reason = '找不到这个成员的实时 Agent'; }
+          list.push({
+            key: `worker-${pad}`,
+            name: `成员-${pad}`,
+            level: levels[i % 3],
+            model: i % 2 === 0 ? 'Sonnet' : 'DeepSeek',
+            role: roles[i % roles.length] + `（子模块 #${pad}）`,
+            state, blocked, turn: 1 + (i % 2), duration: dur, shortDur, canRead, reason,
+            log: [{ kind: 'prose', text: `正在处理子模块 #${pad} 的迁移任务与回归验证。` }]
+          });
+        }
+        return list;
+      })()
+    },
+    'closed': {
+      label: '已关闭（只读）',
+      teamTitle: 'Case 命中后点击',
+      closed: true,
+      members: [
+        { key: 'backend', name: 'backend', level: 'senior', model: 'DeepSeek-V4.1', role: '实现 case 内置点击的后端字段、校验规则与流执行器持久化逻辑', state: 'closed', turn: 1, duration: '用时 7 分 12 秒', shortDur: '7m12s', canRead: true, log: [] },
+        { key: 'frontend', name: 'frontend', level: 'mid', model: 'DeepSeek-V4.1', role: '实现 case 点击的编辑器开关、卡片状态展示与点击点位联动预览', state: 'closed', turn: 1, duration: '用时 5 分 36 秒', shortDur: '5m36s', canRead: true, log: [] }
+      ]
+    }
+  };
+
+  /* ── App state ─────────────────────────────────────────────────── */
+  const params = new URLSearchParams(location.search);
+  const initialPlan = params.get('plan') === 'B' ? 'B' : 'A';
+  const initialScenario = SCENARIOS[params.get('scenario')] ? params.get('scenario') : '2';
+  const state = {
+    plan: initialPlan,
+    scenario: initialScenario,
+    barHidden: params.get('clean') === '1',
+    drawerOpen: params.has('drawer') ? params.get('drawer') === '1' : initialPlan === 'A',
+    railOpen: params.has('rail') ? params.get('rail') === '1' : initialPlan === 'B',
+    railView: params.get('member') ? 'member' : 'team',
+    activeMemberKey: params.get('member') || null,
+    filter: 'all',
+    query: '',
+    endedOpen: SCENARIOS[initialScenario].members.length <= 20,
+    toast: '',
+    toastTimer: null,
+    approvedKeys: new Set()
+  };
+
+  function getScenario() { return SCENARIOS[state.scenario]; }
+
+  function memberStatus(m, teamClosed) {
+    if (teamClosed) {
+      return m.canRead
+        ? { key: 'closed', label: '已结束', group: 'closed' }
+        : { key: 'unbound', label: '未绑定', group: 'unbound' };
+    }
+    if (m.state === 'failed') return { key: 'failed', label: '运行失败', group: 'attention' };
+    if (!m.canRead) return { key: 'unbound', label: '未绑定', group: 'unbound' };
+    if (m.blocked && !state.approvedKeys.has(m.key)) return { key: 'blocked', label: '等待你审批', group: 'attention' };
+    if (m.state === 'submitted') return { key: 'submitted', label: '已提交 · 待验收', group: 'submitted' };
+    if (m.state === 'running') return { key: 'running', label: '进行中', group: 'running' };
+    if (m.state === 'closed') return { key: 'closed', label: '已结束', group: 'closed' };
+    return { key: 'unbound', label: '未绑定', group: 'unbound' };
+  }
+
+  function computeGroups(sc) {
+    const order = [
+      { key: 'attention', label: '需要你处理' },
+      { key: 'running', label: '进行中' },
+      { key: 'submitted', label: '已提交 · 等待验收' },
+      { key: 'closed', label: '已结束' },
+      { key: 'unbound', label: '未绑定' }
+    ];
+    const map = new Map(order.map(g => [g.key, []]));
+    for (const m of sc.members) {
+      const st = memberStatus(m, sc.closed);
+      map.get(st.group).push({ member: m, status: st });
+    }
+    return order
+      .map(g => ({ ...g, items: map.get(g.key) }))
+      .filter(g => g.items.length > 0);
+  }
+
+  function computeCounts(sc) {
+    const c = { total: sc.members.length, attention: 0, blocked: 0, failed: 0, running: 0, submitted: 0, closed: 0, unbound: 0 };
+    for (const m of sc.members) {
+      const st = memberStatus(m, sc.closed);
+      if (st.key === 'blocked') { c.blocked++; c.attention++; }
+      else if (st.key === 'failed') { c.failed++; c.attention++; }
+      else if (st.key === 'running') c.running++;
+      else if (st.key === 'submitted') c.submitted++;
+      else if (st.key === 'closed') c.closed++;
+      else c.unbound++;
+    }
+    return c;
+  }
+
+  function summaryText(counts, closed) {
+    if (closed) return `${counts.total} 名成员 · 已关闭（只读）`;
+    const parts = [`${counts.total} 名成员`];
+    if (counts.blocked) parts.push(`${counts.blocked} 待审批`);
+    if (counts.failed) parts.push(`${counts.failed} 失败`);
+    if (counts.running) parts.push(`${counts.running} 进行中`);
+    if (counts.submitted) parts.push(`${counts.submitted} 待验收`);
+    if (counts.closed && counts.total <= 6) parts.push(`${counts.closed} 已结束`);
+    return parts.join(' · ');
+  }
+
+  function showToast(msg) {
+    state.toast = msg;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { state.toast = ''; render(); }, 3400);
+    render();
+  }
+
+  function openMember(m) {
+    const sc = getScenario();
+    if (sc.closed) {
+      showToast('团队已关闭，成员会话仅保留状态记录，不可打开对话。');
+      return;
+    }
+    if (!m.canRead) {
+      showToast(`无法打开「${m.name}」：${m.reason || '没有可绑定的原生会话'}`);
+      return;
+    }
+    state.activeMemberKey = m.key;
+    state.railOpen = true;
+    state.railView = 'member';
+    if (state.plan === 'A') state.drawerOpen = false;
+    render();
+  }
+
+  function switchScenario(key) {
+    state.scenario = key;
+    state.filter = 'all';
+    state.query = '';
+    state.endedOpen = SCENARIOS[key].members.length <= 20;
+    state.activeMemberKey = null;
+    if (state.plan === 'B') {
+      state.railOpen = true;
+      state.railView = 'team';
+    } else {
+      state.railOpen = false;
+      state.drawerOpen = key === '2' || key === '14';
+    }
+    render();
+  }
+
+  function switchPlan(plan) {
+    state.plan = plan;
+    state.filter = 'all';
+    state.query = '';
+    if (plan === 'B') {
+      state.drawerOpen = false;
+      state.railOpen = true;
+      state.railView = state.activeMemberKey ? 'member' : 'team';
+    } else {
+      if (state.railView === 'team') state.railOpen = false;
+      state.drawerOpen = !state.railOpen;
+    }
+    render();
+  }
+
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+  }
+
+  const ICONS = {
+    chevronUp: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`,
+    chevronRight: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+    chevronDown: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+    back: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`,
+    close: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+    search: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+    lock: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+    users: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+    panel: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>`,
+    terminal: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>`,
+    plus: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+    arrowUp: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`,
+    code: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>`,
+    brain: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M9.5 15a3.5 3.5 0 0 0 5 0"/></svg>`
+  };
+
+  function renderRosterContent(sc, groups, counts, mode) {
+    const showToolbar = sc.members.length > 6;
+    const isDenseGrid = mode === 'drawer' && sc.members.length > 6;
+    const q = state.query.trim().toLowerCase();
+
+    const filterDefs = [
+      { key: 'all', label: '全部', count: counts.total },
+      { key: 'attention', label: '需处理', count: counts.attention, warn: true },
+      { key: 'running', label: '进行中', count: counts.running },
+      { key: 'submitted', label: '待验收', count: counts.submitted },
+      { key: 'closed', label: '已结束', count: counts.closed },
+      { key: 'unbound', label: '未绑定', count: counts.unbound }
+    ].filter(f => f.key === 'all' || f.count > 0 || state.filter === f.key);
+
+    const visibleGroups = groups
+      .filter(g => state.filter === 'all' || g.key === state.filter)
+      .map(g => ({
+        ...g,
+        items: g.items.filter(({ member }) => {
+          if (!q) return true;
+          return `${member.name} ${member.role} ${member.key} ${member.level || ''}`.toLowerCase().includes(q);
+        })
+      }))
+      .filter(g => g.items.length > 0);
+
+    const toolbarHtml = showToolbar ? `
+      <div class="team-toolbar">
+        <div class="team-filter-pills" role="group" aria-label="按状态筛选成员">
+          ${filterDefs.map(f => `
+            <button type="button" class="filter-pill${f.warn ? ' is-warn' : ''}" data-filter="${f.key}" aria-pressed="${state.filter === f.key}">
+              ${f.label}<span class="fp-count tnum">${f.count}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="team-search-box" role="search">
+          <span style="color:var(--ink-faint);display:flex">${ICONS.search}</span>
+          <input id="team-search-input" type="search" placeholder="筛选成员或职责…" value="${esc(state.query)}" autocomplete="off" spellcheck="false" />
+          ${q ? `<button type="button" class="team-search-clear" data-clear-search aria-label="清除搜索">${ICONS.close}</button>` : ''}
+        </div>
+      </div>
+    ` : '';
+
+    const closedHtml = sc.closed ? `
+      <div class="team-closed-banner" role="status">${ICONS.lock}<span>团队已关闭 · 仅保留状态快照，不可继续打开或发送消息</span></div>
+    ` : '';
+
+    const groupsHtml = visibleGroups.length === 0
+      ? `<div class="empty-state">没有匹配的成员</div>`
+      : visibleGroups.map(g => {
+          const collapsible = g.key === 'closed' && sc.members.length > 20 && state.filter !== 'closed' && !q;
+          const expanded = collapsible ? state.endedOpen : true;
+          const showGroupHead = visibleGroups.length > 1 || collapsible || sc.members.length > 6;
+          const rowsHtml = g.items.map(({ member, status }) => {
+            const selected = state.railOpen && state.railView === 'member' && state.activeMemberKey === member.key;
+            const openable = member.canRead && !sc.closed;
+            const desc = (status.key === 'failed' || status.key === 'unbound') && member.reason ? member.reason : member.role;
+            const descCls = status.key === 'failed' ? 'is-error' : status.key === 'blocked' ? 'is-warn' : '';
+            const metaParts = [];
+            if (member.turn) metaParts.push(`第 ${member.turn} 轮`);
+            if (member.duration) metaParts.push(member.duration);
+            if (member.attempts > 1) metaParts.push(`第 ${member.attempts} 次尝试`);
+            const metaStr = metaParts.join(' · ');
+
+            if (isDenseGrid || mode === 'rail') {
+              return `
+                <button type="button" class="member-card-compact is-${status.key}${selected ? ' is-selected' : ''}" data-open-member="${esc(member.key)}" title="${esc(openable ? `打开 ${member.name} 的成员会话` : (member.reason || '不可打开'))}">
+                  <div class="mc-top">
+                    <span class="m-ava is-${status.key}" aria-hidden="true">${esc(member.name.slice(0, 1))}</span>
+                    <span class="m-name">${esc(member.name)}</span>
+                    ${member.level ? `<span class="m-tag">${esc(member.level)}</span>` : ''}
+                    <span class="m-status-badge is-${status.key}"><i class="chip-dot is-${status.key}"></i>${esc(status.label)}</span>
+                  </div>
+                  <div class="mc-bottom">
+                    <span class="m-role ${descCls}">${esc(desc)}</span>
+                    ${metaStr ? `<span class="m-meta-line tnum">${esc(metaStr)}</span>` : ''}
+                  </div>
+                </button>
+              `;
+            }
+
+            return `
+              <button type="button" class="member-row-wide is-${status.key}${selected ? ' is-selected' : ''}" data-open-member="${esc(member.key)}" title="${esc(openable ? `打开 ${member.name} 的成员会话` : (member.reason || '不可打开'))}">
+                <span class="m-ava is-${status.key}" aria-hidden="true">${esc(member.name.slice(0, 1))}</span>
+                <span class="m-main">
+                  <span class="m-title-line">
+                    <span class="m-name">${esc(member.name)}</span>
+                    ${member.level ? `<span class="m-tag">${esc(member.level)}</span>` : ''}
+                    ${member.model ? `<span class="m-model">${esc(member.model)}</span>` : ''}
+                  </span>
+                  <span class="m-role ${descCls}">${esc(desc)}</span>
+                </span>
+                <span class="m-right">
+                  <span class="m-status-badge is-${status.key}"><i class="chip-dot is-${status.key}"></i>${esc(status.label)}</span>
+                  ${metaStr ? `<span class="m-meta-line tnum">${esc(metaStr)}</span>` : ''}
+                </span>
+                <span class="m-open-hint" aria-hidden="true">${openable ? ICONS.chevronRight : ICONS.lock}</span>
+              </button>
+            `;
+          }).join('');
+
+          return `
+            <section class="team-group">
+              ${showGroupHead ? (collapsible
+                ? `<button type="button" class="team-group-head is-toggle" data-toggle-ended aria-expanded="${expanded}">
+                    <span>${g.label}</span><span class="team-group-cnt tnum">${g.items.length}</span>
+                    <span class="tg-caret">${expanded ? ICONS.chevronDown : ICONS.chevronRight}</span>
+                  </button>`
+                : `<div class="team-group-head"><span>${g.label}</span><span class="team-group-cnt tnum">${g.items.length}</span></div>`
+              ) : ''}
+              <div class="${isDenseGrid ? 'team-grid-dense' : 'team-list-wide'}" ${!expanded ? 'hidden' : ''}>
+                ${rowsHtml}
+              </div>
+            </section>
+          `;
+        }).join('');
+
+    return `${toolbarHtml}${closedHtml}<div class="team-roster-scroll">${groupsHtml}</div>`;
+  }
+
+  function renderPlanADock(sc, groups, counts) {
+    const prioritized = [...sc.members]
+      .map(m => ({ m, st: memberStatus(m, sc.closed) }))
+      .sort((a, b) => {
+        const rank = { blocked: 0, failed: 1, running: 2, submitted: 3, closed: 4, unbound: 5 };
+        return rank[a.st.key] - rank[b.st.key];
+      });
+
+    const showAllInline = sc.members.length <= 5;
+    const inlineItems = showAllInline ? prioritized : [];
+    const hiddenCount = showAllInline ? 0 : prioritized.length;
+
+    const chipsHtml = inlineItems.map(({ m, st }) => {
+      const selected = state.railOpen && state.railView === 'member' && state.activeMemberKey === m.key;
+      const meta = sc.closed ? '已结束' : (st.key === 'blocked' ? '待审批' : st.key === 'failed' ? '失败' : m.shortDur || st.label);
+      return `
+        <button type="button" class="member-chip is-${st.key}${selected ? ' is-selected' : ''}" data-open-member="${esc(m.key)}" title="${esc(m.name)} · ${esc(m.role)}">
+          <i class="chip-dot is-${st.key}"></i>
+          <span class="chip-name">${esc(m.name)}</span>
+          <span class="chip-meta tnum">${esc(meta)}</span>
+        </button>
+      `;
+    }).join('');
+
+    const summaryBadges = [];
+    if (!showAllInline) {
+      if (sc.closed) {
+        summaryBadges.push(`<span>已关闭（只读）</span>`);
+      } else {
+        if (counts.blocked) summaryBadges.push(`<span class="s-warn tnum">${counts.blocked} 待审批</span>`);
+        if (counts.failed) summaryBadges.push(`<span class="s-err tnum">${counts.failed} 失败</span>`);
+        if (counts.running) summaryBadges.push(`<span class="s-run tnum">${counts.running} 进行中</span>`);
+        if (counts.submitted) summaryBadges.push(`<span class="tnum">${counts.submitted} 待验收</span>`);
+        if (counts.closed) summaryBadges.push(`<span style="color:var(--ink-faint)" class="tnum">${counts.closed} 已结束</span>`);
+      }
+    }
+    const largeAvatarsHtml = !showAllInline ? `
+      <span class="topbar-team-avatars" aria-hidden="true">
+        ${prioritized.slice(0, 3).map(({ m, st }) => `<span class="topbar-team-ava is-${st.key}">${esc(m.name.slice(0, 1))}</span>`).join('')}
+      </span>
+    ` : '';
+
+    const drawerHtml = state.drawerOpen ? `
+      <div class="team-drawer" role="dialog" aria-label="团队名册">
+        <div class="team-drawer-head">
+          <div class="team-drawer-title-wrap">
+            <h2 class="team-drawer-title">${esc(sc.teamTitle)}</h2>
+            <span class="team-drawer-counts tnum">${esc(summaryText(counts, sc.closed))}</span>
+          </div>
+          <button type="button" class="team-drawer-close" data-close-drawer aria-label="收起团队名册">${ICONS.close}</button>
+        </div>
+        ${renderRosterContent(sc, groups, counts, 'drawer')}
+      </div>
+    ` : '';
+
+    return `
+      <div class="team-dock-wrap">
+        ${drawerHtml}
+        <div class="team-dock-bar${state.drawerOpen ? ' is-drawer-open' : ''}${counts.attention && !sc.closed ? ' has-attention' : ''}${sc.closed ? ' is-closed' : ''}">
+          <button type="button" class="team-dock-head" data-toggle-drawer title="${state.drawerOpen ? '收起团队名册' : '展开完整团队名册'}">
+            ${sc.closed ? ICONS.lock : ICONS.users}
+            <span>团队</span>
+            <span class="team-dock-badge tnum">${counts.total}</span>
+            <span class="team-dock-title">${esc(sc.teamTitle)}</span>
+          </button>
+          <span class="team-dock-sep" aria-hidden="true"></span>
+          <div class="team-dock-chips">
+            ${chipsHtml}
+            ${largeAvatarsHtml}
+            ${summaryBadges.length ? `<span class="team-dock-summary">${summaryBadges.join(' · ')}</span>` : ''}
+          </div>
+          <button type="button" class="team-dock-toggle" data-toggle-drawer aria-expanded="${state.drawerOpen}">
+            <span>${state.drawerOpen ? '收起' : (hiddenCount > 0 ? `查看全部 ${counts.total} 人` : '详情')}</span>
+            ${ICONS.chevronUp}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTopbarTeamTrigger(sc, counts) {
+    if (state.plan !== 'B') return '';
+    const topAvas = sc.members.slice(0, 3).map(m => {
+      const st = memberStatus(m, sc.closed);
+      return `<span class="topbar-team-ava is-${st.key}">${esc(m.name.slice(0, 1))}</span>`;
+    }).join('');
+    const parts = [];
+    if (sc.closed) parts.push('已关闭');
+    else {
+      if (counts.attention) parts.push(`${counts.attention} 待处理`);
+      if (counts.running) parts.push(`${counts.running} 进行中`);
+      if (counts.submitted) parts.push(`${counts.submitted} 待验收`);
+    }
+    const active = state.railOpen;
+    return `
+      <button type="button" class="topbar-team-btn${active ? ' is-active' : ''}${counts.attention && !sc.closed ? ' has-attention' : ''}" data-toggle-rail-team>
+        <span class="topbar-team-avatars">${topAvas}</span>
+        <strong>团队 ${counts.total}</strong>
+        ${parts.length ? `<span class="topbar-team-sep">·</span><span class="tnum">${parts.join(' · ')}</span>` : ''}
+      </button>
+    `;
+  }
+
+  function renderRightRail(sc, groups, counts) {
+    if (!state.railOpen) return '';
+
+    if (state.railView === 'member' && state.activeMemberKey) {
+      const member = sc.members.find(m => m.key === state.activeMemberKey);
+      if (member) {
+        const st = memberStatus(member, sc.closed);
+        const readableMembers = sc.members.filter(m => m.canRead);
+        const showStrip = readableMembers.length > 1 && readableMembers.length <= 14;
+        return `
+          <aside class="wb-rail" aria-label="成员会话">
+            <header class="member-panel-head">
+              <button type="button" class="mp-back-btn" data-rail-back title="返回团队列表">
+                ${ICONS.back}<span>团队</span>
+              </button>
+              <div class="mp-identity">
+                <div class="mp-title-row">
+                  <span class="mp-name">${esc(member.name)}</span>
+                  ${member.level ? `<span class="m-tag">${esc(member.level)}</span>` : ''}
+                  <span class="m-status-badge is-${st.key}" style="margin-left:auto"><i class="chip-dot is-${st.key}"></i>${esc(st.label)}</span>
+                </div>
+                <div class="mp-sub">${esc(member.role)}</div>
+              </div>
+              <button type="button" class="wb-icon-btn" data-close-rail aria-label="关闭右栏">${ICONS.close}</button>
+            </header>
+            ${showStrip ? `
+              <div class="mp-switcher-strip" aria-label="快速切换成员会话">
+                ${readableMembers.map(other => {
+                  const ost = memberStatus(other, sc.closed);
+                  return `
+                    <button type="button" class="mp-switch-pill${other.key === member.key ? ' is-active' : ''}" data-open-member="${esc(other.key)}">
+                      <i class="chip-dot is-${ost.key}"></i>
+                      <span>${esc(other.name)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+            <div class="mp-body">
+              <div class="mp-task-card">
+                <strong>分工职责 · 第 ${member.turn || 1} 轮${member.duration ? ` · ${member.duration}` : ''}</strong>
+                <div>${esc(member.role)}</div>
+              </div>
+              ${member.pendingApproval && !state.approvedKeys.has(member.key) ? `
+                <div class="mp-approval-card">
+                  <strong>需要你审批</strong>
+                  <div style="margin-top:3px">${esc(member.pendingApproval)}</div>
+                  <div class="mp-approval-actions">
+                    <button type="button" class="mp-btn-primary" data-approve-member="${esc(member.key)}">批准并继续</button>
+                    <button type="button" class="mp-btn-secondary" data-close-rail>稍后处理</button>
+                  </div>
+                </div>
+              ` : ''}
+              ${(member.log || []).map(item => item.kind === 'tool' ? `
+                <div class="cv-tool-row">
+                  <span style="color:var(--ink-faint)">${ICONS.code}</span>
+                  <span class="cv-tool-name">${esc(item.name)}</span>
+                  <span class="cv-tool-cmd">${esc(item.cmd)}</span>
+                  <span class="cv-tool-state">已完成</span>
+                </div>
+              ` : `<div class="cv-prose"><p>${esc(item.text)}</p></div>`).join('')}
+            </div>
+            <div class="mp-composer">
+              <div class="mp-composer-box">
+                <input id="member-msg-input" type="text" placeholder="向 ${esc(member.name)} 发送会话消息…" ${sc.closed ? 'disabled' : ''} />
+                <button type="button" class="cv-send-btn" style="width:26px;height:26px;background:var(--action)" aria-label="发送" ${sc.closed ? 'disabled' : ''}>${ICONS.arrowUp}</button>
+              </div>
+              <div class="mp-composer-note">此处直接操作该成员的原生会话，不自动推进 weeco 返工轮次。</div>
+            </div>
+          </aside>
+        `;
+      }
+    }
+
+    return `
+      <aside class="wb-rail" aria-label="团队面板">
+        <div class="rail-tabs-head">
+          <div class="rail-tabs" role="tablist">
+            <button type="button" class="rail-tab">文件</button>
+            <button type="button" class="rail-tab is-active" aria-selected="true">团队 <span class="rail-tab-cnt tnum">${counts.total}</span></button>
+            <button type="button" class="rail-tab">子代理 <span class="rail-tab-cnt tnum">0</span></button>
+          </div>
+          <button type="button" class="wb-icon-btn" data-close-rail aria-label="关闭右栏">${ICONS.close}</button>
+        </div>
+        <div class="rail-roster-head">
+          <h3>${esc(sc.teamTitle)}</h3>
+          <p class="tnum">${esc(summaryText(counts, sc.closed))}</p>
+        </div>
+        ${renderRosterContent(sc, groups, counts, 'rail')}
+      </aside>
+    `;
+  }
+
+  function render() {
+    const sc = getScenario();
+    const groups = computeGroups(sc);
+    const counts = computeCounts(sc);
+    const searchEl = document.getElementById('team-search-input');
+    const keepFocus = searchEl && document.activeElement === searchEl;
+    const selStart = keepFocus ? searchEl.selectionStart : null;
+
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      ${state.barHidden ? `<button type="button" class="proto-restore-btn" data-toggle-bar>显示原型切换栏</button>` : `
+      <div class="proto-bar">
+        <span class="proto-bar-tag"><i></i>Web 端团队重设计原型</span>
+        <span class="proto-seg-label">布局方案</span>
+        <div class="proto-seg" role="group" aria-label="切换方案">
+          <button type="button" data-plan="A" aria-pressed="${state.plan === 'A'}">方案 A（推荐）· 贴合输入框停靠条 + 同宽名册</button>
+          <button type="button" data-plan="B" aria-pressed="${state.plan === 'B'}">方案 B（备选）· 顶栏入口 + 右栏并排</button>
+        </div>
+        <span class="proto-seg-label">团队规模</span>
+        <div class="proto-seg" role="group" aria-label="切换场景">
+          ${Object.entries(SCENARIOS).map(([k, v]) => `
+            <button type="button" data-scenario="${k}" aria-pressed="${state.scenario === k}">${v.label}</button>
+          `).join('')}
+        </div>
+        <div class="proto-bar-right">
+          <button type="button" class="proto-ghost-btn" data-toggle-bar>纯净预览</button>
+        </div>
+      </div>`}
+
+      <header class="wb-header">
+        <div class="wb-title-group">
+          <h1 class="wb-title">全局监听命中效率与分组优先级优化</h1>
+          <span class="wb-branch">weeco/inline-case-tap</span>
+        </div>
+        <div class="wb-actions">
+          ${renderTopbarTeamTrigger(sc, counts)}
+          <button type="button" class="wb-icon-btn" title="新建分屏" aria-label="新建分屏">${ICONS.plus}</button>
+          <button type="button" class="wb-icon-btn" title="切换到命令行" aria-label="切换到命令行">${ICONS.terminal}</button>
+          <button type="button" class="wb-icon-btn${state.railOpen ? ' is-active' : ''}" data-toggle-rail title="切换工具面板" aria-label="切换工具面板">${ICONS.panel}</button>
+        </div>
+      </header>
+
+      <div class="wb-workspace">
+        <main class="wb-main">
+          <div class="cv-scroll-wrap">
+            <div class="cv-scroll">
+              <div class="cv-col">
+                <div class="cv-user-msg">按刚才对齐的方案启动团队，backend 负责 case 内置点击字段和执行器，frontend 负责编辑器开关和卡片预览，并行推进。</div>
+                <div class="cv-think-row">${ICONS.brain}<span>思考过程 ›</span></div>
+                <div class="cv-tool-row">
+                  <span style="color:var(--ink-faint)">${ICONS.code}</span>
+                  <span class="cv-tool-name">Bash</span>
+                  <span class="cv-tool-cmd">sed -n 1660,1740p internal/script/flow_exec.go &amp;&amp; grep -n "func (r *flowRunner) performWrite" internal/script/flow_exec.go</span>
+                  <span class="cv-tool-state">已完成</span>
+                </div>
+                <div class="cv-think-row">${ICONS.brain}<span>思考过程 ›</span></div>
+                <div class="cv-tool-row">
+                  <span style="color:var(--ink-faint)">${ICONS.code}</span>
+                  <span class="cv-tool-name">Bash</span>
+                  <span class="cv-tool-cmd">grep -rn "func (e *Engine) Tap\|KindPoint\|case KindPoint" internal/action/*.go | head -20</span>
+                  <span class="cv-tool-state">已完成</span>
+                </div>
+                <div class="cv-think-row">${ICONS.brain}<span>思考过程 ›</span></div>
+                <div class="cv-tool-row">
+                  <span style="color:var(--ink-faint)">${ICONS.code}</span>
+                  <span class="cv-tool-name">Bash</span>
+                  <span class="cv-tool-cmd">cd /Users/zhangyw/.herdr/worktrees/PocketRein/weeco-inline-case-tap &amp;&amp; weeco status 2&gt;&amp;1 | tail -8</span>
+                  <span class="cv-tool-state">已完成</span>
+                </div>
+                <div class="cv-tool-row">
+                  <span style="color:var(--ink-faint)">${ICONS.code}</span>
+                  <span class="cv-tool-name">Bash</span>
+                  <span class="cv-tool-cmd">cd /Users/zhangyw/.herdr/worktrees/PocketRein/weeco-inline-case-tap &amp;&amp; weeco status backend --wait --timeout 180</span>
+                  <span class="cv-tool-state ${sc.closed ? '' : 'is-running'}">${sc.closed ? '已完成' : '进行中'}</span>
+                </div>
+                <div class="cv-prose">
+                  <p>已拉起团队 <strong>${esc(sc.teamTitle)}</strong>（共 ${counts.total} 名成员）。${sc.closed ? '全部成员已验收结束，团队现已关闭。' : '你可以直接在下方团队条一键打开任意成员会话查看实时进度，或展开完整名册查看分工与状态。'}</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cv-rail" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span class="is-cur"></span>
+            </div>
+
+            ${!sc.closed ? `
+              <div class="cv-running-dock" ${state.plan === 'A' && state.drawerOpen ? 'style="opacity:0;pointer-events:none"' : ''}>
+                <div class="cv-running-pill">
+                  <i class="cv-running-dot"></i>
+                  <span>正在进行中</span>
+                  <span class="cv-running-time tnum">8:07</span>
+                  <button type="button" class="cv-stop-btn">■ 停止</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="cv-bottom">
+            <div class="cv-composer-stack">
+              ${state.plan === 'A' ? renderPlanADock(sc, groups, counts) : ''}
+              <form class="cv-composer${sc.closed ? ' is-disabled' : ''}" id="lead-composer">
+                <textarea id="lead-input" class="cv-composer-input" rows="2" placeholder="${sc.closed ? '团队已关闭（只读）' : '向 全局监听命中效率与分组优先级优化 发送消息，@ 引用文件或对话，/ 查看命令'}" ${sc.closed ? 'disabled' : ''}></textarea>
+                <div class="cv-composer-tools">
+                  <button type="button" class="wb-icon-btn" style="width:26px;height:26px" aria-label="添加附件">${ICONS.plus}</button>
+                  <button type="button" class="cv-model-pill">DeepSeek-V4.1-Flash · high ›</button>
+                  <button type="submit" class="cv-send-btn" aria-label="发送" disabled>${ICONS.arrowUp}</button>
+                </div>
+              </form>
+              <div class="cv-composer-hint">${sc.closed ? '当前团队已关闭，可切回其他规模场景体验交互。' : '正在处理，新消息会排队，可随时发送。'}</div>
+            </div>
+          </div>
+        </main>
+
+        ${renderRightRail(sc, groups, counts)}
+      </div>
+
+      ${state.toast ? `<div class="toast-notice" role="alert">${esc(state.toast)}</div>` : ''}
+    `;
+
+    if (keepFocus) {
+      const nextInput = document.getElementById('team-search-input');
+      if (nextInput) {
+        nextInput.focus();
+        if (selStart !== null) nextInput.setSelectionRange(selStart, selStart);
+      }
+    }
+  }
+
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.plan) { switchPlan(t.dataset.plan); return; }
+    if (t.dataset.scenario) { switchScenario(t.dataset.scenario); return; }
+    if (t.hasAttribute('data-toggle-bar')) { state.barHidden = !state.barHidden; render(); return; }
+    if (t.hasAttribute('data-toggle-drawer')) { state.drawerOpen = !state.drawerOpen; render(); return; }
+    if (t.hasAttribute('data-close-drawer')) { state.drawerOpen = false; render(); return; }
+    if (t.hasAttribute('data-toggle-rail-team')) {
+      if (state.railOpen && state.railView === 'team') state.railOpen = false;
+      else { state.railOpen = true; state.railView = 'team'; }
+      render();
+      return;
+    }
+    if (t.hasAttribute('data-toggle-rail')) {
+      state.railOpen = !state.railOpen;
+      if (state.railOpen && !state.activeMemberKey) state.railView = 'team';
+      render();
+      return;
+    }
+    if (t.hasAttribute('data-close-rail')) {
+      state.railOpen = false;
+      state.activeMemberKey = null;
+      render();
+      return;
+    }
+    if (t.hasAttribute('data-rail-back')) {
+      state.railView = 'team';
+      render();
+      return;
+    }
+    if (t.dataset.filter) {
+      state.filter = t.dataset.filter;
+      render();
+      return;
+    }
+    if (t.hasAttribute('data-clear-search')) {
+      state.query = '';
+      render();
+      document.getElementById('team-search-input')?.focus();
+      return;
+    }
+    if (t.hasAttribute('data-toggle-ended')) {
+      state.endedOpen = !state.endedOpen;
+      render();
+      return;
+    }
+    if (t.dataset.openMember) {
+      const m = getScenario().members.find(x => x.key === t.dataset.openMember);
+      if (m) openMember(m);
+      return;
+    }
+    if (t.dataset.approveMember) {
+      state.approvedKeys.add(t.dataset.approveMember);
+      render();
+      return;
+    }
+  });
+
+  document.addEventListener('input', e => {
+    if (e.target && e.target.id === 'team-search-input') {
+      state.query = e.target.value;
+      render();
+    }
+  });
+
+  document.addEventListener('submit', e => { e.preventDefault(); });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (state.drawerOpen) { state.drawerOpen = false; render(); }
+      else if (state.railOpen && state.railView === 'member') { state.railView = 'team'; render(); }
+      else if (state.railOpen) { state.railOpen = false; render(); }
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

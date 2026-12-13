@@ -17,11 +17,15 @@ export interface MemberPanelProps {
   onExit: () => void;
 }
 
-type MemberTone = 'running' | 'waiting' | 'submitted' | 'failed' | 'closed' | 'unknown';
+type MemberTone = 'running' | 'waiting' | 'submitted' | 'accepted' | 'rework' | 'failed' | 'closed' | 'unknown';
 
 /** One derived status: the weeco protocol state first, live terminal state second.
- * `submitted` never collapses into "done" — the member has reported, not been accepted. */
+ * `submitted` never collapses into "done" — the member has reported, not been accepted.
+ * A matching acceptance verdict is separate from the workflow state: pass still
+ * needs close, and fail needs rework. */
 function memberStatus(member: TeamMemberView, agent?: Agent): { text: string; tone: MemberTone } {
+  if (member.state === 'submitted' && member.acceptance === 'pass') return { text: '已验收（等待关闭）', tone: 'accepted' };
+  if (member.state === 'submitted' && member.acceptance === 'fail') return { text: '验收未通过（待返工）', tone: 'rework' };
   if (member.state === 'submitted') return { text: '已提交（等待验收）', tone: 'submitted' };
   if (member.state === 'failed') return { text: '运行失败', tone: 'failed' };
   if (member.state === 'closed') return { text: '已结束', tone: 'closed' };

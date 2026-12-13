@@ -52,6 +52,8 @@
 .team-cap-ava.is-blocked { color: #8a6420; background: #f8edda; }
 .team-cap-ava.is-failed { color: #9c5549; background: #f9eae5; }
 .team-cap-ava.is-submitted { color: #6f6f62; background: #f1f0e8; }
+.team-cap-ava.is-accepted { color: var(--color-accent-ink); background: #e8f1e9; }
+.team-cap-ava.is-rework { color: var(--color-danger); background: #f9eae5; }
 .team-cap-ava.is-closed { color: #87877b; background: #eeece4; }
 
 .team-cap-kicker { flex: none; color: #3b3b33; font-size: var(--text-base); font-weight: 620; letter-spacing: -.1px; }
@@ -239,6 +241,8 @@
 .team-row-ava.is-blocked { background: #f8edda; color: #8a6420; }
 .team-row-ava.is-failed { background: #f9eae5; color: #9c5549; }
 .team-row-ava.is-submitted { background: #f1f0e8; color: #747468; }
+.team-row-ava.is-accepted { background: #e8f1e9; color: var(--color-accent-ink); }
+.team-row-ava.is-rework { background: #f9eae5; color: var(--color-danger); }
 .team-row-ava.is-closed { background: #eeece4; color: #87877b; }
 .team-row-ava.is-unbound { background: #f2f1ea; color: #a09f93; }
 
@@ -275,6 +279,8 @@
 .team-row-status.is-blocked { color: var(--color-warning-ink); }
 .team-row-status.is-failed { color: var(--color-danger); }
 .team-row-status.is-submitted { color: #818176; }
+.team-row-status.is-accepted { color: var(--color-accent-ink); }
+.team-row-status.is-rework { color: var(--color-danger); }
 .team-row-status.is-closed { color: #9a998e; }
 .team-row-status.is-unbound { color: #a19f92; }
 .team-row-meta {

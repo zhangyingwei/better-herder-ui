@@ -1,14 +1,17 @@
 /**
  * Pure transcript parsing pieces shared by every Agent adapter.
  *
- * Nothing here touches the filesystem, Herdr or the transcript reader: adapters receive
- * already-decoded rows and return normalized messages. That keeps `server/transcripts.ts`
- * limited to discovery, validation, reading, caching, paging and child-file IO.
+ * Parsing never reads the filesystem: adapters receive already-decoded rows and return
+ * normalized messages. The only file-system contact is `sameCwd`/`sameCwdOrInside`,
+ * which resolve symlinks only after a literal comparison fails (macOS `/tmp` and
+ * `/private/tmp` name one directory but are spelled differently). That keeps
+ * `server/transcripts.ts` limited to discovery, validation, reading, caching, paging
+ * and child-file IO.
  */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { FileChange, InteractionOption, InteractionQuestion, Message, MessageBlock } from '../../../shared/types.js';
 import { capChange, changeFromApplyPatch, changeFromTool, changeFromUnified, normalizeHunks } from '../../diff.js';
-import { samePath } from '../../native-path.js';
+import { canonicalPathSync, sameRealPath } from '../../native-path.js';
 import type { BackgroundTaskEvent, TranscriptInput } from '../../transcripts.js';
 import type { AgentPrompt, AgentPromptOption, AgentPromptQuestion } from '../types.js';
 
@@ -59,13 +62,16 @@ export function timestamp(value: unknown): string {
 }
 
 export function sameCwd(value: unknown, cwd: string): boolean {
-  return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && samePath(resolve(value), resolve(cwd));
+  return typeof value === 'string' && isAbsolute(value) && !value.includes('\0') && sameRealPath(resolve(value), resolve(cwd));
 }
 
 /** Claude records the cwd of each entry, so an Agent that ran `cd` inside the project must stay readable. */
 export function sameCwdOrInside(value: unknown, cwd: string): boolean {
   if (typeof value !== 'string' || !isAbsolute(value) || value.includes('\0')) return false;
-  return within(resolve(cwd), resolve(value));
+  const root = resolve(cwd), target = resolve(value);
+  // A symlinked project may be recorded as either spelling; compare the real directories too.
+  return within(root, target) || within(canonicalPathSync(root), canonicalPathSync(target));
+
 }
 
 export function argumentsOf(value: unknown): Wire {

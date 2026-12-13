@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import type { TranscriptInput } from '../../transcripts.js';
 import { TranscriptError, type RecordLine } from '../shared/transcript.js';
@@ -175,4 +177,17 @@ test('a subagent file is parsed through its own path without the parent id', () 
   assert.deepEqual(parsed.messages.map(message => message.role), ['user', 'assistant']);
   assert.equal(parsed.active, false);
   assert.equal(parsed.reasoning, 'medium');
+});
+
+test('a symlinked cwd spelling still matches the canonical Agent cwd', t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-omp-parse-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const real = join(base, 'project');
+  const link = join(base, 'linked-project');
+  mkdirSync(real);
+  try { symlinkSync(real, link, 'dir'); } catch { t.skip('symlinks are not available'); return; }
+  // OMP records the logical path the terminal was started with; Herdr reports the real one.
+  const parsed = parseOmpTranscript(rows('session.jsonl', { [CWD]: link }), inputOf({ cwd: real }));
+  assert.deepEqual(parsed.messages.map(message => message.role), ['user', 'assistant', 'assistant']);
+  assert.equal(parsed.model, 'magpie/deepseek/deepseek-flash');
 });

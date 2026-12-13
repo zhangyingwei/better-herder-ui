@@ -207,6 +207,26 @@ test('unfinished workflow states disable sending with a reason', async t => {
   assert.match(byKey.get('submitted')!.reason ?? '', /等待验收/);
 });
 
+test('a matching acceptance verdict is exposed, but a stale one is not', async t => {
+  const root = await fixture(t);
+  const member = agent(MEMBER_PANE, 'w1:t2', MEMBER, { status: 'running' });
+  await writeRun(root, 'r-test', run({
+    accepted: { kind: 'claude', session: MEMBER, state: 'submitted', turn: 2, revision: 3, verdict: 'pass', accepted_turn: 2, accepted_revision: 3, accepted_at: '2026-11-20T03:00:00.000Z' },
+    rework: { kind: 'claude', session: MEMBER, state: 'submitted', turn: 2, revision: 1, verdict: 'fail', accepted_turn: 2, accepted_revision: 1, accepted_at: '2026-11-20T03:00:00.000Z' },
+    stale: { kind: 'claude', session: MEMBER, state: 'submitted', turn: 3, revision: 1, verdict: 'pass', accepted_turn: 2, accepted_revision: 1, accepted_at: '2026-11-20T03:00:00.000Z' },
+    pending: { kind: 'claude', session: MEMBER, state: 'submitted', turn: 1, revision: 1 },
+  }));
+  const team = await discoverTeam(leadAgent, snapshot([leadAgent, member]), root);
+  const byKey = new Map(team!.members.map(item => [item.key, item]));
+  assert.equal(byKey.get('accepted')!.acceptance, 'pass');
+  assert.match(byKey.get('accepted')!.reason ?? '', /等待关闭/);
+  assert.equal(byKey.get('rework')!.acceptance, 'fail');
+  assert.match(byKey.get('rework')!.reason ?? '', /返工/);
+  assert.equal(byKey.get('stale')!.acceptance, undefined);
+  assert.match(byKey.get('stale')!.reason ?? '', /等待验收/);
+  assert.equal(byKey.get('pending')!.acceptance, undefined);
+});
+
 test('a member waiting for input or queueing is not sendable', async t => {
   const root = await fixture(t);
   const pending = agent('w1:p2', 'w1:t2', MEMBER, { status: 'running', pendingInput: {} });

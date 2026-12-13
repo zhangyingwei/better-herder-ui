@@ -148,6 +148,8 @@ export interface RuntimeInfo { name: string; version: string; status: string; de
 export interface PendingMessage { id: string; agentId: string; panelId: string; text: string; contexts: string[]; state: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'error' | 'typed_not_submitted'; error?: string; draft?: string; blockedBy?: string; /** The terminal frame this failed send could not read; the person resolves it with keys. */ terminal?: string; createdAt: string }
 /** A weeco member as recorded in run.json, resolved against the live Herdr snapshot. */
 export type TeamMemberState = 'running' | 'submitted' | 'failed' | 'closed' | 'unknown';
+/** A matching acceptance verdict for the member's current turn and report revision. */
+export type TeamMemberAcceptance = 'pass' | 'fail';
 export type TeamMemberIdentity = 'session' | 'pane-only' | 'mismatch' | 'none';
 export interface TeamMemberView {
   key: string;
@@ -161,6 +163,8 @@ export interface TeamMemberView {
   state: TeamMemberState;
   turn?: number;
   attempts?: number;
+  /** Present only when the recorded verdict matches the current turn and revision. */
+  acceptance?: TeamMemberAcceptance;
   live: boolean;
   /** Only `session` proves this live Agent is the member; pane ids are reused. */
   identity: TeamMemberIdentity;

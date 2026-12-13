@@ -111,6 +111,10 @@
 .member-panel-status.is-waiting > i { background: var(--color-warning-dot); }
 .member-panel-status.is-submitted { color: var(--color-warning-ink); }
 .member-panel-status.is-submitted > i { background: var(--color-warning-dot); }
+.member-panel-status.is-accepted { color: var(--color-accent-ink); }
+.member-panel-status.is-accepted > i { background: var(--color-accent); }
+.member-panel-status.is-rework { color: var(--color-danger); }
+.member-panel-status.is-rework > i { background: var(--color-danger); }
 .member-panel-status.is-failed { color: var(--color-danger); }
 .member-panel-status.is-failed > i { background: var(--color-danger); }
 .member-panel-status.is-closed,

@@ -458,6 +458,63 @@ test('the 40-member roster is complete and search finds member 39', () => {
   assert.equal(found[0].members[0].key, 'member-39');
 });
 
+test('accepted members leave the pending-acceptance count, and a failed acceptance needs rework', () => {
+  const at = '2026-11-20T09:20:00.000Z';
+  const ended = '2026-11-20T10:00:00.000Z';
+  const team = teamView([
+    memberView({ key: 'waiting', name: '待验收', state: 'submitted', startedAt: at }),
+    memberView({ key: 'accepted', name: '已验收', state: 'submitted', acceptance: 'pass', startedAt: at, endedAt: ended }),
+    memberView({ key: 'rework', name: '待返工', state: 'submitted', acceptance: 'fail', startedAt: at, endedAt: ended }),
+  ]);
+  const counts = teamCounts(team);
+  assert.equal(counts.submitted, 1);
+  assert.equal(counts.accepted, 1);
+  assert.equal(counts.rework, 1);
+  assert.equal(counts.attention, 1);
+  assert.deepEqual(teamGroups(team).map(group => group.key), ['attention', 'submitted', 'accepted']);
+  const byKey = new Map(team.members.map(member => [member.key, member]));
+  assert.equal(teamMemberStatus(byKey.get('waiting')!).key, 'submitted');
+  assert.equal(teamMemberStatus(byKey.get('accepted')!).key, 'accepted');
+  assert.equal(teamMemberStatus(byKey.get('accepted')!).label, '已验收（等待关闭）');
+  assert.equal(teamMemberStatus(byKey.get('rework')!).key, 'rework');
+  assert.equal(teamMemberStatus(byKey.get('rework')!).label, '验收未通过（待返工）');
+});
+
+test('the capsule renders accepted members as waiting to close, not waiting for acceptance', async () => {
+  const TeamCapsuleBody = await component('TeamCapsuleBody');
+  const at = '2026-11-20T09:20:00.000Z';
+  const team = teamView([
+    memberView({ key: 'waiting', name: '待验收', state: 'submitted', startedAt: at }),
+    memberView({ key: 'accepted', name: '已验收', state: 'submitted', acceptance: 'pass', startedAt: at, endedAt: '2026-11-20T10:00:00.000Z' }),
+  ]);
+  const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {
+    team,
+    mobile: false,
+    onOpenMember: () => {},
+    onUnavailable: () => {},
+  }));
+  assert.match(html, /1 待验收/);
+  assert.match(html, /1 待关闭/);
+  assert.match(html, /已验收（等待关闭）/);
+  assert.match(html, /data-state="accepted"/);
+});
+
+test('MemberPanel distinguishes accepted-pending-close from rework', async () => {
+  const MemberPanel = await component('MemberPanel');
+  for (const [acceptance, expected] of [['pass', '已验收（等待关闭）'], ['fail', '验收未通过（待返工）']] as const) {
+    const member = memberView({ state: 'submitted', acceptance, startedAt: '2026-11-20T01:00:00.000Z', endedAt: '2026-11-20T02:30:00.000Z' });
+    const html = renderToStaticMarkup(createElement(MemberPanel as never, {
+      team: teamView([member]),
+      member,
+      conversation: {},
+      mobile: false,
+      onExit: () => {},
+    }));
+    assert.match(html, new RegExp(expected));
+    assert.equal(html.includes('已提交（等待验收）'), false);
+  }
+});
+
 test('the capsule body renders all 14 rows, the submitted wording and the unbound reason', async () => {
   const TeamCapsuleBody = await component('TeamCapsuleBody');
   const html = renderToStaticMarkup(createElement(TeamCapsuleBody as never, {

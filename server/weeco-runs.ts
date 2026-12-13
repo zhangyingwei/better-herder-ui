@@ -21,7 +21,11 @@ interface WeecoMemberRecord {
   effort?: unknown;
   state?: unknown;
   turn?: unknown;
+  revision?: unknown;
   attempts?: unknown;
+  verdict?: unknown;
+  accepted_turn?: unknown;
+  accepted_revision?: unknown;
   accepted_at?: unknown;
 }
 interface WeecoRunRecord {
@@ -188,6 +192,17 @@ function memberView(
   const startedAt = isoValue(attempts[0]?.at);
   const lastActivityAt = isoValue(attempts[attempts.length - 1]?.at);
   const acceptedAt = isoValue(member.accepted_at);
+  const turn = positiveInt(member.turn);
+  const revision = positiveInt(member.revision);
+  const verdict = stringValue(member.verdict).toLowerCase();
+  const acceptedTurn = positiveInt(member.accepted_turn);
+  const acceptedRevision = positiveInt(member.accepted_revision);
+  // A verdict only describes the current report. A later report or turn makes
+  // it stale; the member is waiting for a fresh acceptance again.
+  const acceptance = state === 'submitted' && turn !== undefined && turn > 0 && revision !== undefined
+    && acceptedTurn === turn && acceptedRevision === revision && (verdict === 'pass' || verdict === 'fail')
+    ? verdict
+    : undefined;
   let reason: string | undefined;
   if (!canRead) {
     if (!session) reason = 'weeco 未记录这个成员的会话，无法绑定';
@@ -195,7 +210,11 @@ function memberView(
     else if (identity === 'none') reason = '找不到这个成员的实时 Agent';
   } else if (!canSend) {
     if (closed) reason = '团队已结束';
-    else if (state !== 'running') reason = state === 'submitted' ? '成员已提交，等待验收' : state === 'failed' ? '成员运行失败' : state === 'closed' ? '成员已结束' : '成员状态未知';
+    else if (state === 'submitted') {
+      reason = acceptance === 'pass' ? '成员已验收，等待关闭' : acceptance === 'fail' ? '验收未通过，等待返工' : '成员已提交，等待验收';
+    } else if (state === 'failed') reason = '成员运行失败';
+    else if (state === 'closed') reason = '成员已结束';
+    else if (state !== 'running') reason = '成员状态未知';
     else if (blocked) reason = '成员正在等待审批或回答';
     else if (matched?.inputReady === false) reason = '成员暂时不能接收消息';
   }
@@ -208,7 +227,8 @@ function memberView(
     ...(stringValue(member.model) ? { model: stringValue(member.model) } : {}),
     ...(stringValue(member.effort) ? { effort: stringValue(member.effort) } : {}),
     state,
-    ...(positiveInt(member.turn) !== undefined ? { turn: positiveInt(member.turn) } : {}),
+    ...(turn !== undefined ? { turn } : {}),
+    ...(acceptance ? { acceptance } : {}),
     ...(attempts.length ? { attempts: attempts.length } : {}),
     live: Boolean(liveAgent),
     identity,

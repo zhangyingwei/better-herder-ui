@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { isAbsolutePath, samePath } from './native-path.js';
+import { isAbsolutePath, sameRealPath } from './native-path.js';
 import { ompTranscriptRoot } from './transcripts.js';
 
 /**
@@ -199,7 +199,7 @@ export function createOmpSessionIndex(root?: string, options: OmpSessionIndexOpt
       const target = resolve(cwd);
       let all: OmpSessionHit[];
       try { all = (await scan()).hits; } catch { return undefined; }
-      const candidates = all.filter(hit => !known.has(hit.id.toLowerCase()) && !known.has(hit.path.toLowerCase()) && samePath(hit.cwd, target));
+      const candidates = all.filter(hit => !known.has(hit.id.toLowerCase()) && !known.has(hit.path.toLowerCase()) && sameRealPath(hit.cwd, target));
       const wanted = normalizeOmpTitle(title);
       if (wanted) {
         // The pane title is the OMP session title; the newest one wins when a cwd reused it.

@@ -36,6 +36,7 @@ const FILTERS: Array<{ key: TeamFilter; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'attention', label: '待处理' },
   { key: 'submitted', label: '待验收' },
+  { key: 'accepted', label: '待关闭' },
   { key: 'closed', label: '已结束' },
 ];
 
@@ -70,7 +71,7 @@ export function TeamCapsule({ team, onOpenMember, onUnavailable }: TeamCapsulePr
   const counts = useMemo(() => teamCounts(team), [team]);
   const summary = useMemo(() => teamCapsuleSummary(counts), [counts]);
   const avatars = useMemo(() => {
-    const rank: Record<string, number> = { blocked: 0, failed: 0, running: 1, submitted: 2, closed: 3, unknown: 4, unbound: 5 };
+    const rank: Record<string, number> = { blocked: 0, failed: 0, rework: 0, running: 1, submitted: 2, accepted: 2, closed: 3, unknown: 4, unbound: 5 };
     return [...team.members]
       .filter(isMemberBound)
       .sort((left, right) => rank[teamMemberStatus(left, team.closed).key] - rank[teamMemberStatus(right, team.closed).key])

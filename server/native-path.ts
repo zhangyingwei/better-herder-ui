@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 
@@ -45,3 +46,30 @@ export function samePath(a: string, b: string, windows = isWindowsPlatform()): b
   const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   return normalize(a) === normalize(b);
 }
+
+/**
+ * A path's canonical spelling: symlinks resolved when the path exists. A removed or
+ * not-yet-created path keeps its spelling, so callers can still compare it literally;
+ * the failed resolution is not cached because the path may exist on a later call.
+ * Successful results are memoized because a session parser may compare the same cwd
+ * once per row; the bound keeps an adversarial log from growing the map without limit.
+ */
+const canonicalPaths = new Map<string, string>();
+export function canonicalPathSync(value: string): string {
+  const cached = canonicalPaths.get(value);
+  if (cached !== undefined) return cached;
+  let canonical: string;
+  try { canonical = restoreWindowsRoot(realpathSync(value)); } catch { return value; }
+  if (canonicalPaths.size >= 256) canonicalPaths.clear();
+  canonicalPaths.set(value, canonical);
+  return canonical;
+}
+
+/**
+ * Path identity that also follows symlinks: `/tmp/x` and `/private/tmp/x` name one
+ * directory on macOS even though the spellings differ.
+ */
+export function sameRealPath(a: string, b: string, windows = isWindowsPlatform()): boolean {
+  return samePath(a, b, windows) || samePath(canonicalPathSync(a), canonicalPathSync(b), windows);
+}
+
