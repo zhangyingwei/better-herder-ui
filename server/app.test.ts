@@ -2,6 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { execFileSync } from 'node:child_process';
+import { setImmediate as immediate } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,7 +19,15 @@ import { canonicalRoots } from './trust.js';
 import { PushService } from './push.js';
 import { projectIdForPath, type HerdrPane, type HerdrTransport, type NativeSnapshot } from './herdr-service.js';
 import type { Agent, AgentCapability, AgentPrompt, ArchivedProject, LocationsResponse, Message, Panel, Project, Session, SlashCommand, Snapshot, StateEvent } from '../shared/types.js';
-import { TerminalPaneSessions } from './terminal-sessions.js';
+import { TerminalPaneSessions, type TerminalClient } from './terminal-sessions.js';
+import {
+  decodeBinaryTerminalOutput,
+  encodeBinaryTerminalOutput,
+  TERMINAL_BINARY_OUTPUT_TAG,
+  type TerminalCapabilities,
+  type TerminalGrid,
+} from '../shared/terminal-pane.js';
+import type { TerminalScrollRequest } from '../shared/terminal-scroll.js';
 import { codexTerminalPrompt } from './agents/codex/prompt.js';
 import { piTrustPrompt } from './agents/pi/prompt.js';
 import { applyEvent } from '../src/state.js';
@@ -56,6 +65,13 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
   closeCalls = 0;
   calls: Rpc[] = [];
   output = new Map<string, string>();
+  /** Terminal scroll fixtures for `pane.get` / `pane.scroll`, keyed by pane id. */
+  terminalScrolls = new Map<string, { offset_from_bottom: number; max_offset_from_bottom: number; viewport_rows: number }>();
+  terminalScrollErrors = new Map<string, Error>();
+  /** Failures applied only to `pane.scroll`, so a test can keep `pane.get` healthy. */
+  terminalScrollWriteErrors = new Map<string, Error>();
+  /** Holds a `pane.get` read so a test can prove scroll ordering around the initial state. */
+  terminalScrollGate?: () => Promise<void>;
   onStart?: (params: Record<string, unknown>) => void | Promise<void>;
   /** Test-only gate at the start of workspace.create; tests can hold a restore mid-flight. */
   onCreate?: (params: Record<string, unknown>) => void | Promise<void>;
@@ -96,6 +112,26 @@ class FakeHerdr extends EventEmitter implements HerdrTransport {
         break;
       }
       case 'pane.list': result = { panes: this.native.panes.map(pane => ({ pane_id: pane.pane_id })) }; break;
+      case 'pane.get': {
+        const paneId = String(params.pane_id);
+        await this.terminalScrollGate?.();
+        const failure = this.terminalScrollErrors.get(paneId);
+        if (failure) throw failure;
+        const pane = this.native.panes.find(item => item.pane_id === paneId);
+        const scroll = this.terminalScrolls.get(paneId);
+        result = { type: 'pane_info', pane: { pane_id: paneId, ...(pane?.agent ? { agent: pane.agent } : {}), scroll: scroll ? { ...scroll } : null } };
+        break;
+      }
+      case 'pane.scroll': {
+        const paneId = String(params.pane_id);
+        const failure = this.terminalScrollWriteErrors.get(paneId) ?? this.terminalScrollErrors.get(paneId);
+        if (failure) throw failure;
+        const scroll = this.terminalScrolls.get(paneId);
+        assert.ok(scroll, 'pane.scroll must address a pane with a configured scroll fixture');
+        scroll.offset_from_bottom = Number(params.offset_from_bottom);
+        result = { type: 'pane_info', pane: { pane_id: paneId, scroll: { ...scroll } } };
+        break;
+      }
       case 'workspace.create': {
         await this.onCreate?.(params);
         const suffix = ++this.serial, workspace: NativeSnapshot['workspaces'][number] = { workspace_id: `herdr-workspace-created-${suffix}`, label: String(params.label), active_tab_id: `herdr-tab-created-${suffix}` };
@@ -3854,6 +3890,276 @@ test('an Agent pane can mint a terminal ticket for its own CLI', async t => {
   assert.equal(ticket.statusCode, 200, ticket.body);
   assert.match(ticket.json().ticket, /^[0-9a-f]{48}$/);
   assert.equal((await f.call('POST', '/api/panes/herdr-pane-missing/terminal-ticket', {})).statusCode, 404);
+});
+
+interface TerminalWsFrame {
+  kind: string;
+  id?: number;
+  sessionId?: string;
+  capabilities?: unknown;
+  state?: { mode?: string; offsetFromBottom?: number };
+  message?: string;
+  statusCode?: number;
+}
+
+/** Open one pane's terminal WebSocket through its ticket; frames are collected in order. */
+async function openTerminal(f: Awaited<ReturnType<typeof setup>>, paneId: string) {
+  if (!f.server.app.server.listening) await f.server.app.listen({ host: '127.0.0.1', port: 0 });
+  const address = f.server.app.server.address();
+  assert.ok(address && typeof address === 'object', 'the app must listen on a real port');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const ticket = await f.call('POST', `/api/panes/${encodeURIComponent(paneId)}/terminal-ticket`, {});
+  assert.equal(ticket.statusCode, 200, ticket.body);
+  const peer = f.socket(`ws://127.0.0.1:${address.port}/api/panes/${encodeURIComponent(paneId)}/terminal?ticket=${ticket.json().ticket as string}`, origin);
+  const frames: TerminalWsFrame[] = [];
+  const binary: Buffer[] = [];
+  peer.on('message', (data, isBinary) => {
+    if (!isBinary) { frames.push(JSON.parse(String(data)) as TerminalWsFrame); return; }
+    binary.push(Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data));
+  });
+  await once(peer, 'open');
+  return { peer, frames, binary, send: (frame: Record<string, unknown>) => peer.send(JSON.stringify(frame)) };
+}
+
+/** Replace the shared controller so the WS layer can be tested without spawning Herdr. */
+function stubTerminalAttach(t: TestContext, answer: (client: TerminalClient, capabilities?: TerminalCapabilities) => void) {
+  return t.mock.method(TerminalPaneSessions.prototype, 'attach', async (paneId: string, client: TerminalClient, _viewport: TerminalGrid, capabilities?: TerminalCapabilities) => {
+    answer(client, capabilities);
+    return { handle: () => undefined } as never;
+  });
+}
+
+test('terminal WS forwards capabilities and sends an initial scroll state without touching HTTP scroll', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 });
+  const attach = stubTerminalAttach(t, (client, capabilities) => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '', ...(capabilities ? { capabilities } : {}) });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true, binaryOutput: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state'), 'the initial scroll state');
+    const attached = ws.frames.find(frame => frame.kind === 'attached');
+    assert.ok(attached, 'the client must still receive attached');
+    assert.deepEqual(attached.capabilities, { wsScroll: true, binaryOutput: true }, 'the attached frame echoes the negotiated channels');
+    assert.deepEqual(attach.mock.calls[0]?.arguments[3], { wsScroll: true, binaryOutput: true }, 'the app forwards the parsed capabilities to the session');
+    const initial = ws.frames.find(frame => frame.kind === 'scroll_state');
+    assert.ok(initial, 'the connection learns its initial scroll state');
+    assert.equal(initial.id, undefined, 'the initial state is unsolicited');
+    assert.equal(initial.state?.mode, 'application', 'zero host history is still a scrollable application');
+    const http = await f.call('GET', `/api/panes/${encodeURIComponent(A1)}/terminal-scroll`);
+    assert.equal(http.statusCode, 200, 'the HTTP scroll route keeps its own behavior');
+    assert.deepEqual(http.json(), { mode: 'application', offsetFromBottom: 0, maxOffsetFromBottom: 0, viewportRows: 24, applicationInput: 'herdr' },
+      'HTTP and WS read the same truthful state');
+  } finally { ws.peer.close(); }
+});
+
+test('WS scroll frames run serially in arrival order and answer by request id', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 });
+  stubTerminalAttach(t, client => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const releases = new EventEmitter();
+  const gates: (() => void)[] = [];
+  const started: number[] = [];
+  t.mock.method(TerminalPaneSessions.prototype, 'scroll', async (_paneId: string, request: TerminalScrollRequest) => {
+    started.push(request.lines);
+    const released = once(releases, 'release');
+    gates.push(() => { releases.emit('release'); });
+    await released;
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state'), 'the initial state warms the application cache');
+    ws.send({ kind: 'scroll', id: 1, lines: -1 });
+    ws.send({ kind: 'scroll', id: 2, lines: -2 });
+    await waitUntil(() => started.length === 1, 'the first scroll starts');
+    await immediate();
+    assert.deepEqual(started, [-1], 'the second gesture must wait for the first to finish');
+    assert.equal(gates.length, 1, 'only one scroll is in flight at a time');
+    gates.shift()!();
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state' && frame.id === 1), 'the first answer');
+    await waitUntil(() => started.length === 2, 'the second gesture starts only after the first answer');
+    gates.shift()!();
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state' && frame.id === 2), 'the second answer');
+    assert.deepEqual(started, [-1, -2], 'arrival order is preserved');
+    const answered = ws.frames.filter(frame => frame.kind === 'scroll_state' && frame.id !== undefined).map(frame => frame.id);
+    assert.deepEqual(answered, [1, 2], 'answers keep the request ids in order');
+    assert.equal(ws.frames.filter(frame => frame.kind === 'scroll_state' && frame.id === 1)[0]?.state?.mode, 'application',
+      'each answer carries the confirming state');
+  } finally { ws.peer.close(); }
+});
+
+test('WS scroll and scroll_sync answer with a state or a diagnosable error', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 });
+  stubTerminalAttach(t, client => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state'), 'the initial state');
+    ws.send({ kind: 'scroll', id: 7, lines: -2 });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state' && frame.id === 7), 'the scroll answer');
+    const moved = ws.frames.find(frame => frame.kind === 'scroll_state' && frame.id === 7);
+    assert.equal(moved?.state?.mode, 'history', 'native history keeps its mode');
+    assert.equal(moved?.state?.offsetFromBottom, 12, 'the answer is Herdr\'s confirmed offset');
+
+    f.herdr.terminalScrollWriteErrors.set(A1, new HerdrClientError('timeout', 'Herdr pane.scroll timed out'));
+    ws.send({ kind: 'scroll', id: 8, lines: -1 });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_error' && frame.id === 8), 'the scroll error');
+    const failure = ws.frames.find(frame => frame.kind === 'scroll_error' && frame.id === 8);
+    assert.equal(failure?.statusCode, 502, 'an unconfirmed upstream write is a bad gateway');
+    assert.match(failure?.message ?? '', /未确认|未重试/, 'the error stays diagnosable');
+
+    f.herdr.terminalScrollWriteErrors.delete(A1);
+    ws.send({ kind: 'scroll_sync', id: 9 });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state' && frame.id === 9), 'the sync answer');
+    const synced = ws.frames.find(frame => frame.kind === 'scroll_state' && frame.id === 9);
+    assert.equal(synced?.state?.offsetFromBottom, 12, 'scroll_sync reports the latest confirmed position');
+    const before = ws.frames.filter(frame => frame.kind === 'scroll_state').length;
+    ws.send({ kind: 'scroll_sync' });
+    await waitUntil(() => ws.frames.filter(frame => frame.kind === 'scroll_state').length > before, 'the id-less sync answer');
+    const unsolicited = ws.frames.filter(frame => frame.kind === 'scroll_state').at(-1);
+    assert.equal(unsolicited?.id, undefined, 'a sync without an id answers without one');
+  } finally { ws.peer.close(); }
+});
+
+test('a failed initial scroll read is an error frame, not a dead terminal socket', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrollErrors.set(A1, new HerdrClientError('timeout', 'Herdr pane.get timed out'));
+  stubTerminalAttach(t, client => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_error'), 'the initial scroll error');
+    const failure = ws.frames.find(frame => frame.kind === 'scroll_error');
+    assert.equal(failure?.statusCode, 502, 'a read failure is reported with its status');
+    assert.equal(failure?.id, undefined, 'the failed initial read has no request id');
+    f.herdr.terminalScrollErrors.delete(A1);
+    f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 1, max_offset_from_bottom: 10, viewport_rows: 24 });
+    ws.send({ kind: 'scroll_sync', id: 4 });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state' && frame.id === 4), 'the socket still serves scroll frames');
+  } finally { ws.peer.close(); }
+});
+
+test('WS binary output sends raw tagged frames for a negotiated client', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  let captured: TerminalClient | undefined;
+  stubTerminalAttach(t, client => {
+    captured = client;
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { binaryOutput: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'attached'), 'the attached frame');
+    assert.ok(captured, 'the app must hand the WS client a binary sink');
+    const payload = Buffer.from('你好\x1b[0m', 'utf8');
+    captured.sendBinary?.(encodeBinaryTerminalOutput(payload));
+    await waitUntil(() => ws.binary.length === 1, 'one binary output frame');
+    assert.equal(ws.binary[0]![0], TERMINAL_BINARY_OUTPUT_TAG, 'the frame is tagged as terminal output');
+    assert.deepEqual(decodeBinaryTerminalOutput(ws.binary[0]!), payload, 'the raw UTF-8 bytes survive without JSON escaping');
+    captured.send({ kind: 'output', data: 'text' });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'output'), 'JSON frames stay text');
+    assert.equal(ws.binary.length, 1, 'control frames are never sent as binary');
+  } finally { ws.peer.close(); }
+});
+
+test('an old client without capabilities keeps JSON output and gets no unsolicited scroll state', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 5, max_offset_from_bottom: 50, viewport_rows: 24 });
+  let captured: TerminalClient | undefined;
+  const attach = stubTerminalAttach(t, client => {
+    captured = client;
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'attached'), 'the attached frame');
+    await immediate();
+    await immediate();
+    assert.equal(attach.mock.calls[0]?.arguments[3], undefined, 'no capabilities means no negotiated channel');
+    assert.equal('capabilities' in (ws.frames.find(frame => frame.kind === 'attached') ?? {}), false, 'the old attached frame shape is unchanged');
+    assert.equal(ws.frames.some(frame => frame.kind === 'scroll_state'), false, 'an old client never receives an unrequested scroll frame');
+    assert.equal(f.herdr.callsFor('pane.get').length, 0, 'no scroll read runs for a client that did not opt in');
+    assert.ok(captured, 'the client still receives output');
+    captured.send({ kind: 'output', data: 'plain' });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'output'), 'JSON output');
+    assert.equal(ws.binary.length, 0, 'an old client never receives binary frames');
+    const http = await f.call('POST', `/api/panes/${encodeURIComponent(A1)}/terminal-scroll`, { lines: -2 });
+    assert.equal(http.statusCode, 200, 'HTTP scrolling stays available as the old client fallback');
+    assert.equal(http.json().offsetFromBottom, 7, 'the HTTP route still returns the confirmed offset');
+  } finally { ws.peer.close(); }
+});
+
+test('a scroll sent right after attach cannot be overwritten by the initial state read', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 });
+  const holds = new EventEmitter();
+  let held = false;
+  f.herdr.terminalScrollGate = async () => {
+    if (held) return;
+    held = true;
+    await once(holds, 'release');
+  };
+  stubTerminalAttach(t, client => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } });
+    await waitUntil(() => f.herdr.callsFor('pane.get').length === 1, 'the initial read starts');
+    ws.send({ kind: 'scroll', id: 11, lines: -2 });
+    await immediate();
+    await immediate();
+    assert.equal(ws.frames.some(frame => frame.kind === 'scroll_state'), false, 'the initial answer is still pending');
+    assert.equal(f.herdr.callsFor('pane.get').length, 1, 'the gesture waits behind the initial read');
+    holds.emit('release');
+    await waitUntil(() => ws.frames.filter(frame => frame.kind === 'scroll_state').length >= 2, 'initial and scroll answers');
+    const states = ws.frames.filter(frame => frame.kind === 'scroll_state');
+    assert.equal(states[0]?.id, undefined, 'the initial state is answered first');
+    assert.equal(states[1]?.id, 11, 'the newer scroll answer follows it, never overwritten');
+    assert.equal(states[1]?.state?.offsetFromBottom, 12, 'the scroll answer carries the newer position');
+    assert.equal(f.herdr.callsFor('pane.scroll').length, 1, 'one gesture is one native move');
+  } finally { ws.peer.close(); }
+});
+
+test('a queued scroll does not reach Herdr after the socket closes', { timeout: 15000 }, async t => {
+  const f = await setup(t);
+  f.herdr.terminalScrolls.set(A1, { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 });
+  stubTerminalAttach(t, client => {
+    client.send({ kind: 'attached', sessionId: A1, geometry: { cols: 80, rows: 24 }, replay: '' });
+  });
+  const detachEvents = new EventEmitter();
+  t.mock.method(TerminalPaneSessions.prototype, 'detach', () => { detachEvents.emit('detached'); });
+  const releases = new EventEmitter();
+  const started: number[] = [];
+  t.mock.method(TerminalPaneSessions.prototype, 'scroll', async (_paneId: string, request: TerminalScrollRequest) => {
+    started.push(request.lines);
+    await once(releases, 'release');
+  });
+  const ws = await openTerminal(f, A1);
+  try {
+    ws.send({ kind: 'attach', sessionId: A1, viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } });
+    await waitUntil(() => ws.frames.some(frame => frame.kind === 'scroll_state'), 'the initial state warms the application cache');
+    ws.send({ kind: 'scroll', id: 21, lines: -1 });
+    await waitUntil(() => started.length === 1, 'the first gesture starts');
+    ws.send({ kind: 'scroll', id: 22, lines: -2 });
+    ws.peer.close();
+    await once(detachEvents, 'detached');
+    releases.emit('release');
+    await immediate();
+    await immediate();
+    assert.deepEqual(started, [-1], 'the queued gesture never reaches the controller after close');
+    assert.equal(f.herdr.callsFor('pane.scroll').length, 0, 'nothing reaches Herdr after the socket is gone');
+  } finally { ws.peer.close(); }
 });
 
 test('a browser pane closes by its pane id like a terminal pane', async t => {

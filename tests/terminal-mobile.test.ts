@@ -83,19 +83,18 @@ async function serveHarness(): Promise<{ server: ReturnType<typeof createServer>
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     loader: { '.css': 'empty' },
     plugins: [{
-      name: 'stub-ghostty',
+      // The engine is replaced by a host stub: this test owns mount/unmount and
+      // swipe behaviour, not the WASM canvas or the transport.
+      name: 'stub-terminal-host',
       setup(builder) {
-        builder.onResolve({ filter: /^@gkoreli\/ghostty-vt-js\/react$/ }, () => ({ path: 'ghostty-react', namespace: 'ghostty-stub' }));
-        builder.onResolve({ filter: /^@gkoreli\/ghostty-vt-js\/browser-terminal$/ }, () => ({ path: 'ghostty-browser', namespace: 'ghostty-stub' }));
-        builder.onLoad({ filter: /.*/, namespace: 'ghostty-stub' }, args => ({
-          contents: args.path === 'ghostty-react'
-            ? `import React, { useEffect } from 'react';
-               export function GhosttyTerminal(props) {
-                 useEffect(() => { window.__mounts += 1; return () => { window.__unmounts += 1; }; }, []);
-                 return React.createElement('div', { className: props.className, 'data-stub': '1' });
-               }`
-            : `export class Terminal { open() {} }
-               export async function init() {}`,
+        builder.onResolve({ filter: /^\.\/TerminalHost$/ }, () => ({ path: 'terminal-host', namespace: 'terminal-host-stub' }));
+        builder.onLoad({ filter: /.*/, namespace: 'terminal-host-stub' }, () => ({
+          contents: `import React, { useEffect } from 'react';
+             export function TerminalHost(props) {
+               useEffect(() => { window.__mounts += 1; return () => { window.__unmounts += 1; }; }, []);
+               useEffect(() => { props.onReady?.(); }, []);
+               return React.createElement('div', { className: props.className, 'data-stub': '1' });
+             }`,
           loader: 'js',
           resolveDir: root,
         }));
@@ -158,12 +157,12 @@ test('A6: terminal, key bar and split stack keep the tab swipe; the conversation
 
     const cdp = await page.context().newCDPSession(page);
     const conversation = await page.locator('[data-testid="conversation"]').boundingBox();
-    assert.ok(conversation);
+    assert.ok(conversation, 'the conversation must be laid out');
     await touchSwipe(cdp, page, conversation.x + conversation.width / 2, conversation.y + conversation.height / 2, -120);
     assert.equal(await page.evaluate(() => window.__swipes), 1, 'the transcript still switches conversations');
 
     const stage = await page.locator('.terminal-pane-stage').boundingBox();
-    assert.ok(stage);
+    assert.ok(stage, 'the terminal stage must be laid out');
     await touchSwipe(cdp, page, stage.x + stage.width / 2, stage.y + Math.min(120, stage.height / 2), -120);
     assert.equal(await page.evaluate(() => window.__swipes), 1, 'a flick on the terminal is not a tab switch');
   } finally {

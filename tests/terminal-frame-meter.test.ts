@@ -1,12 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { terminalPaneId } from '../src/terminal-frame-meter.js';
+import * as meter from '../src/terminal-frame-meter.js';
 
-test('only pane terminal URLs name a pane to meter', () => {
-  assert.equal(terminalPaneId('/api/panes/wY%3Ap6F/terminal?ticket=abc'), 'wY:p6F');
-  assert.equal(terminalPaneId('wss://127.0.0.1:4310/api/panes/w1K%3Ap1/terminal'), 'w1K:p1');
-  assert.equal(terminalPaneId('/api/panes/wY%3Ap6F/terminal'), 'wY:p6F');
-  assert.equal(terminalPaneId('/api/events?ticket=x'), undefined, 'the event socket is not a pane');
-  assert.equal(terminalPaneId('/api/browser-panes/wY%3Ap1/live'), undefined, 'a browser mirror is not a terminal');
-  assert.equal(terminalPaneId('/api/panes/%E0%A4%A/terminal'), undefined, 'a malformed escape is not a pane');
+test('recordTerminalFrames accumulates and takeTerminalFrames drains per pane', () => {
+  meter.recordTerminalFrames('pane-a');
+  assert.equal(meter.takeTerminalFrames('pane-a'), 1, 'one reported frame is one frame');
+  assert.equal(meter.takeTerminalFrames('pane-a'), 0, 'taking resets the counter');
+
+  meter.recordTerminalFrames('pane-a', 4);
+  meter.recordTerminalFrames('pane-a', 2);
+  meter.recordTerminalFrames('pane-b', 3);
+  assert.equal(meter.takeTerminalFrames('pane-a'), 6, 'batched reports add up');
+  assert.equal(meter.takeTerminalFrames('pane-b'), 3, 'panes are counted independently');
+});
+
+test('invalid frame reports are ignored instead of skewing the readout', () => {
+  meter.recordTerminalFrames('pane-invalid', 0);
+  meter.recordTerminalFrames('pane-invalid', -2);
+  meter.recordTerminalFrames('pane-invalid', Number.NaN);
+  assert.equal(meter.takeTerminalFrames('pane-invalid'), 0, 'non-positive and non-finite reports do not count');
 });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TerminalPane } from '../../shared/types';
 import { api } from '../api';
 import { userErrorText } from '../error-copy';
@@ -6,36 +6,47 @@ import { takeTerminalFrames } from '../terminal-frame-meter';
 import { InlineNotice } from './Notices';
 import { Icon } from '../ui';
 import { installTerminalCjkFont, installTerminalSupersampling } from './terminal-cjk-font';
-import { installTerminalImeAnchor } from './terminal-ime';
 import { TERMINAL_CJK_SAMPLE } from './terminal-cjk-sample';
 import { TerminalKeyBar } from './TerminalKeyBar';
 import { dispatchTerminalKey } from '../terminal-keys';
 import type { TerminalScrollState } from '../../shared/terminal-scroll';
+import type { TerminalCapabilities } from '../../shared/terminal-pane';
 import { TerminalScrollQueue } from '../terminal-scroll-queue';
-import { installTerminalGeometryAccess } from './terminal-geometry';
 import { installTerminalGestures } from './terminal-gestures';
+import { TerminalHost, type TerminalHostController } from './TerminalHost';
+import { canUseTerminalWorker } from '../terminal-worker/host';
 import './terminal-pane.css';
 
 /**
  * A plain Herdr terminal pane, shown as a real interactive terminal.
  *
- * The browser side is Ghostty's VT engine compiled to WASM. The server holds
- * one `herdr terminal session control` per pane and translates its frames to
- * the session protocol this component speaks; see server/terminal-sessions.ts.
+ * The browser side is Ghostty's VT engine compiled to WASM, hosted either in a
+ * Worker with an OffscreenCanvas (preferred) or on the main thread. The server
+ * holds one `herdr terminal session control` per pane and translates its frames
+ * to the session protocol this component speaks; see server/terminal-sessions.ts.
  */
-const GhosttyTerminal = lazy(() => import('@gkoreli/ghostty-vt-js/react').then(module => ({ default: module.GhosttyTerminal })));
-
 type EngineState = 'loading' | 'ready' | 'error';
 
-export function TerminalPaneView({ pane, mobile, back, label }: {
+/** Mint one short-lived terminal ticket: the initial mount and every reconnect share it. */
+function mintTerminalTicket(paneId: string): Promise<string> {
+  return api<{ ticket: string }>(`/api/panes/${encodeURIComponent(paneId)}/terminal-ticket`, {
+    method: 'POST',
+    body: '{}',
+  }).then(result => result.ticket);
+}
+
+export function TerminalPaneView({ pane, mobile, back, label, onReadyController }: {
   pane: Pick<TerminalPane, 'id'>;
   mobile: boolean;
   /** An Agent's CLI sits inside a conversation; this pill returns to the transcript. */
   back?: { label: string; onBack: () => void };
   label?: string;
+  /** Integration/diagnostic seam: the live engine handle once the host mounts. */
+  onReadyController?: (controller: TerminalHostController) => void;
 }) {
   const [engine, setEngine] = useState<EngineState>('loading');
   const [engineError, setEngineError] = useState('');
+  const [hostReady, setHostReady] = useState(false);
   const [ticket, setTicket] = useState('');
   const [ticketError, setTicketError] = useState('');
   const [failure, setFailure] = useState('');
@@ -43,14 +54,20 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
   const [scrollAttempt, setScrollAttempt] = useState(0);
   const [scrollIssue, setScrollIssue] = useState<{ text: string; error: boolean }>();
   const stageRef = useRef<HTMLDivElement>(null);
-  // The overlay counts output frames that actually reached this pane. Ghostty's
+  // The overlay counts output frames that actually reached this pane. The
   // render loop runs every rAF tick (120 on a ProMotion display) even with no
-  // new content, so its own frame callback would overstate the update rate.
+  // new content, so the engines report frames explicitly instead.
   const fpsRef = useRef<HTMLSpanElement>(null);
   // The engine initialises once per attempt. A breakpoint change may load the
   // other layout's fonts, but must not tear the terminal (and its WebSocket) down.
   const mobileRef = useRef(mobile);
   mobileRef.current = mobile;
+  // The scroll channel is chosen once the socket says what the server supports;
+  // these refs bridge the host's callbacks to the live effect instance.
+  const controllerRef = useRef<TerminalHostController | null>(null);
+  const attachedRef = useRef<((capabilities?: TerminalCapabilities) => void) | undefined>(undefined);
+  const scrollStateRef = useRef<((state: TerminalScrollState) => void) | undefined>(undefined);
+  const scrollErrorRef = useRef<((message: string) => void) | undefined>(undefined);
 
   useEffect(() => {
     let sampleAt = performance.now();
@@ -70,13 +87,18 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
   }, [pane.id]);
 
   // Herdr owns history; the mirror's local buffer is only a screen replay.
+  // The server decides the channel: `wsScroll` keeps gestures on the open
+  // terminal socket (zero HTTP), otherwise this falls back to the original
+  // `GET|POST /api/panes/:id/terminal-scroll` contract.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     let active = true;
+    let channel: 'none' | 'ws' | 'http' = 'none';
     let ready = false;
     let state: TerminalScrollState | undefined;
     let position = { column: 1, row: 1 };
+    let capabilityRead = false;
     const path = `/api/panes/${encodeURIComponent(pane.id)}/terminal-scroll`;
     setScrollIssue(undefined);
 
@@ -97,9 +119,11 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
       setScrollIssue({ text: userErrorText(error), error: true });
     };
     const queue = new TerminalScrollQueue<TerminalScrollState>({
-      send: lines => api<TerminalScrollState>(path, {
-        method: 'POST', body: JSON.stringify({ lines, ...position }), timeoutMs: 8000,
-      }),
+      send: lines => channel === 'ws'
+        ? (controllerRef.current?.sendScroll({ lines, ...position }) ?? Promise.reject(new Error('终端尚未就绪。')))
+        : api<TerminalScrollState>(path, {
+          method: 'POST', body: JSON.stringify({ lines, ...position }), timeoutMs: 8000,
+        }),
       onState: showState,
       onError: showError,
     });
@@ -114,55 +138,113 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
       cancelPending: direction => queue.cancelPending(direction),
       viewportRows: () => state?.viewportRows ?? 0,
     });
-    void api<TerminalScrollState>(path, { timeoutMs: 8000 }).then(value => {
+
+    const readHttpCapability = () => {
+      if (!active || capabilityRead) return;
+      capabilityRead = true;
+      ready = false;
+      void api<TerminalScrollState>(path, { timeoutMs: 8000 }).then(value => {
+        if (!active) return;
+        ready = true;
+        queue.resume();
+        showState(value);
+      }).catch(error => { if (active) showError(error); });
+    };
+    const applyCapabilities = (capabilities?: TerminalCapabilities) => {
       if (!active) return;
+      if (capabilities?.wsScroll === true) {
+        channel = 'ws';
+        queue.resume();
+        // `attached` is followed by the server's initial `scroll_state`, which
+        // is what flips `ready`; no HTTP probe is sent in this channel.
+        return;
+      }
+      channel = 'http';
+      readHttpCapability();
+    };
+    const syncSocketScroll = (): boolean => {
+      const controller = controllerRef.current;
+      if (!controller?.attached || !controller.wsScrollSupported) return false;
+      channel = 'ws';
+      // Not ready until this explicit sync answers: a failed queue must not be
+      // revived by a late directed reply.
+      ready = false;
+      void controller.syncScroll()
+        .then(value => {
+          if (!active || channel !== 'ws') return;
+          ready = true;
+          queue.resume();
+          showState(value);
+        })
+        .catch(error => { if (active && channel === 'ws') showError(error); });
+      return true;
+    };
+
+    attachedRef.current = applyCapabilities;
+    // Only the server's unsolicited push (no request id) reaches this ref;
+    // directed replies are consumed by the sendScroll/syncScroll promise.
+    scrollStateRef.current = value => {
+      if (channel !== 'ws') return;
       ready = true;
+      queue.resume();
       showState(value);
-    }).catch(error => { if (active) showError(error); });
+    };
+    scrollErrorRef.current = message => {
+      if (channel !== 'ws') return;
+      showError(new Error(message));
+    };
+
+    // A retry re-runs this effect with the socket already attached: the attach
+    // push is gone, so ask for the current state explicitly (WS) or re-read the
+    // HTTP capability contract.
+    if (controllerRef.current?.attached && !syncSocketScroll()) applyCapabilities({ wsScroll: false });
+
     return () => {
       active = false;
+      attachedRef.current = undefined;
+      scrollStateRef.current = undefined;
+      scrollErrorRef.current = undefined;
       queue.dispose();
       gestures.dispose();
     };
   }, [pane.id, attempt, scrollAttempt]);
 
-  // The WASM is one static file; preflight it here so a missing asset is a
-  // sentence in the pane instead of an unhandled rejection inside the widget.
+  // The glyph atlas is filled on first paint. A Nerd Font that arrives later
+  // would leave permanent tofu in the atlas, so load it before the engine
+  // starts. MiSans is sliced by unicode-range for the DOM; Canvas does not ask
+  // the CSS slices for text on its own, so warm every slice a GB2312 character
+  // can reach before the terminal paints. "MiSans Terminal" is 250 and its
+  // Bold alias is 450: Canvas's grayscale antialiasing looks heavier than DOM
+  // text at the transcript's 400/600, and the renderer's `bold` (700) is too
+  // heavy at 14px. Phones keep the native PingFang face and never pay for the
+  // MiSans download.
   useEffect(() => {
     let active = true;
     setEngine('loading');
     setEngineError('');
-    // The glyph atlas is filled on first paint. A Nerd Font that arrives later
-    // would leave permanent tofu in the atlas, so load it before init/mount.
-    // MiSans is sliced by unicode-range for the DOM; Canvas does not ask the
-    // CSS slices for text on its own, so warm every slice a GB2312 character
-    // can reach before the terminal paints. "MiSans Terminal" is 250 and its
-    // Bold alias is 450: Canvas's grayscale antialiasing looks heavier than
-    // DOM text at the transcript's 400/600, and the renderer's `bold` (700) is
-    // too heavy at 14px. Phones keep the native PingFang face and never pay
-    // for the MiSans download.
+    setHostReady(false);
     installTerminalCjkFont();
     // 14px CJK on a 1x display is rasterized at 1x; thin strokes look jagged.
     // Supersample the canvas at 2x and let the compositor downscale it. Retina
     // displays already have a ratio >= 2 and are unchanged.
     const releaseSupersampling = installTerminalSupersampling();
     const phone = mobileRef.current;
+    // A worker terminal loads MiSans slices per glyph inside the worker; warming
+    // all 196 slices on the main thread here would delay the host mount and
+    // defeat that. The main-thread fallback warms its own MiSans in TerminalHost.
+    const needsMainThreadCjk = !phone && !canUseTerminalWorker();
     const fonts = typeof document !== 'undefined' && document.fonts
       ? Promise.all([
         document.fonts.load('14px "Maple Mono Terminal"'),
         document.fonts.load('14px "Symbols Nerd Font Mono"'),
-        phone ? Promise.resolve() : Promise.all([
+        needsMainThreadCjk ? Promise.all([
           document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
           document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
-        ]),
+        ]) : Promise.resolve(),
         document.fonts.ready,
       ]).catch(() => undefined)
       : Promise.resolve();
-    void Promise.all([import('@gkoreli/ghostty-vt-js/browser-terminal').then(module => {
-      installTerminalImeAnchor(module.Terminal);
-      installTerminalGeometryAccess(module.Terminal);
-      return module.init();
-    }), fonts])
+    void fonts
       .then(() => { if (active) setEngine('ready'); })
       .catch(error => {
         if (!active) return;
@@ -172,11 +254,13 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
     return () => { active = false; releaseSupersampling(); };
   }, [attempt]);
 
-  // The new layout's face may arrive after the glyph atlas is painted; Ghostty
-  // cannot hot-swap it, so the switch takes effect the next time the terminal
-  // opens. Never trade the connection for a font.
+  // The new layout's face may arrive after the glyph atlas is painted; the
+  // engine cannot hot-swap it, so the switch takes effect the next time the
+  // terminal opens. Never trade the connection for a font.
   useEffect(() => {
-    if (mobile || typeof document === 'undefined' || !document.fonts) return;
+    // Worker panes load CJK slices per glyph; only the main-thread renderer
+    // needs the full desktop warm-up (and TerminalHost does it when it degrades).
+    if (mobile || canUseTerminalWorker() || typeof document === 'undefined' || !document.fonts) return;
     void Promise.all([
       document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
       document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
@@ -188,14 +272,24 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
     setTicket('');
     setTicketError('');
     setFailure('');
-    void api<{ ticket: string }>(`/api/panes/${encodeURIComponent(pane.id)}/terminal-ticket`, { method: 'POST', body: '{}' })
-      .then(result => { if (active) setTicket(result.ticket); })
+    void mintTerminalTicket(pane.id)
+      .then(next => { if (active) setTicket(next); })
       .catch(error => { if (active) setTicketError(userErrorText(error)); });
     return () => { active = false; };
   }, [pane.id, attempt]);
 
+  // A different pane is a different terminal: show its loading state until the
+  // new host reports ready instead of inheriting the previous pane's overlay.
+  useEffect(() => {
+    setHostReady(false);
+  }, [pane.id]);
+
   const retry = () => setAttempt(value => value + 1);
   const url = ticket ? `/api/panes/${encodeURIComponent(pane.id)}/terminal?ticket=${encodeURIComponent(ticket)}` : '';
+  const resolveUrl = async () => {
+    const nextTicket = await mintTerminalTicket(pane.id);
+    return `/api/panes/${encodeURIComponent(pane.id)}/terminal?ticket=${encodeURIComponent(nextTicket)}`;
+  };
   // The terminal's Latin cells are Maple Mono; Chinese must fall through to
   // the transcript's own family (MiSans on desktop, PingFang on phones) instead
   // of Maple's CJK, so both panes share one Chinese typeface. MiSans Terminal
@@ -209,69 +303,78 @@ export function TerminalPaneView({ pane, mobile, back, label }: {
       : failure
         ? { text: failure, retry: true }
         : undefined;
+  const loading = !notice && (engine === 'loading' || (engine === 'ready' && Boolean(ticket) && !hostReady));
 
   return <div className="terminal-pane" role="region" aria-label={label || '终端分屏'} data-tab-swipe="ignore" data-edge-swipe="ignore">
     <div className="terminal-pane-stage" ref={stageRef}>
       {back && <button type="button" className="terminal-pane-back" onClick={back.onBack}><Icon name="back" size={12} />{back.label}</button>}
-      {engine === 'ready' && ticket && <Suspense fallback={<div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}>
-        <GhosttyTerminal
-          key={`${pane.id}:${attempt}`}
-          sessionId={pane.id}
-          url={url}
-          className="terminal-pane-host"
-          reconnectDelayMs={1500}
-          options={{
-            // Maple Mono is the terminal's Latin face. Its @font-face stops
-            // before CJK (see terminal-pane.css); terminal-cjk-font.ts gives
-            // CJK cells a single-family MiSans draw (250 normal / 450 bold)
-            // so WebKit cannot fall through to PingFang and bold never asks
-            // for 700. Symbols covers only Nerd Font PUA.
-            fontFamily: `"Maple Mono Terminal", "Symbols Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, ${cjkFallback}, "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple Color Emoji", "Segoe UI Emoji", monospace`,
-            // 14px matches the transcript's monospace on both layouts. Phones
-            // get a touch more leading and padding for CJK without losing a
-            // column; 1.3 keeps the TUI's box glyphs connected on desktop.
-            fontSize: 14,
-            lineHeight: mobile ? 1.34 : 1.3,
-            padding: mobile ? 9 : 8,
-            cursorBlink: true,
-            // Full mirror frames are not PTY history. Herdr owns the scrollback.
-            scrollback: 0,
-            // The workbench is a warm light surface, so the terminal keeps the
-            // paper background instead of introducing a second dark theme.
-            // ANSI colours follow GitHub Light: its red/green/blue stay
-            // distinguishable on a light background, while the "bright" set is
-            // darker rather than lighter so emphasis text does not wash out.
-            // Body contrast is 15.1:1; the lowest palette pair is 4.7:1.
-            theme: {
-              background: '#fafaf7',
-              foreground: '#1f2328',
-              cursor: '#0969da',
-              cursorAccent: '#fafaf7',
-              selectionBackground: '#d9e6f7',
-              selectionForeground: '#1f2328',
-              black: '#1f2328',
-              red: '#cf222e',
-              green: '#116329',
-              yellow: '#9a6700',
-              blue: '#0969da',
-              magenta: '#8250df',
-              cyan: '#1b7c83',
-              white: '#646c76',
-              brightBlack: '#57606a',
-              brightRed: '#a40e26',
-              brightGreen: '#0a4a1f',
-              brightYellow: '#7d4e00',
-              brightBlue: '#0550ae',
-              brightMagenta: '#6639ba',
-              brightCyan: '#0f5f66',
-              brightWhite: '#1f2328',
-            },
-          }}
-          onError={message => setFailure(message || '终端连接失败。')}
-          onExit={code => setFailure(code === null ? '终端已退出。' : `终端已退出（${code}）。`)}
-        />
-      </Suspense>}
-      {engine === 'loading' && <div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}
+      {engine === 'ready' && ticket && <TerminalHost
+        key={`${pane.id}:${attempt}`}
+        sessionId={pane.id}
+        url={url}
+        resolveUrl={resolveUrl}
+        className="terminal-pane-host"
+        mobile={mobile}
+        reconnectDelayMs={1500}
+        options={{
+          // Maple Mono is the terminal's Latin face. Its @font-face stops
+          // before CJK (see terminal-pane.css); terminal-cjk-font.ts gives
+          // CJK cells a single-family MiSans draw (250 normal / 450 bold)
+          // so WebKit cannot fall through to PingFang and bold never asks
+          // for 700. Symbols covers only Nerd Font PUA.
+          fontFamily: `"Maple Mono Terminal", "Symbols Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, ${cjkFallback}, "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple Color Emoji", "Segoe UI Emoji", monospace`,
+          // 14px matches the transcript's monospace on both layouts. Phones
+          // get a touch more leading and padding for CJK without losing a
+          // column; 1.3 keeps the TUI's box glyphs connected on desktop.
+          fontSize: 14,
+          lineHeight: mobile ? 1.34 : 1.3,
+          padding: mobile ? 9 : 8,
+          cursorBlink: true,
+          // Full mirror frames are not PTY history. Herdr owns the scrollback.
+          scrollback: 0,
+          // The workbench is a warm light surface, so the terminal keeps the
+          // paper background instead of introducing a second dark theme.
+          // ANSI colours follow GitHub Light: its red/green/blue stay
+          // distinguishable on a light background, while the "bright" set is
+          // darker rather than lighter so emphasis text does not wash out.
+          // Body contrast is 15.1:1; the lowest palette pair is 4.7:1.
+          theme: {
+            background: '#fafaf7',
+            foreground: '#1f2328',
+            cursor: '#0969da',
+            cursorAccent: '#fafaf7',
+            selectionBackground: '#d9e6f7',
+            selectionForeground: '#1f2328',
+            black: '#1f2328',
+            red: '#cf222e',
+            green: '#116329',
+            yellow: '#9a6700',
+            blue: '#0969da',
+            magenta: '#8250df',
+            cyan: '#1b7c83',
+            white: '#646c76',
+            brightBlack: '#57606a',
+            brightRed: '#a40e26',
+            brightGreen: '#0a4a1f',
+            brightYellow: '#7d4e00',
+            brightBlue: '#0550ae',
+            brightMagenta: '#6639ba',
+            brightCyan: '#0f5f66',
+            brightWhite: '#1f2328',
+          },
+        }}
+        onReadyController={controller => {
+          controllerRef.current = controller;
+          onReadyController?.(controller);
+        }}
+        onReady={() => setHostReady(true)}
+        onAttached={capabilities => attachedRef.current?.(capabilities)}
+        onScrollState={value => scrollStateRef.current?.(value)}
+        onScrollError={message => scrollErrorRef.current?.(message)}
+        onError={message => setFailure(message || '终端连接失败。')}
+        onExit={code => setFailure(code === null ? '终端已退出。' : `终端已退出（${code}）。`)}
+      />}
+      {loading && <div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在加载 Ghostty 终端…</InlineNotice></div>}
       {engine === 'ready' && !ticket && !ticketError && <div className="terminal-pane-loading"><InlineNotice tone="info" loading>正在连接终端…</InlineNotice></div>}
       {notice && <div className="terminal-pane-notice"><InlineNotice tone="error" retry={notice.retry ? retry : undefined}>{notice.text}</InlineNotice></div>}
       {!notice && scrollIssue && <div className="terminal-pane-notice"><InlineNotice tone={scrollIssue.error ? 'error' : 'info'} retry={() => setScrollAttempt(value => value + 1)}>{scrollIssue.text}</InlineNotice></div>}

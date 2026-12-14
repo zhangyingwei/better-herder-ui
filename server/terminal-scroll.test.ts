@@ -8,7 +8,7 @@ import { HerdrClientError } from './herdr-client.js';
 import { createApp } from './app.js';
 import { PushService } from './push.js';
 import { TerminalPaneSessions } from './terminal-sessions.js';
-import { createTerminalScroll, parseTerminalScrollRequest, TerminalScrollError } from './terminal-scroll.js';
+import { createTerminalScroll, DEFAULT_APPLICATION_CACHE_TTL_MS, parseTerminalScrollRequest, TerminalScrollError } from './terminal-scroll.js';
 import { TERMINAL_SCROLL_MAX_LINES, type TerminalScrollRequest } from '../shared/terminal-scroll.js';
 import type { HerdrTransport, NativeSnapshot } from './herdr-service.js';
 
@@ -143,7 +143,109 @@ test('zero host history delegates to Herdr logical scrolling without assuming an
   const state = await scroll.scroll('pane-1', request);
   assert.deepEqual(sent, [{ paneId: 'pane-1', request }], 'the existing controller receives the complete signed gesture');
   assert.equal(state.mode, 'application', 'application scrolling must not use native zero as its boundary');
-  assert.deepEqual(herdr.methods(), ['pane.get', 'pane.get'], 'application scrolling must not issue the no-op pane.scroll RPC');
+  assert.deepEqual(herdr.methods(), ['pane.get'], 'a fresh application read is reused, so scrolling needs no second pane.get and no pane.scroll');
+});
+
+test('a fresh application mode scrolls without a second pane.get', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  let clock = 10_000;
+  const sent: TerminalScrollRequest[] = [];
+  const scroll = createTerminalScroll(herdr, async (_paneId, request) => { sent.push(request); },
+    { applicationCacheTtlMs: 1000, now: () => clock });
+  assert.equal((await scroll.read('pane-1')).mode, 'application', 'the read confirms a full-screen application');
+  const state = await scroll.scroll('pane-1', { lines: -5, column: 3, row: 4 });
+  assert.equal(state.mode, 'application', 'the cached answer is still the application mode');
+  assert.deepEqual(sent, [{ lines: -5, column: 3, row: 4 }], 'the gesture reaches the logical controller intact');
+  clock += 999;
+  await scroll.scroll('pane-1', { lines: 1 });
+  assert.deepEqual(herdr.methods(), ['pane.get'], 'inside the TTL no extra Herdr read is issued');
+  assert.equal(sent.length, 2, 'both gestures are delivered');
+});
+
+test('the application cache expires after its TTL and re-reads Herdr', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  let clock = 0;
+  const scroll = createTerminalScroll(herdr, async () => undefined, { applicationCacheTtlMs: DEFAULT_APPLICATION_CACHE_TTL_MS, now: () => clock });
+  await scroll.read('pane-1');
+  clock += DEFAULT_APPLICATION_CACHE_TTL_MS;
+  const state = await scroll.scroll('pane-1', { lines: -1 });
+  assert.equal(state.mode, 'application', 'the mode is reconfirmed');
+  assert.deepEqual(herdr.methods(), ['pane.get', 'pane.get'], 'an expired mode costs one fresh read');
+});
+
+test('invalidate forces the next scroll to re-read Herdr and use native offsets', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  const logical: TerminalScrollRequest[] = [];
+  const scroll = createTerminalScroll(herdr, async (_paneId, request) => { logical.push(request); },
+    { applicationCacheTtlMs: 10_000, now: () => 0 });
+  await scroll.read('pane-1');
+  // The application exited and the shell now has history: only a fresh read can tell.
+  herdr.scroll = { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 };
+  scroll.invalidate('pane-1');
+  const state = await scroll.scroll('pane-1', { lines: -2 });
+  assert.equal(state.mode, 'history', 'the invalidated cache falls back to the real history path');
+  assert.equal(state.offsetFromBottom, 12, 'history keeps its exact confirmed offset');
+  assert.deepEqual(logical, [], 'stale application scrolling must never receive the gesture');
+  assert.deepEqual(herdr.methods(), ['pane.get', 'pane.get', 'pane.scroll'], 'invalidation costs one read before the native write');
+});
+
+test('a failed logical scroll drops the cache instead of repeating the stale mode', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  let calls = 0;
+  const scroll = createTerminalScroll(herdr, async () => { calls++; throw new Error('终端滚动连接已断开'); },
+    { applicationCacheTtlMs: 10_000, now: () => 0 });
+  await scroll.read('pane-1');
+  const error = await expectedError(scroll.scroll('pane-1', { lines: -2 }), 502);
+  assert.match(error.message, /终端滚动连接已断开/, 'the failure stays diagnosable');
+  // Herdr now reports a real history pane; without invalidation the stale cache
+  // would keep feeding gestures to the dead controller.
+  herdr.scroll = { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 };
+  const state = await scroll.scroll('pane-1', { lines: -2 });
+  assert.equal(state.mode, 'history', 'the next gesture re-reads the pane');
+  assert.equal(calls, 1, 'the failed logical write is never retried');
+});
+
+test('a failed pane.get clears the application cache', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  const logical: TerminalScrollRequest[] = [];
+  const scroll = createTerminalScroll(herdr, async (_paneId, request) => { logical.push(request); },
+    { applicationCacheTtlMs: 10_000, now: () => 0 });
+  await scroll.read('pane-1');
+  herdr.getError = new HerdrClientError('timeout', 'Herdr pane.get timed out');
+  await expectedError(scroll.read('pane-1'), 502);
+  herdr.getError = null;
+  herdr.scroll = { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 };
+  const state = await scroll.scroll('pane-1', { lines: -2 });
+  assert.equal(state.mode, 'history', 'after the failed read the next scroll trusts Herdr again');
+  assert.equal(state.offsetFromBottom, 12, 'the confirmed history offset is exact');
+  assert.deepEqual(logical, [], 'no stale application gesture is delivered');
+});
+
+test('an unavailable read clears the application cache', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  const scroll = createTerminalScroll(herdr, async () => undefined, { applicationCacheTtlMs: 10_000, now: () => 0 });
+  await scroll.read('pane-1');
+  herdr.scroll = null;
+  assert.equal((await scroll.read('pane-1')).mode, 'unavailable', 'a missing scroll field is not an application mode');
+  herdr.scroll = { offset_from_bottom: 10, max_offset_from_bottom: 100, viewport_rows: 24 };
+  const state = await scroll.scroll('pane-1', { lines: -2 });
+  assert.equal(state.mode, 'history', 'the cleared cache cannot keep claiming the application mode');
+  assert.equal(state.offsetFromBottom, 12, 'history still moves by confirmed offsets');
+});
+
+test('a zero TTL disables the application fast path', { timeout: 5000 }, async () => {
+  const herdr = new FakeScrollTransport();
+  herdr.scroll = { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 };
+  const scroll = createTerminalScroll(herdr, async () => undefined, { applicationCacheTtlMs: 0 });
+  await scroll.read('pane-1');
+  await scroll.scroll('pane-1', { lines: -1 });
+  assert.deepEqual(herdr.methods(), ['pane.get', 'pane.get'], 'a disabled cache always re-reads before scrolling');
 });
 
 test('native history still uses confirmed offsets when logical scrolling is available', { timeout: 5000 }, async () => {

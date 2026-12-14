@@ -1,12 +1,12 @@
 /**
  * The Ghostty renderer draws one cell at a time and sets a single font string
- * for the whole stack, adding `bold` for bold cells. Two Canvas behaviours
- * make the terminal's Chinese differ from the transcript:
+ * for the whole stack, adding `bold` (or a numeric weight) for bold cells. Two
+ * Canvas behaviours make the terminal's Chinese differ from the transcript:
  *
  * 1. WebKit's fallback skips later families when the first family's
  *    unicode-range excludes CJK, so Chinese can settle on PingFang instead of
  *    the MiSans alias.
- * 2. `bold` asks for weight 700, which at 14px is far heavier than the
+ * 2. `bold`/`700` asks for weight 700, which at 14px is far heavier than the
  *    transcript's 600 and looks smeared on a 1x Canvas.
  *
  * Patch fillText for CJK cells in the desktop terminal stack: draw them with
@@ -15,8 +15,20 @@
  * face avoids synthetic bold. Latin cells keep the original stack and weight,
  * so Maple's rendering is untouched. Phones have no "MiSans Terminal" family
  * in their stack and are not affected.
+ *
+ * Both canvas contexts are patched: the main-thread `CanvasRenderer` paints
+ * into a `CanvasRenderingContext2D`, while the library's built-in
+ * `CanvasGlyphRasterizer` measures and rasterizes glyphs through an
+ * `OffscreenCanvasRenderingContext2D`.
  */
-const CJK = /[　-〿㐀-䶿一-鿿豈-﫿＀-￯]/;
+const CJK = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+const BOLD = /\b(?:bold|[6-9]00)\b/i;
+
+interface FillTextContext {
+  font: string;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+}
+
 let installed = false;
 
 /**
@@ -55,23 +67,20 @@ export function installTerminalSupersampling(): () => void {
     supersampleUsers -= 1;
     if (supersampleUsers === 0 && baseDpr < 2) {
       if (hadOwnDpr && originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr);
-      else delete (window as unknown as { devicePixelRatio?: number }).devicePixelRatio;
+      else Reflect.deleteProperty(window, 'devicePixelRatio');
     }
   };
 }
 
-
-export function installTerminalCjkFont(): void {
-  if (installed || typeof CanvasRenderingContext2D === 'undefined') return;
-  const proto = CanvasRenderingContext2D.prototype;
+function patchFillText(proto: FillTextContext): void {
   const original = proto.fillText;
-  proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+  proto.fillText = function (this: FillTextContext, text: string, x: number, y: number, maxWidth?: number) {
     const current = this.font;
     // WebKit normalizes the Canvas font string and drops the quotes around
     // family names, so match the family without them.
     if (current.includes('MiSans Terminal') && CJK.test(text)) {
       const size = /(\d+(?:\.\d+)?px)/.exec(current)?.[1] ?? '14px';
-      const bold = /\bbold\b/.test(current);
+      const bold = BOLD.test(current);
       this.font = `${size} "MiSans Terminal${bold ? ' Bold' : ''}"`;
       if (maxWidth === undefined) original.call(this, text, x, y);
       else original.call(this, text, x, y, maxWidth);
@@ -81,5 +90,18 @@ export function installTerminalCjkFont(): void {
     if (maxWidth === undefined) original.call(this, text, x, y);
     else original.call(this, text, x, y, maxWidth);
   };
-  installed = true;
+}
+
+export function installTerminalCjkFont(): void {
+  if (installed) return;
+  let patched = false;
+  if (typeof CanvasRenderingContext2D !== 'undefined') {
+    patchFillText(CanvasRenderingContext2D.prototype as unknown as FillTextContext);
+    patched = true;
+  }
+  if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
+    patchFillText(OffscreenCanvasRenderingContext2D.prototype as unknown as FillTextContext);
+    patched = true;
+  }
+  if (patched) installed = true;
 }
