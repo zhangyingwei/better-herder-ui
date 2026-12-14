@@ -15,6 +15,23 @@ export interface TerminalScrollTransport {
 export interface TerminalScrollController {
   read(paneId: string): Promise<TerminalScrollState>;
   scroll(paneId: string, request: TerminalScrollRequest): Promise<TerminalScrollState>;
+  /** Drop one pane's cached application mode; a VT mode switch or a closed session calls this. */
+  invalidate(paneId: string): void;
+}
+
+/** How long a confirmed application mode may skip the extra `pane.get` read. */
+export const DEFAULT_APPLICATION_CACHE_TTL_MS = 1500;
+
+export interface TerminalScrollOptions {
+  /** Overrides `DEFAULT_APPLICATION_CACHE_TTL_MS`; a negative or zero TTL disables the cache. */
+  applicationCacheTtlMs?: number;
+  /** Test seam for TTL expiry; production reads the wall clock. */
+  now?: () => number;
+}
+
+interface CachedApplication {
+  state: TerminalScrollState;
+  at: number;
 }
 
 /** An API-level answer; `expose` lets the app error handler show the real reason. */
@@ -119,7 +136,32 @@ export function parseTerminalScrollRequest(value: unknown): TerminalScrollReques
 export function createTerminalScroll(
   transport: TerminalScrollTransport,
   logicalScroll?: (paneId: string, request: TerminalScrollRequest) => Promise<void>,
+  options: TerminalScrollOptions = {},
 ): TerminalScrollController {
+  const cacheTtlMs = options.applicationCacheTtlMs ?? DEFAULT_APPLICATION_CACHE_TTL_MS;
+  const now = options.now ?? Date.now;
+  const applications = new Map<string, CachedApplication>();
+
+  function invalidate(paneId: string): void {
+    applications.delete(paneId);
+  }
+
+  function remember(paneId: string, state: TerminalScrollState): void {
+    if (logicalScroll && cacheTtlMs > 0 && state.mode === 'application') applications.set(paneId, { state, at: now() });
+    else applications.delete(paneId);
+  }
+
+  /** A fresh application mode is the only cacheable answer: it skips the read before a scroll. */
+  function cachedApplication(paneId: string): TerminalScrollState | undefined {
+    const cached = applications.get(paneId);
+    if (!cached) return undefined;
+    if (now() - cached.at >= cacheTtlMs) {
+      applications.delete(paneId);
+      return undefined;
+    }
+    return cached.state;
+  }
+
   /** Read the pane's position and agent label; a missing scroll means Herdr reports none. */
   async function paneFacts(paneId: string): Promise<{ scroll: unknown; agent?: string }> {
     let result: unknown;
@@ -136,23 +178,67 @@ export function createTerminalScroll(
   }
 
   async function read(paneId: string): Promise<TerminalScrollState> {
-    const facts = await paneFacts(paneId);
-    if (facts.scroll == null) return unavailable(NO_SCROLL_STATE);
+    let facts: { scroll: unknown; agent?: string };
+    try {
+      facts = await paneFacts(paneId);
+    } catch (error) {
+      invalidate(paneId);
+      throw error;
+    }
+    if (facts.scroll == null) {
+      invalidate(paneId);
+      return unavailable(NO_SCROLL_STATE);
+    }
     const scroll = parseScroll(facts.scroll);
-    if (!scroll) throw new TerminalScrollError(502, 'Herdr 返回的滚动状态无法识别，未执行滚动。');
-    return stateFrom(scroll, facts.agent, Boolean(logicalScroll));
+    if (!scroll) {
+      invalidate(paneId);
+      throw new TerminalScrollError(502, 'Herdr 返回的滚动状态无法识别，未执行滚动。');
+    }
+    const state = stateFrom(scroll, facts.agent, Boolean(logicalScroll));
+    remember(paneId, state);
+    return state;
   }
 
   async function scroll(paneId: string, request: TerminalScrollRequest): Promise<TerminalScrollState> {
-    const facts = await paneFacts(paneId);
-    if (facts.scroll == null) return unavailable(NO_SCROLL_STATE);
-    const current = parseScroll(facts.scroll);
-    if (!current) throw new TerminalScrollError(502, 'Herdr 返回的滚动状态无法识别，未执行滚动。');
-    const before = stateFrom(current, facts.agent, Boolean(logicalScroll));
-    if (before.mode === 'application' && logicalScroll) {
+    // A confirmed full-screen application has no host history to read: the
+    // logical wheel is the only truthful path and needs no extra IPC round-trip.
+    const cached = logicalScroll ? cachedApplication(paneId) : undefined;
+    if (cached && logicalScroll) {
       if (request.lines !== 0) {
         try { await logicalScroll(paneId, request); }
         catch (error) {
+          // The cached mode may be stale; a failed write must not keep steering
+          // later gestures into a controller that no longer accepts them.
+          invalidate(paneId);
+          throw new TerminalScrollError(502, error instanceof Error ? `终端滚动未确认：${error.message}` : '终端滚动未确认，请重新连接后重试。');
+        }
+      }
+      return { ...cached };
+    }
+
+    let facts: { scroll: unknown; agent?: string };
+    try {
+      facts = await paneFacts(paneId);
+    } catch (error) {
+      invalidate(paneId);
+      throw error;
+    }
+    if (facts.scroll == null) {
+      invalidate(paneId);
+      return unavailable(NO_SCROLL_STATE);
+    }
+    const current = parseScroll(facts.scroll);
+    if (!current) {
+      invalidate(paneId);
+      throw new TerminalScrollError(502, 'Herdr 返回的滚动状态无法识别，未执行滚动。');
+    }
+    const before = stateFrom(current, facts.agent, Boolean(logicalScroll));
+    if (before.mode === 'application' && logicalScroll) {
+      remember(paneId, before);
+      if (request.lines !== 0) {
+        try { await logicalScroll(paneId, request); }
+        catch (error) {
+          invalidate(paneId);
           throw new TerminalScrollError(502, error instanceof Error ? `终端滚动未确认：${error.message}` : '终端滚动未确认，请重新连接后重试。');
         }
       }
@@ -160,7 +246,10 @@ export function createTerminalScroll(
       // the controller, never a claimed application position or movement amount.
       return before;
     }
-    if (before.mode !== 'history') return before;
+    if (before.mode !== 'history') {
+      invalidate(paneId);
+      return before;
+    }
     const target = Math.max(0, Math.min(current.maxOffsetFromBottom, current.offsetFromBottom - request.lines));
     if (request.lines === 0 || target === current.offsetFromBottom) return before;
 
@@ -168,18 +257,23 @@ export function createTerminalScroll(
     try {
       result = await transport.call('pane.scroll', { pane_id: paneId, offset_from_bottom: target });
     } catch (error) {
+      invalidate(paneId);
       throw rpcFailure(error, 'write');
     }
     const afterRaw = paneOf(result, 'write').scroll;
     if (afterRaw == null) {
+      invalidate(paneId);
       throw new TerminalScrollError(502, 'Herdr 没有确认滚动后的位置，无法确认结果；请刷新后再试。');
     }
     const after = parseScroll(afterRaw);
     if (!after) {
+      invalidate(paneId);
       throw new TerminalScrollError(502, 'Herdr 返回的滚动后位置无法识别，无法确认结果；请刷新后再试。');
     }
-    return stateFrom(after, facts.agent, Boolean(logicalScroll));
+    const state = stateFrom(after, facts.agent, Boolean(logicalScroll));
+    remember(paneId, state);
+    return state;
   }
 
-  return { read, scroll };
+  return { read, scroll, invalidate };
 }

@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { TerminalClientFrame, TerminalGrid, TerminalServerFrame } from '../shared/terminal-pane.js';
-import { normalizeTerminalGrid } from '../shared/terminal-pane.js';
+import type { TerminalCapabilities, TerminalClientFrame, TerminalGrid, TerminalServerFrame } from '../shared/terminal-pane.js';
+import { encodeBinaryTerminalOutput, normalizeTerminalCapabilities, normalizeTerminalGrid } from '../shared/terminal-pane.js';
 import { TERMINAL_SCROLL_MAX_LINES, type TerminalScrollRequest } from '../shared/terminal-scroll.js';
 import { TerminalReplay } from './terminal-replay.js';
 
@@ -19,12 +19,22 @@ import { TerminalReplay } from './terminal-replay.js';
 
 const MAX_REPLAY_BYTES = 4 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 4096;
+/** A combined private-mode list (`ESC [ ? 25;1049 l`) can be long; keep enough tail to join any split. */
+const MODE_TAIL_CHARS = 32;
+/** Screen/mouse mode switches that invalidate a cached full-screen scroll mode. */
+const MODE_SEQUENCE = /\x1b\[\?([0-9;]+)[hl]|\x1bc/g;
+/** DEC private modes whose change alters how the terminal scrolls. */
+const MODE_PARAMETERS: Record<string, true> = {
+  '1049': true, '1047': true, '47': true, '1000': true, '1002': true, '1003': true, '1006': true,
+};
 const FIRST_FRAME_TIMEOUT_MS = 6000;
 const RELEASE_GRACE_MS = 4000;
 const RELEASE_CLOSE_MS = 1000;
 
 export interface TerminalClient {
   send(frame: TerminalServerFrame): void;
+  /** Sends one tagged binary output frame; only negotiated `binaryOutput` clients may receive it. */
+  sendBinary?(frame: Uint8Array): void;
 }
 
 export type TerminalRecord =
@@ -102,6 +112,8 @@ export interface TerminalSessionOptions {
   initialGrid: TerminalGrid;
   binary?: string;
   spawn?: SpawnTerminal;
+  /** Live VT screen/mouse mode switches; the app drops its scroll-mode cache here. */
+  onModeTransition?: (paneId: string) => void;
   firstFrameTimeoutMs?: number;
   releaseGraceMs?: number;
   releaseCloseMs?: number;
@@ -136,6 +148,11 @@ export class TerminalSession {
   private generation = 0;
   private tookOver = false;
   private readonly clients = new Map<TerminalClient, TerminalGrid>();
+  /** Clients that negotiated binary live output, so no JSON escaping is needed for them. */
+  private readonly binaryClients = new Set<TerminalClient>();
+  /** Trailing decoded text, so a mode sequence split across frames still matches. */
+  private modeTail = '';
+  private readonly onModeTransition: ((paneId: string) => void) | undefined;
   private readonly replay: TerminalReplay;
   /** Incremented by a non-empty full frame, which is a complete screen baseline. */
   private replayGeneration = 0;
@@ -172,6 +189,7 @@ export class TerminalSession {
     this.replay = new TerminalReplay(options.maxReplayBytes ?? MAX_REPLAY_BYTES);
     this.readScreen = options.readScreen;
     this.snapshotTimeoutMs = options.snapshotTimeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS;
+    this.onModeTransition = options.onModeTransition;
     this.ready = new Promise<ReadyResult>(resolve => { this.settleReady = resolve; });
     this.binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
     this.socketPath = options.socketPath;
@@ -216,7 +234,7 @@ export class TerminalSession {
   /** False once the controller is exiting or has been released; a new viewer needs a new session. */
   get usable(): boolean { return !this.closed && !this.released; }
 
-  async attach(client: TerminalClient, viewport: TerminalGrid): Promise<void> {
+  async attach(client: TerminalClient, viewport: TerminalGrid, capabilities?: TerminalCapabilities): Promise<void> {
     const ready = await this.ready;
     if (!ready.ok) { client.send({ kind: 'error', message: ready.message }); return; }
     if (this.closed || this.released) {
@@ -249,14 +267,29 @@ export class TerminalSession {
       return;
     }
     this.clients.set(client, normalizeTerminalGrid(viewport) ?? this.geometryValue);
+    // The server supports both optional channels; echoing a flag back is the
+    // negotiated promise. `binaryOutput` is only real when this client has a
+    // binary sink, otherwise the server would promise a channel it cannot use.
+    const negotiated = normalizeTerminalCapabilities(capabilities);
+    const binary = Boolean(negotiated?.binaryOutput && client.sendBinary);
+    if (binary) this.binaryClients.add(client);
+    else this.binaryClients.delete(client);
+    let advertised: TerminalCapabilities | undefined;
+    if (negotiated) {
+      advertised = {};
+      if (negotiated.wsScroll) advertised.wsScroll = true;
+      if (binary) advertised.binaryOutput = true;
+      if (!advertised.wsScroll && !advertised.binaryOutput) advertised = undefined;
+    }
     const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
     const changed = !sameTerminalGrid(geometry, this.geometryValue);
     if (changed) this.resize(geometry);
-    client.send({ kind: 'attached', sessionId: this.paneId, geometry: this.geometryValue, replay });
+    client.send({ kind: 'attached', sessionId: this.paneId, geometry: this.geometryValue, replay, ...(advertised ? { capabilities: advertised } : {}) });
     if (changed) this.broadcastGeometry(client);
   }
 
   detach(client: TerminalClient): void {
+    this.binaryClients.delete(client);
     if (!this.clients.delete(client) || this.closed) return;
     if (this.clients.size > 0) {
       const geometry = decideTerminalGeometry([...this.clients.values()], this.geometryValue);
@@ -339,7 +372,46 @@ export class TerminalSession {
     // The bounded replay only serves a joining viewer; live output is never
     // dropped. A truncated replay is replaced by a screen snapshot on attach.
     this.replay.append({ data, bytes: record.bytes, full: record.full });
-    this.broadcast({ kind: 'output', data });
+    this.noteOutputModes(data);
+    this.broadcastOutput(record.chunk, data);
+  }
+
+  /**
+   * Watch live VT bytes for a screen/mouse mode switch. The window keeps the
+   * longest sequence minus one so a switch split across frames still matches,
+   * and a match wholly inside the previous tail is not reported twice.
+   */
+  private noteOutputModes(data: string): void {
+    if (!this.onModeTransition || data.length === 0) return;
+    const window = this.modeTail + data;
+    const tailLength = this.modeTail.length;
+    this.modeTail = window.slice(-MODE_TAIL_CHARS);
+    MODE_SEQUENCE.lastIndex = 0;
+    for (let match = MODE_SEQUENCE.exec(window); match; match = MODE_SEQUENCE.exec(window)) {
+      // A match wholly inside the previous tail was already judged last time.
+      if (match.index + match[0].length <= tailLength) continue;
+      const parameters = match[1];
+      if (parameters === undefined || parameters.split(';').some(value => MODE_PARAMETERS[value] === true)) {
+        this.onModeTransition(this.paneId);
+        return;
+      }
+    }
+  }
+
+  /** Binary clients get the raw UTF-8 chunk; JSON clients keep an escaped string. */
+  private broadcastOutput(chunk: Buffer, data: string): void {
+    if (this.binaryClients.size === 0) {
+      this.broadcast({ kind: 'output', data });
+      return;
+    }
+    // One frame for every binary viewer: the raw chunk never depends on the client.
+    const frame = encodeBinaryTerminalOutput(chunk);
+    for (const client of this.clients.keys()) {
+      try {
+        if (this.binaryClients.has(client) && client.sendBinary) client.sendBinary(frame);
+        else client.send({ kind: 'output', data });
+      } catch { this.dropClient(client); }
+    }
   }
 
   /** One screen is all a mirror can show; the replay exists only to paint a joining viewer. */
@@ -389,15 +461,20 @@ export class TerminalSession {
   private broadcast(frame: TerminalServerFrame): void {
     for (const client of this.clients.keys()) {
       try { client.send(frame); }
-      catch { this.clients.delete(client); }
+      catch { this.dropClient(client); }
     }
   }
 
   private broadcastGeometry(exclude?: TerminalClient): void {
     for (const client of this.clients.keys()) if (client !== exclude) {
       try { client.send({ kind: 'geometry', geometry: this.geometryValue }); }
-      catch { this.clients.delete(client); }
+      catch { this.dropClient(client); }
     }
+  }
+
+  private dropClient(client: TerminalClient): void {
+    this.binaryClients.delete(client);
+    this.clients.delete(client);
   }
 
   /**
@@ -456,6 +533,7 @@ export class TerminalSession {
       if (message && code !== 0) this.broadcast({ kind: 'error', message });
     }
     this.clients.clear();
+    this.binaryClients.clear();
     this.onExit?.();
   }
 
@@ -493,6 +571,10 @@ export interface TerminalPaneSessionsOptions {
   releaseGraceMs?: number;
   readScreen?: (paneId: string) => Promise<string>;
   snapshotTimeoutMs?: number;
+  /** A live VT mode switch, forwarded from every pane's controller. */
+  onModeTransition?: (paneId: string) => void;
+  /** A session exited or was closed; its scroll-mode cache is no longer valid. */
+  onSessionClosed?: (paneId: string) => void;
 }
 
 /** One shared controller per Herdr pane, across every browser client. */
@@ -502,11 +584,12 @@ export class TerminalPaneSessions {
 
   constructor(options: TerminalPaneSessionsOptions) { this.options = options; }
 
-  async attach(paneId: string, client: TerminalClient, viewport: TerminalGrid): Promise<TerminalSession> {
+  async attach(paneId: string, client: TerminalClient, viewport: TerminalGrid, capabilities?: TerminalCapabilities): Promise<TerminalSession> {
     let session = this.sessions.get(paneId);
     if (session && !session.usable) {
       session.dispose();
       this.sessions.delete(paneId);
+      this.options.onSessionClosed?.(paneId);
       session = undefined;
     }
     if (!session) {
@@ -520,11 +603,16 @@ export class TerminalPaneSessions {
         releaseGraceMs: this.options.releaseGraceMs,
         readScreen: this.options.readScreen,
         snapshotTimeoutMs: this.options.snapshotTimeoutMs,
+        onModeTransition: this.options.onModeTransition,
       });
       this.sessions.set(paneId, session);
-      session.onExit = () => { if (this.sessions.get(paneId) === session) this.sessions.delete(paneId); };
+      session.onExit = () => {
+        if (this.sessions.get(paneId) !== session) return;
+        this.sessions.delete(paneId);
+        this.options.onSessionClosed?.(paneId);
+      };
     }
-    await session.attach(client, viewport);
+    await session.attach(client, viewport, capabilities);
     return session;
   }
 
@@ -545,10 +633,14 @@ export class TerminalPaneSessions {
     if (!session) return;
     this.sessions.delete(paneId);
     session.dispose();
+    this.options.onSessionClosed?.(paneId);
   }
 
   closeAll(): void {
-    for (const session of this.sessions.values()) session.dispose();
+    for (const [paneId, session] of this.sessions) {
+      session.dispose();
+      this.options.onSessionClosed?.(paneId);
+    }
     this.sessions.clear();
   }
 }

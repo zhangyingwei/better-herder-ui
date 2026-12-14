@@ -13,7 +13,7 @@ import { Preferences } from './preferences.js';
 import { SettingsStore, type AppSettings } from './settings.js';
 import { BrowserPaneMirror } from './browser-pane-mirror.js';
 import { TerminalPaneSessions, type TerminalClient, type TerminalSession } from './terminal-sessions.js';
-import { createTerminalScroll, parseTerminalScrollRequest } from './terminal-scroll.js';
+import { createTerminalScroll, parseTerminalScrollRequest, TerminalScrollError } from './terminal-scroll.js';
 import { parseTerminalClientFrame, type TerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
 import { resolveHerdrSocketPath } from './herdr-socket.js';
 import { compress, preferredEncoding } from './compression.js';
@@ -255,6 +255,10 @@ export async function createApp(options: AppOptions) {
   const terminalSessions = new TerminalPaneSessions({
     socketPath: resolveHerdrSocketPath({ socketPath: options.herdrSocket }),
     binary: process.env.BETTER_HERDR_BIN,
+    // A VT mode switch or a dead session makes the cached scroll mode stale;
+    // invalidating here is what keeps the application fast path truthful.
+    onModeTransition: paneId => terminalScroll.invalidate(paneId),
+    onSessionClosed: paneId => terminalScroll.invalidate(paneId),
     // A joining viewer needs one screen, not history: Herdr owns scrollback and
     // its read API has no cursor. Only a truncated replay asks for this.
     readScreen: async paneId => {
@@ -3690,20 +3694,73 @@ export async function createApp(options: AppOptions) {
         const send = (frame: TerminalServerFrame) => {
           if (peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(frame));
         };
-        const client: TerminalClient = { send };
+        const sendBinary = (frame: Uint8Array) => {
+          if (peer.readyState === WebSocket.OPEN) peer.send(frame, { binary: true });
+        };
+        const client: TerminalClient = { send, sendBinary };
+        const scrollFailure = (error: unknown, id?: number): TerminalServerFrame => ({
+          kind: 'scroll_error',
+          ...(id === undefined ? {} : { id }),
+          message: error instanceof Error ? error.message : '终端滚动失败，请稍后重试。',
+          statusCode: error instanceof TerminalScrollError ? error.statusCode : 502,
+        });
+        const applyScroll = async (frame: Extract<TerminalClientFrame, { kind: 'scroll' | 'scroll_sync' }>): Promise<void> => {
+          // A gesture queued before the socket closed must not reach Herdr.
+          if (closed) return;
+          try {
+            if (frame.kind === 'scroll') {
+              const state = await terminalScroll.scroll(paneId, frame);
+              if (!closed) send({ kind: 'scroll_state', id: frame.id, state });
+              return;
+            }
+            const state = await terminalScroll.read(paneId);
+            if (!closed) send({ kind: 'scroll_state', ...(frame.id === undefined ? {} : { id: frame.id }), state });
+          } catch (error) {
+            if (!closed) send(scrollFailure(error, frame.id));
+          }
+        };
+        // One terminal gesture at a time, in arrival order: two wheels racing
+        // through pane.get/pane.scroll would answer out of order and move twice
+        // from the same position. The app-level queue is per connection.
+        let scrollQueue: Promise<void> = Promise.resolve();
+        const enqueueScroll = (frame: Extract<TerminalClientFrame, { kind: 'scroll' | 'scroll_sync' }>) => {
+          scrollQueue = scrollQueue.then(() => applyScroll(frame)).catch(() => undefined);
+        };
+        /** Frames queued before `attached` keep their arrival order once the session exists. */
+        const dispatchFrame = (frame: TerminalClientFrame) => {
+          if (frame.kind === 'scroll' || frame.kind === 'scroll_sync') enqueueScroll(frame);
+          else session?.handle(client, frame);
+        };
+        let wsScroll = false;
         peer.on('message', raw => {
           let value: unknown;
           try { value = JSON.parse(String(raw)); } catch { return; }
           const frame = parseTerminalClientFrame(value);
           if (!frame) return;
+          if (frame.kind === 'scroll' || frame.kind === 'scroll_sync') {
+            // A gesture cannot run before the controller exists; it waits in
+            // the same bounded queue as input so arrival order is preserved.
+            if (session) enqueueScroll(frame);
+            else if (pending.length < 64) pending.push(frame);
+            return;
+          }
           if (frame.kind === 'attach') {
             if (attaching || session || frame.sessionId !== paneId) return;
             attaching = true;
-            void terminalSessions.attach(paneId, client, frame.viewport).then(attached => {
+            // The server supports WS scrolling; the client's declaration is the
+            // other half of the negotiation, and old clients must not get a
+            // frame they never asked for.
+            wsScroll = frame.capabilities?.wsScroll === true;
+            void terminalSessions.attach(paneId, client, frame.viewport, frame.capabilities).then(attached => {
               attaching = false;
               if (closed) { terminalSessions.detach(paneId, client); return; }
               session = attached;
-              for (const waiting of pending.splice(0)) attached.handle(client, waiting);
+              // One initial state through the same serial queue, before every
+              // gesture queued behind `attached`: no late read can overwrite a
+              // newer scroll answer. A failed read is an error frame, never a
+              // broken terminal connection.
+              if (wsScroll) enqueueScroll({ kind: 'scroll_sync' });
+              for (const waiting of pending.splice(0)) dispatchFrame(waiting);
             }).catch(error => {
               attaching = false;
               if (!closed) send({ kind: 'error', message: error instanceof Error ? error.message : '终端连接失败。' });

@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { parseTerminalClientFrame, type TerminalServerFrame } from '../shared/terminal-pane.js';
+import {
+  decodeBinaryTerminalOutput,
+  encodeBinaryTerminalOutput,
+  parseTerminalClientFrame,
+  TERMINAL_BINARY_OUTPUT_TAG,
+  type TerminalServerFrame,
+} from '../shared/terminal-pane.js';
 import {
   decideTerminalGeometry,
   parseTerminalRecord,
+  TerminalPaneSessions,
   TerminalSession,
   terminalInputCommand,
   terminalResizeCommand,
@@ -71,6 +78,17 @@ function harness(overrides: Partial<ConstructorParameters<typeof TerminalSession
 function client() {
   const frames: TerminalServerFrame[] = [];
   return { frames, send: (frame: TerminalServerFrame) => frames.push(frame) };
+}
+
+function binaryClient() {
+  const frames: TerminalServerFrame[] = [];
+  const binary: Uint8Array[] = [];
+  return {
+    frames,
+    binary,
+    send: (frame: TerminalServerFrame) => frames.push(frame),
+    sendBinary: (frame: Uint8Array) => binary.push(frame),
+  };
 }
 
 const tick = (ms = 10) => new Promise(resolve => setTimeout(resolve, ms));
@@ -142,6 +160,192 @@ test('logical scroll refuses disconnected viewers and reports write failure with
     await assert.rejects(session.scroll({ lines: 1 }), /连接|关闭/, 'no viewers means there is no active scrolling target');
     assert.equal(child.written.length, 1, 'detached views must not send scrolling');
   } finally { session.dispose(); }
+});
+
+test('scroll frames and capabilities are validated against the shared protocol', () => {
+  assert.deepEqual(parseTerminalClientFrame({ kind: 'scroll', id: 1, lines: -3, column: 1, row: 2 }),
+    { kind: 'scroll', id: 1, lines: -3, column: 1, row: 2 }, 'a complete scroll frame round-trips');
+  assert.deepEqual(parseTerminalClientFrame({ kind: 'scroll', id: 2, lines: 0 }), { kind: 'scroll', id: 2, lines: 0 },
+    'zero lines is a valid read-only request');
+  for (const badge of [{ id: 0 }, { id: 1.5 }, { id: '1' }]) {
+    assert.equal(parseTerminalClientFrame({ kind: 'scroll', lines: 1, ...badge }), undefined,
+      `scroll id ${JSON.stringify(badge)} must be a positive safe integer`);
+  }
+  for (const lines of [2001, -2001, 1.5, Number.NaN, '1', undefined]) {
+    assert.equal(parseTerminalClientFrame({ kind: 'scroll', id: 1, lines }), undefined,
+      `scroll lines ${String(lines)} must be an integer within the bound`);
+  }
+  for (const extra of [{ column: 0 }, { column: 100001 }, { row: 1.5 }, { row: '2' }]) {
+    assert.equal(parseTerminalClientFrame({ kind: 'scroll', id: 1, lines: 1, ...extra }), undefined,
+      `scroll coordinate ${JSON.stringify(extra)} must be a 1-based integer cell`);
+  }
+  assert.deepEqual(parseTerminalClientFrame({ kind: 'scroll_sync' }), { kind: 'scroll_sync' }, 'sync without an id is valid');
+  assert.deepEqual(parseTerminalClientFrame({ kind: 'scroll_sync', id: 4 }), { kind: 'scroll_sync', id: 4 }, 'sync keeps its request id');
+  assert.equal(parseTerminalClientFrame({ kind: 'scroll_sync', id: 0 }), undefined, 'a sync id must be positive');
+  assert.deepEqual(parseTerminalClientFrame({
+    kind: 'attach', sessionId: 'p', viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true, binaryOutput: false },
+  }), { kind: 'attach', sessionId: 'p', viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: true } },
+  'only declared boolean capabilities survive');
+  const undeclared = parseTerminalClientFrame({
+    kind: 'attach', sessionId: 'p', viewport: { cols: 80, rows: 24 }, capabilities: { wsScroll: 'yes' },
+  });
+  assert.ok(undeclared?.kind === 'attach', 'an attach with a non-boolean capability is still a valid attach');
+  assert.equal('capabilities' in undeclared, false, 'a non-boolean capability is dropped instead of trusted');
+});
+
+test('binary output frames keep their tag and exact bytes', () => {
+  const payload = new TextEncoder().encode('你好\x1b[2J');
+  const frame = encodeBinaryTerminalOutput(payload);
+  assert.equal(frame.byteLength, payload.byteLength + 1, 'the frame is the tag plus the raw chunk');
+  assert.equal(frame[0], TERMINAL_BINARY_OUTPUT_TAG, 'the first byte identifies terminal output');
+  assert.deepEqual(decodeBinaryTerminalOutput(frame), payload, 'decoding returns the original UTF-8 bytes');
+  assert.equal(decodeBinaryTerminalOutput(new Uint8Array([0x02, 0x41])), undefined, 'an unknown tag is not terminal output');
+  assert.equal(decodeBinaryTerminalOutput(new Uint8Array(0)), undefined, 'an empty frame carries no output');
+});
+
+test('negotiated binary clients receive raw chunks while JSON clients keep strings', async () => {
+  const { child, session } = harness();
+  const raw = Buffer.from('A中\x1b[31m', 'utf8');
+  const bin = binaryClient();
+  const json = client();
+  const first = session.attach(bin, { cols: 80, rows: 24 }, { binaryOutput: true, wsScroll: true });
+  child.stdout.write(frame('screen', true));
+  await first;
+  const second = session.attach(json, { cols: 80, rows: 24 });
+  await second;
+  try {
+    assert.deepEqual(bin.frames[0], {
+      kind: 'attached', sessionId: 'w1K:p1', geometry: { cols: 80, rows: 24 }, replay: 'screen', capabilities: { wsScroll: true, binaryOutput: true },
+    }, 'the attached frame promises exactly the negotiated channels');
+    assert.equal('capabilities' in json.frames[0]!, false, 'a client that declared nothing keeps the old attached frame');
+    child.stdout.write(JSON.stringify({ type: 'terminal.frame', encoding: 'ansi', bytes: raw.toString('base64') }) + '\n');
+    await tick();
+    assert.equal(bin.binary.length, 1, 'one controller frame becomes one binary frame');
+    assert.deepEqual(Buffer.from(decodeBinaryTerminalOutput(bin.binary[0]!)!), raw, 'the binary frame carries the exact UTF-8 chunk after the tag');
+    assert.equal(bin.frames.filter(item => item.kind === 'output').length, 0, 'a binary client must not also receive JSON output');
+    const outputs = json.frames.flatMap(item => item.kind === 'output' ? [item.data] : []);
+    assert.deepEqual(outputs, [raw.toString('utf8')], 'the JSON client keeps the decoded text');
+  } finally { session.dispose(); }
+});
+
+test('a binary capability without a binary sink is not advertised and falls back to JSON', async () => {
+  const { child, session } = harness();
+  const plain = client();
+  const attached = session.attach(plain, { cols: 80, rows: 24 }, { binaryOutput: true });
+  child.stdout.write(frame('screen', true));
+  await attached;
+  try {
+    const attachedFrame = plain.frames[0];
+    assert.ok(attachedFrame?.kind === 'attached', 'attach must answer with an attached frame');
+    assert.equal('capabilities' in attachedFrame, false,
+      'a channel the server cannot use must not be promised to the client');
+    child.stdout.write(frame('chunk'));
+    await tick();
+    assert.deepEqual(plain.frames.at(-1), { kind: 'output', data: 'chunk' }, 'without a sink the client still sees output');
+  } finally { session.dispose(); }
+});
+
+test('a declared wsScroll stays advertised without a binary sink', async () => {
+  const { child, session } = harness();
+  const plain = client();
+  const attached = session.attach(plain, { cols: 80, rows: 24 }, { wsScroll: true, binaryOutput: true });
+  child.stdout.write(frame('screen', true));
+  await attached;
+  try {
+    const attachedFrame = plain.frames[0];
+    assert.ok(attachedFrame?.kind === 'attached', 'attach must answer with an attached frame');
+    assert.deepEqual(attachedFrame.capabilities, { wsScroll: true },
+      'only the usable channel is promised back to the client');
+  } finally { session.dispose(); }
+});
+
+test('combined DEC private mode lists trigger even when split across frames', async () => {
+  const transitions: string[] = [];
+  const { child, session } = harness({ onModeTransition: paneId => transitions.push(paneId) });
+  const one = client();
+  const attached = session.attach(one, { cols: 80, rows: 24 });
+  child.stdout.write(frame('ready', true));
+  await attached;
+  try {
+    child.stdout.write(frame('\x1b[?25;1049h'));
+    await tick();
+    assert.equal(transitions.length, 1, 'alt-screen inside a combined mode list is detected');
+    child.stdout.write(frame('\x1b[?1000;1002;1006h'));
+    await tick();
+    assert.equal(transitions.length, 2, 'a mouse-mode bundle is one transition');
+    child.stdout.write(frame('\x1b[?1000;1002;100'));
+    child.stdout.write(frame('6h'));
+    await tick();
+    assert.equal(transitions.length, 3, 'a long combined sequence split across frames still joins');
+    child.stdout.write(frame('\x1b[?2;25h'));
+    await tick();
+    assert.equal(transitions.length, 3, 'an unrelated private-mode bundle is not a scroll mode switch');
+    child.stdout.write(frame('\x1b[?25;10'));
+    child.stdout.write(frame('49l\x1b[?2004h'));
+    await tick();
+    assert.equal(transitions.length, 4, 'leaving alt-screen inside a split list fires once');
+  } finally { session.dispose(); }
+});
+
+test('split VT screen and mouse switches trigger one mode transition each', async () => {
+  const transitions: string[] = [];
+  const { child, session } = harness({ onModeTransition: paneId => transitions.push(paneId) });
+  const one = client();
+  const attached = session.attach(one, { cols: 80, rows: 24 });
+  child.stdout.write(frame('ready', true));
+  await attached;
+  try {
+    child.stdout.write(frame('\x1b[?10'));
+    child.stdout.write(frame('49h'));
+    await tick();
+    assert.deepEqual(transitions, ['w1K:p1'], 'an alt-screen switch split across controller frames still fires');
+    child.stdout.write(frame('\x1b[?1049l\x1b[?1000h'));
+    await tick();
+    assert.deepEqual(transitions, ['w1K:p1', 'w1K:p1'], 'leaving alt-screen and enabling mouse report one switch each');
+    child.stdout.write(frame('\x1b[?1006l'));
+    await tick();
+    assert.equal(transitions.length, 3, 'mouse encoding switches are mode transitions too');
+    child.stdout.write(frame('\x1bc'));
+    await tick();
+    assert.equal(transitions.length, 4, 'a full terminal reset invalidates the mode');
+    child.stdout.write(frame('plain output'));
+    await tick();
+    assert.equal(transitions.length, 4, 'a sequence wholly inside the previous tail is not reported twice');
+    assert.deepEqual(one.frames.flatMap(item => item.kind === 'output' ? [item.data] : []),
+      ['\x1b[?10', '49h', '\x1b[?1049l\x1b[?1000h', '\x1b[?1006l', '\x1bc', 'plain output'], 'detection never alters the output stream');
+  } finally { session.dispose(); }
+});
+
+test('pane sessions forward mode switches and close notifications per pane', async () => {
+  const transitions: string[] = [];
+  const closed: string[] = [];
+  const children: FakeChild[] = [];
+  const sessions = new TerminalPaneSessions({
+    socketPath: '/tmp/herdr.sock',
+    firstFrameTimeoutMs: 500,
+    releaseGraceMs: 20,
+    spawn: ((_command: string, _args: string[], _options: Record<string, unknown>) => {
+      const child = new FakeChild();
+      children.push(child);
+      return child as unknown as ChildProcessWithoutNullStreams;
+    }) as never,
+    onModeTransition: paneId => transitions.push(paneId),
+    onSessionClosed: paneId => closed.push(paneId),
+  });
+  const viewer = client();
+  const attached = sessions.attach('w1K:p1', viewer, { cols: 80, rows: 24 }, { wsScroll: true });
+  children[0]!.stdout.write(frame('ready', true));
+  await attached;
+  children[0]!.stdout.write(frame('\x1b[?1049h'));
+  await tick();
+  assert.deepEqual(transitions, ['w1K:p1'], 'the shared controller reports the pane that switched modes');
+  const attachedFrame = viewer.frames[0];
+  assert.ok(attachedFrame?.kind === 'attached', 'the pane manager must answer with an attached frame');
+  assert.deepEqual(attachedFrame.capabilities, { wsScroll: true }, 'capabilities travel through the pane manager');
+  sessions.close('w1K:p1');
+  assert.deepEqual(closed, ['w1K:p1'], 'closing a pane drops its scroll mode cache');
+  sessions.closeAll();
+  assert.deepEqual(closed, ['w1K:p1'], 'a pane already closed is not announced twice');
 });
 
 test('input and resize commands keep bytes exact', () => {
