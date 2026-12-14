@@ -839,6 +839,7 @@ export class TerminalWorkerHost {
     this.composing = false;
     this.textarea.value = '';
     if (event.data) {
+      this.clearSelection();
       this.lastCommittedText = { text: event.data, at: performance.now() };
       this.sendInput(event.data);
     }
@@ -866,7 +867,8 @@ export class TerminalWorkerHost {
     this.sendInput(data);
   };
 
-  private readonly onInput = (): void => {
+  private readonly onInput = (event: Event): void => {
+    if (this.composing || (event as InputEvent).isComposing) return;
     this.textarea.value = '';
   };
 
@@ -886,6 +888,8 @@ export class TerminalWorkerHost {
   };
 
   private readonly onBlur = (): void => {
+    this.composing = false;
+    this.textarea.value = '';
     this.worker.postMessage({ type: 'focus', focused: false });
   };
 
