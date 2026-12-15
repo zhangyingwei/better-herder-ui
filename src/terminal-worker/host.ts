@@ -427,6 +427,13 @@ export class TerminalWorkerHost {
   private reconnectRetryTimer: number | null = null;
   private resolvingReconnect = false;
   private lastLinkCell = '';
+  private lastResize: {
+    surfaceSize: { width: number; height: number };
+    dpr: number;
+    cellMetrics: { width: number; height: number; baseline: number };
+    proposal: { cols: number; rows: number };
+  } | null = null;
+  private lastHoverSent: { hyperlinkId: number; range: SelectionRange | null } = { hyperlinkId: 0, range: null };
 
   constructor(options: TerminalWorkerHostOptions) {
     this.options = options;
@@ -435,7 +442,10 @@ export class TerminalWorkerHost {
     root.className = 'terminal-worker-root';
     root.style.position = 'absolute';
     root.style.inset = '0';
+    // Prevent the wide off-edge hidden IME textarea from turning root into a
+    // scroll container (caret scroll-into-view shifts root.scrollLeft on `hidden`).
     root.style.overflow = 'hidden';
+    root.style.overflow = 'clip';
     root.style.touchAction = 'none';
     this.root = root;
     this.canvas = document.createElement('canvas');
@@ -453,9 +463,10 @@ export class TerminalWorkerHost {
     this.textarea.spellcheck = false;
     this.textarea.setAttribute('aria-label', '终端输入');
     this.textarea.style.cssText =
-      'position:absolute;left:0;top:0;width:1px;height:1em;padding:0;margin:0;border:0;outline:0;resize:none;'
+      'position:absolute;left:0;top:0;width:24em;height:1em;padding:0;margin:0;border:0;outline:0;resize:none;'
+      + `white-space:nowrap;font-size:${options.fontSize}px;line-height:${options.lineHeight};`
       + 'overflow:hidden;opacity:0;background:transparent;color:transparent;caret-color:transparent;'
-      + 'pointer-events:none;z-index:1;';
+      + 'pointer-events:none;z-index:1;clip-path:inset(50%);';
     root.appendChild(this.textarea);
     options.hostEl.appendChild(root);
     this.geometry = new TerminalGeometry({
@@ -483,6 +494,8 @@ export class TerminalWorkerHost {
       else options.onError?.(message);
     });
     const surface = this.surfaceSize();
+    const proposal = { ...this.geometry.proposal };
+    const metrics = { ...this.geometry.metrics };
     const init: WorkerInitPayload = {
       sessionId: options.sessionId,
       wsUrl: options.wsUrl,
@@ -495,8 +508,8 @@ export class TerminalWorkerHost {
       cjkCalibration: options.cjkCalibration,
       theme: options.theme,
       fonts: collectTerminalFonts(options.cjkCalibration),
-      initialViewport: this.geometry.proposal,
-      cellMetrics: this.geometry.metrics,
+      initialViewport: proposal,
+      cellMetrics: metrics,
       surfaceSize: surface,
       cursorBlink: options.cursorBlink,
       reconnectDelayMs: options.reconnectDelayMs,
@@ -504,6 +517,12 @@ export class TerminalWorkerHost {
     };
     const offscreen = this.canvas.transferControlToOffscreen();
     this.worker.postMessage({ type: 'init', payload: init, canvas: offscreen }, [offscreen]);
+    this.lastResize = {
+      surfaceSize: { ...surface },
+      dpr: this.dpr,
+      cellMetrics: { ...metrics },
+      proposal: { ...proposal },
+    };
     this.installListeners();
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.sendResize());
@@ -612,12 +631,35 @@ export class TerminalWorkerHost {
     const dpr = this.options.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
     if (dpr !== this.dpr) this.dpr = dpr;
     this.geometry.reproposal();
+    const surface = this.surfaceSize();
+    const metrics = this.geometry.metrics;
+    const proposal = this.geometry.proposal;
+    const last = this.lastResize;
+    if (
+      last
+      && last.surfaceSize.width === surface.width
+      && last.surfaceSize.height === surface.height
+      && last.dpr === this.dpr
+      && last.cellMetrics.width === metrics.width
+      && last.cellMetrics.height === metrics.height
+      && last.cellMetrics.baseline === metrics.baseline
+      && last.proposal.cols === proposal.cols
+      && last.proposal.rows === proposal.rows
+    ) {
+      return;
+    }
+    this.lastResize = {
+      surfaceSize: { ...surface },
+      dpr: this.dpr,
+      cellMetrics: { width: metrics.width, height: metrics.height, baseline: metrics.baseline },
+      proposal: { cols: proposal.cols, rows: proposal.rows },
+    };
     this.worker.postMessage({
       type: 'resize',
-      surfaceSize: this.surfaceSize(),
-      dpr: this.dpr,
-      cellMetrics: this.geometry.metrics,
-      proposal: this.geometry.proposal,
+      surfaceSize: this.lastResize.surfaceSize,
+      dpr: this.lastResize.dpr,
+      cellMetrics: this.lastResize.cellMetrics,
+      proposal: this.lastResize.proposal,
     });
     this.positionIme();
   }
@@ -748,15 +790,35 @@ export class TerminalWorkerHost {
       });
   }
 
+  private resetImeScroll(): void {
+    this.textarea.scrollTop = 0;
+    this.textarea.scrollLeft = 0;
+    this.root.scrollLeft = 0;
+    this.root.scrollTop = 0;
+  }
+
   private positionIme(): void {
+    this.resetImeScroll();
     const decided = this.geometry.decided;
     if (!decided) return;
+    if (this.composing) return;
     const box = this.geometry.canvasBox();
     const metrics = this.geometry.metrics;
-    this.textarea.style.left = `${box.gridOriginX + this.cursor.x * metrics.width}px`;
-    this.textarea.style.top = `${box.gridOriginY + this.cursor.y * metrics.height}px`;
+    const maxLeft = Math.max(0, box.cssWidth - metrics.width);
+    const maxTop = Math.max(0, box.cssHeight - metrics.height);
+    const rawLeft = box.gridOriginX + this.cursor.x * metrics.width;
+    const rawTop = box.gridOriginY + this.cursor.y * metrics.height;
+    const left = Math.min(Math.max(0, rawLeft), maxLeft);
+    const top = Math.min(Math.max(0, rawTop), maxTop);
+    this.textarea.style.left = `${left}px`;
+    this.textarea.style.top = `${top}px`;
     this.textarea.style.height = `${metrics.height}px`;
+    this.resetImeScroll();
   }
+
+  private readonly onImeScroll = (): void => {
+    this.resetImeScroll();
+  };
 
   private installListeners(): void {
     this.textarea.addEventListener('keydown', this.onKeyDown);
@@ -768,6 +830,8 @@ export class TerminalWorkerHost {
     this.textarea.addEventListener('paste', this.onPaste);
     this.textarea.addEventListener('focus', this.onFocus);
     this.textarea.addEventListener('blur', this.onBlur);
+    this.textarea.addEventListener('scroll', this.onImeScroll);
+    this.root.addEventListener('scroll', this.onImeScroll);
     this.root.addEventListener('pointerdown', this.onPointerDown);
     this.root.addEventListener('pointermove', this.onPointerMove);
     this.root.addEventListener('pointerup', this.onPointerUp);
@@ -787,6 +851,8 @@ export class TerminalWorkerHost {
     this.textarea.removeEventListener('paste', this.onPaste);
     this.textarea.removeEventListener('focus', this.onFocus);
     this.textarea.removeEventListener('blur', this.onBlur);
+    this.textarea.removeEventListener('scroll', this.onImeScroll);
+    this.root.removeEventListener('scroll', this.onImeScroll);
     this.root.removeEventListener('pointerdown', this.onPointerDown);
     this.root.removeEventListener('pointermove', this.onPointerMove);
     this.root.removeEventListener('pointerup', this.onPointerUp);
@@ -829,10 +895,12 @@ export class TerminalWorkerHost {
 
   private readonly onCompositionStart = (): void => {
     this.composing = true;
+    this.resetImeScroll();
   };
 
   private readonly onCompositionUpdate = (): void => {
     this.composing = true;
+    this.resetImeScroll();
   };
 
   private readonly onCompositionEnd = (event: CompositionEvent): void => {
@@ -843,6 +911,7 @@ export class TerminalWorkerHost {
       this.lastCommittedText = { text: event.data, at: performance.now() };
       this.sendInput(event.data);
     }
+    this.positionIme();
   };
 
   private readonly onBeforeInput = (event: InputEvent): void => {
@@ -868,8 +937,12 @@ export class TerminalWorkerHost {
   };
 
   private readonly onInput = (event: Event): void => {
-    if (this.composing || (event as InputEvent).isComposing) return;
+    if (this.composing || (event as InputEvent).isComposing) {
+      this.resetImeScroll();
+      return;
+    }
     this.textarea.value = '';
+    this.resetImeScroll();
   };
 
   private readonly onPaste = (event: ClipboardEvent): void => {
@@ -890,7 +963,9 @@ export class TerminalWorkerHost {
   private readonly onBlur = (): void => {
     this.composing = false;
     this.textarea.value = '';
+    this.resetImeScroll();
     this.worker.postMessage({ type: 'focus', focused: false });
+    this.positionIme();
   };
 
   private cellAt(event: PointerEvent | MouseEvent): { column: number; row: number } | null {
@@ -985,12 +1060,19 @@ export class TerminalWorkerHost {
       this.lastLinkCell = key;
       void this.requestLink(cell.column, cell.row).then(result => {
         if (this.disposed) return;
-        this.worker.postMessage({
-          type: 'hover_link',
-          hyperlinkId: result.url ? 1 : 0,
-          range: result.range ?? null,
-        });
         this.root.style.cursor = result.url ? 'pointer' : '';
+        const next = { hyperlinkId: result.url ? 1 : 0, range: result.range ?? null };
+        const last = this.lastHoverSent;
+        if (
+          next.hyperlinkId === 0
+          && next.range === null
+          && last.hyperlinkId === 0
+          && last.range === null
+        ) {
+          return;
+        }
+        this.lastHoverSent = next;
+        this.worker.postMessage({ type: 'hover_link', ...next });
       });
     }, 80);
   };

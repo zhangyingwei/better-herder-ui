@@ -1,14 +1,15 @@
 /**
  * WebGL2 renderer for the terminal worker.
  *
- * Runs entirely inside a Worker against an `OffscreenCanvas`. The frame shape
- * is the Ghostty `RenderState` snapshot (dirty rows + resolved cells), not a
- * DOM object. Three passes are drawn with instanced unit quads:
+ * Runs entirely inside a Worker against an `OffscreenCanvas`. It consumes a
+ * caller-owned SoA `RenderFrame` (packed colors, per-cell flags, dirty rows),
+ * not DOM objects. Instanced unit quads are uploaded in staged passes:
  *
- *  1. cell backgrounds, selection and cursor-block fills (rounded rects);
- *  2. glyphs from a shelf-packed RGBA8 atlas (monochrome masks tinted in the
- *     shader, colour emoji kept intact);
- *  3. foreground decorations: underline variants, strike/overline, hover link.
+ *  1. row backgrounds: cell backgrounds, selection and block fills;
+ *  2. row glyphs from a shelf-packed RGBA8 atlas (monochrome masks tinted in
+ *     the shader, colour emoji kept intact);
+ *  3. foreground decorations: underline variants, strike/overline, hover link;
+ *  4. cursor overlays: cursor background, cursor glyphs, cursor decorations.
  *
  * Box drawing / block elements are emitted as pixel-aligned rectangles so TUI
  * borders stay connected even at fractional cell advances.
@@ -16,22 +17,21 @@
 import {
   CellFlags,
   CursorVisualStyle,
-  type RGB,
-  type RenderCell,
-  type RenderStateColors,
-  type RenderStateCursor,
 } from '@gkoreli/ghostty-vt-js/browser-terminal';
-import type { SelectionPoint, SelectionRange } from './protocol';
+import type { RenderFrame } from './frame';
+import type { SelectionRange } from './protocol';
 
 export const WEBGL2_CONTEXT_LOSS_TIMEOUT_MS = 10_000;
 const MINIMUM_CONTRAST_RATIO = 1.5;
 const LINK_COLOR = packRgba(74, 144, 226);
-/** RenderCell.flags has no overline bit; adapters may set this bit explicitly. */
+/** Ghostty cell flags have no overline bit; adapters may set this bit explicitly. */
 export const OVERLINE_FLAG = 0x100;
 const ATLAS_PAGE_SIZE = 1024;
 const ATLAS_PAGES = 4;
 const GLYPH_STRIDE = 40;
-const RECT_FLOATS = 5;
+const RECT_WORDS = 6;
+const RECT_STRIDE = 24;
+const GLYPH_WORDS = 10;
 
 export interface RendererCanvas {
   width: number;
@@ -71,25 +71,6 @@ export interface RendererOptions {
   contextLossTimeoutMs?: number;
   setTimeout?: (callback: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
-}
-
-export type RenderCellLike = Pick<RenderCell, 'codepoint' | 'fg' | 'bg' | 'flags' | 'width' | 'hyperlinkId' | 'graphemeLen'>;
-
-export interface RendererFrame {
-  cols: number;
-  rows: number;
-  fullRedraw: boolean;
-  dirtyRows: boolean[] | Uint8Array;
-  cells: (RenderCellLike[] | null)[];
-  cursor: Pick<RenderStateCursor, 'x' | 'y' | 'visible' | 'visualStyle' | 'blinking'>;
-  colors: Pick<RenderStateColors, 'background' | 'foreground' | 'cursor' | 'cursorHasValue'>;
-  /** Current blink phase; false hides a blinking cursor for this frame. */
-  cursorBlinkOn: boolean;
-  selection: SelectionRange | null;
-  hoverLink: { hyperlinkId: number; range: SelectionRange | null } | null;
-  textAt(row: number, col: number): string;
-  /** Ghostty SGR underline kind (1 single, 2 double, 3 curly, 4 dotted, 5 dashed). */
-  underlineStyleAt?(row: number, col: number): number;
 }
 
 export interface NormalizedRect {
@@ -134,10 +115,6 @@ export function parseCssColor(value: string): number {
   return packRgba(0, 0, 0);
 }
 
-export function rgbToPacked(rgb: RGB, alpha = 255): number {
-  return packRgba(rgb.r, rgb.g, rgb.b, alpha);
-}
-
 export function withAlpha(color: number, alpha: number): number {
   return ((color & 0x00ffffff) | ((alpha & 0xff) << 24)) >>> 0;
 }
@@ -158,12 +135,27 @@ export function contrastRatio(a: number, b: number): number {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-/** Clamp low-contrast text so GitHub Light stays readable; cached glyphs stay colourless. */
-export function ensureMinimumContrast(foreground: number, background: number, minimum = MINIMUM_CONTRAST_RATIO): number {
+const contrastCache = new Map<number, number>();
+
+function computeMinimumContrast(foreground: number, background: number, minimum: number): number {
   if (contrastRatio(foreground, background) >= minimum) return foreground;
   const black = packRgba(0, 0, 0);
   const white = packRgba(255, 255, 255);
   return contrastRatio(black, background) > contrastRatio(white, background) ? black : white;
+}
+
+/** Clamp low-contrast text so GitHub Light stays readable; cached glyphs stay colourless. */
+export function ensureMinimumContrast(foreground: number, background: number, minimum = MINIMUM_CONTRAST_RATIO): number {
+  if (minimum === MINIMUM_CONTRAST_RATIO && (foreground >>> 24) === 0xff && (background >>> 24) === 0xff) {
+    const key = (foreground & 0xffffff) * 0x1000000 + (background & 0xffffff);
+    const cached = contrastCache.get(key);
+    if (cached !== undefined) return cached;
+    const result = computeMinimumContrast(foreground, background, minimum);
+    if (contrastCache.size >= 4096) contrastCache.clear();
+    contrastCache.set(key, result);
+    return result;
+  }
+  return computeMinimumContrast(foreground, background, minimum);
 }
 
 /**
@@ -204,11 +196,13 @@ export function gridOrigin(
   };
 }
 
-export const CJK_PATTERN = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
-
 export function isCjkCodepoint(codepoint: number): boolean {
   if (!Number.isFinite(codepoint) || codepoint <= 0) return false;
-  return CJK_PATTERN.test(String.fromCodePoint(codepoint));
+  return (codepoint >= 0x3000 && codepoint <= 0x303f)
+    || (codepoint >= 0x3400 && codepoint <= 0x4dbf)
+    || (codepoint >= 0x4e00 && codepoint <= 0x9fff)
+    || (codepoint >= 0xf900 && codepoint <= 0xfaff)
+    || (codepoint >= 0xff00 && codepoint <= 0xffef);
 }
 
 export function cjkFontFamily(bold: boolean): string {
@@ -792,13 +786,16 @@ export class GlyphCache {
   readonly entries = new Map<string, GlyphPlacement>();
   readonly misses = new Set<string>();
   readonly updates: AtlasUpdate[] = [];
-  private readonly rasterCanvas: RasterCanvas;
-  private readonly rasterContext: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  /** Single-codepoint fast path (numeric key) so hot row rebuilds skip string keys. */
+  private readonly fastEntries = new Map<number, GlyphPlacement | null>();
+  private readonly rasterPool = new Map<string, { canvas: RasterCanvas; context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D }>();
+  private readonly providedSurface?: { canvas: RasterCanvas; context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D };
+  private fontFamily: string;
   private metrics: RendererCellMetrics;
   private dpr: number;
 
   constructor(
-    private readonly fontFamily: string,
+    fontFamily: string,
     private readonly fontSize: number,
     metrics: RendererCellMetrics,
     dpr: number,
@@ -808,60 +805,84 @@ export class GlyphCache {
     private readonly resolveCjkFont?: (text: string, bold: boolean) => string | null,
     rasterSurface?: { canvas: RasterCanvas; context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D },
   ) {
+    this.fontFamily = fontFamily;
     this.metrics = { ...metrics };
     this.dpr = dpr;
     this.pageSize = pageSize;
     if (rasterSurface) {
-      this.rasterCanvas = rasterSurface.canvas;
-      this.rasterContext = rasterSurface.context;
+      this.providedSurface = rasterSurface;
       return;
     }
-    const canvas = typeof OffscreenCanvas !== 'undefined'
-      ? new OffscreenCanvas(1, 1)
-      : typeof document !== 'undefined'
-        ? document.createElement('canvas')
-        : null;
-    if (!canvas) throw new Error('Glyph rasterization needs OffscreenCanvas or a document');
-    this.rasterCanvas = canvas as unknown as RasterCanvas;
-    const context = this.rasterCanvas.getContext('2d', { alpha: true, willReadFrequently: true });
-    if (!context) throw new Error('Failed to get a 2D context for glyph rasterization');
-    this.rasterContext = context;
+    if (typeof OffscreenCanvas === 'undefined' && typeof document === 'undefined') {
+      throw new Error('Glyph rasterization needs OffscreenCanvas or a document');
+    }
+  }
+
+  setFontFamily(fontFamily: string): void {
+    this.fontFamily = fontFamily;
   }
 
   updateMetrics(metrics: RendererCellMetrics, dpr: number): void {
     this.metrics = { ...metrics };
     this.dpr = dpr;
     this.clear();
+    this.rasterPool.clear();
   }
 
   clear(): void {
     this.entries.clear();
     this.misses.clear();
+    this.fastEntries.clear();
     this.updates.length = 0;
     this.pages.length = 0;
   }
 
   get(request: GlyphRequest): GlyphPlacement | null | 'overflow' {
-    if (request.text.length === 0) return null;
-    const key = `${request.span}|${request.bold ? 1 : 0}${request.italic ? 1 : 0}${request.cjk ? 1 : 0}|${request.text.length}|${request.text}`;
+    return this.getGlyph(request.text, request.bold, request.italic, request.span, request.cjk);
+  }
+
+  getGlyph(text: string, bold: boolean, italic: boolean, span: number, cjk: boolean): GlyphPlacement | null | 'overflow' {
+    if (text.length === 0) return null;
+    const styleBits = (span << 3) | (bold ? 4 : 0) | (italic ? 2 : 0) | (cjk ? 1 : 0);
+    let fastKey = -1;
+    if (text.length === 1) {
+      fastKey = text.charCodeAt(0) * 32 + styleBits;
+    } else if (text.length === 2) {
+      const high = text.charCodeAt(0);
+      const low = text.charCodeAt(1);
+      if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) {
+        fastKey = ((high - 0xd800) * 0x400 + (low - 0xdc00) + 0x10000) * 32 + styleBits;
+      }
+    }
+    if (fastKey >= 0 && this.fastEntries.has(fastKey)) return this.fastEntries.get(fastKey)!;
+    const key = `${span}|${bold ? 1 : 0}${italic ? 1 : 0}${cjk ? 1 : 0}|${text.length}|${text}`;
     const cached = this.entries.get(key);
-    if (cached) return cached;
-    if (this.misses.has(key)) return null;
-    const cjkFont = request.cjk && this.cjkCalibration
-      ? (this.resolveCjkFont ? this.resolveCjkFont(request.text, request.bold) : true)
+    if (cached) {
+      if (fastKey >= 0) this.fastEntries.set(fastKey, cached);
+      return cached;
+    }
+    if (this.misses.has(key)) {
+      if (fastKey >= 0) this.fastEntries.set(fastKey, null);
+      return null;
+    }
+    const cjkFont = cjk && this.cjkCalibration
+      ? (this.resolveCjkFont ? this.resolveCjkFont(text, bold) : true)
       : false;
-    const rasterized = this.rasterize(request, cjkFont);
+    const rasterized = this.rasterize(text, bold, italic, span, cjkFont);
     if (!rasterized) {
       this.misses.add(key);
+      if (fastKey >= 0) this.fastEntries.set(fastKey, null);
       return null;
     }
     const placement = this.allocate(rasterized);
     if (placement === 'overflow') return 'overflow';
     if (!placement) {
       this.misses.add(key);
+      if (fastKey >= 0) this.fastEntries.set(fastKey, null);
       return null;
     }
     this.entries.set(key, placement);
+    if (fastKey >= 0) this.fastEntries.set(fastKey, placement);
     this.updates.push({
       page: placement.page,
       x: placement.x,
@@ -873,26 +894,95 @@ export class GlyphCache {
     return placement;
   }
 
+  /** Drop only the glyphs selected by the predicate; unrelated atlas entries stay. */
+  invalidate(predicate: (codepoint: number) => boolean): boolean {
+    let removed = false;
+    const matches = (key: string): boolean => {
+      let index = 0;
+      for (let pipe = 0; pipe < 3; pipe++) {
+        index = key.indexOf('|', index);
+        if (index < 0) return false;
+        index += 1;
+      }
+      const text = key.slice(index);
+      for (const char of text) {
+        const codepoint = char.codePointAt(0);
+        if (codepoint !== undefined && predicate(codepoint)) return true;
+      }
+      return false;
+    };
+    for (const key of this.entries.keys()) {
+      if (matches(key)) {
+        this.entries.delete(key);
+        removed = true;
+      }
+    }
+    for (const key of this.misses) {
+      if (matches(key)) {
+        this.misses.delete(key);
+        removed = true;
+      }
+    }
+    for (const key of this.fastEntries.keys()) {
+      if (predicate(Math.floor(key / 32))) {
+        this.fastEntries.delete(key);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
   drainUpdates(): AtlasUpdate[] {
     return this.updates.splice(0);
   }
 
-  private rasterize(request: GlyphRequest, cjkFont: boolean | string | null): RasterizedGlyph | null {
+  private rasterize(
+    text: string,
+    bold: boolean,
+    italic: boolean,
+    span: number,
+    cjkFont: boolean | string | null,
+  ): RasterizedGlyph | null {
     const dpr = this.dpr;
     const padding = Math.ceil(this.fontSize * dpr * 0.25);
-    const width = Math.max(1, Math.ceil(this.metrics.width * request.span * dpr) + padding * 2);
+    const width = Math.max(1, Math.ceil(this.metrics.width * span * dpr) + padding * 2);
     const height = Math.max(1, Math.ceil(this.metrics.height * dpr) + padding * 2);
-    const canvas = this.rasterCanvas;
-    canvas.width = width;
-    canvas.height = height;
-    const context = this.rasterContext;
-    context.clearRect(0, 0, width, height);
+    const poolKey = `${width}x${height}`;
+    let surface = this.rasterPool.get(poolKey);
+    if (!surface) {
+      if (this.providedSurface) {
+        this.rasterPool.clear();
+        const canvas = this.providedSurface.canvas;
+        canvas.width = width;
+        canvas.height = height;
+        surface = { canvas, context: this.providedSurface.context };
+      } else {
+        if (this.rasterPool.size >= 16) {
+          const oldest = this.rasterPool.keys().next().value;
+          if (oldest !== undefined) this.rasterPool.delete(oldest);
+        }
+        const canvas = typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(width, height) as unknown as RasterCanvas
+          : document.createElement('canvas') as unknown as RasterCanvas;
+        if (typeof OffscreenCanvas === 'undefined') {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
+        if (!context) throw new Error('Failed to get a 2D context for glyph rasterization');
+        surface = { canvas, context };
+      }
+      this.rasterPool.set(poolKey, surface);
+    } else {
+      surface.context.clearRect(0, 0, width, height);
+    }
+    const context = surface.context;
     context.textAlign = 'left';
     context.textBaseline = 'alphabetic';
     context.fillStyle = '#ffffff';
-    context.font = fontString(this.fontFamily, this.fontSize * dpr, request.bold, request.italic, cjkFont);
+    context.font = fontString(this.fontFamily, this.fontSize * dpr, bold, italic, cjkFont);
     const baseline = padding + this.metrics.baseline * dpr;
-    context.fillText(request.text, padding, baseline);
+    context.fillText(text, padding, baseline);
     const image = context.getImageData(0, 0, width, height).data;
     let minX = width;
     let minY = height;
@@ -928,12 +1018,12 @@ export class GlyphCache {
         if (a > 0 && (r !== 255 || g !== 255 || b !== 255)) colored = true;
       }
     }
-    if (!colored && mayHaveColorGlyph(request.text)) {
+    if (!colored && mayHaveColorGlyph(text)) {
       // Probe with green: colour fonts ignore fillStyle, monochrome masks follow it. Only
       // glyphs that could be intrinsically coloured pay for the second fill + readback.
       context.clearRect(0, 0, width, height);
       context.fillStyle = '#00ff00';
-      context.fillText(request.text, padding, baseline);
+      context.fillText(text, padding, baseline);
       const probe = context.getImageData(0, 0, width, height).data;
       colored = true;
       for (let y = minY; y <= maxY && colored; y++) {
@@ -1011,97 +1101,143 @@ export class GlyphCache {
 /* ------------------------------------------------------------------------- */
 
 class StagingBuffer {
-  private buffer = new ArrayBuffer(4096);
+  buffer = new ArrayBuffer(4096);
+  u8 = new Uint8Array(this.buffer);
 
-  view(bytes: number): DataView {
-    if (this.buffer.byteLength < bytes) {
-      let capacity = this.buffer.byteLength;
-      while (capacity < bytes) capacity *= 2;
-      this.buffer = new ArrayBuffer(capacity);
-    }
-    return new DataView(this.buffer, 0, bytes);
+  ensure(bytes: number): void {
+    if (this.buffer.byteLength >= bytes) return;
+    let capacity = this.buffer.byteLength;
+    while (capacity < bytes) capacity *= 2;
+    const buffer = new ArrayBuffer(capacity);
+    new Uint8Array(buffer).set(this.u8);
+    this.buffer = buffer;
+    this.u8 = new Uint8Array(buffer);
+  }
+
+  slice(bytes: number): Uint8Array {
+    return new Uint8Array(this.buffer, 0, bytes);
   }
 }
 
-class RectBatch {
-  private floats = new Float32Array(1024);
-  private colors = new Uint32Array(256);
+class RowRects {
+  private f32: Float32Array;
+  private u32: Uint32Array;
+  u8: Uint8Array;
   count = 0;
+
+  constructor() {
+    const buffer = new ArrayBuffer(RECT_STRIDE * 16);
+    this.f32 = new Float32Array(buffer);
+    this.u32 = new Uint32Array(buffer);
+    this.u8 = new Uint8Array(buffer);
+  }
 
   reset(): void {
     this.count = 0;
   }
 
+  get bytes(): number {
+    return this.count * RECT_STRIDE;
+  }
+
+  private ensure(extra: number): void {
+    const needed = (this.count + extra) * RECT_WORDS;
+    if (needed <= this.u32.length) return;
+    let capacity = this.u32.length * 2;
+    while (capacity < needed) capacity *= 2;
+    const buffer = new ArrayBuffer(capacity * 4);
+    const f32 = new Float32Array(buffer);
+    const u32 = new Uint32Array(buffer);
+    u32.set(this.u32.subarray(0, this.count * RECT_WORDS));
+    this.f32 = f32;
+    this.u32 = u32;
+    this.u8 = new Uint8Array(buffer);
+  }
+
   push(x: number, y: number, width: number, height: number, color: number, radius = 0): void {
-    if (this.count * RECT_FLOATS + RECT_FLOATS > this.floats.length) {
-      const next = new Float32Array(this.floats.length * 2);
-      next.set(this.floats);
-      this.floats = next;
-      const nextColors = new Uint32Array(this.colors.length * 2);
-      nextColors.set(this.colors);
-      this.colors = nextColors;
-    }
-    const offset = this.count * RECT_FLOATS;
-    this.floats[offset] = x;
-    this.floats[offset + 1] = y;
-    this.floats[offset + 2] = width;
-    this.floats[offset + 3] = height;
-    this.floats[offset + 4] = radius;
-    this.colors[this.count] = color;
+    this.ensure(1);
+    const offset = this.count * RECT_WORDS;
+    this.f32[offset] = x;
+    this.f32[offset + 1] = y;
+    this.f32[offset + 2] = width;
+    this.f32[offset + 3] = height;
+    this.f32[offset + 4] = radius;
+    this.u32[offset + 5] = color;
     this.count += 1;
   }
+}
 
-  write(view: DataView): void {
-    for (let index = 0; index < this.count; index++) {
-      const offset = index * 24;
-      const source = index * RECT_FLOATS;
-      view.setFloat32(offset, this.floats[source]!, true);
-      view.setFloat32(offset + 4, this.floats[source + 1]!, true);
-      view.setFloat32(offset + 8, this.floats[source + 2]!, true);
-      view.setFloat32(offset + 12, this.floats[source + 3]!, true);
-      view.setFloat32(offset + 16, this.floats[source + 4]!, true);
-      view.setUint32(offset + 20, this.colors[index]!, true);
-    }
+class RowGlyphs {
+  private f32: Float32Array;
+  private u32: Uint32Array;
+  u8: Uint8Array;
+  count = 0;
+
+  constructor() {
+    const buffer = new ArrayBuffer(GLYPH_STRIDE * 16);
+    this.f32 = new Float32Array(buffer);
+    this.u32 = new Uint32Array(buffer);
+    this.u8 = new Uint8Array(buffer);
   }
-}
 
-interface GlyphInstance {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  u0: number;
-  v0: number;
-  u1: number;
-  v1: number;
-  color: number;
-  meta: number;
-}
-
-class GlyphBatch {
-  readonly items: GlyphInstance[] = [];
   reset(): void {
-    this.items.length = 0;
+    this.count = 0;
   }
-  push(glyph: GlyphInstance): void {
-    this.items.push(glyph);
+
+  get bytes(): number {
+    return this.count * GLYPH_STRIDE;
   }
-  write(view: DataView): void {
-    for (let index = 0; index < this.items.length; index++) {
-      const glyph = this.items[index]!;
-      const offset = index * GLYPH_STRIDE;
-      view.setFloat32(offset, glyph.x, true);
-      view.setFloat32(offset + 4, glyph.y, true);
-      view.setFloat32(offset + 8, glyph.width, true);
-      view.setFloat32(offset + 12, glyph.height, true);
-      view.setFloat32(offset + 16, glyph.u0, true);
-      view.setFloat32(offset + 20, glyph.v0, true);
-      view.setFloat32(offset + 24, glyph.u1, true);
-      view.setFloat32(offset + 28, glyph.v1, true);
-      view.setUint32(offset + 32, glyph.color, true);
-      view.setUint32(offset + 36, glyph.meta, true);
-    }
+
+  private ensure(extra: number): void {
+    const needed = (this.count + extra) * GLYPH_WORDS;
+    if (needed <= this.u32.length) return;
+    let capacity = this.u32.length * 2;
+    while (capacity < needed) capacity *= 2;
+    const buffer = new ArrayBuffer(capacity * 4);
+    const f32 = new Float32Array(buffer);
+    const u32 = new Uint32Array(buffer);
+    u32.set(this.u32.subarray(0, this.count * GLYPH_WORDS));
+    this.f32 = f32;
+    this.u32 = u32;
+    this.u8 = new Uint8Array(buffer);
   }
+
+  push(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    u0: number,
+    v0: number,
+    u1: number,
+    v1: number,
+    color: number,
+    meta: number,
+  ): void {
+    this.ensure(1);
+    const offset = this.count * GLYPH_WORDS;
+    this.f32[offset] = x;
+    this.f32[offset + 1] = y;
+    this.f32[offset + 2] = width;
+    this.f32[offset + 3] = height;
+    this.f32[offset + 4] = u0;
+    this.f32[offset + 5] = v0;
+    this.f32[offset + 6] = u1;
+    this.f32[offset + 7] = v1;
+    this.u32[offset + 8] = color;
+    this.u32[offset + 9] = meta;
+    this.count += 1;
+  }
+}
+
+interface RowCache {
+  bg: RowRects;
+  fg: RowRects;
+  glyphs: RowGlyphs;
+}
+
+function createRowCache(): RowCache {
+  return { bg: new RowRects(), fg: new RowRects(), glyphs: new RowGlyphs() };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1245,22 +1381,25 @@ function createProgram(gl: WebGL2RenderingContext, vertexSource: string, fragmen
   return program;
 }
 
-function normalizeSelection(range: SelectionRange): { start: SelectionPoint; end: SelectionPoint } {
-  const { anchor, focus } = range;
-  if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
-    return { start: anchor, end: focus };
-  }
-  return { start: focus, end: anchor };
+interface SelectionState {
+  active: boolean;
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
 }
 
-function selectionContains(range: SelectionRange, row: number, col: number): boolean {
-  const { start, end } = normalizeSelection(range);
-  if (row < start.row || row > end.row) return false;
-  if (row === start.row && row === end.row) return col >= start.column && col <= end.column;
-  if (row === start.row) return col >= start.column;
-  if (row === end.row) return col <= end.column;
-  return true;
+interface HoverState {
+  active: boolean;
+  hyperlinkId: number;
+  hasRange: boolean;
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
 }
+
+const ASCII_TEXT: string[] = Array.from({ length: 128 }, (_, index) => String.fromCharCode(index));
 
 /* ------------------------------------------------------------------------- */
 /* Renderer                                                                  */
@@ -1273,9 +1412,6 @@ export class WorkerWebGl2Renderer {
   private surfaceSize: { width: number; height: number };
   private dpr: number;
   private readonly glyphs: GlyphCache;
-  private readonly backgroundBatch = new RectBatch();
-  private readonly foregroundBatch = new RectBatch();
-  private readonly glyphBatch = new GlyphBatch();
   private rectProgram?: WebGLProgram;
   private glyphProgram?: WebGLProgram;
   private rectVao?: WebGLVertexArrayObject;
@@ -1286,7 +1422,8 @@ export class WorkerWebGl2Renderer {
   private readonly pageSize: number;
   private readonly maxPages: number;
   private readonly contextLoss: ContextLossController;
-  private readonly rectStaging = new StagingBuffer();
+  private readonly bgStaging = new StagingBuffer();
+  private readonly fgStaging = new StagingBuffer();
   private readonly glyphStaging = new StagingBuffer();
   private rectSurfaceLocation: WebGLUniformLocation | null = null;
   private glyphSurfaceLocation: WebGLUniformLocation | null = null;
@@ -1295,13 +1432,61 @@ export class WorkerWebGl2Renderer {
   private restorationFailed = false;
   private restoreNeedsFrame = true;
   private disposed = false;
-  private lastSignature = '';
-  private defaultBackground: number;
-  private defaultForeground: number;
-  private cursorColor: number;
+  private currentDefaultBackground: number;
+  private currentDefaultForeground: number;
   private cursorAccent: number;
   private selectionBackground: number;
   private selectionForeground: number;
+  private lastCols = -1;
+  private lastRows = -1;
+  private allRowsDirty = true;
+  private rowCaches: RowCache[] = [];
+  private rowDirty = new Uint8Array(0);
+  private rowBgBytes = 0;
+  private rowBgCount = 0;
+  private rowFgBytes = 0;
+  private rowFgCount = 0;
+  private rowGlyphBytes = 0;
+  private rowGlyphCount = 0;
+  private readonly cursorBg = new RowRects();
+  private readonly cursorFg = new RowRects();
+  private readonly cursorGlyphs = new RowGlyphs();
+  private readonly lastSelection: SelectionState = {
+    active: false,
+    startRow: 0,
+    startCol: 0,
+    endRow: -1,
+    endCol: 0,
+  };
+  private readonly lastHover: HoverState = {
+    active: false,
+    hyperlinkId: 0,
+    hasRange: false,
+    startRow: 0,
+    startCol: 0,
+    endRow: -1,
+    endCol: 0,
+  };
+  private selActive = false;
+  private selStartRow = 0;
+  private selStartCol = 0;
+  private selEndRow = -1;
+  private selEndCol = 0;
+  private hoverActive = false;
+  private hoverHyperlinkId = 0;
+  private hoverHasRange = false;
+  private hoverStartRow = 0;
+  private hoverStartCol = 0;
+  private hoverEndRow = -1;
+  private hoverEndCol = 0;
+  private lastCursorX = 0;
+  private lastCursorY = 0;
+  private lastCursorVisible = false;
+  private lastCursorBlinking = false;
+  private lastCursorVisualStyle = -1;
+  private lastCursorBlinkOn = true;
+  private lastCursorWideTail = false;
+  private lastCursorColor = -1;
 
   constructor(canvas: RendererCanvas, options: RendererOptions) {
     this.canvas = canvas;
@@ -1336,9 +1521,8 @@ export class WorkerWebGl2Renderer {
       this.pageSize,
       options.resolveCjkFont,
     );
-    this.defaultBackground = parseCssColor(options.theme.background);
-    this.defaultForeground = parseCssColor(options.theme.foreground);
-    this.cursorColor = parseCssColor(options.theme.cursor);
+    this.currentDefaultBackground = parseCssColor(options.theme.background);
+    this.currentDefaultForeground = parseCssColor(options.theme.foreground);
     this.cursorAccent = parseCssColor(options.theme.cursorAccent);
     this.selectionBackground = parseCssColor(options.theme.selectionBackground);
     this.selectionForeground = parseCssColor(options.theme.selectionForeground);
@@ -1365,8 +1549,9 @@ export class WorkerWebGl2Renderer {
     try {
       this.createResources();
       this.glyphs.clear();
+      this.allRowsDirty = true;
       this.restoreNeedsFrame = true;
-      this.lastSignature = '';
+      this.lastCursorVisualStyle = -1;
       this.restorationFailed = false;
       this.contextLoss.restored();
     } catch {
@@ -1379,199 +1564,621 @@ export class WorkerWebGl2Renderer {
 
   resize(input: { surfaceSize: { width: number; height: number }; dpr: number; cellMetrics: RendererCellMetrics }): void {
     this.assertLive();
+    const surfaceChanged = input.surfaceSize.width !== this.surfaceSize.width
+      || input.surfaceSize.height !== this.surfaceSize.height;
+    const dprChanged = input.dpr !== this.dpr;
+    const metricsChanged = input.cellMetrics.width !== this.cellMetrics.width
+      || input.cellMetrics.height !== this.cellMetrics.height
+      || input.cellMetrics.baseline !== this.cellMetrics.baseline;
     this.surfaceSize = { ...input.surfaceSize };
     this.dpr = input.dpr;
     this.cellMetrics = { ...input.cellMetrics };
-    this.canvas.width = Math.max(1, Math.round(this.surfaceSize.width));
-    this.canvas.height = Math.max(1, Math.round(this.surfaceSize.height));
+    const nextWidth = Math.max(1, Math.round(this.surfaceSize.width));
+    const nextHeight = Math.max(1, Math.round(this.surfaceSize.height));
+    const canvasChanged = this.canvas.width !== nextWidth || this.canvas.height !== nextHeight;
+    if (this.canvas.width !== nextWidth) this.canvas.width = nextWidth;
+    if (this.canvas.height !== nextHeight) this.canvas.height = nextHeight;
     if (this.canvas.style) {
-      this.canvas.style.width = `${this.surfaceSize.width / this.dpr}px`;
-      this.canvas.style.height = `${this.surfaceSize.height / this.dpr}px`;
+      const cssWidth = `${this.surfaceSize.width / this.dpr}px`;
+      const cssHeight = `${this.surfaceSize.height / this.dpr}px`;
+      if (this.canvas.style.width !== cssWidth) this.canvas.style.width = cssWidth;
+      if (this.canvas.style.height !== cssHeight) this.canvas.style.height = cssHeight;
     }
-    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    this.glyphs.updateMetrics(this.cellMetrics, this.dpr);
-    this.restoreNeedsFrame = true;
-    this.lastSignature = '';
+    if (canvasChanged || surfaceChanged || dprChanged) {
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
+    // Only font metrics/dpr invalidate glyph rasterisation; viewport-only
+    // resizes keep the atlas and its raster canvases.
+    if (dprChanged || metricsChanged) {
+      this.glyphs.updateMetrics(this.cellMetrics, this.dpr);
+    }
+    if (surfaceChanged || dprChanged || metricsChanged || canvasChanged) {
+      this.allRowsDirty = true;
+      this.restoreNeedsFrame = true;
+    }
   }
 
-  /** Drop cached glyphs after an on-demand font slice finishes loading. */
-  clearGlyphCache(): void {
-    this.glyphs.clear();
+  /** Switch the base font stack without throwing away unrelated glyph entries. */
+  setFontFamily(fontFamily: string): void {
+    this.glyphs.setFontFamily(fontFamily);
+    this.allRowsDirty = true;
     this.restoreNeedsFrame = true;
-    this.lastSignature = '';
+  }
+
+  /** Drop only glyphs matching a predicate (e.g. freshly loaded MiSans/Nerd ranges). */
+  invalidateGlyphs(predicate: (codepoint: number) => boolean): void {
+    this.glyphs.invalidate(predicate);
+    this.allRowsDirty = true;
+    this.restoreNeedsFrame = true;
   }
 
   /** Paint one snapshot. Returns false when the frame carried no visible change. */
-  render(frame: RendererFrame): boolean {
+  render(frame: RenderFrame): boolean {
     this.assertLive();
     if (this.contextLost) return false;
     if (this.restorationFailed) {
       try {
         this.createResources();
         this.glyphs.clear();
+        this.allRowsDirty = true;
         this.restoreNeedsFrame = true;
-        this.lastSignature = '';
         this.restorationFailed = false;
         this.contextLoss.restored();
       } catch {
         return false;
       }
     }
-    const signature = this.signature(frame);
-    const anyDirty = frame.fullRedraw || hasDirty(frame.dirtyRows);
-    if (!anyDirty && !this.restoreNeedsFrame && signature === this.lastSignature) return false;
+    const rows = frame.rows;
+    const cols = frame.cols;
+    if (rows !== this.lastRows || cols !== this.lastCols) {
+      this.lastRows = rows;
+      this.lastCols = cols;
+      this.allRowsDirty = true;
+      this.restoreNeedsFrame = true;
+    }
+    const defaultBg = frame.defaultBackground;
+    const defaultFg = frame.defaultForeground;
+    if (defaultBg !== this.currentDefaultBackground || defaultFg !== this.currentDefaultForeground) {
+      this.currentDefaultBackground = defaultBg;
+      this.currentDefaultForeground = defaultFg;
+      this.allRowsDirty = true;
+    }
+    this.ensureRowCapacity(rows);
+    const rowDirty = this.rowDirty;
+    rowDirty.fill(0);
+    let anyRowDirty = false;
+    if (this.allRowsDirty || frame.fullRedraw || frame.dirtyLevel === 'full') {
+      rowDirty.fill(1);
+      anyRowDirty = true;
+    } else {
+      for (let row = 0; row < rows; row++) {
+        if (frame.dirtyRows[row]) {
+          rowDirty[row] = 1;
+          anyRowDirty = true;
+        }
+      }
+    }
+    if (this.markSelectionRows(frame.selection, rowDirty, rows)) anyRowDirty = true;
+    if (this.markHoverRows(frame.hoverLink, rowDirty, rows)) anyRowDirty = true;
+    const cursor = frame.cursor;
+    const cursorColor = frame.cursorColor;
+    const cursorChanged = cursor.x !== this.lastCursorX
+      || cursor.y !== this.lastCursorY
+      || cursor.visible !== this.lastCursorVisible
+      || cursor.blinking !== this.lastCursorBlinking
+      || cursor.visualStyle !== this.lastCursorVisualStyle
+      || cursor.wideTail !== this.lastCursorWideTail
+      || frame.cursorBlinkOn !== this.lastCursorBlinkOn
+      || cursorColor !== this.lastCursorColor;
+    const needsPaint = anyRowDirty
+      || cursorChanged
+      || this.restoreNeedsFrame
+      || frame.dirtyLevel === 'partial'
+      || frame.dirtyLevel === 'cursor'
+      || frame.dirtyLevel === 'full';
+    if (!needsPaint) return false;
+
     const cellWidth = this.cellMetrics.width * this.dpr;
     const cellHeight = this.cellMetrics.height * this.dpr;
+    const baseline = this.cellMetrics.baseline * this.dpr;
     const origin = gridOrigin(this.surfaceSize, this.dpr, this.cellMetrics, frame.cols, frame.rows);
-    if (this.paintFrame(frame, origin.x, origin.y, cellWidth, cellHeight) === 'overflow') {
-      // A full atlas is transient glyph pressure, not a permanent miss: recycle
-      // pages and rebuild this frame once so the whole screen stays visible.
-      this.glyphs.clear();
-      this.paintFrame(frame, origin.x, origin.y, cellWidth, cellHeight);
+    this.prepareSelection(frame.selection);
+    this.prepareHover(frame.hoverLink);
+
+    let overflow = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      overflow = false;
+      for (let row = 0; row < rows; row++) {
+        if (!rowDirty[row]) continue;
+        if (this.buildRow(frame, row, origin.x, origin.y, cellWidth, cellHeight, baseline, defaultBg)) {
+          overflow = true;
+          break;
+        }
+      }
+      if (!overflow) break;
+      if (attempt === 0) {
+        this.glyphs.clear();
+        rowDirty.fill(1);
+        anyRowDirty = true;
+      }
     }
-    this.lastSignature = signature;
+    if (anyRowDirty) this.assembleRowStaging(rows);
+    this.buildCursorOverlay(frame, origin.x, origin.y, cellWidth, cellHeight, baseline);
+    this.drawFrameStaged(defaultBg, origin.x, origin.y, frame.cols, frame.rows, cellWidth, cellHeight);
+
+    this.lastCursorX = cursor.x;
+    this.lastCursorY = cursor.y;
+    this.lastCursorVisible = cursor.visible;
+    this.lastCursorBlinking = cursor.blinking;
+    this.lastCursorVisualStyle = cursor.visualStyle;
+    this.lastCursorWideTail = cursor.wideTail;
+    this.lastCursorBlinkOn = frame.cursorBlinkOn;
+    this.lastCursorColor = cursorColor;
+    this.allRowsDirty = false;
     this.restoreNeedsFrame = false;
     return true;
   }
 
-  /** Build and draw one frame's instance batches; 'overflow' asks for a retry. */
-  private paintFrame(
-    frame: RendererFrame,
+  private ensureRowCapacity(rows: number): void {
+    if (this.rowCaches.length < rows) {
+      while (this.rowCaches.length < rows) this.rowCaches.push(createRowCache());
+    } else if (this.rowCaches.length > rows) {
+      this.rowCaches.length = rows;
+    }
+    if (this.rowDirty.length !== rows) this.rowDirty = new Uint8Array(rows);
+  }
+
+  private markRangeRows(startRow: number, endRow: number, rowDirty: Uint8Array, rows: number): void {
+    const from = Math.max(0, startRow);
+    const to = Math.min(rows - 1, endRow);
+    if (from > to) return;
+    rowDirty.fill(1, from, to + 1);
+  }
+
+  private markSelectionRows(range: SelectionRange | null, rowDirty: Uint8Array, rows: number): boolean {
+    let active = false;
+    let startRow = 0;
+    let startCol = 0;
+    let endRow = -1;
+    let endCol = 0;
+    if (range) {
+      active = true;
+      const { anchor, focus } = range;
+      if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
+        startRow = anchor.row;
+        startCol = anchor.column;
+        endRow = focus.row;
+        endCol = focus.column;
+      } else {
+        startRow = focus.row;
+        startCol = focus.column;
+        endRow = anchor.row;
+        endCol = anchor.column;
+      }
+    }
+    const last = this.lastSelection;
+    const changed = active !== last.active
+      || (active && (startRow !== last.startRow || startCol !== last.startCol || endRow !== last.endRow || endCol !== last.endCol));
+    if (!changed) return false;
+    if (last.active) this.markRangeRows(last.startRow, last.endRow, rowDirty, rows);
+    if (active) this.markRangeRows(startRow, endRow, rowDirty, rows);
+    last.active = active;
+    last.startRow = startRow;
+    last.startCol = startCol;
+    last.endRow = endRow;
+    last.endCol = endCol;
+    return true;
+  }
+
+  private markHoverRows(
+    hover: { hyperlinkId: number; range: SelectionRange | null } | null,
+    rowDirty: Uint8Array,
+    rows: number,
+  ): boolean {
+    let active = false;
+    let hyperlinkId = 0;
+    let hasRange = false;
+    let startRow = 0;
+    let startCol = 0;
+    let endRow = -1;
+    let endCol = 0;
+    if (hover) {
+      active = true;
+      hyperlinkId = hover.hyperlinkId;
+      if (hover.range) {
+        hasRange = true;
+        const { anchor, focus } = hover.range;
+        if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
+          startRow = anchor.row;
+          startCol = anchor.column;
+          endRow = focus.row;
+          endCol = focus.column;
+        } else {
+          startRow = focus.row;
+          startCol = focus.column;
+          endRow = anchor.row;
+          endCol = anchor.column;
+        }
+      }
+    }
+    const last = this.lastHover;
+    const changed = active !== last.active
+      || (active && (hyperlinkId !== last.hyperlinkId
+        || hasRange !== last.hasRange
+        || (hasRange && (startRow !== last.startRow || startCol !== last.startCol || endRow !== last.endRow || endCol !== last.endCol))));
+    if (!changed) return false;
+    if (last.active && last.hasRange) this.markRangeRows(last.startRow, last.endRow, rowDirty, rows);
+    if (active && hasRange) this.markRangeRows(startRow, endRow, rowDirty, rows);
+    // The SoA hyperlink id is a boolean (0/1); a hovered hyperlink can underline
+    // matching cells on any row.
+    if ((last.active && last.hyperlinkId !== 0) || (active && hyperlinkId !== 0)) rowDirty.fill(1);
+    last.active = active;
+    last.hyperlinkId = hyperlinkId;
+    last.hasRange = hasRange;
+    last.startRow = startRow;
+    last.startCol = startCol;
+    last.endRow = endRow;
+    last.endCol = endCol;
+    return true;
+  }
+
+  private prepareSelection(range: SelectionRange | null): void {
+    if (!range) {
+      this.selActive = false;
+      return;
+    }
+    this.selActive = true;
+    const { anchor, focus } = range;
+    if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
+      this.selStartRow = anchor.row;
+      this.selStartCol = anchor.column;
+      this.selEndRow = focus.row;
+      this.selEndCol = focus.column;
+    } else {
+      this.selStartRow = focus.row;
+      this.selStartCol = focus.column;
+      this.selEndRow = anchor.row;
+      this.selEndCol = anchor.column;
+    }
+  }
+
+  private prepareHover(hover: { hyperlinkId: number; range: SelectionRange | null } | null): void {
+    if (!hover) {
+      this.hoverActive = false;
+      return;
+    }
+    this.hoverActive = true;
+    this.hoverHyperlinkId = hover.hyperlinkId;
+    if (!hover.range) {
+      this.hoverHasRange = false;
+      return;
+    }
+    this.hoverHasRange = true;
+    const { anchor, focus } = hover.range;
+    if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
+      this.hoverStartRow = anchor.row;
+      this.hoverStartCol = anchor.column;
+      this.hoverEndRow = focus.row;
+      this.hoverEndCol = focus.column;
+    } else {
+      this.hoverStartRow = focus.row;
+      this.hoverStartCol = focus.column;
+      this.hoverEndRow = anchor.row;
+      this.hoverEndCol = anchor.column;
+    }
+  }
+
+  private isSelected(row: number, col: number): boolean {
+    if (!this.selActive || row < this.selStartRow || row > this.selEndRow) return false;
+    if (this.selStartRow === this.selEndRow) return col >= this.selStartCol && col <= this.selEndCol;
+    if (row === this.selStartRow) return col >= this.selStartCol;
+    if (row === this.selEndRow) return col <= this.selEndCol;
+    return true;
+  }
+
+  private isHovered(row: number, col: number, cellHyperlink: number): boolean {
+    if (!this.hoverActive) return false;
+    if (cellHyperlink !== 0 && this.hoverHyperlinkId !== 0 && cellHyperlink === this.hoverHyperlinkId) return true;
+    if (!this.hoverHasRange || row < this.hoverStartRow || row > this.hoverEndRow) return false;
+    if (this.hoverStartRow === this.hoverEndRow) return col >= this.hoverStartCol && col <= this.hoverEndCol;
+    if (row === this.hoverStartRow) return col >= this.hoverStartCol;
+    if (row === this.hoverEndRow) return col <= this.hoverEndCol;
+    return true;
+  }
+
+  private cellTextFor(frame: RenderFrame, index: number, codepoint: number): string {
+    if (codepoint < 128) return ASCII_TEXT[codepoint]!;
+    if (frame.graphemeLengths[index] === 0) {
+      return codepoint < 0x10000 ? String.fromCharCode(codepoint) : String.fromCodePoint(codepoint);
+    }
+    return frame.cellText(index);
+  }
+
+  private buildRow(
+    frame: RenderFrame,
+    row: number,
     originX: number,
     originY: number,
     cellWidth: number,
     cellHeight: number,
-  ): 'overflow' | undefined {
-    const baseline = this.cellMetrics.baseline * this.dpr;
-    const { backgroundBatch, foregroundBatch, glyphBatch } = this;
-    backgroundBatch.reset();
-    foregroundBatch.reset();
-    glyphBatch.reset();
-    let overflow = false;
-    const defaultBg = frame.colors.background ? rgbToPacked(frame.colors.background) : this.defaultBackground;
-    const defaultFg = frame.colors.foreground ? rgbToPacked(frame.colors.foreground) : this.defaultForeground;
-    const cursorBg = frame.colors.cursorHasValue ? rgbToPacked(frame.colors.cursor) : this.cursorColor;
-    const cursorVisible = frame.cursor.visible && (!frame.cursor.blinking || frame.cursorBlinkOn);
-    const cursorStyle = frame.cursor.visualStyle;
-    const blockCursor = cursorVisible && cursorStyle === CursorVisualStyle.BLOCK;
-    const linkColor = LINK_COLOR;
-
-    for (let row = 0; row < frame.rows && !overflow; row++) {
-      const cells = frame.cells[row];
-      if (!cells) continue;
-      for (let col = 0; col < frame.cols && col < cells.length && !overflow; col++) {
-        const cell = cells[col];
-        if (!cell || cell.width === 0) continue;
-        const span = cell.width === 2 ? 2 : 1;
-        const selected = frame.selection ? selectionContains(frame.selection, row, col) : false;
-        const isBlockCursor = blockCursor && frame.cursor.x === col && frame.cursor.y === row;
-        let foreground = cell.fg ? rgbToPacked(cell.fg) : defaultFg;
-        let background = cell.bg ? rgbToPacked(cell.bg) : defaultBg;
-        if ((cell.flags & CellFlags.INVERSE) !== 0) {
-          const swap = foreground;
-          foreground = background;
-          background = swap;
+    baseline: number,
+    defaultBg: number,
+  ): boolean {
+    const cache = this.rowCaches[row]!;
+    cache.bg.reset();
+    cache.fg.reset();
+    cache.glyphs.reset();
+    const cols = frame.cols;
+    const base = row * cols;
+    const y = Math.round(originY + row * cellHeight);
+    const bottom = Math.round(originY + (row + 1) * cellHeight);
+    const height = Math.max(1, bottom - y);
+    const thickness = Math.max(1, Math.round(this.dpr));
+    const selectionRadius = Math.round(2 * this.dpr);
+    const underlineOffset = baseline + 2 * this.dpr;
+    const hoverLineOffset = Math.round(y + underlineOffset);
+    for (let col = 0; col < cols; col++) {
+      const index = base + col;
+      const widthFlag = frame.widths[index]!;
+      if (widthFlag === 0) continue;
+      const span = widthFlag === 2 ? 2 : 1;
+      const x = Math.round(originX + col * cellWidth);
+      const right = Math.round(originX + (col + span) * cellWidth);
+      const width = Math.max(1, right - x);
+      const selected = this.isSelected(row, col);
+      let foreground = frame.foregrounds[index]!;
+      let background = frame.backgrounds[index]!;
+      const flags = frame.styles[index]!;
+      if ((flags & CellFlags.INVERSE) !== 0) {
+        const swap = foreground;
+        foreground = background;
+        background = swap;
+      }
+      if (selected) {
+        foreground = this.selectionForeground;
+        background = this.selectionBackground;
+      }
+      if (background !== defaultBg || selected) {
+        cache.bg.push(x, y, width, height, background, selected ? selectionRadius : 0);
+      }
+      const codepoint = frame.codepoints[index]!;
+      const invisible = (flags & CellFlags.INVISIBLE) !== 0;
+      const blank = codepoint === 0 || codepoint === 32;
+      const hasDecoration = (flags & (CellFlags.UNDERLINE | CellFlags.STRIKETHROUGH | OVERLINE_FLAG)) !== 0;
+      const hovered = !invisible && this.isHovered(row, col, frame.hyperlinks[index]!);
+      if (blank && !hasDecoration && !selected) {
+        if (hovered) {
+          const lineY = Math.min(y + height - thickness, hoverLineOffset);
+          cache.fg.push(x, lineY, width, thickness, LINK_COLOR);
         }
-        if (selected) {
-          foreground = this.selectionForeground;
-          background = this.selectionBackground;
-        }
-        if (isBlockCursor) {
-          foreground = this.cursorAccent;
-          background = cursorBg;
-        }
-        foreground = ensureMinimumContrast(foreground, background);
-        if ((cell.flags & CellFlags.FAINT) !== 0) foreground = withAlpha(foreground, 128);
-        const rect = deviceCellRect(originX, originY, cellWidth, cellHeight, col, row, span);
-        const { x, y, width, height } = rect;
-        if (background !== defaultBg || selected || isBlockCursor) {
-          backgroundBatch.push(x, y, width, height, background, selected ? Math.round(2 * this.dpr) : 0);
-        }
-        const invisible = (cell.flags & CellFlags.INVISIBLE) !== 0;
-        if (!invisible && cell.codepoint !== 0) {
-          const procedural = emitProceduralDeviceRects(cell.codepoint, x, y, width, height);
-          if (procedural) {
-            for (const shape of procedural) {
-              foregroundBatch.push(shape.x, shape.y, shape.width, shape.height, foreground);
-            }
-          } else {
-            const text = frame.textAt(row, col) || String.fromCodePoint(cell.codepoint);
-            const cjk = isCjkCodepoint(cell.codepoint);
-            const placement = this.glyphs.get({
-              text,
-              bold: (cell.flags & CellFlags.BOLD) !== 0,
-              italic: (cell.flags & CellFlags.ITALIC) !== 0,
-              span,
-              cjk,
-            });
-            if (placement === 'overflow') {
-              overflow = true;
-            } else if (placement) {
-              glyphBatch.push({
-                x: x + placement.offsetX,
-                y: y + placement.offsetY,
-                width: placement.width,
-                height: placement.height,
-                u0: placement.u0,
-                v0: placement.v0,
-                u1: placement.u1,
-                v1: placement.v1,
-                color: foreground,
-                meta: placement.page | (placement.colored ? 0x10000 : 0),
-              });
-            }
+        continue;
+      }
+      foreground = ensureMinimumContrast(foreground, background);
+      if ((flags & CellFlags.FAINT) !== 0) foreground = withAlpha(foreground, 128);
+      if (!invisible && !blank) {
+        const procedural = codepoint >= 0x2500 && codepoint <= 0x259f
+          ? emitProceduralDeviceRects(codepoint, x, y, width, height)
+          : null;
+        if (procedural) {
+          for (let shapeIndex = 0; shapeIndex < procedural.length; shapeIndex++) {
+            const shape = procedural[shapeIndex]!;
+            cache.fg.push(shape.x, shape.y, shape.width, shape.height, foreground);
+          }
+        } else {
+          const text = this.cellTextFor(frame, index, codepoint);
+          const bold = (flags & CellFlags.BOLD) !== 0;
+          const italic = (flags & CellFlags.ITALIC) !== 0;
+          const placement = this.glyphs.getGlyph(text, bold, italic, span, isCjkCodepoint(codepoint));
+          if (placement === 'overflow') return true;
+          if (placement) {
+            cache.glyphs.push(
+              x + placement.offsetX,
+              y + placement.offsetY,
+              placement.width,
+              placement.height,
+              placement.u0,
+              placement.v0,
+              placement.u1,
+              placement.v1,
+              foreground,
+              placement.page | (placement.colored ? 0x10000 : 0),
+            );
           }
         }
-        const thickness = Math.max(1, Math.round(this.dpr));
-        if (!invisible && (cell.flags & CellFlags.UNDERLINE) !== 0) {
-          const kind = frame.underlineStyleAt?.(row, col) ?? 1;
-          pushUnderline(foregroundBatch, x, y, width, height, baseline, thickness, kind, foreground, this.dpr);
-        }
-        if (!invisible && (cell.flags & CellFlags.STRIKETHROUGH) !== 0) {
-          foregroundBatch.push(x, Math.round(y + height / 2), width, thickness, foreground);
-        }
-        if (!invisible && (cell.flags & OVERLINE_FLAG) !== 0) {
-          foregroundBatch.push(x, y, width, thickness, foreground);
-        }
-        const hovered = frame.hoverLink
-          && ((cell.hyperlinkId !== 0 && frame.hoverLink.hyperlinkId !== 0 && cell.hyperlinkId === frame.hoverLink.hyperlinkId)
-            || (frame.hoverLink.range ? selectionContains(frame.hoverLink.range, row, col) : false));
-        if (!invisible && hovered) {
-          foregroundBatch.push(x, Math.min(y + height - thickness, Math.round(y + baseline + 2 * this.dpr)), width, thickness, linkColor);
-        }
+      }
+      if (!invisible && (flags & CellFlags.UNDERLINE) !== 0) {
+        const kind = frame.underlineStyleAt ? frame.underlineStyleAt(row, col) : 1;
+        pushUnderline(cache.fg, x, y, width, height, baseline, thickness, kind, foreground, this.dpr);
+      }
+      if (!invisible && (flags & CellFlags.STRIKETHROUGH) !== 0) {
+        cache.fg.push(x, Math.round(y + height / 2), width, thickness, foreground);
+      }
+      if (!invisible && (flags & OVERLINE_FLAG) !== 0) {
+        cache.fg.push(x, y, width, thickness, foreground);
+      }
+      if (hovered) {
+        const lineY = Math.min(y + height - thickness, hoverLineOffset);
+        cache.fg.push(x, lineY, width, thickness, LINK_COLOR);
       }
     }
-
-    if (cursorVisible && !blockCursor) {
-      const rect = deviceCellRect(originX, originY, cellWidth, cellHeight, frame.cursor.x, frame.cursor.y);
-      if (cursorStyle === CursorVisualStyle.UNDERLINE) {
-        const height = Math.max(Math.round(2 * this.dpr), Math.floor(rect.height * 0.15));
-        foregroundBatch.push(rect.x, rect.y + rect.height - height, rect.width, height, cursorBg);
-      } else if (cursorStyle === CursorVisualStyle.BLOCK_HOLLOW) {
-        const thickness = Math.max(1, Math.round(this.dpr));
-        foregroundBatch.push(rect.x, rect.y, rect.width, thickness, cursorBg);
-        foregroundBatch.push(rect.x, rect.y + rect.height - thickness, rect.width, thickness, cursorBg);
-        foregroundBatch.push(rect.x, rect.y, thickness, rect.height, cursorBg);
-        foregroundBatch.push(rect.x + rect.width - thickness, rect.y, thickness, rect.height, cursorBg);
-      } else {
-        const width = Math.max(Math.round(2 * this.dpr), Math.floor(rect.width * 0.15));
-        foregroundBatch.push(rect.x, rect.y, width, rect.height, cursorBg);
-      }
-    }
-
-    if (overflow) return 'overflow';
-    this.uploadAtlas(this.glyphs.drainUpdates());
-    this.draw(defaultBg, originX, originY, frame.cols, frame.rows, cellWidth, cellHeight);
-    return undefined;
+    return false;
   }
 
-  private signature(frame: RendererFrame): string {
+  private buildCursorOverlay(
+    frame: RenderFrame,
+    originX: number,
+    originY: number,
+    cellWidth: number,
+    cellHeight: number,
+    baseline: number,
+  ): void {
+    this.cursorBg.reset();
+    this.cursorFg.reset();
+    this.cursorGlyphs.reset();
     const cursor = frame.cursor;
-    const selection = frame.selection
-      ? `${frame.selection.anchor.column},${frame.selection.anchor.row},${frame.selection.focus.column},${frame.selection.focus.row}`
-      : '-';
-    const hover = frame.hoverLink ? `${frame.hoverLink.hyperlinkId}:${frame.hoverLink.range ? 1 : 0}` : '-';
-    return `${frame.cols}x${frame.rows}|${cursor.x},${cursor.y},${cursor.visible ? 1 : 0},${cursor.blinking ? 1 : 0},${frame.cursorBlinkOn ? 1 : 0},${cursor.visualStyle}|${selection}|${hover}`;
+    const visible = cursor.visible && (!cursor.blinking || frame.cursorBlinkOn);
+    if (!visible) return;
+    const cols = frame.cols;
+    const rows = frame.rows;
+    if (cols <= 0 || rows <= 0) return;
+    const col = cursor.wideTail && cursor.x > 0 ? cursor.x - 1 : cursor.x;
+    const row = cursor.y;
+    if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+    const base = row * cols;
+    const widthFlag = frame.widths[base + col]!;
+    const span = widthFlag === 2 ? 2 : 1;
+    const x = Math.round(originX + col * cellWidth);
+    const right = Math.round(originX + (col + span) * cellWidth);
+    const y = Math.round(originY + row * cellHeight);
+    const bottom = Math.round(originY + (row + 1) * cellHeight);
+    const width = Math.max(1, right - x);
+    const height = Math.max(1, bottom - y);
+    const cursorBgColor = frame.cursorColor;
+    const cursorAccent = ensureMinimumContrast(this.cursorAccent, cursorBgColor);
+    const thickness = Math.max(1, Math.round(this.dpr));
+    if (cursor.visualStyle === CursorVisualStyle.BLOCK) {
+      this.cursorBg.push(x, y, width, height, cursorBgColor, 0);
+      const index = base + col;
+      const flags = frame.styles[index]!;
+      const codepoint = frame.codepoints[index]!;
+      const invisible = (flags & CellFlags.INVISIBLE) !== 0;
+      if (!invisible && codepoint !== 0 && codepoint !== 32) {
+        const procedural = codepoint >= 0x2500 && codepoint <= 0x259f
+          ? emitProceduralDeviceRects(codepoint, x, y, width, height)
+          : null;
+        if (procedural) {
+          for (let shapeIndex = 0; shapeIndex < procedural.length; shapeIndex++) {
+            const shape = procedural[shapeIndex]!;
+            this.cursorFg.push(shape.x, shape.y, shape.width, shape.height, cursorAccent);
+          }
+        } else {
+          const text = this.cellTextFor(frame, index, codepoint);
+          const placement = this.glyphs.getGlyph(
+            text,
+            (flags & CellFlags.BOLD) !== 0,
+            (flags & CellFlags.ITALIC) !== 0,
+            span,
+            isCjkCodepoint(codepoint),
+          );
+          if (placement && placement !== 'overflow') {
+            this.cursorGlyphs.push(
+              x + placement.offsetX,
+              y + placement.offsetY,
+              placement.width,
+              placement.height,
+              placement.u0,
+              placement.v0,
+              placement.u1,
+              placement.v1,
+              cursorAccent,
+              placement.page | (placement.colored ? 0x10000 : 0),
+            );
+          }
+        }
+      }
+      if (!invisible && (flags & CellFlags.UNDERLINE) !== 0) {
+        const kind = frame.underlineStyleAt ? frame.underlineStyleAt(row, col) : 1;
+        pushUnderline(this.cursorFg, x, y, width, height, baseline, thickness, kind, cursorAccent, this.dpr);
+      }
+      if (!invisible && (flags & CellFlags.STRIKETHROUGH) !== 0) {
+        this.cursorFg.push(x, Math.round(y + height / 2), width, thickness, cursorAccent);
+      }
+      if (!invisible && (flags & OVERLINE_FLAG) !== 0) {
+        this.cursorFg.push(x, y, width, thickness, cursorAccent);
+      }
+      return;
+    }
+    if (cursor.visualStyle === CursorVisualStyle.UNDERLINE) {
+      const lineHeight = Math.max(Math.round(2 * this.dpr), Math.floor(height * 0.15));
+      this.cursorFg.push(x, y + height - lineHeight, width, lineHeight, cursorBgColor);
+    } else if (cursor.visualStyle === CursorVisualStyle.BLOCK_HOLLOW) {
+      this.cursorFg.push(x, y, width, thickness, cursorBgColor);
+      this.cursorFg.push(x, y + height - thickness, width, thickness, cursorBgColor);
+      this.cursorFg.push(x, y, thickness, height, cursorBgColor);
+      this.cursorFg.push(x + width - thickness, y, thickness, height, cursorBgColor);
+    } else {
+      const barWidth = Math.max(Math.round(2 * this.dpr), Math.floor(width * 0.15));
+      this.cursorFg.push(x, y, barWidth, height, cursorBgColor);
+    }
+  }
+
+  private assembleRowStaging(rows: number): void {
+    let bgBytes = 0;
+    let bgCount = 0;
+    let fgBytes = 0;
+    let fgCount = 0;
+    let glyphBytes = 0;
+    let glyphCount = 0;
+    for (let row = 0; row < rows; row++) {
+      const cache = this.rowCaches[row]!;
+      bgBytes += cache.bg.bytes;
+      bgCount += cache.bg.count;
+      fgBytes += cache.fg.bytes;
+      fgCount += cache.fg.count;
+      glyphBytes += cache.glyphs.bytes;
+      glyphCount += cache.glyphs.count;
+    }
+    this.bgStaging.ensure(bgBytes);
+    this.fgStaging.ensure(fgBytes);
+    this.glyphStaging.ensure(glyphBytes);
+    let bgOffset = 0;
+    let fgOffset = 0;
+    let glyphOffset = 0;
+    for (let row = 0; row < rows; row++) {
+      const cache = this.rowCaches[row]!;
+      const bgLen = cache.bg.bytes;
+      if (bgLen > 0) {
+        this.bgStaging.u8.set(cache.bg.u8.subarray(0, bgLen), bgOffset);
+        bgOffset += bgLen;
+      }
+      const fgLen = cache.fg.bytes;
+      if (fgLen > 0) {
+        this.fgStaging.u8.set(cache.fg.u8.subarray(0, fgLen), fgOffset);
+        fgOffset += fgLen;
+      }
+      const glyphLen = cache.glyphs.bytes;
+      if (glyphLen > 0) {
+        this.glyphStaging.u8.set(cache.glyphs.u8.subarray(0, glyphLen), glyphOffset);
+        glyphOffset += glyphLen;
+      }
+    }
+    this.rowBgBytes = bgBytes;
+    this.rowBgCount = bgCount;
+    this.rowFgBytes = fgBytes;
+    this.rowFgCount = fgCount;
+    this.rowGlyphBytes = glyphBytes;
+    this.rowGlyphCount = glyphCount;
+  }
+
+  private drawFrameStaged(
+    defaultBackground: number,
+    originX: number,
+    originY: number,
+    cols: number,
+    rows: number,
+    cellWidth: number,
+    cellHeight: number,
+  ): void {
+    const gl = this.gl;
+    if (this.glyphs.updates.length > 0) this.uploadAtlas(this.glyphs.drainUpdates());
+    const surfaceWidth = Math.max(1, Math.round(this.surfaceSize.width));
+    const surfaceHeight = Math.max(1, Math.round(this.surfaceSize.height));
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    const [r, g, b] = unpackRgba(defaultBackground);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const gridRight = Math.round(originX + cols * cellWidth);
+    const gridBottom = Math.round(originY + rows * cellHeight);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(originX, surfaceHeight - gridBottom, Math.max(0, gridRight - originX), Math.max(0, gridBottom - originY));
+    this.drawRectsStaged(this.bgStaging.slice(this.rowBgBytes), this.rowBgCount, surfaceWidth, surfaceHeight);
+    this.drawGlyphsStaged(this.glyphStaging.slice(this.rowGlyphBytes), this.rowGlyphCount, surfaceWidth, surfaceHeight);
+    this.drawRectsStaged(this.fgStaging.slice(this.rowFgBytes), this.rowFgCount, surfaceWidth, surfaceHeight);
+    this.drawRectsStaged(this.cursorBg.u8.subarray(0, this.cursorBg.bytes), this.cursorBg.count, surfaceWidth, surfaceHeight);
+    this.drawGlyphsStaged(this.cursorGlyphs.u8.subarray(0, this.cursorGlyphs.bytes), this.cursorGlyphs.count, surfaceWidth, surfaceHeight);
+    this.drawRectsStaged(this.cursorFg.u8.subarray(0, this.cursorFg.bytes), this.cursorFg.count, surfaceWidth, surfaceHeight);
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   private uploadAtlas(updates: AtlasUpdate[]): void {
@@ -1595,46 +2202,20 @@ export class WorkerWebGl2Renderer {
     }
   }
 
-  private draw(defaultBackground: number, originX: number, originY: number, cols: number, rows: number, cellWidth: number, cellHeight: number): void {
+  private drawRectsStaged(data: Uint8Array, count: number, surfaceWidth: number, surfaceHeight: number): void {
+    if (count === 0 || data.byteLength === 0) return;
     const gl = this.gl;
-    const surfaceWidth = Math.max(1, Math.round(this.surfaceSize.width));
-    const surfaceHeight = Math.max(1, Math.round(this.surfaceSize.height));
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
-    const [r, g, b] = unpackRgba(defaultBackground);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.clearColor(r / 255, g / 255, b / 255, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    const gridRight = Math.round(originX + cols * cellWidth);
-    const gridBottom = Math.round(originY + rows * cellHeight);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(originX, surfaceHeight - gridBottom, Math.max(0, gridRight - originX), Math.max(0, gridBottom - originY));
-    this.drawRects(this.backgroundBatch, surfaceWidth, surfaceHeight);
-    this.drawGlyphs(surfaceWidth, surfaceHeight);
-    this.drawRects(this.foregroundBatch, surfaceWidth, surfaceHeight);
-    gl.disable(gl.SCISSOR_TEST);
-  }
-
-  private drawRects(batch: RectBatch, surfaceWidth: number, surfaceHeight: number): void {
-    if (batch.count === 0) return;
-    const gl = this.gl;
-    const bytes = batch.count * 24;
-    const staging = this.rectStaging.view(bytes);
-    batch.write(staging);
     gl.useProgram(this.rectProgram ?? null);
     gl.uniform2f(this.rectSurfaceLocation, surfaceWidth, surfaceHeight);
     gl.bindVertexArray(this.rectVao ?? null);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.rectBuffer ?? null);
-    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(staging.buffer), gl.STREAM_DRAW);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, batch.count);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   }
 
-  private drawGlyphs(surfaceWidth: number, surfaceHeight: number): void {
-    const batch = this.glyphBatch;
-    if (batch.items.length === 0) return;
+  private drawGlyphsStaged(data: Uint8Array, count: number, surfaceWidth: number, surfaceHeight: number): void {
+    if (count === 0 || data.byteLength === 0) return;
     const gl = this.gl;
-    const bytes = batch.items.length * GLYPH_STRIDE;
-    const staging = this.glyphStaging.view(bytes);
-    batch.write(staging);
     gl.useProgram(this.glyphProgram ?? null);
     gl.uniform2f(this.glyphSurfaceLocation, surfaceWidth, surfaceHeight);
     gl.activeTexture(gl.TEXTURE0);
@@ -1642,8 +2223,8 @@ export class WorkerWebGl2Renderer {
     gl.uniform1i(this.glyphAtlasLocation, 0);
     gl.bindVertexArray(this.glyphVao ?? null);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.glyphBuffer ?? null);
-    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(staging.buffer), gl.STREAM_DRAW);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, batch.items.length);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   }
 
   private createResources(): void {
@@ -1665,13 +2246,13 @@ export class WorkerWebGl2Renderer {
     gl.bindVertexArray(this.rectVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.rectBuffer);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, RECT_STRIDE, 0);
     gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 24, 16);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, RECT_STRIDE, 16);
     gl.vertexAttribDivisor(1, 1);
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, 24, 20);
+    gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, RECT_STRIDE, 20);
     gl.vertexAttribDivisor(2, 1);
     gl.bindVertexArray(this.glyphVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.glyphBuffer);
@@ -1734,13 +2315,6 @@ export class WorkerWebGl2Renderer {
   private assertLive(): void {
     if (this.disposed) throw new Error('WorkerWebGl2Renderer used after dispose()');
   }
-}
-
-function hasDirty(rows: boolean[] | Uint8Array): boolean {
-  for (let index = 0; index < rows.length; index++) {
-    if (rows[index]) return true;
-  }
-  return false;
 }
 
 /** Underline decorations for the five SGR kinds. */

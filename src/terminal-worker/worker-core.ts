@@ -8,9 +8,6 @@
 import {
   RenderStateDirty,
   VtModes,
-  type RenderCell,
-  type RenderStateColors,
-  type RenderStateCursor,
   type RGB,
 } from '@gkoreli/ghostty-vt-js/browser-terminal';
 import {
@@ -20,7 +17,12 @@ import {
   type TerminalServerFrame,
 } from '../../shared/terminal-pane';
 import type { TerminalScrollState } from '../../shared/terminal-scroll';
-import type { RendererFrame } from './webgl2-renderer';
+import {
+  RenderFrame,
+  packFrameColor,
+  type FrameDirtyLevel,
+  type RenderFrameCursor,
+} from './frame';
 import {
   type CellMetrics,
   type MainToWorkerMessage,
@@ -52,23 +54,13 @@ export function decideSynchronizedOutputFrameHold(
   };
 }
 
-export interface RenderStateLike {
-  readonly cols: number;
-  readonly rows: number;
-  readonly dirty: RenderStateDirty;
-  readonly cursor: RenderStateCursor;
-  readonly colors: RenderStateColors;
-  getRow(y: number): RenderCell[] | null;
-  isRowDirty(y: number): boolean;
-}
-
 export interface TerminalHandle {
   readonly cols: number;
   readonly rows: number;
-  readonly renderState: RenderStateLike;
   resize(cols: number, rows: number): void;
   write(data: string | Uint8Array): void;
-  beginFrame(): RenderStateDirty;
+  /** Sync the Ghostty render state straight into the SoA frame. */
+  updateFrame(frame: RenderFrame): RenderStateDirty;
   endFrame(): void;
   getMode(mode: number, isAnsi?: boolean): boolean;
   getGraphemeString(row: number, col: number): string;
@@ -89,7 +81,7 @@ export interface TerminalHandle {
 
 export interface TerminalRendererHandle {
   resize(input: { surfaceSize: SurfaceSize; dpr: number; cellMetrics: CellMetrics }): void;
-  render(frame: RendererFrame): boolean;
+  render(frame: RenderFrame): boolean;
   dispose(): void;
 }
 
@@ -102,6 +94,22 @@ export interface WorkerSocketLike {
   onmessage: ((event: { data: unknown }) => void) | null;
   onclose: (() => void) | null;
   onerror: ((event: unknown) => void) | null;
+  /** True when the socket already sent its first attach before core bound handlers. */
+  readonly preAttached?: boolean;
+  /** Replay events buffered before the core attached its handlers. */
+  flushPendingEvents?(): void;
+}
+
+export const WORKER_CAPABILITIES: TerminalCapabilities = { wsScroll: true, binaryOutput: true };
+
+/** Shared attach frame for the direct socket path and the pre-opened socket. */
+export function buildAttachFrame(sessionId: string, viewport: TerminalGrid): Record<string, unknown> {
+  return {
+    kind: 'attach',
+    sessionId,
+    viewport,
+    capabilities: { wsScroll: WORKER_CAPABILITIES.wsScroll, binaryOutput: WORKER_CAPABILITIES.binaryOutput },
+  };
 }
 
 export type WebSocketFactory = (url: string) => WorkerSocketLike;
@@ -122,6 +130,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+interface ResizeSnapshot {
+  surfaceSize: SurfaceSize;
+  dpr: number;
+  cellMetrics: CellMetrics;
+  proposal: TerminalGrid;
+}
+
+function sameResize(a: ResizeSnapshot, b: ResizeSnapshot): boolean {
+  return a.surfaceSize.width === b.surfaceSize.width
+    && a.surfaceSize.height === b.surfaceSize.height
+    && a.dpr === b.dpr
+    && a.cellMetrics.width === b.cellMetrics.width
+    && a.cellMetrics.height === b.cellMetrics.height
+    && a.cellMetrics.baseline === b.cellMetrics.baseline
+    && a.proposal.cols === b.proposal.cols
+    && a.proposal.rows === b.proposal.rows;
+}
+
+function sameRange(a: SelectionRange | null, b: SelectionRange | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.unit === b.unit
+    && a.anchor.row === b.anchor.row
+    && a.anchor.column === b.anchor.column
+    && a.focus.row === b.focus.row
+    && a.focus.column === b.focus.column;
+}
+
+function sameHoverLink(
+  a: { hyperlinkId: number; range: SelectionRange | null } | null,
+  b: { hyperlinkId: number; range: SelectionRange | null },
+): boolean {
+  if (!a) return false;
+  return a.hyperlinkId === b.hyperlinkId && sameRange(a.range, b.range);
+}
+
 export function normalizeRange(range: SelectionRange): { start: SelectionPoint; end: SelectionPoint } {
   const { anchor, focus } = range;
   if (anchor.row < focus.row || (anchor.row === focus.row && anchor.column <= focus.column)) {
@@ -131,32 +175,30 @@ export function normalizeRange(range: SelectionRange): { start: SelectionPoint; 
 }
 
 /** Expand a double/triple click to word/line boundaries on the clicked row. */
-export function expandSelectionUnit(
-  range: SelectionRange,
-  rows: (RenderCell[] | null)[],
-  cols: number,
-  textAt: (row: number, col: number) => string,
-): SelectionRange {
+export function expandSelectionUnit(range: SelectionRange, frame: RenderFrame, cols: number): SelectionRange {
   if (!range.unit || range.unit === 'cell') return range;
   const row = range.focus.row;
-  const cells = rows[row] ?? null;
-  if (!cells) return range;
+  if (row < 0 || row >= frame.rows || cols <= 0) return range;
+  const frameCols = frame.cols;
+  const base = row * frameCols;
+  const limit = Math.min(cols, frameCols);
   const chars: string[] = [];
   let lastColumn = 0;
-  for (let col = 0; col < cols && col < cells.length; col++) {
-    const cell = cells[col];
-    if (!cell || cell.width === 0) {
+  for (let col = 0; col < limit; col++) {
+    const width = frame.widths[base + col]!;
+    if (width === 0) {
       chars[col] = chars[col - 1] ?? ' ';
       continue;
     }
-    chars[col] = cell.codepoint === 0 ? ' ' : textAt(row, col);
-    if (cell.codepoint !== 0) lastColumn = col;
+    const codepoint = frame.codepoints[base + col]!;
+    chars[col] = codepoint === 0 ? ' ' : frame.cellText(base + col);
+    if (codepoint !== 0) lastColumn = col;
   }
   if (range.unit === 'line') {
     return { anchor: { row, column: 0 }, focus: { row, column: lastColumn } };
   }
   let column = Math.max(0, Math.min(range.focus.column, cols - 1));
-  if (cells[column]?.width === 0 && column > 0) column -= 1;
+  if (column < frameCols && frame.widths[base + column] === 0 && column > 0) column -= 1;
   const wordChar = (char: string | undefined) => Boolean(char && /[\p{L}\p{N}_./\\\-:@]/u.test(char));
   if (!wordChar(chars[column])) {
     return { anchor: { row, column }, focus: { row, column } };
@@ -174,44 +216,42 @@ export function expandSelectionUnit(
  */
 export function extractSelectionText(
   range: SelectionRange,
-  rows: (RenderCell[] | null)[],
+  frame: RenderFrame,
   cols: number,
-  textAt: (row: number, col: number) => string,
   isWrapped: (row: number) => boolean,
 ): string {
   const { start, end } = normalizeRange(range);
-  const lastRow = Math.min(end.row, rows.length - 1);
+  const lastRow = Math.min(end.row, frame.rows - 1);
   let result = '';
   for (let row = Math.max(0, start.row); row <= lastRow; row++) {
-    const cells = rows[row] ?? null;
     if (row > start.row && !isWrapped(row - 1)) result += '\n';
-    if (!cells) continue;
+    if (frame.cols <= 0) continue;
+    const base = row * frame.cols;
     const from = row === start.row ? Math.max(0, start.column) : 0;
-    const to = row === end.row ? Math.min(cols - 1, end.column) : cols - 1;
+    const to = row === end.row
+      ? Math.min(cols - 1, end.column, frame.cols - 1)
+      : Math.min(cols - 1, frame.cols - 1);
     let segment = '';
-    for (let col = from; col <= to && col < cells.length; col++) {
-      const cell = cells[col];
-      if (!cell || cell.width === 0) continue;
-      segment += cell.codepoint === 0 ? ' ' : textAt(row, col);
+    for (let col = from; col <= to; col++) {
+      if (frame.widths[base + col] === 0) continue;
+      const codepoint = frame.codepoints[base + col]!;
+      segment += codepoint === 0 ? ' ' : frame.cellText(base + col);
     }
     result += row === lastRow ? segment.replace(/ +$/u, '') : segment;
   }
   return result;
 }
 
-function rowTextWithColumns(
-  cells: (RenderCell | null)[] | null,
-  cols: number,
-  textAt: (row: number, col: number) => string,
-  row: number,
-): { text: string; columns: number[] } {
+function rowTextWithColumns(frame: RenderFrame, row: number, cols: number): { text: string; columns: number[] } {
   const columns: number[] = [];
   let text = '';
-  if (!cells) return { text, columns };
-  for (let col = 0; col < cols && col < cells.length; col++) {
-    const cell = cells[col];
-    if (!cell || cell.width === 0) continue;
-    const value = cell.codepoint === 0 ? ' ' : textAt(row, col);
+  if (row < 0 || row >= frame.rows || frame.cols <= 0) return { text, columns };
+  const base = row * frame.cols;
+  const limit = Math.min(cols, frame.cols);
+  for (let col = 0; col < limit; col++) {
+    if (frame.widths[base + col] === 0) continue;
+    const codepoint = frame.codepoints[base + col]!;
+    const value = codepoint === 0 ? ' ' : frame.cellText(base + col);
     for (let index = 0; index < value.length; index++) columns.push(col);
     text += value;
   }
@@ -308,8 +348,20 @@ export class TerminalWorkerCore {
   private surfaceSize: SurfaceSize;
   private dpr: number;
   private cellMetrics: CellMetrics;
-  private rowsCache: (RenderCell[] | null)[] = [];
-  private cachedCols = 0;
+  private lastResize: ResizeSnapshot;
+  private readonly frame = new RenderFrame();
+  private focused = false;
+  private cursorDirty = false;
+  private readonly lastPaintCursor = {
+    x: -1,
+    y: -1,
+    visible: false,
+    blinking: false,
+    visualStyle: -1,
+    wideTail: false,
+    blinkOn: true,
+    color: -1,
+  };
   private frameHandle: number | null = null;
   private pendingForce = false;
   private syncHoldStart?: number;
@@ -337,23 +389,31 @@ export class TerminalWorkerCore {
     this.payload = payload;
     this.deps = deps;
     this.currentWsUrl = payload.wsUrl;
-    this.surfaceSize = payload.surfaceSize;
+    this.surfaceSize = { ...payload.surfaceSize };
     this.dpr = payload.dpr;
-    this.cellMetrics = payload.cellMetrics;
+    this.cellMetrics = { ...payload.cellMetrics };
+    this.lastResize = {
+      surfaceSize: { ...payload.surfaceSize },
+      dpr: payload.dpr,
+      cellMetrics: { ...payload.cellMetrics },
+      proposal: { ...payload.initialViewport },
+    };
+    this.frame.underlineStyleAt = (row, col) => this.underlineStyleAt(row, col);
   }
 
   start(): void {
     if (this.disposed || this.terminal) return;
     const terminal = this.deps.createTerminal(this.payload.initialViewport);
     this.terminal = terminal;
-    this.cachedCols = terminal.cols;
-    this.rowsCache = new Array(terminal.rows).fill(null);
     const theme = themeToRgb(this.payload);
     terminal.setForegroundColor(theme.foreground);
     terminal.setBackgroundColor(theme.background);
     terminal.setCursorColor(theme.cursor);
     terminal.setPalette(theme.palette);
     terminal.setTitleReport(false);
+    this.frame.defaultForeground = packFrameColor(theme.foreground.r, theme.foreground.g, theme.foreground.b);
+    this.frame.defaultBackground = packFrameColor(theme.background.r, theme.background.g, theme.background.b);
+    this.frame.cursorColor = packFrameColor(theme.cursor.r, theme.cursor.g, theme.cursor.b);
     this.renderer = this.deps.createRenderer(this.payload);
     this.syncModes(true);
     this.deps.send({ type: 'ready', backend: 'worker-webgl2' });
@@ -381,12 +441,7 @@ export class TerminalWorkerCore {
         this.requestScrollSync(message.id);
         return;
       case 'selection_set':
-        this.selection = message.range ? expandSelectionUnit(
-          message.range,
-          this.rowsCache,
-          this.terminal?.cols ?? 0,
-          this.textAt,
-        ) : null;
+        this.selection = message.range;
         this.requestPaint(true);
         return;
       case 'selection_copy':
@@ -395,12 +450,20 @@ export class TerminalWorkerCore {
       case 'link_query':
         this.queryLink(message.requestId, message.col, message.row);
         return;
-      case 'hover_link':
-        this.hoverLink = { hyperlinkId: message.hyperlinkId, range: message.range };
+      case 'hover_link': {
+        const next = { hyperlinkId: message.hyperlinkId, range: message.range };
+        if (sameHoverLink(this.hoverLink, next)) return;
+        this.hoverLink = next;
         this.requestPaint(true);
         return;
+      }
       case 'focus':
+        this.focused = message.focused;
+        this.cursorBlinkOn = true;
+        this.cursorDirty = true;
         if (this.modes.focusEvents) this.sendInput(message.focused ? '\x1b[I' : '\x1b[O');
+        this.scheduleBlink();
+        this.requestPaint(false);
         return;
       case 'reconnect':
         this.currentWsUrl = message.wsUrl;
@@ -456,12 +519,8 @@ export class TerminalWorkerCore {
     socket.onopen = () => {
       if (this.socket !== socket) return;
       this.attached = false;
-      this.sendJson({
-        kind: 'attach',
-        sessionId: this.payload.sessionId,
-        viewport: this.proposal ?? this.payload.initialViewport,
-        capabilities: { wsScroll: true, binaryOutput: true },
-      });
+      if (socket.preAttached) return;
+      this.sendJson(buildAttachFrame(this.payload.sessionId, this.proposal ?? this.payload.initialViewport));
     };
     socket.onmessage = event => { if (this.socket === socket) this.handleSocketData(event.data); };
     socket.onclose = () => {
@@ -482,6 +541,7 @@ export class TerminalWorkerCore {
     socket.onerror = () => {
       // A close follows; reconnect is handled there.
     };
+    socket.flushPendingEvents?.();
   }
 
   private handleSocketData(data: unknown): void {
@@ -544,9 +604,9 @@ export class TerminalWorkerCore {
     const terminal = this.terminal;
     if (!terminal) return;
     terminal.write(data);
-    this.hasPendingOutput = typeof data === 'string' ? data.length > 0 : data.byteLength > 0;
+    this.hasPendingOutput = this.hasPendingOutput || (typeof data === 'string' ? data.length > 0 : data.byteLength > 0);
     this.cursorBlinkOn = true;
-    this.requestPaint(true);
+    this.requestPaint(false);
   }
 
   private requestPaint(force = false): void {
@@ -576,42 +636,57 @@ export class TerminalWorkerCore {
     }
     const releasedSync = !syncActive && wasHeld;
     const started = now;
-    let dirty: RenderStateDirty;
+    const frame = this.frame;
     try {
-      dirty = terminal.beginFrame();
-      const state = terminal.renderState;
-      this.ensureRows(state.rows, state.cols, dirty);
-      const dirtyRows: boolean[] = [];
-      let anyDirty = dirty !== RenderStateDirty.NONE;
-      for (let row = 0; row < state.rows; row++) {
-        const rowDirty = state.isRowDirty(row);
-        dirtyRows.push(rowDirty);
-        if (rowDirty) anyDirty = true;
-        if (rowDirty || dirty === RenderStateDirty.FULL || this.rowsCache[row] === null) {
-          this.rowsCache[row] = state.getRow(row);
+      const dirty = terminal.updateFrame(frame);
+      if (releasedSync) frame.fullRedraw = true;
+      if (this.selection && this.selection.unit && this.selection.unit !== 'cell') {
+        this.selection = expandSelectionUnit(this.selection, frame, frame.cols);
+      }
+      frame.selection = this.selection;
+      frame.hoverLink = this.hoverLink;
+      frame.cursorBlinkOn = this.cursorBlinkOn;
+      let anyRowDirty = frame.fullRedraw || dirty === RenderStateDirty.FULL;
+      if (!anyRowDirty) {
+        for (let row = 0; row < frame.rows; row++) {
+          if (frame.dirtyRows[row]) {
+            anyRowDirty = true;
+            break;
+          }
         }
       }
-      const cursor = state.cursor;
-      const frame: RendererFrame = {
-        cols: state.cols,
-        rows: state.rows,
-        fullRedraw: dirty === RenderStateDirty.FULL || releasedSync,
-        dirtyRows,
-        cells: this.rowsCache,
-        cursor,
-        colors: state.colors,
-        cursorBlinkOn: this.cursorBlinkOn,
-        selection: this.selection,
-        hoverLink: this.hoverLink,
-        textAt: this.textAt,
-        underlineStyleAt: (row, col) => this.underlineStyleAt(row, col),
-      };
-      if (anyDirty || force || releasedSync) {
-        const painted = renderer.render(frame);
-        if (this.hasPendingOutput) {
-          if (painted) this.countFrame(this.deps.now() - started);
-          this.hasPendingOutput = false;
-        }
+      const cursor = frame.cursor;
+      const cursorChanged = cursor.x !== this.lastPaintCursor.x
+        || cursor.y !== this.lastPaintCursor.y
+        || cursor.visible !== this.lastPaintCursor.visible
+        || cursor.blinking !== this.lastPaintCursor.blinking
+        || cursor.visualStyle !== this.lastPaintCursor.visualStyle
+        || cursor.wideTail !== this.lastPaintCursor.wideTail
+        || frame.cursorBlinkOn !== this.lastPaintCursor.blinkOn
+        || frame.cursorColor !== this.lastPaintCursor.color;
+      let level: FrameDirtyLevel = 'none';
+      if (frame.fullRedraw || dirty === RenderStateDirty.FULL || releasedSync) {
+        level = 'full';
+      } else if (anyRowDirty || dirty === RenderStateDirty.PARTIAL || force) {
+        level = 'partial';
+      } else if (cursorChanged || this.cursorDirty) {
+        level = 'cursor';
+      }
+      frame.dirtyLevel = level;
+      let painted = false;
+      if (level !== 'none') painted = renderer.render(frame);
+      this.lastPaintCursor.x = cursor.x;
+      this.lastPaintCursor.y = cursor.y;
+      this.lastPaintCursor.visible = cursor.visible;
+      this.lastPaintCursor.blinking = cursor.blinking;
+      this.lastPaintCursor.visualStyle = cursor.visualStyle;
+      this.lastPaintCursor.wideTail = cursor.wideTail;
+      this.lastPaintCursor.blinkOn = frame.cursorBlinkOn;
+      this.lastPaintCursor.color = frame.cursorColor;
+      this.cursorDirty = false;
+      if (this.hasPendingOutput) {
+        if (painted) this.countFrame(this.deps.now() - started);
+        this.hasPendingOutput = false;
       }
       this.syncModes(false);
       this.syncTitle();
@@ -627,20 +702,6 @@ export class TerminalWorkerCore {
     this.scheduleBlink();
   }
 
-  private ensureRows(rows: number, cols: number, dirty: RenderStateDirty): void {
-    if (this.rowsCache.length === rows && this.cachedCols === cols) return;
-    this.cachedCols = cols;
-    this.rowsCache = new Array(rows).fill(null);
-    if (dirty === RenderStateDirty.NONE) this.requestPaint(true);
-  }
-
-  private readonly textAt = (row: number, col: number): string => {
-    const cell = this.rowsCache[row]?.[col];
-    if (!cell || cell.codepoint === 0) return ' ';
-    if (!cell.graphemeLen && cell.codepoint < 0x10000) return String.fromCodePoint(cell.codepoint);
-    return this.terminal?.getGraphemeString(row, col) || String.fromCodePoint(cell.codepoint);
-  };
-
   private underlineStyleAt(row: number, col: number): number {
     // RenderCell carries the underline flag, not its SGR kind. The real
     // terminal adapter answers this via a GridRef only for underlined cells.
@@ -654,7 +715,7 @@ export class TerminalWorkerCore {
     this.deps.send({ type: 'title', title });
   }
 
-  private syncCursor(cursor: RenderStateCursor): void {
+  private syncCursor(cursor: RenderFrameCursor): void {
     const signature = `${cursor.x},${cursor.y},${cursor.visible ? 1 : 0}`;
     if (signature === this.lastCursorSignature) return;
     this.lastCursorSignature = signature;
@@ -698,12 +759,15 @@ export class TerminalWorkerCore {
       this.deps.clearTimeout(this.blinkTimer);
       this.blinkTimer = null;
     }
-    const cursor = this.terminal?.renderState.cursor;
-    if (this.disposed || !this.payload.cursorBlink || !cursor?.blinking || !cursor.visible) return;
+    if (this.disposed) return;
+    const cursor = this.frame.cursor;
+    if (!this.focused || !this.payload.cursorBlink || !cursor.visible || !cursor.blinking) return;
     this.blinkTimer = this.deps.setTimeout(() => {
       this.blinkTimer = null;
+      if (this.disposed) return;
       this.cursorBlinkOn = !this.cursorBlinkOn;
-      this.requestPaint(true);
+      this.cursorDirty = true;
+      this.requestPaint(false);
     }, CURSOR_BLINK_INTERVAL_MS);
   }
 
@@ -723,12 +787,20 @@ export class TerminalWorkerCore {
   }
 
   private handleResize(surfaceSize: SurfaceSize, dpr: number, cellMetrics: CellMetrics, proposal: TerminalGrid): void {
-    this.surfaceSize = surfaceSize;
-    this.dpr = dpr;
-    this.cellMetrics = cellMetrics;
-    this.proposal = proposal;
-    this.renderer?.resize({ surfaceSize, dpr, cellMetrics });
-    if (this.socket?.readyState === 1) this.sendJson({ kind: 'viewport', viewport: proposal });
+    const next: ResizeSnapshot = {
+      surfaceSize: { ...surfaceSize },
+      dpr,
+      cellMetrics: { ...cellMetrics },
+      proposal: { ...proposal },
+    };
+    if (sameResize(this.lastResize, next)) return;
+    this.lastResize = next;
+    this.surfaceSize = next.surfaceSize;
+    this.dpr = next.dpr;
+    this.cellMetrics = next.cellMetrics;
+    this.proposal = next.proposal;
+    this.renderer?.resize({ surfaceSize: this.surfaceSize, dpr: this.dpr, cellMetrics: this.cellMetrics });
+    if (this.socket?.readyState === 1) this.sendJson({ kind: 'viewport', viewport: this.proposal });
     this.requestPaint(true);
   }
 
@@ -739,8 +811,6 @@ export class TerminalWorkerCore {
     const terminal = this.terminal;
     if (cols !== terminal.cols || rows !== terminal.rows) {
       terminal.resize(cols, rows);
-      this.cachedCols = cols;
-      this.rowsCache = new Array(rows).fill(null);
     }
     this.deps.send({ type: 'geometry', geometry: { cols, rows }, cellMetrics: this.cellMetrics });
     this.requestPaint(true);
@@ -816,12 +886,15 @@ export class TerminalWorkerCore {
   }
 
   private copySelection(requestId: number): void {
-    const text = this.selection
+    let selection = this.selection;
+    if (selection && selection.unit && selection.unit !== 'cell' && this.frame.cols > 0) {
+      selection = expandSelectionUnit(selection, this.frame, this.frame.cols);
+    }
+    const text = selection
       ? extractSelectionText(
-        this.selection,
-        this.rowsCache,
-        this.terminal?.cols ?? 0,
-        this.textAt,
+        selection,
+        this.frame,
+        this.frame.cols || (this.terminal?.cols ?? 0),
         row => this.terminal?.isRowWrapped(row) ?? false,
       )
       : '';
@@ -834,7 +907,13 @@ export class TerminalWorkerCore {
       this.deps.send({ type: 'link_result', requestId, url: null });
       return;
     }
-    const hyperlink = terminal.getHyperlinkUri(row, col);
+    const frame = this.frame;
+    const frameReady = frame.cols > 0 && frame.rows > 0;
+    const inBounds = frameReady && row >= 0 && row < frame.rows && col >= 0 && col < frame.cols;
+    const flagged = inBounds && frame.hyperlinks[row * frame.cols + col] !== 0;
+    const hyperlink = frameReady
+      ? (flagged ? terminal.getHyperlinkUri(row, col) : null)
+      : terminal.getHyperlinkUri(row, col);
     if (hyperlink) {
       this.deps.send({
         type: 'link_result',
@@ -844,7 +923,7 @@ export class TerminalWorkerCore {
       });
       return;
     }
-    const mapped = rowTextWithColumns(this.rowsCache[row] ?? null, terminal.cols, this.textAt, row);
+    const mapped = rowTextWithColumns(frame, row, frameReady ? frame.cols : terminal.cols);
     const textIndex = mapped.columns.indexOf(col);
     const found = textIndex >= 0 ? findLinkAt(mapped.text, textIndex) : null;
     if (!found) {

@@ -212,6 +212,9 @@ export function createTerminalScroll(
           invalidate(paneId);
           throw new TerminalScrollError(502, error instanceof Error ? `终端滚动未确认：${error.message}` : '终端滚动未确认，请重新连接后重试。');
         }
+        // A confirmed gesture extends the sliding TTL so long scrolls keep the
+        // fast path without re-reading the pane between every gesture.
+        remember(paneId, cached);
       }
       return { ...cached };
     }

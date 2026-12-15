@@ -22,6 +22,7 @@ import type {
   WorkerInitPayload,
   WorkerToMainMessage,
 } from '../src/terminal-worker/protocol.js';
+import { RenderFrame } from '../src/terminal-worker/frame.js';
 import {
   GlyphCache,
   createContextLossController,
@@ -226,6 +227,57 @@ class FakeTerminal implements TerminalHandle {
     this.writes.push(data);
     this.dirty = RenderStateDirty.FULL;
     this.state.dirtyRows = new Array(this.rows).fill(true);
+  }
+
+  updateFrame(frame: RenderFrame): RenderStateDirty {
+    const dirty = this.dirty;
+    const state = this.state;
+    const resized = frame.ensureSize(this.cols, this.rows);
+    const fullRedraw = resized || dirty === RenderStateDirty.FULL;
+    frame.beginWrite(fullRedraw, dirty !== RenderStateDirty.NONE);
+    frame.defaultForeground = packRgba(state.colors.foreground.r, state.colors.foreground.g, state.colors.foreground.b);
+    frame.defaultBackground = packRgba(state.colors.background.r, state.colors.background.g, state.colors.background.b);
+    frame.cursorColor = packRgba(state.colors.cursor.r, state.colors.cursor.g, state.colors.cursor.b);
+    const cursor = state.cursor;
+    frame.cursor.hasValue = cursor.hasValue;
+    frame.cursor.x = cursor.x;
+    frame.cursor.y = cursor.y;
+    frame.cursor.visible = cursor.hasValue && cursor.visible;
+    frame.cursor.blinking = cursor.blinking;
+    frame.cursor.visualStyle = cursor.visualStyle;
+    frame.cursor.wideTail = false;
+    for (let row = 0; row < this.rows; row++) {
+      const rowDirty = fullRedraw || (state.dirtyRows[row] ?? false);
+      frame.dirtyRows[row] = rowDirty ? 1 : 0;
+      if (!rowDirty) continue;
+      const cells = this.rowsData[row];
+      const base = row * this.cols;
+      for (let col = 0; col < this.cols; col++) {
+        const cell = cells?.[col];
+        const index = base + col;
+        if (!cell) {
+          frame.codepoints[index] = 0;
+          frame.widths[index] = 0;
+          frame.foregrounds[index] = frame.defaultForeground;
+          frame.backgrounds[index] = frame.defaultBackground;
+          frame.styles[index] = 0;
+          frame.hyperlinks[index] = 0;
+          frame.graphemeOffsets[index] = 0;
+          frame.graphemeLengths[index] = 0;
+          continue;
+        }
+        frame.codepoints[index] = cell.codepoint;
+        frame.widths[index] = cell.width === 2 ? 2 : cell.width === 0 ? 0 : 1;
+        frame.foregrounds[index] = cell.fg ? packRgba(cell.fg.r, cell.fg.g, cell.fg.b) : frame.defaultForeground;
+        frame.backgrounds[index] = cell.bg ? packRgba(cell.bg.r, cell.bg.g, cell.bg.b) : frame.defaultBackground;
+        frame.styles[index] = cell.flags & 0xffff;
+        frame.hyperlinks[index] = cell.hyperlinkId !== 0 || this.hyperlinks.has(`${row},${col}`) ? 1 : 0;
+        frame.graphemeOffsets[index] = 0;
+        frame.graphemeLengths[index] = 0;
+      }
+    }
+    frame.endWrite();
+    return dirty;
   }
 
   beginFrame(): RenderStateDirty {
@@ -496,16 +548,16 @@ test('selection extraction handles wide characters and soft wraps', () => {
 });
 
 test('word and line expansion use the clicked row text', () => {
-  const rows: (RenderCell[] | null)[] = [];
-  const cells = Array.from('foo bar').map(char => ({
-    codepoint: char.codePointAt(0)!, fg: null, bg: null, flags: 0, width: 1, hyperlinkId: 0, graphemeLen: 0,
-  } as RenderCell));
-  rows[0] = cells;
-  const textAt = (_row: number, col: number) => String.fromCodePoint(cells[col]!.codepoint);
-  const word = expandSelectionUnit({ anchor: { row: 0, column: 5 }, focus: { row: 0, column: 5 }, unit: 'word' }, rows, 7, textAt);
+  const frame = new RenderFrame();
+  frame.ensureSize(7, 1);
+  for (let column = 0; column < 7; column++) {
+    frame.codepoints[column] = 'foo bar'.codePointAt(column)!;
+    frame.widths[column] = 1;
+  }
+  const word = expandSelectionUnit({ anchor: { row: 0, column: 5 }, focus: { row: 0, column: 5 }, unit: 'word' }, frame, 7);
   assert.deepEqual(word.anchor, { row: 0, column: 4 }, 'double click starts at the word');
   assert.deepEqual(word.focus, { row: 0, column: 6 }, 'double click ends at the word');
-  const line = expandSelectionUnit({ anchor: { row: 0, column: 5 }, focus: { row: 0, column: 5 }, unit: 'line' }, rows, 7, textAt);
+  const line = expandSelectionUnit({ anchor: { row: 0, column: 5 }, focus: { row: 0, column: 5 }, unit: 'line' }, frame, 7);
   assert.deepEqual(line.anchor, { row: 0, column: 0 }, 'triple click selects the whole row');
   assert.deepEqual(line.focus, { row: 0, column: 6 }, 'triple click ends at the last character');
 });
@@ -783,6 +835,7 @@ test('idle cursor blinking never inflates output fps', () => {
   const h = harness({ cursorBlink: true });
   h.terminal.state.cursor.blinking = true;
   h.socket?.open();
+  h.core.handleMessage({ type: 'focus', focused: true });
   h.socket?.receive(JSON.stringify({ kind: 'output', data: 'x' }));
   h.runFrame();
   h.advance(250);
@@ -815,12 +868,15 @@ test('only base fonts register at startup; CJK slices fetch once and register un
     { family: 'MiSans Terminal', src: '/MiSans.1.woff2', weight: '250', unicodeRange: 'U+4F60, U+597D' },
     { family: 'MiSans Terminal Bold', src: '/MiSans.1.woff2', weight: '450', unicodeRange: 'U+4F60, U+597D' },
   ];
+  let releaseNerd!: () => void;
+  const nerdGate = new Promise<void>(resolve => { releaseNerd = resolve; });
   const registered = registerFonts(descriptors, {
     fontSet,
     createFontFace: family => {
       const face: FontFaceLike & { family: string } = {
         family,
         load: async () => {
+          if (family === 'Symbols Nerd Font Mono') await nerdGate;
           loaded.push(family);
           return face;
         },
@@ -828,13 +884,18 @@ test('only base fonts register at startup; CJK slices fetch once and register un
       return face;
     },
   });
-  assert.deepEqual(addedFamilies, ['Maple Mono Terminal', 'Symbols Nerd Font Mono'], 'CJK descriptors stay out of self.fonts until loaded');
+  assert.deepEqual(addedFamilies, ['Maple Mono Terminal'], 'Nerd Font is not added before its face finishes loading');
   assert.equal(registered.cjkDescriptors.length, 2, 'deferred CJK descriptors are handed to CjkFontLoader');
   assert.equal(isBaseFont(descriptors[2]!), false, 'a CJK unicode-range slice is not a base face');
   assert.equal(isBaseFont({ family: 'MiSans Terminal', src: '/latin.woff2', unicodeRange: 'U+0000-00FF,U+2000-206F' }), false, 'even low-codepoint MiSans Terminal slices stay on demand');
   assert.equal(isBaseFont({ family: 'MiSans Terminal Bold', src: '/latin-bold.woff2', unicodeRange: 'U+0000-00FF' }), false, 'the bold MiSans alias is never a base face');
   await registered.baseLoads;
-  assert.deepEqual(loaded, ['Maple Mono Terminal', 'Symbols Nerd Font Mono'], 'only Maple and Nerd Font block startup');
+  assert.deepEqual(loaded, ['Maple Mono Terminal'], 'only Maple blocks startup');
+  assert.deepEqual(addedFamilies, ['Maple Mono Terminal'], 'Nerd Font stays deferred while loading');
+  releaseNerd();
+  assert.equal(await registered.nerdLoaded, true, 'deferred Nerd Font resolves true after its face loads');
+  assert.deepEqual(addedFamilies, ['Maple Mono Terminal', 'Symbols Nerd Font Mono'], 'Nerd Font joins self.fonts only after load');
+  assert.deepEqual(loaded, ['Maple Mono Terminal', 'Symbols Nerd Font Mono'], 'Nerd Font finished in the background');
 
   let loadedCallback = 0;
   const fetchedUrls: string[] = [];

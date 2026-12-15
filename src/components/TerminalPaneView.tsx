@@ -124,6 +124,10 @@ export function TerminalPaneView({ pane, mobile, back, label, onReadyController 
         : api<TerminalScrollState>(path, {
           method: 'POST', body: JSON.stringify({ lines, ...position }), timeoutMs: 8000,
         }),
+      // Only the ws application channel pipelines gestures; history and HTTP
+      // stay strictly one request at a time.
+      maxInFlight: () => (channel === 'ws' && state?.mode === 'application' ? 6 : 1),
+      coalesceMs: () => (channel === 'ws' && state?.mode === 'application' ? 20 : 0),
       onState: showState,
       onError: showError,
     });
@@ -209,15 +213,10 @@ export function TerminalPaneView({ pane, mobile, back, label, onReadyController 
     };
   }, [pane.id, attempt, scrollAttempt]);
 
-  // The glyph atlas is filled on first paint. A Nerd Font that arrives later
-  // would leave permanent tofu in the atlas, so load it before the engine
-  // starts. MiSans is sliced by unicode-range for the DOM; Canvas does not ask
-  // the CSS slices for text on its own, so warm every slice a GB2312 character
-  // can reach before the terminal paints. "MiSans Terminal" is 250 and its
-  // Bold alias is 450: Canvas's grayscale antialiasing looks heavier than DOM
-  // text at the transcript's 400/600, and the renderer's `bold` (700) is too
-  // heavy at 14px. Phones keep the native PingFang face and never pay for the
-  // MiSans download.
+  // The glyph atlas is filled on first paint. The main-thread renderer cannot
+  // hot-swap it, so its Nerd Font and MiSans slices must load before the engine
+  // starts. The worker renderer loads fonts itself and can start immediately,
+  // overlapping Maple Mono, WASM compilation and the WebSocket handshake.
   useEffect(() => {
     let active = true;
     setEngine('loading');
@@ -229,28 +228,41 @@ export function TerminalPaneView({ pane, mobile, back, label, onReadyController 
     // displays already have a ratio >= 2 and are unchanged.
     const releaseSupersampling = installTerminalSupersampling();
     const phone = mobileRef.current;
-    // A worker terminal loads MiSans slices per glyph inside the worker; warming
-    // all 196 slices on the main thread here would delay the host mount and
-    // defeat that. The main-thread fallback warms its own MiSans in TerminalHost.
-    const needsMainThreadCjk = !phone && !canUseTerminalWorker();
-    const fonts = typeof document !== 'undefined' && document.fonts
-      ? Promise.all([
-        document.fonts.load('14px "Maple Mono Terminal"'),
-        document.fonts.load('14px "Symbols Nerd Font Mono"'),
-        needsMainThreadCjk ? Promise.all([
-          document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
-          document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
-        ]) : Promise.resolve(),
-        document.fonts.ready,
-      ]).catch(() => undefined)
-      : Promise.resolve();
-    void fonts
-      .then(() => { if (active) setEngine('ready'); })
-      .catch(error => {
-        if (!active) return;
-        setEngine('error');
-        setEngineError(error instanceof Error ? error.message : String(error));
-      });
+    const worker = canUseTerminalWorker();
+    if (worker) {
+      // Background only: the worker fetches the slices and glyphs it needs, and
+      // the host's own onReady drives the loading overlay.
+      if (typeof document !== 'undefined') {
+        void document.fonts?.load('14px "Maple Mono Terminal"').catch(() => undefined);
+      }
+      setEngine('ready');
+    } else {
+      // The desktop fallback rasterizes CJK on the main thread, so its MiSans
+      // slices must be ready before the first paint. "MiSans Terminal" is 250
+      // and its Bold alias is 450: Canvas's grayscale antialiasing looks
+      // heavier than DOM text at the transcript's 400/600, and the renderer's
+      // `bold` (700) is too heavy at 14px. Phones keep the native PingFang
+      // face and never pay for the MiSans download.
+      const needsMainThreadCjk = !phone;
+      const fonts = typeof document !== 'undefined' && document.fonts
+        ? Promise.all([
+          document.fonts.load('14px "Maple Mono Terminal"'),
+          document.fonts.load('14px "Symbols Nerd Font Mono"'),
+          needsMainThreadCjk ? Promise.all([
+            document.fonts.load('14px "MiSans Terminal"', TERMINAL_CJK_SAMPLE),
+            document.fonts.load('14px "MiSans Terminal Bold"', TERMINAL_CJK_SAMPLE),
+          ]) : Promise.resolve(),
+          document.fonts.ready,
+        ]).catch(() => undefined)
+        : Promise.resolve();
+      void fonts
+        .then(() => { if (active) setEngine('ready'); })
+        .catch(error => {
+          if (!active) return;
+          setEngine('error');
+          setEngineError(error instanceof Error ? error.message : String(error));
+        });
+    }
     return () => { active = false; releaseSupersampling(); };
   }, [attempt]);
 

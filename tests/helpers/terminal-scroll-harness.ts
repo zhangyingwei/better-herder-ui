@@ -146,6 +146,19 @@ function renderPage(): Promise<string> {
       jsx: 'automatic',
       loader: { '.css': 'empty' },
       absWorkingDir: ROOT,
+      plugins: [{
+        name: 'ghostty-wasm-url',
+        setup(builder) {
+          builder.onResolve({ filter: /^@gkoreli\/ghostty-vt-js\/wasm\?url$/ }, () => ({
+            path: 'ghostty-vt.wasm',
+            namespace: 'ghostty-wasm-url',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'ghostty-wasm-url' }, () => ({
+            contents: "export default '/ghostty-vt.wasm';",
+            loader: 'js',
+          }));
+        },
+      }],
       // The page never uses Vite HMR; silence the iife/import.meta notice.
       logOverride: { 'empty-import-meta': 'silent' },
     });
