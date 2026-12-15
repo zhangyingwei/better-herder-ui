@@ -4,8 +4,10 @@
  * Desktop MiSans is split into ~196 @font-face slices. Two constraints shape
  * how the worker loads them:
  *
- * 1. Startup must only await the base faces (Maple Mono + Nerd Symbols) so the
- *    first frame never waits behind CJK slices the user may not see.
+ * 1. Startup must only await the base faces (Maple Mono and other non-Nerd
+ *    base faces) so the first frame never waits behind CJK slices or
+ *    `Symbols Nerd Font Mono`; Nerd Symbols loads in the background, joins
+ *    `self.fonts` after its face resolves, and then triggers a repaint.
  * 2. Chromium's Worker `OffscreenFontSelector` freezes its resolved fallback
  *    list the first time `fillText` draws a family name, and does not refresh
  *    that family when additional slices finish loading later. Pre-registering
@@ -46,11 +48,14 @@ export interface RegisterFontsEnvironment {
 export interface RegisteredFonts {
   /** CJK slice descriptors deferred to {@link CjkFontLoader}. */
   cjkDescriptors: WorkerFontDescriptor[];
-  /** Resolves when Maple/Nerd (and any non-CJK base face) are loaded. */
+  /** Resolves when Maple (and any non-CJK base face except Nerd Symbols) is loaded. */
   baseLoads: Promise<unknown>;
+  /** Resolves true once Symbols Nerd Font Mono loaded and was added to the font set. */
+  nerdLoaded: Promise<boolean>;
 }
 
-const BASE_FAMILIES = new Set(['Maple Mono Terminal', 'Symbols Nerd Font Mono']);
+export const NERD_FONT_FAMILY = 'Symbols Nerd Font Mono';
+const BASE_FAMILIES = new Set(['Maple Mono Terminal', NERD_FONT_FAMILY]);
 /**
  * The worker's Canvas terminal CJK family. Even its low-codepoint slices are
  * terminal-only fallbacks — Latin, box drawing and symbols come from Maple and
@@ -63,6 +68,27 @@ export function fontSource(descriptor: WorkerFontDescriptor): string {
   const src = descriptor.src.trim();
   if (/^url\(/i.test(src) || src.startsWith('local(')) return src;
   return `url("${src.replace(/"/g, '\\"')}")`;
+}
+
+function unquoteFamily(token: string): string {
+  const trimmed = token.trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/** True when the CSS font stack mentions Symbols Nerd Font Mono. */
+export function hasNerdFontFamily(fontFamily: string): boolean {
+  return fontFamily.split(',').some(token => unquoteFamily(token) === NERD_FONT_FAMILY);
+}
+
+/** Remove Symbols Nerd Font Mono from a CSS font stack until it has loaded. */
+export function withoutNerdFontFamily(fontFamily: string): string {
+  const tokens = fontFamily.split(',').map(token => token.trim()).filter(Boolean);
+  const kept = tokens.filter(token => unquoteFamily(token) !== NERD_FONT_FAMILY);
+  if (kept.length === tokens.length) return fontFamily;
+  return kept.length > 0 ? kept.join(', ') : 'Maple Mono Terminal';
 }
 
 function rawFontUrl(src: string): string {
@@ -121,7 +147,8 @@ function defaultCreateFontFace(): CreateFontFace | undefined {
 }
 
 /**
- * Register non-CJK faces immediately and await the base faces. CJK slices are
+ * Register non-CJK base faces immediately and await them; defer Nerd Symbols
+ * until its face finishes loading, then add it to `fontSet`. CJK slices are
  * returned separately for {@link CjkFontLoader} so Blink never caches an
  * unloaded family snapshot in the Worker.
  */
@@ -130,9 +157,10 @@ export function registerFonts(descriptors: WorkerFontDescriptor[], env: Register
   const create = env.createFontFace ?? defaultCreateFontFace();
   const fontSet = env.fontSet;
   if (!create || !fontSet) {
-    return { cjkDescriptors, baseLoads: Promise.resolve([]) };
+    return { cjkDescriptors, baseLoads: Promise.resolve([]), nerdLoaded: Promise.resolve(false) };
   }
   const baseFaces: FontFaceLike[] = [];
+  const nerdFaces: FontFaceLike[] = [];
   for (const descriptor of descriptors) {
     if (CJK_FAMILIES.has(descriptor.family)) continue;
     try {
@@ -141,15 +169,29 @@ export function registerFonts(descriptors: WorkerFontDescriptor[], env: Register
         style: descriptor.style ?? 'normal',
         unicodeRange: descriptor.unicodeRange ?? 'U+0-10FFFF',
       });
+      if (descriptor.family === NERD_FONT_FAMILY) {
+        // Deferred: never register a family before its face has loaded, and
+        // never make startup wait for the ~1.17 MB symbol font.
+        nerdFaces.push(face);
+        continue;
+      }
       fontSet.add(face);
       if (isBaseFont(descriptor)) baseFaces.push(face);
     } catch {
       // One malformed/missing face must not take the whole terminal down.
     }
   }
+  const baseLoads = Promise.all(baseFaces.map(face => face.load().catch(() => undefined)));
+  const nerdLoads = nerdFaces.map(face => face.load().then(() => {
+    fontSet.add(face);
+    return true;
+  }).catch(() => false));
   return {
     cjkDescriptors,
-    baseLoads: Promise.all(baseFaces.map(face => face.load().catch(() => undefined))),
+    baseLoads,
+    nerdLoaded: nerdLoads.length > 0
+      ? Promise.all(nerdLoads).then(results => results.every(Boolean))
+      : Promise.resolve(false),
   };
 }
 
@@ -169,7 +211,8 @@ interface CjkSlice {
 export interface CjkFontLoaderOptions {
   fontSet?: FontFaceSetLike;
   descriptors: WorkerFontDescriptor[];
-  onLoaded: () => void;
+  /** Called with the newly loaded slice's Unicode ranges; coalesce before invalidating. */
+  onLoaded: (ranges: UnicodeInterval[]) => void;
   fetchBytes?: (url: string) => Promise<ArrayBuffer>;
   createFontFace?: CreateFontFace;
 }
@@ -189,7 +232,7 @@ async function defaultFetchBytes(url: string): Promise<ArrayBuffer> {
  */
 export class CjkFontLoader {
   private readonly fontSet?: FontFaceSetLike;
-  private readonly onLoaded: () => void;
+  private readonly onLoaded: (ranges: UnicodeInterval[]) => void;
   private readonly fetchBytes: (url: string) => Promise<ArrayBuffer>;
   private readonly createFontFace?: CreateFontFace;
   private readonly slices: CjkSlice[] = [];
@@ -303,7 +346,7 @@ export class CjkFontLoader {
         fontSet.add(normal);
         fontSet.add(bold);
         slice.status = 'loaded';
-        this.onLoaded();
+        this.onLoaded(slice.ranges);
       })
       .catch(() => {
         slice.status = 'failed';

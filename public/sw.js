@@ -8,7 +8,7 @@
  * There is no build step and no caching library here on purpose: this file is
  * plain JavaScript served from /sw.js with `Cache-Control: no-cache`.
  */
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const CACHE_PREFIX = 'better-herdr-';
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `${CACHE_PREFIX}assets-${CACHE_VERSION}`;
@@ -104,7 +104,15 @@ self.addEventListener('activate', event => {
 function isStaticAsset(pathname) {
   return pathname === '/manifest.webmanifest'
     || pathname.startsWith('/assets/')
-    || /\.(?:css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf)$/i.test(pathname);
+    || /\.(?:css|js|mjs|wasm|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf)$/i.test(pathname);
+}
+
+/**
+ * Only content-hashed `/assets/` files and versioned `/fonts/` files are
+ * immutable; cacheFirst skips the background refresh those paths never need.
+ */
+function isImmutableAsset(pathname) {
+  return pathname.startsWith('/assets/') || pathname.startsWith('/fonts/');
 }
 
 function isApiRequest(pathname) {
@@ -129,7 +137,8 @@ self.addEventListener('fetch', event => {
     event.respondWith(networkFirstNavigation(request));
     return;
   }
-  if (isStaticAsset(url.pathname)) event.respondWith(staleWhileRevalidate(request, event));
+  if (isImmutableAsset(url.pathname)) event.respondWith(cacheFirstAsset(request));
+  else if (isStaticAsset(url.pathname)) event.respondWith(staleWhileRevalidate(request, event));
 });
 
 async function networkFirstNavigation(request) {
@@ -166,6 +175,26 @@ async function matchPreviousAsset(request) {
     if (cached) return cached;
   }
   return null;
+}
+
+async function cacheFirstAsset(request) {
+  const cache = await caches.open(ASSET_CACHE);
+  const cached = await cache.match(request)
+    ?? await matchPreviousAsset(request)
+    ?? await (await caches.open(SHELL_CACHE)).match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.type === 'basic') {
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch {
+    return new Response('资源暂时不可用', {
+      status: 504,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
 }
 
 function staleWhileRevalidate(request, event) {

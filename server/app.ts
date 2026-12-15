@@ -3567,6 +3567,16 @@ export async function createApp(options: AppOptions) {
     const root = resolve(options.staticDir);
     // A build's assets never change; keeping their compressed form avoids redoing the work per load.
     const compressedAssets = new Map<string, Buffer>();
+    // Weak comparison: the request may list several tags and/or use `W/`.
+    const weakEtagMatches = (header: string | string[] | undefined, etag: string): boolean => {
+      if (!header) return false;
+      const tag = etag.replace(/^W\//, '');
+      const values = Array.isArray(header) ? header : [header];
+      return values.some(value => value.split(',').some(raw => {
+        const candidate = raw.trim();
+        return candidate === '*' || candidate.replace(/^W\//, '') === tag;
+      }));
+    };
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: '接口不存在' });
       if (!['GET', 'HEAD'].includes(request.method)) return reply.code(405).send({ error: '请求方法不支持' });
@@ -3600,12 +3610,23 @@ export async function createApp(options: AppOptions) {
       reply.header('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=31536000, immutable');
       if (pathname === '/sw.js') reply.header('Service-Worker-Allowed', '/');
       try {
-        const body = await readFile(file), type = mime[extname(file)] || 'application/octet-stream';
+        const type = mime[extname(file)] || 'application/octet-stream';
+        const compressible = /^(?:text\/|application\/(?:javascript|json|manifest\+json|wasm)|image\/svg)/.test(type);
+        const info = facts ?? await stat(file).catch(() => undefined);
+        // Responses that may be compressed must advertise it consistently, even
+        // when this client received the identity encoding.
+        if (info && compressible && info.size >= 1024) reply.header('Vary', 'Accept-Encoding');
+        if (revalidate && info) {
+          const etag = `W/"${info.size}-${Math.trunc(Number(info.mtimeMs))}"`;
+          reply.header('ETag', etag);
+          // Validate before reading or compressing the file.
+          if (weakEtagMatches(request.headers['if-none-match'], etag)) return reply.code(304).send();
+        }
+        const body = await readFile(file);
         reply.type(type);
         const encoding = preferredEncoding(request.headers['accept-encoding']);
-        // Images and fonts are already compressed; the build's JS and CSS are what cost the most.
-        if (encoding && /^(?:text\/|application\/(?:javascript|json|manifest\+json)|image\/svg)/.test(type) && body.length >= 1024) {
-          const info = facts ?? await stat(file).catch(() => undefined);
+        // Images and fonts are already compressed; the build's JS, CSS and WASM are what cost the most.
+        if (encoding && compressible && body.length >= 1024) {
           const key = `${encoding}:${file}:${info?.mtimeMs ?? 0}:${info?.size ?? body.length}`;
           let packed = compressedAssets.get(key);
           if (!packed) {
@@ -3613,7 +3634,7 @@ export async function createApp(options: AppOptions) {
             if (compressedAssets.size >= 32) compressedAssets.delete(compressedAssets.keys().next().value!);
             compressedAssets.set(key, packed);
           }
-          return reply.header('Content-Encoding', encoding).header('Vary', 'Accept-Encoding').header('Content-Length', packed.length).send(packed);
+          return reply.header('Vary', 'Accept-Encoding').header('Content-Encoding', encoding).header('Content-Length', packed.length).send(packed);
         }
         return reply.send(body);
       } catch { return reply.code(503).type('text/plain').send('工作台前端尚未构建，请联系管理员。'); }

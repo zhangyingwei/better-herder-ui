@@ -1,5 +1,7 @@
+/// <reference types="vite/client" />
 import { useEffect, useRef, useState } from 'react';
 import type { ITerminalOptions, Terminal as MainThreadTerminal } from '@gkoreli/ghostty-vt-js/browser-terminal';
+import ghosttyWasmUrl from '@gkoreli/ghostty-vt-js/wasm?url';
 import {
   decodeBinaryTerminalOutput,
   type TerminalCapabilities,
@@ -194,7 +196,7 @@ export function TerminalHost({
           hostEl,
           sessionId,
           wsUrl: absoluteWebSocketUrl(url),
-          wasmUrl: new URL('/ghostty-vt.wasm', window.location.origin).href,
+          wasmUrl: new URL(ghosttyWasmUrl, window.location.origin).href,
           fontFamily: optionsRef.current.fontFamily ?? 'monospace',
           fontSize: optionsRef.current.fontSize ?? 14,
           lineHeight: optionsRef.current.lineHeight ?? 1.3,
@@ -509,14 +511,20 @@ export function TerminalHost({
         // The desktop fallback rasterizes CJK on the main thread, so its
         // MiSans slices must be ready before the first paint; run that while
         // the WASM module compiles so the warm-up costs no extra wall time.
+        // The main-thread renderer also cannot hot-swap a filled glyph atlas,
+        // so the Nerd Font must arrive before the first paint as well.
         const cjkWarm = mobileRef.current ? Promise.resolve() : warmMainThreadMiSans();
+        const nerdWarm = typeof document !== 'undefined' && document.fonts
+          ? document.fonts.load('14px "Symbols Nerd Font Mono"').catch(() => undefined)
+          : Promise.resolve();
         const module = await import('@gkoreli/ghostty-vt-js/browser-terminal');
         if (disposed) return;
         TerminalClass = module.Terminal;
         installTerminalCjkFont();
         installTerminalImeAnchor(module.Terminal);
         installTerminalGeometryAccess(module.Terminal);
-        await Promise.all([module.init(), cjkWarm]);
+        module.setGhosttyWasmUrl(new URL(ghosttyWasmUrl, window.location.origin).href);
+        await Promise.all([module.init(), cjkWarm, nerdWarm]);
         if (disposed) return;
         wireTerminal(new module.Terminal({ ...optionsRef.current, renderer: rendererMode }));
         if (disposed) return;
