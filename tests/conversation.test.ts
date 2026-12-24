@@ -10,7 +10,7 @@ import { build } from 'esbuild';
 import type { Plugin } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import type { Page } from 'playwright';
 import type { ConversationProps } from '../src/components/Conversation.js';
 import type { AgentCapability, AgentPrompt, AnswerRequest, SlashCommand } from '../shared/types.js';
@@ -1228,7 +1228,7 @@ test('a terminal-kind prompt keeps its screen and keys usable on desktop and pho
   }
 });
 
-async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}) {
+async function openComposer(width = 1200, height = 800, commandFixtures: SlashCommand[] = [], patch: Partial<ConversationProps> = {}, touch = false, engine: 'chromium' | 'webkit' = 'chromium') {
   const bundle = await build({
     stdin: { contents: `
       import React from 'react';
@@ -1272,21 +1272,31 @@ async function openComposer(width = 1200, height = 800, commandFixtures: SlashCo
   const tokens = readFileSync(new URL('../src/ui/tokens.css', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/components/conversation.css', import.meta.url), 'utf8');
   const imageCss = readFileSync(new URL('../src/components/inline-image.css', import.meta.url), 'utf8');
-  return serveBundle(bundle.outputFiles[0].text, width, height, tokens + css + imageCss);
+  return serveBundle(bundle.outputFiles[0].text, width, height, tokens + css + imageCss, touch, engine);
 }
 
 /** One served probe page and its teardown. */
 interface BrowserApp { page: Page; errors: string[]; close: () => Promise<void> }
 
 /** Serves one compiled bundle with the real tokens and conversation styles. */
-async function serveBundle(script: string, width: number, height: number, css: string): Promise<BrowserApp> {
+async function serveBundle(script: string, width: number, height: number, css: string, touch = false, engine: 'chromium' | 'webkit' = 'chromium'): Promise<BrowserApp> {
   const server = createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(`<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, '<\\/script')}</script>`);
+    const viewport = touch ? '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">' : '';
+    response.end(`${viewport}<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, '<\\/script')}</script>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width, height } });
+  const browserType = engine === 'webkit' ? webkit : chromium;
+  let browser;
+  try {
+    browser = await browserType.launch({ headless: true });
+  } catch (error) {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    throw error;
+  }
+  const page = touch
+    ? await (await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })).newPage()
+    : await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const address = server.address();
@@ -2508,4 +2518,435 @@ test('a parent render with fresh callbacks never re-parses message Markdown', { 
     assert.equal(await countRenders(phone, 1), 0, 'a folded ProcessGroup also keeps its Markdown memoized');
     assert.deepEqual(phone.errors, []);
   } finally { await phone.close(); }
+});
+
+const MERMAID_SOURCE = ['flowchart TD', '  A[开始] --> B{完成?}', '  B -->|是| C[结束]', '  B -->|否| A'].join('\n');
+
+function mermaidMessage(id: string, text: string) {
+  return { id, agentId: 'a', panelId: 'p', role: 'assistant' as const, createdAt: '', blocks: [{ type: 'text' as const, text }] };
+}
+
+test('mermaid fences render diagrams on desktop and phone with a source toggle and safe fallback', { timeout: 150000 }, async () => {
+  const badSource = 'flowchart TD\n  A -->';
+  const text = ['前言', '', '```mermaid', MERMAID_SOURCE, '```', '', '```mermaid', badSource, '```', '', '```ts', 'const x = 1;', '```'].join('\n');
+  const message = mermaidMessage('mmd', text);
+  const html = render({ messages: [message] });
+  assert.match(html, /class="cv-code-block cv-mermaid"/, 'the mermaid fence keeps a code block frame');
+  assert.match(html, /class="cv-code-lang">mermaid</, 'the language chip names mermaid');
+  assert.equal((html.match(/class="cv-code-copy is-idle" aria-live="polite"/g) ?? []).length, 3, 'every fence still has its copy control');
+  assert.match(html, /class="language-ts"/, 'other fences stay plain code blocks');
+
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height, [], { messages: [message] });
+    try {
+      const blocks = app.page.locator('.cv-mermaid');
+      await blocks.first().locator('svg').waitFor({ timeout: 45000 });
+      assert.equal(await blocks.count(), 2, 'both mermaid fences use the diagram block');
+      const svg = blocks.nth(0).locator('.cv-mermaid-body svg');
+      assert.equal(await svg.count(), 1, 'the first fence renders one SVG diagram');
+      assert.match(await svg.textContent() ?? '', /开始/, 'the diagram contains its node labels');
+      const box = await svg.boundingBox();
+      assert.ok(box && box.width > 100 && box.height > 50, `${width}px: the diagram has real size (${box?.width}x${box?.height})`);
+      const css = await app.page.evaluate(`(() => {
+        const block = document.querySelector('.cv-mermaid');
+        const svg = block.querySelector('svg');
+        return { background: getComputedStyle(block).backgroundColor, svgDisplay: getComputedStyle(svg).display };
+      })()`) as { background: string; svgDisplay: string };
+      assert.equal(css.background, 'rgb(247, 245, 239)', `${width}px: the block keeps the warm paper background`);
+      assert.equal(css.svgDisplay, 'block', `${width}px: the diagram is a block element`);
+
+      // Source toggle swaps the SVG and the fenced source without losing the block frame.
+      const toggle = blocks.nth(0).locator('.cv-code-toggle');
+      await toggle.waitFor();
+      assert.equal(await toggle.innerText(), '源码', 'the toggle starts on the diagram view');
+      if (mobile) {
+        const toggleBox = await toggle.boundingBox();
+        assert.ok(toggleBox && toggleBox.width >= 44 && toggleBox.height >= 44, `phone toggle reaches 44x44 (${toggleBox?.width}x${toggleBox?.height})`);
+      }
+      await toggle.click();
+      await blocks.nth(0).locator('pre code').waitFor();
+      assert.equal(await blocks.nth(0).locator('svg').count(), 0, 'the source view replaces the diagram');
+      assert.equal(await blocks.nth(0).locator('pre code').innerText(), MERMAID_SOURCE, 'the source view shows the original mermaid text');
+      assert.equal(await toggle.innerText(), '图表', 'the toggle offers the diagram again');
+      await toggle.click();
+      await blocks.nth(0).locator('.cv-mermaid-body svg').waitFor();
+
+      // Copy still copies the mermaid source, not the SVG.
+      await app.page.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.qa.copiedCode = value; } } })`);
+      await blocks.nth(0).locator('.cv-code-copy').click();
+      await app.page.waitForFunction(`document.querySelectorAll('.cv-mermaid')[0].querySelector('.cv-code-copy').textContent.includes('已复制')`);
+      assert.equal(await app.page.evaluate('window.qa.copiedCode'), MERMAID_SOURCE, 'copy hands back the mermaid source');
+
+      // An invalid diagram falls back to its source with a concise error and no toggle.
+      const failed = blocks.nth(1);
+      await failed.locator('.cv-mermaid-error').waitFor({ timeout: 45000 });
+      assert.match(await failed.locator('.cv-mermaid-error').innerText(), /无法渲染图表/, 'the fallback explains the failure');
+      assert.equal(await failed.locator('pre code').innerText(), badSource, 'the invalid source stays visible');
+      assert.equal(await failed.locator('svg').count(), 0, 'a broken diagram never injects an error SVG');
+      assert.equal(await failed.locator('.cv-code-toggle').count(), 0, 'a failed diagram offers no toggle');
+      assert.equal(await app.page.evaluate('document.querySelectorAll("[id^=dbh-mermaid]").length'), 0, 'mermaid leaves no temporary wrapper in the document');
+
+      const sideways = await app.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.ok(sideways[0] <= sideways[1], `${width}px: the diagram never scrolls the page sideways (${sideways[0]} <= ${sideways[1]})`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a streaming answer keeps its mermaid fence as source until the run finishes', { timeout: 120000 }, async () => {
+  const source = 'flowchart LR\n  A --> B';
+  const message = mermaidMessage('mmd-stream', ['```mermaid', source, '```'].join('\n'));
+  const agent = { ...props().agent, status: 'running' as const };
+  const app = await openComposer(1200, 800, [], { agent, messages: [message] });
+  try {
+    const block = app.page.locator('.cv-mermaid');
+    await block.waitFor();
+    assert.equal(await block.locator('svg').count(), 0, 'incomplete streaming source is never parsed');
+    assert.equal(await block.locator('pre code').innerText(), source, 'streaming shows the source while the answer arrives');
+
+    await app.page.evaluate(`window.qa.update(${JSON.stringify({ agent: { ...agent, status: 'idle' } })})`);
+    await block.locator('.cv-mermaid-body svg').waitFor({ timeout: 45000 });
+    assert.equal(await block.locator('pre').count(), 0, 'the finished answer replaces the source with the diagram');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('identical mermaid diagrams get distinct SVG ids and sanitize hostile labels', { timeout: 150000 }, async () => {
+  const hostile = ['flowchart LR', '  A["<img src=x onerror=window.__mermaidXss=1>"] --> B[完成]'].join('\n');
+  const message = mermaidMessage('mmd-ids', ['```mermaid', MERMAID_SOURCE, '```', '', '```mermaid', MERMAID_SOURCE, '```', '', '```mermaid', hostile, '```'].join('\n'));
+  const app = await openComposer(1200, 800, [], { messages: [message] });
+  try {
+    const blocks = app.page.locator('.cv-mermaid');
+    await blocks.nth(0).locator('svg').waitFor({ timeout: 45000 });
+    await blocks.nth(1).locator('svg').waitFor({ timeout: 45000 });
+    await blocks.nth(2).locator('svg').waitFor({ timeout: 45000 });
+    const ids = await app.page.evaluate(`[...document.querySelectorAll('.cv-mermaid svg')].map(svg => svg.id)`) as string[];
+    assert.equal(ids.length, 3, 'all three diagrams render');
+    assert.equal(new Set(ids).size, 3, 'identical diagrams do not reuse SVG ids');
+    const hostileSvg = await blocks.nth(2).locator('svg').innerHTML();
+    assert.doesNotMatch(hostileSvg, /onerror\s*=/i, 'mermaid sanitizes hostile HTML in labels');
+    assert.equal(await app.page.evaluate('window.__mermaidXss'), undefined, 'no injected handler runs');
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('a virtualized transcript measures a rendered mermaid diagram without clipping', { timeout: 150000 }, async () => {
+  const filler = Array.from({ length: 101 }, (_, index) => ({
+    id: `filler-${index}`, agentId: 'a', panelId: 'p', role: index % 2 ? 'assistant' as const : 'user' as const, createdAt: '', blocks: [{ type: 'text' as const, text: `消息 ${index}` }],
+  }));
+  const last = mermaidMessage('mmd-virtual', ['```mermaid', MERMAID_SOURCE, '```'].join('\n'));
+  const app = await openComposer(1200, 800, [], { messages: [...filler, last] });
+  try {
+    assert.equal(await app.page.locator('.cv-scroll').getAttribute('data-virtualized'), 'true', 'a long transcript virtualizes rows');
+    const diagram = app.page.locator('article[data-message-id="mmd-virtual"] .cv-mermaid-body svg');
+    await diagram.waitFor({ timeout: 45000 });
+    await app.page.waitForFunction("(() => { const scroller = document.querySelector('.cv-scroll'); return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 72; })()", undefined, { timeout: 5000 });
+    const metrics = await app.page.evaluate(`(() => {
+      const article = document.querySelector('article[data-message-id="mmd-virtual"]');
+      const row = article.closest('.cv-virtual-row').getBoundingClientRect();
+      const svg = article.querySelector('.cv-mermaid-body svg').getBoundingClientRect();
+      const scroller = document.querySelector('.cv-scroll');
+      return { rowHeight: row.height, svgHeight: svg.height, rowBottom: row.bottom, svgBottom: svg.bottom, following: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight };
+    })()`) as { rowHeight: number; svgHeight: number; rowBottom: number; svgBottom: number; following: number };
+    assert.ok(metrics.rowHeight > metrics.svgHeight, `the virtual row grows to contain the diagram (${metrics.rowHeight} > ${metrics.svgHeight})`);
+    assert.ok(metrics.svgBottom <= metrics.rowBottom + 1, 'the diagram stays inside its virtual row');
+    assert.ok(metrics.following <= 72, `the view keeps following after the async layout (${metrics.following})`);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('a wide mermaid diagram fits its block on desktop and phone without sideways overflow', { timeout: 150000 }, async () => {
+  const wideSource = ['flowchart LR', '  A[收到消息] --> B[解析问题] --> C[检索上下文] --> D[生成方案] --> E[执行修改] --> F[运行测试]'].join('\n');
+  const message = mermaidMessage('mmd-wide', ['```mermaid', wideSource, '```'].join('\n'));
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height, [], { messages: [message] });
+    try {
+      await app.page.locator('.cv-mermaid-body svg').waitFor({ timeout: 45000 });
+      const probe = await app.page.evaluate(`(() => {
+        const body = document.querySelector('.cv-mermaid-body');
+        const svg = body.querySelector('svg');
+        const box = svg.getBoundingClientRect();
+        const viewBox = svg.viewBox?.baseVal;
+        return {
+          bodyWidth: body.clientWidth, bodyScrollWidth: body.scrollWidth,
+          box: { width: box.width, height: box.height },
+          ratio: viewBox && viewBox.height ? viewBox.width / viewBox.height : null,
+          boxRatio: box.height ? box.width / box.height : null,
+          page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+        };
+      })()`) as { bodyWidth: number; bodyScrollWidth: number; box: { width: number; height: number }; ratio: number | null; boxRatio: number | null; page: [number, number] };
+      assert.ok(probe.box.width > 100 && probe.box.height > 10, `${width}px: the scaled diagram keeps a real size (${probe.box.width}x${probe.box.height})`);
+      assert.ok(probe.box.width >= probe.bodyWidth - 40, `${width}px: the diagram uses the available width instead of leaving it blank (${probe.box.width} vs ${probe.bodyWidth})`);
+      assert.ok(probe.box.width <= probe.bodyWidth + 0.5, `${width}px: the diagram stays inside its block (${probe.box.width} <= ${probe.bodyWidth})`);
+      assert.ok(probe.bodyScrollWidth <= probe.bodyWidth + 1, `${width}px: the block never scrolls sideways (${probe.bodyScrollWidth} <= ${probe.bodyWidth})`);
+      assert.ok(probe.page[0] <= probe.page[1], `${width}px: the page never scrolls sideways (${probe.page[0]} <= ${probe.page[1]})`);
+      if (probe.ratio && probe.boxRatio) assert.ok(Math.abs(probe.ratio - probe.boxRatio) < 0.05, `${width}px: scaling preserves the diagram aspect ratio (${probe.ratio} vs ${probe.boxRatio})`);
+      if (mobile) assert.ok(probe.box.width <= 390, `phone keeps the diagram within the viewport (${probe.box.width})`);
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('a mermaid diagram opens a zoomable preview on desktop and phone', { timeout: 180000 }, async () => {
+  const wideSource = ['flowchart LR', '  A[收到消息] --> B[解析问题] --> C[检索上下文] --> D[生成方案] --> E[执行修改] --> F[运行测试]'].join('\n');
+  const message = mermaidMessage('mmd-preview', ['```mermaid', wideSource, '```'].join('\n'));
+  for (const [width, height, mobile] of [[1200, 800, false], [390, 844, true]] as const) {
+    const app = await openComposer(width, height, [], { messages: [message] }, mobile);
+    try {
+      const uiCss = ['overlay.css', 'button.css', 'icon-button.css'].map(file => readFileSync(new URL(`../src/ui/primitives/${file}`, import.meta.url), 'utf8')).join('\n');
+      await app.page.addStyleTag({ content: uiCss });
+      // Mirror the App's global page-pinch lock so the preview is tested with it present.
+      await app.page.evaluate(`(() => {
+        const block = event => event.preventDefault();
+        const blockPinch = event => { if (event.touches.length > 1) event.preventDefault(); };
+        document.addEventListener('gesturestart', block, { passive: false });
+        document.addEventListener('gesturechange', block, { passive: false });
+        document.addEventListener('touchmove', blockPinch, { passive: false });
+      })()`);
+      const openButton = app.page.locator('.cv-mermaid-open');
+      await openButton.waitFor({ timeout: 45000 });
+      assert.match(await openButton.getAttribute('aria-label') ?? '', /放大预览/, `${width}px: the diagram names its preview action`);
+      assert.equal(await app.page.locator('.cv-mermaid-open-hint').innerText(), '点击放大', 'the bar points to the preview');
+      await openButton.click();
+      const overlay = app.page.locator('.cv-mermaid-preview-page');
+      await overlay.waitFor();
+      await app.page.locator('.cv-mermaid-preview-canvas svg').waitFor({ timeout: 10000 });
+      // Let the full-screen page push animation settle so viewport rectangles are in their final place.
+      await app.page.waitForTimeout(600);
+      assert.equal(await overlay.locator('.ui-overlay-title').innerText(), '图表预览', 'the preview names itself');
+      if (mobile) assert.equal(await overlay.getByRole('button', { name: '完成', exact: true }).count(), 1, 'the phone preview closes with Done');
+      else assert.equal(await overlay.getByRole('button', { name: '关闭对话框', exact: true }).count(), 1, 'the desktop preview closes with X');
+      const geometry = async () => {
+        const measured = await app.page.evaluate(`(() => {
+          const stage = document.querySelector('.cv-mermaid-preview-stage');
+          const canvas = document.querySelector('.cv-mermaid-preview-canvas');
+          const svg = canvas.querySelector('svg');
+          const sr = stage.getBoundingClientRect();
+          const r = canvas.getBoundingClientRect();
+          const g = svg.getBoundingClientRect();
+          return {
+            w: r.width, h: r.height, left: r.left, top: r.top,
+            centerX: r.left + r.width / 2, centerY: r.top + r.height / 2,
+            svgW: g.width, svgH: g.height, svgLeft: g.left, svgTop: g.top,
+            stageLeft: sr.left, stageTop: sr.top, stageW: sr.width, stageH: sr.height,
+            label: document.querySelector('.cv-mermaid-zoom-pill > span').textContent,
+            previewId: svg.id,
+            messageId: document.querySelector('.cv-mermaid-open svg').id,
+          };
+        })()`);
+        return measured as {
+          w: number; h: number; left: number; top: number; centerX: number; centerY: number;
+          svgW: number; svgH: number; svgLeft: number; svgTop: number;
+          stageLeft: number; stageTop: number; stageW: number; stageH: number;
+          label: string | null; previewId: string; messageId: string;
+        };
+      };
+      const assertCentered = (view: { centerX: number; centerY: number }, reference: { centerX: number; centerY: number }, what: string) => {
+        assert.ok(Math.abs(view.centerX - reference.centerX) <= 1 && Math.abs(view.centerY - reference.centerY) <= 1, `${width}px: ${what} keeps the diagram centred (${view.centerX},${view.centerY} vs ${reference.centerX},${reference.centerY})`);
+      };
+      const assertSvgFillsCanvas = (view: { w: number; h: number; svgW: number; svgH: number; left: number; top: number; svgLeft: number; svgTop: number }, what: string) => {
+        assert.ok(Math.abs(view.svgW - view.w) <= 1 && Math.abs(view.svgH - view.h) <= 1, `${width}px: ${what} scales the actual SVG (${view.svgW}x${view.svgH} vs ${view.w}x${view.h})`);
+        assert.ok(Math.abs(view.svgLeft - view.left) <= 1 && Math.abs(view.svgTop - view.top) <= 1, `${width}px: ${what} keeps the SVG aligned with its canvas`);
+      };
+
+      const fit = await geometry();
+      assert.equal(fit.label, '适应', `${width}px: the preview opens in fit mode`);
+      assert.ok(fit.w <= fit.stageW && fit.h <= fit.stageH, `${width}px: the fitted diagram fits the stage (${fit.w}x${fit.h} in ${fit.stageW}x${fit.stageH})`);
+      assert.ok(fit.left >= fit.stageLeft - 1 && fit.top >= fit.stageTop - 1 && fit.left + fit.w <= fit.stageLeft + fit.stageW + 1 && fit.top + fit.h <= fit.stageTop + fit.stageH + 1, `${width}px: the fitted diagram stays inside the stage`);
+      assertSvgFillsCanvas(fit, 'fit');
+      assert.notEqual(fit.previewId, fit.messageId, 'the preview copy uses a fresh SVG id');
+
+      // The + control must enlarge the image in place, never merely shift it.
+      const fitAspect = fit.w / fit.h;
+      await overlay.getByRole('button', { name: '放大图表', exact: true }).click();
+      await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent !== '适应'`);
+      const zoomed = await geometry();
+      assert.ok(zoomed.w > fit.w + 1 && zoomed.svgW > fit.svgW + 1, `${width}px: zoom in enlarges the diagram (${fit.w} -> ${zoomed.w})`);
+      assert.ok(Math.abs(zoomed.w / zoomed.h - fitAspect) < 0.05, `${width}px: zoom keeps the diagram aspect ratio (${zoomed.w / zoomed.h} vs ${fitAspect})`);
+      assertCentered(zoomed, fit, 'zoom in');
+      assertSvgFillsCanvas(zoomed, 'zoom in');
+      assert.match(zoomed.label ?? '', /^\d+%$/, 'zoom shows a percentage');
+
+      await overlay.getByRole('button', { name: '放大图表', exact: true }).click();
+      await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent !== '${zoomed.label}'`);
+      const zoomedMore = await geometry();
+      assert.ok(zoomedMore.w > zoomed.w + 1, `${width}px: repeated zoom keeps enlarging (${zoomed.w} -> ${zoomedMore.w})`);
+      assertCentered(zoomedMore, fit, 'repeated zoom');
+
+      await overlay.getByRole('button', { name: '适应窗口', exact: true }).click();
+      await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent === '适应'`);
+      const refit = await geometry();
+      assert.ok(Math.abs(refit.w - fit.w) <= 1 && Math.abs(refit.h - fit.h) <= 1, `${width}px: fit returns to the fitted size (${refit.w}x${refit.h} vs ${fit.w}x${fit.h})`);
+      assertCentered(refit, fit, 'fit reset');
+
+      const stageBox = await app.page.locator('.cv-mermaid-preview-stage').boundingBox();
+      assert.ok(stageBox, 'the preview stage has a box');
+      const cx = stageBox.x + stageBox.width / 2;
+      const cy = stageBox.y + stageBox.height / 2;
+
+      if (!mobile) {
+        const nx = (cx - refit.left) / refit.w;
+        const ny = (cy - refit.top) / refit.h;
+        await app.page.mouse.move(cx, cy);
+        await app.page.mouse.wheel(0, -120);
+        await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent !== '适应'`);
+        const wheeled = await geometry();
+        assert.ok(wheeled.w > refit.w + 1, `wheel zoom enlarges the canvas (${refit.w} -> ${wheeled.w})`);
+        const anchorX = wheeled.left + nx * wheeled.w;
+        const anchorY = wheeled.top + ny * wheeled.h;
+        assert.ok(Math.abs(anchorX - cx) <= 2 && Math.abs(anchorY - cy) <= 2, `wheel zoom keeps the pointer anchor fixed (${anchorX},${anchorY} vs ${cx},${cy})`);
+
+        await app.page.mouse.down();
+        await app.page.mouse.move(cx - 80, cy, { steps: 5 });
+        await app.page.mouse.up();
+        const dragged = await geometry();
+        assert.ok(dragged.left < wheeled.left - 30, `mouse drag pans the zoomed diagram (${wheeled.left} -> ${dragged.left})`);
+        assert.ok(Math.abs((wheeled.left - dragged.left) - 80) <= 3, `mouse drag follows the pointer (${wheeled.left - dragged.left})`);
+        await overlay.getByRole('button', { name: '适应窗口', exact: true }).click();
+        await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent === '适应'`);
+      } else {
+        assert.equal(await app.page.locator('.cv-mermaid-preview-stage').evaluate(element => getComputedStyle(element).touchAction), 'none', 'the stage opts out of browser scroll and pinch gestures');
+        const cdp = await app.page.context().newCDPSession(app.page);
+        const refitNow = await geometry();
+        const nx = (cx - refitNow.left) / refitNow.w;
+        const ny = (cy - refitNow.top) / refitNow.h;
+        // Real two-finger spread through the browser input pipeline (not a synthetic event).
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 25, y: cy, id: 1 }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 25, y: cy, id: 1 }, { x: cx + 25, y: cy, id: 2 }] });
+        for (let step = 1; step <= 8; step++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx - 25 - step * 12, y: cy, id: 1 }, { x: cx + 25 + step * 12, y: cy, id: 2 }] });
+          await app.page.waitForTimeout(16);
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent !== '适应'`);
+        const pinched = await geometry();
+        assert.ok(pinched.w >= refitNow.w * 1.5 && pinched.svgW >= refitNow.svgW * 1.5, `two-finger pinch enlarges the actual diagram (${refitNow.svgW} -> ${pinched.svgW})`);
+        const anchorX = pinched.left + nx * pinched.w;
+        const anchorY = pinched.top + ny * pinched.h;
+        assert.ok(Math.abs(anchorX - cx) <= 3 && Math.abs(anchorY - cy) <= 3, `two-finger pinch keeps the midpoint anchored (${anchorX},${anchorY} vs ${cx},${cy})`);
+        assertSvgFillsCanvas(pinched, 'pinch');
+
+        // One finger drags the zoomed diagram.
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx + 60, y: cy, id: 3 }] });
+        for (let step = 1; step <= 5; step++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx + 60 - step * 18, y: cy, id: 3 }] });
+          await app.page.waitForTimeout(16);
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const panned = await geometry();
+        assert.ok(panned.left < pinched.left - 30, `a single finger pans the zoomed diagram (${pinched.left} -> ${panned.left})`);
+        assert.ok(Math.abs((pinched.left - panned.left) - 90) <= 3, `the single-finger pan follows the finger (${pinched.left - panned.left})`);
+        await cdp.detach();
+        await overlay.getByRole('button', { name: '适应窗口', exact: true }).click();
+        await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent === '适应'`);
+        const reset = await geometry();
+        assert.ok(Math.abs(reset.w - fit.w) <= 1, 'fit reset returns to the fitted size after gestures');
+        assertCentered(reset, fit, 'gesture fit reset');
+      }
+
+      if (mobile) await overlay.getByRole('button', { name: '完成', exact: true }).click();
+      else await app.page.keyboard.press('Escape');
+      await app.page.locator('.cv-mermaid-preview-page').waitFor({ state: 'detached' });
+      assert.equal(await app.page.locator('.cv-mermaid-body svg').count(), 1, 'closing returns to the transcript diagram');
+      assert.deepEqual(app.errors, []);
+    } finally { await app.close(); }
+  }
+});
+
+test('WebKit: the mermaid preview fits and zooms with touch on a phone viewport', { timeout: 120000 }, async (t) => {
+  try {
+    const probe = await webkit.launch({ headless: true });
+    await probe.close();
+  } catch (error) {
+    t.skip(`WebKit is not installed for this Playwright build: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  const wideSource = ['flowchart LR', '  A[收到消息] --> B[解析问题] --> C[检索上下文] --> D[生成方案] --> E[执行修改] --> F[运行测试]'].join('\n');
+  const message = mermaidMessage('mmd-webkit', ['```mermaid', wideSource, '```'].join('\n'));
+  const app = await openComposer(390, 844, [], { messages: [message] }, true, 'webkit');
+  try {
+    const uiCss = ['overlay.css', 'button.css', 'icon-button.css'].map(file => readFileSync(new URL(`../src/ui/primitives/${file}`, import.meta.url), 'utf8')).join('\n');
+    await app.page.addStyleTag({ content: uiCss });
+    await app.page.evaluate(`(() => {
+      const block = event => event.preventDefault();
+      const blockPinch = event => { if (event.touches.length > 1) event.preventDefault(); };
+      document.addEventListener('gesturestart', block, { passive: false });
+      document.addEventListener('gesturechange', block, { passive: false });
+      document.addEventListener('touchmove', blockPinch, { passive: false });
+    })()`);
+    await app.page.locator('.cv-mermaid-open').waitFor({ timeout: 45000 });
+    await app.page.locator('.cv-mermaid-open').tap();
+    await app.page.locator('.cv-mermaid-preview-canvas svg').waitFor({ timeout: 10000 });
+    await app.page.waitForTimeout(600);
+    const measure = async () => {
+      const measured = await app.page.evaluate(`(() => {
+        const stage = document.querySelector('.cv-mermaid-preview-stage');
+        const canvas = document.querySelector('.cv-mermaid-preview-canvas');
+        const svg = canvas.querySelector('svg');
+        const sr = stage.getBoundingClientRect();
+        const r = canvas.getBoundingClientRect();
+        const g = svg.getBoundingClientRect();
+        return {
+          w: r.width, h: r.height, left: r.left, top: r.top,
+          centerX: r.left + r.width / 2, centerY: r.top + r.height / 2,
+          svgW: g.width, svgH: g.height,
+          stageW: sr.width, stageH: sr.height,
+          label: document.querySelector('.cv-mermaid-zoom-pill > span').textContent,
+          touchAction: getComputedStyle(stage).touchAction,
+        };
+      })()`);
+      return measured as { w: number; h: number; left: number; top: number; centerX: number; centerY: number; svgW: number; svgH: number; stageW: number; stageH: number; label: string | null; touchAction: string };
+    };
+    const fit = await measure();
+    assert.equal(fit.label, '适应', 'WebKit: the preview opens fitted');
+    assert.equal(fit.touchAction, 'none', 'WebKit: the stage opts out of browser gestures');
+    assert.ok(fit.w <= fit.stageW && fit.h <= fit.stageH, 'WebKit: the fitted diagram stays inside the stage');
+    assert.ok(Math.abs(fit.svgW - fit.w) <= 1 && Math.abs(fit.svgH - fit.h) <= 1, 'WebKit: the SVG fills its canvas when fitted');
+
+    const box = await app.page.locator('.cv-mermaid-preview-stage').boundingBox();
+    assert.ok(box, 'WebKit: the preview stage has a box');
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const nx = (cx - fit.left) / fit.w;
+    const ny = (cy - fit.top) / fit.h;
+    // Playwright WebKit has no CDP touch channel and cannot construct Touch, so
+    // the phone gestures are shaped Events (Chromium covers the real input path).
+    await app.page.evaluate(`(() => {
+      const stage = document.querySelector('.cv-mermaid-preview-stage');
+      const fire = (type, points) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: points.map(([clientX, clientY], identifier) => ({ clientX, clientY, identifier })) });
+        stage.dispatchEvent(event);
+      };
+      const cx = ${cx}, cy = ${cy};
+      fire('touchstart', [[cx - 25, cy], [cx + 25, cy]]);
+      for (let step = 1; step <= 8; step++) fire('touchmove', [[cx - 25 - step * 12, cy], [cx + 25 + step * 12, cy]]);
+      fire('touchend', []);
+    })()`);
+    await app.page.waitForFunction(`document.querySelector('.cv-mermaid-zoom-pill > span').textContent !== '适应'`);
+    const pinched = await measure();
+    assert.ok(pinched.w >= fit.w * 1.5 && pinched.svgW >= fit.svgW * 1.5, `WebKit: pinch zoom enlarges the actual diagram (${fit.svgW} -> ${pinched.svgW})`);
+    const anchorX = pinched.left + nx * pinched.w;
+    const anchorY = pinched.top + ny * pinched.h;
+    assert.ok(Math.abs(anchorX - cx) <= 3 && Math.abs(anchorY - cy) <= 3, `WebKit: pinch keeps the midpoint anchored (${anchorX},${anchorY} vs ${cx},${cy})`);
+
+    await app.page.evaluate(`(() => {
+      const stage = document.querySelector('.cv-mermaid-preview-stage');
+      const fire = (type, points) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: points.map(([clientX, clientY], identifier) => ({ clientX, clientY, identifier })) });
+        stage.dispatchEvent(event);
+      };
+      const cx = ${cx}, cy = ${cy};
+      fire('touchstart', [[cx + 60, cy]]);
+      for (let step = 1; step <= 5; step++) fire('touchmove', [[cx + 60 - step * 18, cy]]);
+      fire('touchend', []);
+    })()`);
+    const panned = await measure();
+    assert.ok(panned.left < pinched.left - 30, `WebKit: a single finger pans the zoomed diagram (${pinched.left} -> ${panned.left})`);
+
+    await app.page.locator('.cv-mermaid-preview-page').getByRole('button', { name: '完成', exact: true }).click();
+    await app.page.locator('.cv-mermaid-preview-page').waitFor({ state: 'detached' });
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
 });

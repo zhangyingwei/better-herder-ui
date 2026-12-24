@@ -24,7 +24,10 @@ import { useIsMobile } from '../modal';
 import { activitySummary, foldProcessRows, formatClock, formatDuration, groupConversationBlocks, type ConversationBlock, type ConversationRow } from '../activity';
 import { capsuleIndex } from '../capsule';
 import { ConfigPicker } from './ConfigPicker';
+import { CopyCodeButton } from './CopyCodeButton';
 import { InlineImage } from './InlineImage';
+import { MermaidBlock } from './MermaidBlock';
+import { isMermaidLanguage } from '../mermaid-render';
 import { AgentMark } from './AgentMark';
 import { StatusMark } from './StatusMark';
 import type { StatusMarkTone } from './StatusMark';
@@ -406,31 +409,7 @@ function codeLanguage(code: Element): string {
   return '';
 }
 
-/** Copies the fenced block in place; the button itself reports the outcome. */
-function CopyCodeButton({ text }: { text: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resetTimer.current), []);
-  async function copy() {
-    let next: 'copied' | 'failed';
-    try {
-      await navigator.clipboard.writeText(text);
-      next = 'copied';
-    } catch {
-      next = 'failed';
-    }
-    setState(next);
-    clearTimeout(resetTimer.current);
-    resetTimer.current = setTimeout(() => setState('idle'), 2000);
-  }
-  const label = state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : '复制';
-  return <button type="button" className={`cv-code-copy is-${state}`} aria-live="polite" onClick={() => void copy()}>
-    {state === 'copied' && <Icon name="check" />}
-    <span>{label}</span>
-  </button>;
-}
-
-const Markdown = memo(function Markdown({ text, onOpenFile }: { text: string; onOpenFile: ConversationProps['onOpenFile'] }) {
+const Markdown = memo(function Markdown({ text, onOpenFile, streaming = false }: { text: string; onOpenFile: ConversationProps['onOpenFile']; streaming?: boolean }) {
   // The renderer table closes over `onOpenFile`; every other prop stays module-level.
   const components = useMemo<Components>(() => ({
     a: ({ href, children, title }) => {
@@ -443,6 +422,7 @@ const Markdown = memo(function Markdown({ text, onOpenFile }: { text: string; on
       const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code') as Element | undefined;
       const language = code ? codeLanguage(code) : '';
       const source = code ? hastText(code).replace(/\n$/u, '') : '';
+      if (isMermaidLanguage(language)) return <MermaidBlock source={source} streaming={streaming} />;
       return <div className="cv-code-block">
         <div className="cv-code-bar">
           {language ? <span className="cv-code-lang">{language}</span> : <span />}
@@ -451,17 +431,17 @@ const Markdown = memo(function Markdown({ text, onOpenFile }: { text: string; on
         <pre>{children}</pre>
       </div>;
     },
-  }), [onOpenFile]);
+  }), [onOpenFile, streaming]);
   return <div className="cv-markdown"><ReactMarkdown skipHtml remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>{text}</ReactMarkdown></div>;
 });
 
-function Thinking({ block, onOpenFile }: { block: Extract<MessageBlock, { type: 'thinking' }>; onOpenFile: ConversationProps['onOpenFile'] }) {
+function Thinking({ block, onOpenFile, streaming }: { block: Extract<MessageBlock, { type: 'thinking' }>; onOpenFile: ConversationProps['onOpenFile']; streaming?: boolean }) {
   // Long thinking can be tens of kilobytes; parse its Markdown only when the reader opens it.
   const deferred = block.text.length > 2000;
   const [open, setOpen] = useState(false);
   return <details className="cv-thinking" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Icon name="brain" /><span>思考过程{block.seconds !== undefined ? ` · ${block.seconds} 秒` : ''}</span></summary>
-    {(!deferred || open) && <Markdown text={block.text} onOpenFile={onOpenFile} />}
+    {(!deferred || open) && <Markdown text={block.text} onOpenFile={onOpenFile} streaming={streaming} />}
   </details>;
 }
 
@@ -482,7 +462,7 @@ const Activity = memo(function Activity({ blocks, project, durationSeconds, onOp
       <Icon name="chevron" className="cv-activity-chevron" />
     </summary>
     <div className="cv-activity-body">
-      {blocks.map(item => <Block key={item.index} block={item.block} project={project} user={false} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} />)}
+      {blocks.map(item => <Block key={item.index} block={item.block} project={project} user={false} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} streaming={live} />)}
     </div>
   </details>;
 });
@@ -543,10 +523,10 @@ function TeammateCard({ item, onOpenFile }: { item: TeammateMessage; onOpenFile:
   </details>;
 }
 
-function Block({ block, project, user, changes, onOpenFile, onOpenBackgroundTask, backgroundTasks }: { block: MessageBlock; project: Project; user: boolean; changes?: Map<string, FileChange>; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[] }) {
+function Block({ block, project, user, changes, streaming = false, onOpenFile, onOpenBackgroundTask, backgroundTasks }: { block: MessageBlock; project: Project; user: boolean; changes?: Map<string, FileChange>; streaming?: boolean; onOpenFile: ConversationProps['onOpenFile']; onOpenBackgroundTask: ConversationProps['onOpenBackgroundTask']; backgroundTasks: BackgroundTaskInfo[] }) {
   switch (block.type) {
     case 'text': {
-      if (!user) return <Markdown text={block.text} onOpenFile={onOpenFile} />;
+      if (!user) return <Markdown text={block.text} onOpenFile={onOpenFile} streaming={streaming} />;
       const brief = parseTaskBrief(block.text);
       if (brief) return <TaskBriefCard brief={brief} text={block.text} onOpenFile={onOpenFile} />;
       const teammates = parseTeammateMessages(block.text);
@@ -556,7 +536,7 @@ function Block({ block, project, user, changes, onOpenFile, onOpenBackgroundTask
       </>;
       return <div className="cv-user-text"><FileText text={block.text} onOpenFile={onOpenFile} /></div>;
     }
-    case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} />;
+    case 'thinking': return <Thinking block={block} onOpenFile={onOpenFile} streaming={streaming} />;
     case 'tool': {
       if (block.background) return <BackgroundAnchor block={block} backgroundTasks={backgroundTasks} onOpen={onOpenBackgroundTask} />;
       const commandWithArguments = /shell|bash|exec|terminal|command/i.test(block.name) && /\s/u.test(block.target.trim());
@@ -701,7 +681,7 @@ const MessageView = memo(function MessageView({ message, agentName, project, onO
       ? <Activity key={item.key} blocks={item.blocks} project={project} durationSeconds={durationSeconds} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} live={streaming && item === items.at(-1)} />
       : message.presentation === 'terminal' && item.block.type === 'text'
         ? <pre className="cv-terminal-output" key={item.index}><FileText text={item.block.text} onOpenFile={onOpenFile} /></pre>
-        : <Block key={item.index} block={item.block} project={project} user={message.role === 'user'} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} />)}
+        : <Block key={item.index} block={item.block} project={project} user={message.role === 'user'} onOpenFile={onOpenFile} onOpenBackgroundTask={onOpenBackgroundTask} backgroundTasks={backgroundTasks} changes={changes} streaming={streaming && item === items.at(-1)} />)}
     {!!message.contexts?.length && <div className="cv-message-contexts">{message.contexts.map((path, index) =>
       <button type="button" key={`${path}-${index}`} onClick={() => onOpenFile(path)} title={path}><Icon name="file" /><span>{path}</span></button>,
     )}</div>}

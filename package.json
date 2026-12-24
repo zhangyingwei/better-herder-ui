@@ -32,6 +32,7 @@
     "@gkoreli/ghostty-vt-js": "^0.6.0",
     "@tanstack/react-virtual": "^3.14.23",
     "fastify": "^5.6.1",
+    "mermaid": "^12.4.1",
     "motion": "^14.7.1",
     "node-forge": "^1.4.2",
     "pdfjs-dist": "^6.4.299",

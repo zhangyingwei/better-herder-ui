@@ -13,3 +13,7 @@
 - **手写 TypedArray 脏区与二进制打包渲染缓冲时，须逐行核对排他结束索引、无损位拷贝与光标遮罩层级**。`TypedArray.prototype.fill(value, start, end)` 第 3 参数是排他结束索引而非长度；同一 `ArrayBuffer` 末尾存放 `0xff` alpha 的 `Uint32` RGBA 时，扩容用 `Float32Array.set` 存在 IEEE-754 NaN 规范化篡改风险，应使用 `Uint32Array.set`；`BLOCK` 光标需在行三层之后单独绘制不透明背景并经 `ensureMinimumContrast` 保护前景反色，避免彩色文字抗锯齿彩边。
   - 证据：run `r-926bf1df0eeccfc3` `worker-perf` turn 1 因 `markRangeRows` 写错 `fill` 第 3 参数（`to - from + 1`）、`RowRects`/`RowGlyphs` 扩容使用 `f32.set`、`drawFrameStaged` 混排光标层及 `wideTail` 未区分 `SPACER_HEAD` 被 `accept fail` 打回返工，turn 2 修复后经选区/光标/宽字符像素检查通过。
   - Seen 1× (2026-12-15, r-926bf1df0eeccfc3)
+
+- **手机端双指缩放等手势必须用真实触摸输入通道验收，不能只用合成的 `TouchEvent` 或 React 合成事件测试**。声称支持捏合缩放前，需在 Chromium 移动上下文用 CDP `Input.dispatchTouchEvent` 发真实双指事件（并覆盖带 App 全局手势锁的场景），同时在 WebKit（Safari 引擎）移动视口验证布局与手势处理；实现上不要依赖浏览器原生滚动/React 合成 touch，改用 `touch-action: none` + 原生非 passive 触摸监听并自行处理双指缩放与单指平移。
+  - 证据：`MermaidPreview` 初版手写合成触摸事件测试通过后仍被用户反馈手机真实双指捏合无效；改为原生非 passive 触摸监听 + `touch-action: none` 并补 Chromium CDP 真实双指捏合/单指拖动与 WebKit 移动视口测试后通过。第二轮用户反馈点加号图不放大只移动：预览测试此前只断言 canvas 容器尺寸与滚动，未断言实际 SVG rect、居中与锚点；改为绝对定位坐标系并补 SVG 尺寸/居中/锚点断言后通过。
+  - Seen 2× (2026-12-16, 用户反馈 ×2)

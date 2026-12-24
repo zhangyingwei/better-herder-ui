@@ -7,6 +7,7 @@
 | 子系统 | 文档 | 覆盖范围 |
 | --- | --- | --- |
 | 终端 | [terminal.md](terminal.md) | Worker WebGL2 渲染、字体加载、WASM/SW 缓存、滚动管线与 IME 定位 |
+| 会话 Markdown | [conversation.md](conversation.md) | react-markdown 渲染契约、Mermaid 懒加载/安全/缓存与流式回退 |
 
 ## 维护约定
 
