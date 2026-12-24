@@ -29,6 +29,8 @@ interface Glyph {
   dim: boolean;
   /** Drawn with SGR 7: the cursor Claude draws itself, not content. */
   inverse: boolean;
+  /** Foreground color key, for Claude's prompt suggestion drawn in the muted hint color. */
+  fg: string;
 }
 
 export type ClaudeInputState =
@@ -61,11 +63,14 @@ const PLACEHOLDER_RE = /\[(?:Pasted text #\d+|Image #\d+)/;
 /** A dim hint Claude draws inside the box under the input; it is no draft. */
 const HINT_ROW_RE = /^(?:\?|!) for (?:shortcuts|bash mode)$|^ctrl\+[a-z] to (?:edit|expand|see)\b/;
 
+/** The footer hint Claude draws in its muted secondary color. */
+const FOOTER_HINT = '(shift+tab to cycle)';
+
 /** `previewClaudeInput`'s cap, counted in characters (never split a surrogate pair). */
 export const CLAUDE_INPUT_PREVIEW_CHARS = 160;
 
 /** How much of a row a state's text keeps. */
-type AnsiState = { dim: boolean; inverse: boolean };
+type AnsiState = { dim: boolean; inverse: boolean; fg: string };
 
 /**
  * Every escape sequence, as the alternatives a terminal line uses:
@@ -83,7 +88,9 @@ const STRIP_RE = new RegExp(ESCAPE_RE.source, 'g');
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
 /**
- * Apply one SGR sequence to the running attributes. Only `dim` and `inverse` matter here.
+ * Apply one SGR sequence to the running attributes. `dim` and `inverse` classify hint and
+ * suggestion rows; `fg` records the foreground so Claude's prompt suggestion drawn in the
+ * muted footer color (Claude Code 2.1.357 on Windows) is not mistaken for typed text.
  * `38`/`48`/`58` are skipped whole so the `2` of a `38;2;r;g;b` color is a color mode, not dim.
  */
 function applySgr(params: string, state: AnsiState): void {
@@ -91,16 +98,28 @@ function applySgr(params: string, state: AnsiState): void {
   for (let index = 0; index < codes.length; index++) {
     const code = codes[index]!;
     if (!Number.isFinite(code)) continue;
-    if (code === 38 || code === 48 || code === 58) {
+    if (code === 38) {
+      const mode = codes[index + 1];
+      if (mode === 5) {
+        state.fg = `idx:${codes[index + 2] ?? 0}`;
+        index += 2;
+      } else if (mode === 2) {
+        state.fg = `rgb:${codes[index + 2] ?? 0},${codes[index + 3] ?? 0},${codes[index + 4] ?? 0}`;
+        index += 4;
+      } else if (mode !== undefined) index += 1;
+    } else if (code === 48 || code === 58) {
       const mode = codes[index + 1];
       index += mode === 5 ? 2 : mode === 2 ? 4 : 0;
     } else if (code === 0) {
       state.dim = false;
       state.inverse = false;
+      state.fg = 'default';
     } else if (code === 22) state.dim = false;
     else if (code === 2) state.dim = true;
     else if (code === 27) state.inverse = false;
     else if (code === 7) state.inverse = true;
+    else if (code === 39) state.fg = 'default';
+    else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) state.fg = `named:${code}`;
   }
 }
 
@@ -111,13 +130,13 @@ function applySgr(params: string, state: AnsiState): void {
  */
 function scanRow(line: string): { glyphs: Glyph[]; unsafe: boolean } {
   const glyphs: Glyph[] = [];
-  const state: AnsiState = { dim: false, inverse: false };
+  const state: AnsiState = { dim: false, inverse: false, fg: 'default' };
   let offset = 0;
   let escapes = 0;
   let unsafe = false;
   const push = (text: string): void => {
     if (CONTROL_RE.test(text)) unsafe = true;
-    for (const char of text) glyphs.push({ char, dim: state.dim, inverse: state.inverse });
+    for (const char of text) glyphs.push({ char, dim: state.dim, inverse: state.inverse, fg: state.fg });
   };
   for (const match of line.matchAll(ESCAPE_RE)) {
     escapes++;
@@ -178,6 +197,39 @@ function isHintRow(glyphs: Glyph[]): boolean {
 }
 
 /**
+ * The muted foreground Claude draws its footer hint with. Newer Claude Code versions paint
+ * the prompt suggestion in this same theme color (a truecolor foreground, not SGR 2), so read
+ * it from the frame instead of hardcoding one theme's palette.
+ */
+function footerHintColor(lines: string[], bottom: number): string | undefined {
+  for (const line of lines.slice(bottom + 1)) {
+    const row = scanRow(line);
+    if (row.unsafe) continue;
+    const starts: number[] = [];
+    let text = '';
+    for (const glyph of row.glyphs) {
+      starts.push(text.length);
+      text += glyph.char;
+    }
+    const at = text.indexOf(FOOTER_HINT);
+    if (at < 0) continue;
+    const first = starts.indexOf(at);
+    if (first < 0) continue;
+    const end = at + FOOTER_HINT.length;
+    const colors = new Set<string>();
+    for (let index = first; index < row.glyphs.length && starts[index]! < end; index++) {
+      const glyph = row.glyphs[index]!;
+      if (!isBlank(glyph.char)) colors.add(glyph.fg);
+    }
+    if (colors.size === 1) {
+      const color = [...colors][0]!;
+      return color === 'default' ? undefined : color;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Parse one frame of `agent.read --source visible --format ansi` into what the live input box
  * holds. See the module comment for the screen shape and the state type for the answers.
  *
@@ -235,11 +287,14 @@ export function parseClaudeInput(ansi: string): ClaudeInputState {
   // no suggestion, and only Claude's own paste handling can take it back out.
   if (PLACEHOLDER_RE.test(content)) return { kind: 'draft', content, clearable: false, reason: 'placeholder' };
 
-  // Claude's grey suggestion (dim) and its own cursor (inverse, possibly over the first grey
-  // character) are not a draft. Any non-dim, non-inverse character is typed text.
+  // Claude's suggestion is drawn dim or in the footer's muted color, and its own cursor
+  // (inverse, possibly over the first character) is not content. Any other non-dim,
+  // non-inverse character is typed text.
+  const muted = footerHintColor(lines, bottom);
   const dim = visible.filter(glyph => glyph.dim);
-  const typed = visible.filter(glyph => !glyph.dim && !glyph.inverse);
-  if (typed.length === 0 && dim.length > 0) {
+  const mutedGlyphs = muted === undefined ? [] : visible.filter(glyph => !glyph.dim && !glyph.inverse && glyph.fg === muted);
+  const typed = visible.filter(glyph => !glyph.dim && !glyph.inverse && glyph.fg !== muted);
+  if (typed.length === 0 && (dim.length > 0 || mutedGlyphs.length > 0)) {
     const suggestion = normalizeClaudeInput(rowsText.join('\n')).replace(/\n/g, ' ');
     if (suggestion === '' || TIP_ROW_RE.test(suggestion)) return { kind: 'empty' };
     return { kind: 'suggestion', suggestion };
@@ -252,9 +307,10 @@ export function parseClaudeInput(ansi: string): ClaudeInputState {
   let reason: 'multiline' | 'bash' | 'unknown' | undefined;
   if (flat.startsWith('!')) reason = 'bash';
   else if (contentBoxes.length > 1) reason = 'multiline';
-  // Without colors (or with a dim fragment inside typed text) a suggestion cannot be told from
-  // words the user typed: the box is a draft, but clearing it would be a guess, so it is not offered.
-  else if (dim.length > 0 || colorless(ansi)) reason = 'unknown';
+  // Without colors (or with a dim/muted fragment inside typed text) a suggestion cannot be
+  // told from words the user typed: the box is a draft, but clearing it would be a guess, so
+  // it is not offered.
+  else if (dim.length > 0 || mutedGlyphs.length > 0 || colorless(ansi)) reason = 'unknown';
   return { kind: 'draft', content, clearable: reason === undefined, ...(reason === undefined ? {} : { reason }) };
 }
 

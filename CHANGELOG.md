@@ -1,5 +1,9 @@
 # 更新记录
 
+## 1.0.23
+
+- 修复 Windows 上 Claude Code 新版本把输入框里的推荐句和「Try …」提示用灰色真彩色绘制时，被误判为未发送草稿、导致消息发送失败的问题。
+
 ## 1.0.22
 
 - 修复 Windows 上终端分屏无法连接已运行的 Herdr server 的问题：传给 `herdr terminal session control` 的 `HERDR_SOCKET_PATH` 改为 Herdr 约定的裸路径，避免命名管道前缀被重复添加。

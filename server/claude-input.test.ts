@@ -17,7 +17,7 @@ import {
  * text that looks like ANSI.
  */
 const RULE = '\u001b[0m\u001b[38;2;136;136;136m' + '─'.repeat(60) + '\u001b[0m';
-const FOOTER = '  \u001b[0m\u001b[38;2;255;107;128m⏵⏵ bypass permissions on\u001b[0m';
+const FOOTER = '  \u001b[0m\u001b[38;2;255;107;128m⏵⏵ bypass permissions on\u001b[0m\u001b[38;2;153;153;153m (shift+tab to cycle)\u001b[0m';
 const frame = (box: string | string[], footer = FOOTER): string => [
   '\u001b[0m\u001b[38;2;255;255;255m● \u001b[0m合成输出，不是真实对话。',
   '',
@@ -74,9 +74,49 @@ test("Claude's new-session tip is not a draft, with or without colors", () => {
 });
 
 test('a truecolor foreground is not dim: its 2 is the color mode, so the row is typed', () => {
-  assert.deepEqual(parseClaudeInput(frame('❯ \u001b[38;2;153;153;153mnot a suggestion\u001b[0m')), {
+  assert.deepEqual(parseClaudeInput(frame('❯ \u001b[38;2;255;255;255mnot a suggestion\u001b[0m')), {
     kind: 'draft', content: 'not a suggestion', clearable: true,
   });
+});
+
+test('a prompt suggestion drawn in the footer muted color is a suggestion, not a draft', () => {
+  // Claude Code 2.1.357 (Windows) paints the predicted prompt with the footer hint's
+  // truecolor instead of SGR 2 dim; the color follows the theme, so it is read from the frame.
+  const lightRule = '\u001b[0m\u001b[38;2;138;138;138m' + '─'.repeat(60) + '\u001b[0m';
+  const lightFooter = '  \u001b[0m\u001b[38;2;171;0;63m⏵⏵ bypass permissions on\u001b[0m\u001b[38;2;95;95;95m (shift+tab to cycle)\u001b[0m';
+  const light = [
+    '\u001b[0m\u001b[38;2;95;95;95m✻ Cogitated for 21s · done 15:58\u001b[0m',
+    lightRule,
+    '❯ \u001b[0m\u001b[7m继\u001b[0m\u001b[38;2;95;95;95m续看 validateExcel 和 importCaseClueInfo 的具体实现\u001b[0m',
+    lightRule,
+    lightFooter,
+  ].join('\r\n');
+  assert.deepEqual(parseClaudeInput(light), {
+    kind: 'suggestion', suggestion: '继续看 validateExcel 和 importCaseClueInfo 的具体实现',
+  });
+  // The same shape in the dark theme's muted color.
+  assert.deepEqual(parseClaudeInput(frame('❯ \u001b[0m\u001b[7m继\u001b[0m\u001b[38;2;153;153;153m续看具体实现\u001b[0m')), {
+    kind: 'suggestion', suggestion: '继续看具体实现',
+  });
+  // A truecolor draft in any other color is still typed text, never a suggestion.
+  assert.deepEqual(parseClaudeInput(frame('❯ \u001b[38;2;76;76;238m/model\u001b[0m')), {
+    kind: 'draft', content: '/model', clearable: true,
+  });
+});
+
+test("Claude's new-session tip in the muted footer color is still an empty box", () => {
+  // Windows light theme (Claude Code 2.1.357): the tip uses the same RGB(95,95,95)
+  // as the footer hint, with the cursor on the first character.
+  const rule = '\u001b[0m\u001b[38;2;138;138;138m' + '─'.repeat(60) + '\u001b[0m';
+  const footer = '  \u001b[0m\u001b[38;2;171;0;63m⏵⏵ bypass permissions on\u001b[0m\u001b[38;2;95;95;95m (shift+tab to cycle)\u001b[0m';
+  const screen = [
+    '\u001b[0m\u001b[38;2;95;95;95m✻ Cogitated for 21s · done 15:58\u001b[0m',
+    rule,
+    '❯ \u001b[0m\u001b[7mT\u001b[0m\u001b[38;2;95;95;95mry "edit <​filepath> to…"\u001b[0m',
+    rule,
+    footer,
+  ].join('\r\n');
+  assert.deepEqual(parseClaudeInput(screen), { kind: 'empty' });
 });
 
 test('a draft keeps exactly the typed text, without the prompt, the IDE pill or the padding', () => {

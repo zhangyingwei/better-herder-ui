@@ -3185,6 +3185,26 @@ test('a grey suggestion is not a draft and does not block the send', async t => 
   assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
 });
 
+test('a truecolor prompt suggestion in the footer muted color does not block the send', async t => {
+  const f = await setup(t);
+  // Claude Code 2.1.357 on Windows (light theme): footer hint and prompt suggestion are
+  // both RGB(95,95,95), the suggestion cursor is SGR 7 and no glyph is dim.
+  const rule = '\x1b[0m\x1b[38;2;138;138;138m' + '─'.repeat(48) + '\x1b[0m';
+  f.herdr.output.set(A1, [
+    '\x1b[0m\x1b[38;2;95;95;95m✻ Cogitated for 21s · done 15:58\x1b[0m',
+    rule,
+    '❯ \x1b[0m\x1b[7m继\x1b[0m\x1b[38;2;95;95;95m续看 validateExcel 和 importCaseClueInfo 的具体实现\x1b[0m',
+    rule,
+    '  \x1b[0m\x1b[38;2;171;0;63m⏵⏵ bypass permissions on\x1b[0m\x1b[38;2;95;95;95m (shift+tab to cycle)\x1b[0m',
+  ].join('\r\n'));
+  const sent = await f.call('POST', `/api/agents/${A1}/messages`, { content: 'NEW MESSAGE', requestId: 'prompt-suggestion' });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const pendingId = sent.json().pendingId as string;
+  await waitUntil(() => f.server.snapshot().pending.some(item => item.id === pendingId && item.state === 'sent'), 'a prompt suggestion to allow the send');
+  assert.equal(f.herdr.callsFor('agent.prompt').length, 1);
+  assert.equal(f.herdr.callsFor('agent.send_keys').length, 0, 'the suggestion is never cleared or submitted');
+});
+
 test('补发 sends Enter for the matching box text and never retypes it', async t => {
   const { f, pendingId } = await typedFixture(t);
   f.herdr.onSendKeys = params => {

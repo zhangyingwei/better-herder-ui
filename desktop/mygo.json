@@ -2,7 +2,7 @@
   "name": "Better Herdr",
   "slug": "better-herdr",
   "identifier": "dev.better-herdr.app",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "out": "build",
   "updates": {
     "publicKey": "N5a+48d/pAI4y2u9aXDvtyRWdJar2/rAI1ed2/mDvA4=",
