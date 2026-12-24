@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, mkdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 // Bun 1.4 has no 32-bit targets. musl builds cover Alpine and other non-glibc images.
 const ALL_TARGETS = [
@@ -21,6 +21,16 @@ const args = process.argv.slice(2);
 const all = args.includes('--all');
 const requested = args.filter(arg => arg.startsWith('--target=')).map(arg => arg.slice('--target='.length));
 const targets = all ? ALL_TARGETS : requested;
+let outDirArg;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg === '--out-dir' || arg.startsWith('--out-dir=')) {
+    const value = arg.includes('=') ? arg.slice('--out-dir='.length) : args[++i];
+    if (!value || value.startsWith('--')) throw new Error('--out-dir 缺少目录');
+    outDirArg = value;
+  }
+}
+const outDir = outDirArg ? resolve(root, outDirArg) : join(root, 'release');
 
 try {
   execFileSync('bun', ['--version'], { stdio: 'ignore' });
@@ -44,10 +54,10 @@ function sha256(file) {
   });
 }
 
-await mkdir(join(root, 'release'), { recursive: true });
+await mkdir(outDir, { recursive: true });
 const outputs = targets.length
-  ? targets.map(target => ({ target, outfile: join(root, 'release', outputName(target)) }))
-  : [{ target: undefined, outfile: join(root, 'release', 'better-herdr') }];
+  ? targets.map(target => ({ target, outfile: join(outDir, outputName(target)) }))
+  : [{ target: undefined, outfile: join(outDir, 'better-herdr') }];
 
 for (const { target, outfile } of outputs) {
   const command = ['build', join(root, 'build/server.mjs'), '--compile', '--outfile', outfile];

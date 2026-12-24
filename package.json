@@ -12,7 +12,7 @@
     "build:app": "node scripts/build-desktop.mjs --platforms darwin/universal",
     "build:windows": "node scripts/build-desktop.mjs --platforms windows/amd64,windows/arm64",
     "build:desktop": "node scripts/build-desktop.mjs",
-    "build:all": "node scripts/build-desktop.mjs --all --binaries",
+    "build:all": "node scripts/build-desktop.mjs --all",
     "release": "node scripts/release.mjs",
     "release:dry": "node scripts/release.mjs --dry-run",
     "start": "node build/server.mjs",

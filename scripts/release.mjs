@@ -35,17 +35,6 @@ const MIB = 1048576;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const digestCache = new Map();
 
-const RAW_BINARIES = [
-  ['better-herdr-darwin-arm64', '裸二进制', 'macOS Apple Silicon'],
-  ['better-herdr-darwin-x64', '裸二进制', 'macOS Intel'],
-  ['better-herdr-linux-x64', '裸二进制', 'Linux glibc x86-64'],
-  ['better-herdr-linux-arm64', '裸二进制', 'Linux glibc ARM64'],
-  ['better-herdr-linux-x64-musl', '裸二进制', 'Linux musl x86-64'],
-  ['better-herdr-linux-arm64-musl', '裸二进制', 'Linux musl ARM64'],
-  ['better-herdr-windows-x64.exe', '裸二进制', 'Windows x86-64'],
-  ['better-herdr-windows-arm64.exe', '裸二进制', 'Windows ARM64'],
-];
-
 const UPDATE_TARGETS = [
   ['darwin-universal', 'macOS', 'Universal'],
   ['windows-amd64', 'Windows', 'x86-64'],
@@ -56,19 +45,12 @@ const UPDATE_TARGETS = [
 
 const DESKTOP_PACKAGES = [
   [`Better-Herdr-${version}-universal.zip`, 'macOS 桌面', 'Universal（App）'],
-  [`Better-Herdr-${version}-windows-x64.zip`, 'Windows 桌面', 'x86-64 便携版'],
-  [`Better-Herdr-${version}-windows-arm64.zip`, 'Windows 桌面', 'ARM64 便携版'],
-];
-
-const OPTIONAL_INSTALLERS = [
   [`better-herdr-setup-${version}-amd64.exe`, 'Windows 安装包', 'x86-64（NSIS）'],
   [`better-herdr-setup-${version}-arm64.exe`, 'Windows 安装包', 'ARM64（NSIS）'],
 ];
 
-const OPTIONAL_SCRIPTS = [
+const INSTALL_SCRIPTS = [
   ['install.sh', '安装脚本', 'macOS / Linux'],
-  ['install.ps1', '安装脚本', 'Windows'],
-  ['SHA256SUMS', '校验和', 'sha256sum 清单'],
 ];
 
 try {
@@ -94,7 +76,7 @@ async function main() {
 
   if (!skipBuild) {
     await ensureBuildKey();
-    run(process.execPath, ['scripts/build-desktop.mjs', '--all', '--binaries', '--version', version]);
+    run(process.execPath, ['scripts/build-desktop.mjs', '--all', '--version', version]);
   }
   const assets = await collectAssets(mygo);
   const notes = notesFileArg ? await readFile(notesFileArg, 'utf8') : await buildNotes(assets);
@@ -211,8 +193,8 @@ async function collectAssets(mygo) {
   const nameSet = new Set(names);
   const missing = [];
   const required = [
-    ...RAW_BINARIES.map(([name]) => name),
     ...DESKTOP_PACKAGES.map(([name]) => name),
+    ...INSTALL_SCRIPTS.map(([name]) => name),
     ...UPDATE_TARGETS.flatMap(([target]) => [`update-${target}.json`, `better-herdr-${version}-${target}.tar.gz`]),
   ];
   for (const name of required) {
@@ -224,14 +206,10 @@ async function collectAssets(mygo) {
 
   const ordered = [];
   const labels = new Map();
-  const add = async (name, description, requiredNonEmpty = true) => {
-    if (ordered.some(entry => entry === name)) return;
-    const file = join(releaseDir, name);
-    const info = requiredNonEmpty ? await statFile(file) : await stat(file).catch(() => undefined);
-    if (!info || (!requiredNonEmpty && !info.isFile())) {
-      if (requiredNonEmpty) throw new Error(`release/${name} 不存在或为空`);
-      return;
-    }
+  const add = async (name, description) => {
+    if (ordered.includes(name)) return;
+    const info = await statFile(join(releaseDir, name));
+    if (!info) throw new Error(`release/${name} 不存在或为空`);
     ordered.push(name);
     labels.set(name, description);
   };
@@ -304,14 +282,8 @@ async function collectAssets(mygo) {
   for (const [name, platform, arch] of DESKTOP_PACKAGES) {
     await add(name, [platform, arch]);
   }
-  for (const [name, platform, arch] of OPTIONAL_INSTALLERS) {
-    if (nameSet.has(name)) await add(name, [platform, arch]);
-  }
-  for (const [name, platform, arch] of RAW_BINARIES) {
+  for (const [name, platform, arch] of INSTALL_SCRIPTS) {
     await add(name, [platform, arch]);
-  }
-  for (const [name, platform, arch] of OPTIONAL_SCRIPTS) {
-    if (nameSet.has(name)) await add(name, [platform, arch]);
   }
 
   const assets = [];
@@ -397,12 +369,12 @@ async function buildNotes(assets) {
     '',
     '## 安装与更新',
     '',
-    `- macOS：解压 \`Better-Herdr-${version}-universal.zip\`，打开 \`Better Herdr.app\`。应用常驻菜单栏（不占 Dock），从菜单栏图标可打开工作台、复制访问地址、退出，以及通过「检查更新…」在线更新。应用位于项目的 \`release/\` 时，首次启动会自动迁移项目内的 \`.better-herdr\`。`,
-    '- Windows：便携版解压 `Better-Herdr-*-windows-x64.zip`（ARM64 用 `-windows-arm64.zip`）后双击 `Better Herdr.exe`；或运行 `better-herdr-setup-*.exe` 安装。应用常驻托盘，内含 `bin\\better-herdr-server.exe`，托盘菜单提供「检查更新…」在线更新。',
+    `- macOS：解压 \`Better-Herdr-${version}-universal.zip\`，打开 \`Better Herdr.app\`；或运行 \`install.sh\`（从更新清单下载并安装）。应用常驻菜单栏（不占 Dock），从菜单栏图标可打开工作台、复制访问地址、退出，以及通过「检查更新…」在线更新。应用位于项目的 \`release/\` 时，首次启动会自动迁移项目内的 \`.better-herdr\`。`,
+    '- Windows：普通 Intel/AMD 电脑运行 `better-herdr-setup-*.exe`（`amd64`，即 x64）；Windows ARM64 设备运行 `better-herdr-setup-*-arm64.exe`。应用常驻托盘，内含 `bin\\better-herdr-server.exe`，托盘菜单提供「检查更新…」在线更新。',
     '- Linux：运行 `install.sh` 可把应用安装到 `~/.local` 并创建桌面条目；也可解压 `better-herdr-*-linux-*.tar.gz` 后直接运行 `better-herdr`。托盘菜单提供「检查更新…」在线更新。',
     '- 已安装应用通过各自平台的 `update-<target>.json`、对应 `.tar.gz` 归档与 `.delta` 增量更新；发布时请保留完整更新资产，历史版本的归档供后续增量更新使用。',
     '- 首次启动会在数据目录自动生成 HTTPS 证书；其他设备通过 HTTPS 访问时，在工作台「设置 → 文件与访问 → HTTPS 证书」下载根证书并安装。',
-    '- 其他平台可直接运行对应的裸二进制（`musl` 版适配 Alpine 等非 glibc 环境），数据目录默认为 `~/.better-herdr`；不提供 32 位版本。',
+    '- 如确实需要无图形界面的裸二进制或 musl 版本，可在仓库中运行 `npm run build:binary:all` 自行构建；Release 不再附带。',
     '',
     '## 本次变更',
     '',

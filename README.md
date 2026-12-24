@@ -40,17 +40,17 @@ npm run build:binary
 ./release/better-herdr --help
 ```
 
-需要发布多个平台时运行：
+需要独立使用的裸二进制（例如无图形环境或 CLI 场景）时运行：
 
 ```sh
 npm run build:binary:all
 ```
 
-会在 `release/` 下生成 `better-herdr-darwin-arm64`、`better-herdr-darwin-x64`、`better-herdr-linux-x64`、`better-herdr-linux-arm64`、两个 `-musl` 变体和两个 Windows `.exe`。Bun 没有 32 位运行时，因此不提供 ia32/x86 32 位产物。Windows 版本默认连接 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；命名会话或自定义 socket 时用 `BETTER_HERDR_SOCKET` 指向 `herdr status` 输出的 `socket`（裸路径会自动补 `\\.\pipe\` 前缀）。
+会在 `release/` 下生成 `better-herdr-darwin-arm64`、`better-herdr-darwin-x64`、`better-herdr-linux-x64`、`better-herdr-linux-arm64`、两个 `-musl` 变体和两个 Windows `.exe`。这些裸二进制不经过桌面壳，也不随桌面 Release 发布。Bun 没有 32 位运行时，因此不提供 ia32/x86 32 位产物。Windows 版本默认连接 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；命名会话或自定义 socket 时用 `BETTER_HERDR_SOCKET` 指向 `herdr status` 输出的 `socket`（裸路径会自动补 `\\.\pipe\` 前缀）。
 
 桌面端（macOS、Windows、Linux）统一使用 Go + [mygo](https://github.com/egoist/mygo) 实现。`desktop/` 是一个无窗口的菜单栏/托盘应用，负责拉起同包发布的 Bun 服务端 `bin/better-herdr-server`、发现访问地址并打开默认浏览器，以及通过菜单在线更新。服务端二进制作为 mygo 平台资源（`desktop/resources/<platform>/bin/`）随壳一起打包、签名和更新；同一套桌面代码在 macOS 提供菜单栏应用，在 Windows 和 Linux 提供托盘应用，菜单项与旧版一致，并新增「检查更新…」。
 
-桌面构建需要 Bun、Go 1.27+（模块固定使用 `go tool mygo` 1.0.0-beta.15）、macOS 的 `ditto`、打包 Windows 便携版用的 `zip`，以及生成 Windows 安装包用的 NSIS（`makensis`，macOS 可通过 `brew install makensis` 安装）。
+桌面构建需要 Bun、Go 1.27+（模块固定使用 `go tool mygo` 1.0.0-beta.15）、macOS 的 `ditto`，以及生成 Windows 安装包用的 NSIS（`makensis`，macOS 可通过 `brew install makensis` 安装）。
 
 macOS 打包成双击即用的应用：
 
@@ -67,11 +67,11 @@ Windows 打包托盘应用与安装包：
 npm run build:windows
 ```
 
-会在 `release/` 下生成便携版 `Better-Herdr-<version>-windows-x64.zip`、`Better-Herdr-<version>-windows-arm64.zip` 和当前用户安装包 `better-herdr-setup-<version>-amd64.exe`、`better-herdr-setup-<version>-arm64.exe`，以及更新清单/归档。便携版解压后双击「Better Herdr.exe」：托盘菜单可以重新打开工作台、复制访问地址、打开数据目录、检查更新…和退出；退出托盘会一并停止服务。安装包会安装到 `%LOCALAPPDATA%\Programs\Better Herdr`，无需管理员权限。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖）。Windows 上服务端会从数据目录的版本化运行时副本 `bin\<version>\better-herdr-server.exe` 启动，避免应用更新替换文件时运行中的 Bun 可执行文件被占用。首次启动会在数据目录自动生成本机证书，不需要另外准备 `server.crt` / `server.key`；其他设备访问时，在工作台设置页下载根证书并安装。
+会在 `release/` 下生成当前用户安装包 `better-herdr-setup-<version>-amd64.exe`、`better-herdr-setup-<version>-arm64.exe`，以及更新清单/归档。普通 Intel/AMD 电脑用 `amd64` 安装包，Windows ARM64 设备用 `arm64` 安装包；运行后会自动打开浏览器，托盘菜单可以重新打开工作台、复制访问地址、打开数据目录、检查更新…和退出，退出托盘会一并停止服务。安装包会安装到 `%LOCALAPPDATA%\Programs\Better Herdr`，无需管理员权限。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖）。Windows 上服务端会从数据目录的版本化运行时副本 `bin\<version>\better-herdr-server.exe` 启动，避免应用更新替换文件时运行中的 Bun 可执行文件被占用。首次启动会在数据目录自动生成本机证书，不需要另外准备 `server.crt` / `server.key`；其他设备访问时，在工作台设置页下载根证书并安装。
 
-Linux 托盘应用需要 GTK 4.14+，通过 mygo 的 StatusNotifierItem 托管托盘图标（GNOME 需要 AppIndicator 扩展）。桌面端菜单与 Windows 一致，另提供 `install.sh` 安装到用户目录；无图形环境的服务器继续使用下面的裸二进制。
+Linux 托盘应用需要 GTK 4.14+，通过 mygo 的 StatusNotifierItem 托管托盘图标（GNOME 需要 AppIndicator 扩展）。桌面端菜单与 Windows 一致，另提供 `install.sh` 安装到用户目录；无图形环境的服务器可单独运行 `npm run build:binary:all` 构建裸二进制。
 
-一次产出全部桌面发行包和 8 个平台/架构的裸二进制（预计数分钟；带更新私钥构建时可能访问 GitHub 计算增量更新）：
+一次产出全部桌面发行包（5 个平台的更新清单与归档、macOS Universal zip、Windows 两个安装包与 `install.sh`，共 14 个资产；不含裸二进制。预计数分钟；带更新私钥构建时可能访问 GitHub 计算增量更新）：
 
 ```sh
 npm run build:all
@@ -91,7 +91,7 @@ npm run build:all
 npm run release
 ```
 
-脚本先确认工作区干净（有未提交改动会拒绝，`--allow-dirty` 可跳过，但包会和 tag 对不上），再检查更新签名私钥并运行 `build:all`，按 `package.json` 的版本号创建或更新 `v<version>` Release，上传 `release/` 下的桌面包、更新清单与归档、Windows 安装包、8 个裸二进制及安装脚本，并生成带平台、大小和 SHA-256 的说明。构建时会把 `package.json` 的版本通过 `mygo build -version` 传给应用，更新清单中的下载地址必须与 `v<version>` tag 和资产名一致。常用参数：
+脚本先确认工作区干净（有未提交改动会拒绝，`--allow-dirty` 可跳过，但包会和 tag 对不上），再检查更新签名私钥并运行 `build:all`，按 `package.json` 的版本号创建或更新 `v<version>` Release，上传 `release/` 下 5 组更新清单与归档、macOS `Better-Herdr-<version>-universal.zip`、Windows 两个 NSIS 安装包和 `install.sh`（共 14 个资产），并生成带平台、大小和 SHA-256 的说明。构建时会把 `package.json` 的版本通过 `mygo build -version` 传给应用，更新清单中的下载地址必须与 `v<version>` tag 和资产名一致。常用参数：
 
 - `npm run release -- --skip-build`：不重新打包，直接校验并上传 `release/` 里已有的产物；
 - `npm run release -- --draft`：建草稿，确认后再手动发布；

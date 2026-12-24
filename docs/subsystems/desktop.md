@@ -4,7 +4,7 @@
 
 `desktop/` 是 Better Herdr 的桌面外壳：一个无窗口的 Go + [mygo](https://github.com/egoist/mygo) 后台应用，在 macOS 上显示菜单栏图标，在 Windows 和 Linux 上显示托盘图标；负责启动随包发布的服务端 `bin/better-herdr-server`、发现本机访问地址并打开默认浏览器、在退出时停止服务端，以及通过 mygo 的更新插件在线更新整个应用。
 
-不负责工作台 UI、Herdr 数据投影或服务端的 HTTP/WebSocket 业务；那些仍由 Bun 服务端（`server/`）提供。裸二进制（`better-herdr-*`）和 Node/源码运行方式不经过桌面壳，也不支持应用内更新。
+不负责工作台 UI、Herdr 数据投影或服务端的 HTTP/WebSocket 业务；那些仍由 Bun 服务端（`server/`）提供。裸二进制（`better-herdr-*`，可通过 `npm run build:binary:all` 单独构建）和 Node/源码运行方式不经过桌面壳，也不支持应用内更新，不随桌面 Release 发布。
 
 ## 核心文件
 
@@ -60,10 +60,10 @@
 ## 构建、签名与发布
 
 - `scripts/build-desktop.mjs`：先 `npm run build`（把解析出的完整版本通过 `BETTER_HERDR_BUILD_VERSION` 传给 `scripts/build-server.mjs`，使 `--version` 覆盖同时作用于服务端 `__BH_VERSION__`）并用 `scripts/build-binary.mjs` 编译所需 Bun 服务端二进制，复制到 `desktop/resources/<mygo-target>/bin/`（`darwin-x64 → darwin-amd64` 等命名映射）；随后在 `desktop/` 执行 `go tool mygo build -platform ... -version <version>`（默认取 `package.json` 版本，`--version` 可覆盖）`-o build -skip-build-command`。macOS 加 `-skip-dmg`（继续以 zip 分发），Windows 生成 NSIS 安装包，Linux 只生成 tar.gz。
-- mygo 平台与产物：`darwin/universal` → `Better Herdr.app`、`better-herdr-<ver>-darwin-universal.tar.gz`、`update-darwin-universal.json`、`install.sh`；`windows/amd64|arm64` → 应用目录、`better-herdr-setup-<ver>-amd64|arm64.exe`、tar.gz、清单、`install.ps1`；`linux/amd64|arm64` → 应用文件、tar.gz、清单、`install.sh`。macOS 通用应用由 mygo 把 `darwin-arm64`/`darwin-amd64` 下的 Bun 服务端合并为通用 Mach-O。
-- `build-desktop.mjs` 把产物收集到 `release/`：macOS 复制 `Better Herdr.app` 并 `ditto --norsrc --noextattr` 打 `Better-Herdr-<version>-universal.zip`；Windows 打便携 zip `Better-Herdr-<version>-windows-x64|arm64.zip`（应用目录 + `README.txt`）并保留安装包；Linux 收集 tar.gz；三者统一收集清单、归档、delta、安装脚本与合并后的 `SHA256SUMS`。`build:app`/`build:windows` 构建对应平台；`build:all`（`--all --binaries`）同时保留 8 个平台裸二进制。
+- mygo 平台与产物：`darwin/universal` → `Better Herdr.app`、`better-herdr-<ver>-darwin-universal.tar.gz`、`update-darwin-universal.json`、`install.sh`；`windows/amd64|arm64` → 应用目录、`better-herdr-setup-<ver>-amd64|arm64.exe`、tar.gz、清单；`linux/amd64|arm64` → 应用文件、tar.gz、清单、`install.sh`。macOS 通用应用由 mygo 把 `darwin-arm64`/`darwin-amd64` 下的 Bun 服务端合并为通用 Mach-O。
+- `build-desktop.mjs` 把产物收集到 `release/`：macOS 复制 `Better Herdr.app` 并 `ditto --norsrc --noextattr` 打 `Better-Herdr-<version>-universal.zip`；Windows 保留 NSIS 安装包（不再打便携 zip）；Linux 收集 tar.gz；三者统一收集清单、归档、delta 与 `install.sh`。`build:app`/`build:windows` 构建对应平台；`build:all`（`--all`）构建全部桌面平台；构建中间产物通过 `scripts/build-binary.mjs --out-dir` 放在 `desktop/build/.bun-binaries` 并清理，不进入 `release/`。`build-binary.mjs` 的默认输出目录仍是 `release/`，保留给显式构建裸二进制的 `build:binary`/`build:binary:all` 使用。
 - 更新签名私钥：`MYGO_UPDATER_PRIVATE_KEY` 优先，否则读取 `~/.config/better-herdr/mygo-update.key`（权限应为 0600，位于仓库外）。无密钥可构建应用但不产生更新文件并给出警告；`scripts/release.mjs` 非 `--skip-build` 时强制要求密钥，并在上传前用 `desktop/mygo.json` 的公钥对 5 份清单对应的归档与 delta 做真实 Ed25519 验签：`signature`（v1，SHA-256 摘要）与 `signature2`（v2 statement，包含 `app`、`kind`、`target`、`version`、`from`、`sha256` 字段）必须同时存在并校验通过，同时校验清单版本、归档 URL（`https://github.com/<owner>/<repo>/releases/download/v<version>/<archive>`）、大小与 delta 签名/存在性。
-- `scripts/release.mjs` 保留 `--dry-run`、`--skip-build`、`--draft`、`--allow-dirty`、`--version`、`--tag`、`--notes-file`；构建时把 `--version` 透传给 `build-desktop.mjs`，`--tag` 必须与 `v<version>` 一致；发布资产为 8 个裸二进制、macOS/Windows/Linux 桌面包、5 组更新清单与归档、可选 Windows 安装包、`install.sh`/`install.ps1`/`SHA256SUMS`。
+- `scripts/release.mjs` 保留 `--dry-run`、`--skip-build`、`--draft`、`--allow-dirty`、`--version`、`--tag`、`--notes-file`；构建时把 `--version` 透传给 `build-desktop.mjs`，`--tag` 必须与 `v<version>` 一致；发布资产固定为 14 个：5 组 `update-<target>.json` + `better-herdr-<version>-<target>.tar.gz`、macOS `Better-Herdr-<version>-universal.zip`、Windows 两个 NSIS 安装包与 `install.sh`（不再发布 8 个裸二进制、Windows 便携 zip、`install.ps1` 和 `SHA256SUMS`；`build-desktop` 清理 `release/` 中这些旧类别资产）。
 
 ## macOS 应用包迁移布局
 
