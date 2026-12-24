@@ -29,3 +29,7 @@
 - **隔离测试 macOS 菜单栏/LaunchServices 应用时，必须使用独立 `name`/`identifier` 并按 PID（System Events `unix id`）定位进程，不得依赖 `LSEnvironment.HOME` 或按应用名操作**。LaunchServices 会忽略 `LSEnvironment.HOME`，mygo `PathUserData` 按应用名而非 identifier 落盘；按同名进程操作可能误退出生产实例并把测试回滚标记写进真实用户数据目录。
   - 证据：run `r-2179359c452ecaa4` 独立检查 Turn 1 按名称误触发了 `/Applications/Better Herdr.app` 的退出，且回滚复现把 `mygo-rolled-back` 写入 `~/Library/Application Support/Better Herdr`；Turn 2 改用独立应用名 `Better Herdr E2E`/独立 identifier 与 `unix id` 索引后全程零污染。
   - Seen 1× (2026-12-24, r-2179359c452ecaa4)
+
+- **发版步骤、长期验收标准与一次性验收证据不能写进 README**：README 只保留安装、使用、构建与发布命令参考；长期发版规范/验收标准写入 `docs/code-standards.md` 并由 `AGENTS.md` 路由，子系统契约写入 `docs/subsystems/<module>.md`，一次性真机验收证据写入 `docs/verification/<名称>.md`，真实纠偏才写入 `LESSONS.md`（遵循 weeco-docs 文档归属）。
+  - 证据：2026-12-24 发版记录写入 README（commit `2e89a15`）后被用户当场指出位置不当；按 weeco-docs 迁移至 `docs/code-standards.md`、`docs/verification/desktop-release-1.0.21.md`，并在 `AGENTS.md` 补路由。
+  - Seen 1× (2026-12-24, 用户纠偏)

@@ -99,26 +99,7 @@ npm run release
 - `npm run release -- --notes-file notes.md`：用自己的发布说明；
 - `npm run release -- --dry-run`：只打印将执行的命令和资产清单。
 
-已存在的 Release 只替换同名资产（`--clobber`），不会删除多余资产，也不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版前先提升版本：`npm version patch`（会自动提交并打 tag），同步更新 `CHANGELOG.md` 中对应 `## <version>` 章节，再推送。
-
-### 发版步骤与注意事项
-
-1. 在 `CHANGELOG.md` 增加 `## <version>` 章节。`desktop/mygo.json` 的 `updates.changelog` 指向它；该章节会写入 `update-*.json` 的 `notes` 并显示在更新窗口。带签名私钥构建时缺少对应章节会直接报错。
-2. 同步版本到 `package.json`、`package-lock.json` 和 `desktop/mygo.json`（例如 `npm version <version> --no-git-tag-version` 后手改 `desktop/mygo.json`）。实际构建版本来自 `package.json`，并通过 `mygo build -version` 传入；两处不一致时会告警，建议保持一致。
-3. 确认更新私钥可读且已妥善备份（`MYGO_UPDATER_PRIVATE_KEY` 优先，否则 `~/.config/better-herdr/mygo-update.key`，权限 0600）。公钥编译在已安装应用中，**不要随意更换密钥**，否则旧安装无法验证后续更新签名。
-4. 提交并推送 `main` 后再发布；`gh release create --target HEAD` 依赖远端存在该提交。
-5. 运行 `npm run release`（可先加 `--dry-run`）。全平台构建约 4–10 分钟，其中 Windows NSIS 安装包每个架构约 1 分钟；带私钥构建会尝试读取已发布清单生成 `.delta` 增量更新，网络异常时只打印警告并跳过 delta，不影响发布。可用 `node scripts/build-desktop.mjs --all --skip-bun` 复用 `desktop/resources` 已有服务端二进制加速重建。
-6. 发布后核对：`gh release view v<version> --json assets` 应为 14 个资产；`gh api repos/zhangyingwei/better-herder-ui/releases/latest` 指向该版本；下载 `releases/latest/download/update-darwin-universal.json` 确认 `version`、`notes`、`size` 与 `signature`/`signature2` 非空。
-7. 同一版本重新发布或删减资产时：已有 Release 的 `--clobber` 不会删除旧资产/更新说明。可单独执行 `gh release delete-asset v<ver> <文件名> --yes`，再用 `gh release edit v<ver> --notes-file notes.md` 更新说明；或整体重发：`gh release delete v<ver> --yes --cleanup-tag` 后，在干净且已推送的 `main` 上运行 `node scripts/release.mjs --skip-build`（会用 `release/` 现有资产重建同名 tag/Release 与说明）。
-
-### 发布后真机验收（macOS）
-
-1. 安装上一个 mygo 版本并运行，确认菜单显示旧版本号、`5525` 正常。
-2. 点击菜单栏 `检查更新…`：窗口应显示新版本号与 `CHANGELOG.md` 对应章节说明。
-3. 点击「安装更新」，等待下载与签名校验后点击「立即重新启动」。
-4. 核对菜单版本号、`Info.plist`、`Contents/Resources/bin/better-herdr-server --version`、`/api/diagnostics` 均为新版本；`codesign --verify --deep --strict` 通过；端口、`access-token`、`tls/server.crt`、`settings.json` 保持不变。
-5. 确认安装目录无 `.Better Herdr.app.previous` 残留、`~/Library/Application Support/Better Herdr/` 下无 `mygo-rolled-back`；再次点击 `检查更新…` 应显示已是最新版本（GitHub 请求偶发较慢，等待 10–30 秒属正常）。
-6. 注意签名边界：macOS 当前为 ad-hoc 签名（跨机器分发需配置 Developer ID 与公证），Windows 安装包未做代码签名（SmartScreen 会提示未知发布者）；Windows/Linux 的首次真实在线更新仍需在对应系统各跑一次验收。
+已存在的 Release 只替换同名资产（`--clobber`），不会删除多余资产，也不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版流程、版本/私钥约束与发布后验收标准见 [工程规范](docs/code-standards.md)。
 
 生产/二进制默认访问 `https://127.0.0.1:5525/`（开发服务固定 4310）。首次启动会自动在数据目录生成根证书和服务器证书，不需要手工准备；证书的 SAN 自动包含本机所有 IP、`127.0.0.1`、`::1` 和 `localhost`。如果 5525 被占用，会依次尝试后续端口；实际端口可以用 `./release/better-herdr url` 查询。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 
