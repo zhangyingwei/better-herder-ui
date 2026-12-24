@@ -19,6 +19,7 @@ npm start          # 运行已打包的 build/server.mjs
 | 任务类型 | 先读文档 |
 | --- | --- |
 | 启动、打包、发布与单二进制 | [README.md](README.md) |
+| 桌面壳（mygo 托盘/菜单栏）、在线更新与发布链路 | [docs/subsystems/desktop.md](docs/subsystems/desktop.md) |
 | Herdr 实时数据适配与服务端入口 | [docs/runtime.md](docs/runtime.md) |
 | 手机端交互与 PWA | [docs/mobile.md](docs/mobile.md) |
 | 本地 CA 与 HTTPS 证书 | [docs/https.md](docs/https.md) |

@@ -3,6 +3,10 @@ dist/
 build/
 release/
 .better-herdr/
+desktop/build/
+desktop/.mygo/
+desktop/resources/*/bin/
+*.key
 *.sqlite*
 .env
 .ovis/
