@@ -1,0 +1,22 @@
+{
+  "name": "Better Herdr",
+  "slug": "better-herdr",
+  "identifier": "dev.better-herdr.app",
+  "version": "1.0.20",
+  "out": "build",
+  "updates": {
+    "publicKey": "N5a+48d/pAI4y2u9aXDvtyRWdJar2/rAI1ed2/mDvA4=",
+    "github": "zhangyingwei/better-herder-ui",
+    "changelog": "../CHANGELOG.md"
+  },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "infoPlist": {
+      "LSUIElement": true
+    }
+  },
+  "linux": {
+    "webview": false,
+    "formats": []
+  }
+}

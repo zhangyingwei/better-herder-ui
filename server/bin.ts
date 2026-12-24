@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { appMigrationSource, shouldOpenBrowser } from './app-bundle.js';
 import { parseCli, printUrl, usage, VERSION, type CliCommand } from './cli.js';
 
 const rawArgs = process.argv.slice(2);
@@ -29,19 +29,4 @@ if (cli.command === 'help') {
       if (error) console.error(`Better Herdr: 无法自动打开浏览器：${error.message}`);
     });
   }
-}
-
-/**
- * Finder launches a bundle with an unrelated working directory. A `.app` kept
- * in `release/` can still find the project's existing data directory four
- * levels above the executable; anywhere else the existence check simply fails.
- */
-function appMigrationSource(): string | undefined {
-  if (!process.execPath.includes('.app/Contents/MacOS/')) return undefined;
-  return join(dirname(process.execPath), '..', '..', '..', '..', '.better-herdr');
-}
-
-function shouldOpenBrowser(requested: boolean): boolean {
-  if (process.platform !== 'darwin' || process.env.BETTER_HERDR_NO_OPEN) return false;
-  return requested || process.execPath.includes('.app/Contents/MacOS/');
 }

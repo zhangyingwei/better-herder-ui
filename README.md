@@ -48,28 +48,42 @@ npm run build:binary:all
 
 会在 `release/` 下生成 `better-herdr-darwin-arm64`、`better-herdr-darwin-x64`、`better-herdr-linux-x64`、`better-herdr-linux-arm64`、两个 `-musl` 变体和两个 Windows `.exe`。Bun 没有 32 位运行时，因此不提供 ia32/x86 32 位产物。Windows 版本默认连接 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；命名会话或自定义 socket 时用 `BETTER_HERDR_SOCKET` 指向 `herdr status` 输出的 `socket`（裸路径会自动补 `\\.\pipe\` 前缀）。
 
-macOS 还可以打包成双击即用的应用：
+桌面端（macOS、Windows、Linux）统一使用 Go + [mygo](https://github.com/egoist/mygo) 实现。`desktop/` 是一个无窗口的菜单栏/托盘应用，负责拉起同包发布的 Bun 服务端 `bin/better-herdr-server`、发现访问地址并打开默认浏览器，以及通过菜单在线更新。服务端二进制作为 mygo 平台资源（`desktop/resources/<platform>/bin/`）随壳一起打包、签名和更新；同一套桌面代码在 macOS 提供菜单栏应用，在 Windows 和 Linux 提供托盘应用，菜单项与旧版一致，并新增「检查更新…」。
+
+桌面构建需要 Bun、Go 1.27+（模块固定使用 `go tool mygo` 1.0.0-beta.15）、macOS 的 `ditto`、打包 Windows 便携版用的 `zip`，以及生成 Windows 安装包用的 NSIS（`makensis`，macOS 可通过 `brew install makensis` 安装）。
+
+macOS 打包成双击即用的应用：
 
 ```sh
 npm run build:app
 open "release/Better Herdr.app"
 ```
 
-生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app`，以及便于分发的 `release/Better-Herdr-<version>-universal.zip`。这是纯菜单栏应用（`LSUIElement`），不会出现在 Dock；双击启动后会打开默认浏览器，菜单栏图标里可以查看运行状态、版本号并退出。应用只做 ad-hoc 签名，本机可直接运行；对外分发需要 Developer ID 证书和 Apple 公证。应用位于 `release/` 时，首次启动会自动迁移项目内 `.better-herdr`；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。首次启动会在数据目录自动生成本机 CA 和 HTTPS 证书；其他设备通过设置页「文件与访问 → HTTPS 证书」下载根证书。私钥只在数据目录，不随安装包分发。
+生成 Universal（Apple Silicon + Intel）的 `release/Better Herdr.app` 与 `release/Better-Herdr-<version>-universal.zip`。这是纯菜单栏应用（`LSUIElement`），不会出现在 Dock；启动后会打开默认浏览器，菜单栏图标里可以查看运行状态、版本号、打开工作台、复制访问地址、检查更新…和退出。应用默认只做 ad-hoc 签名，本机可直接运行；对外分发需要配置 mygo 的 `macos.signingIdentity` 和 Apple 公证。应用位于 `release/` 时，首次启动仍会自动迁移项目内 `.better-herdr`（兼容旧的 `Contents/MacOS` 布局与新的 `Contents/Resources/bin` 布局）；如果把 `.app` 移到其他位置，请先在项目目录运行一次命令行版本完成迁移。首次启动会在数据目录自动生成本机 CA 和 HTTPS 证书；其他设备通过设置页「文件与访问 → HTTPS 证书」下载根证书。私钥只在数据目录，不随安装包分发。
 
-Windows 可以打包成托盘启动器（从源码打包需要 Go 1.24+）：
+Windows 打包托盘应用与安装包：
 
 ```sh
 npm run build:windows
 ```
 
-会在 `release/` 下生成 `Better-Herdr-<version>-windows-x64.zip` 和 `-windows-arm64.zip`。解压后双击「Better Herdr.exe」：托盘图标托管同目录的 `better-herdr-server.exe`，首次拿到访问地址后自动打开浏览器，菜单可以重新打开工作台、复制访问地址、打开数据目录和退出；退出托盘会一并停止服务。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖），托盘与 `better-herdr-server.exe` 必须放在同一目录。首次启动会在数据目录自动生成本机证书，不需要另外准备 `server.crt` / `server.key`；其他设备访问时，在工作台设置页下载根证书并安装。
+会在 `release/` 下生成便携版 `Better-Herdr-<version>-windows-x64.zip`、`Better-Herdr-<version>-windows-arm64.zip` 和当前用户安装包 `better-herdr-setup-<version>-amd64.exe`、`better-herdr-setup-<version>-arm64.exe`，以及更新清单/归档。便携版解压后双击「Better Herdr.exe」：托盘菜单可以重新打开工作台、复制访问地址、打开数据目录、检查更新…和退出；退出托盘会一并停止服务。安装包会安装到 `%LOCALAPPDATA%\Programs\Better Herdr`，无需管理员权限。数据目录与命令行版本相同（`%USERPROFILE%\.better-herdr`，可用 `BETTER_HERDR_DATA` 覆盖）。Windows 上服务端会从数据目录的版本化运行时副本 `bin\<version>\better-herdr-server.exe` 启动，避免应用更新替换文件时运行中的 Bun 可执行文件被占用。首次启动会在数据目录自动生成本机证书，不需要另外准备 `server.crt` / `server.key`；其他设备访问时，在工作台设置页下载根证书并安装。
 
-一次产出全部发行包（8 个平台/架构的裸二进制、macOS App zip、Windows 两个托盘 zip；需要 macOS 和 Go 1.24+）：
+Linux 托盘应用需要 GTK 4.14+，通过 mygo 的 StatusNotifierItem 托管托盘图标（GNOME 需要 AppIndicator 扩展）。桌面端菜单与 Windows 一致，另提供 `install.sh` 安装到用户目录；无图形环境的服务器继续使用下面的裸二进制。
+
+一次产出全部桌面发行包和 8 个平台/架构的裸二进制（预计数分钟；带更新私钥构建时可能访问 GitHub 计算增量更新）：
 
 ```sh
 npm run build:all
 ```
+
+单独构建 Linux 桌面端可用 `node scripts/build-desktop.mjs --platforms linux/amd64,linux/arm64`。
+
+### 在线更新
+
+应用菜单里的「检查更新…」会打开 mygo 自带的中文原生更新窗口：检查 GitHub Release 中对应平台的最新清单 `update-<target>.json`（`darwin-universal`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`），发现新版本后显示版本与发布说明，点击安装即可下载、校验 Ed25519 签名并替换整个应用（壳与服务端一起更新），随后提示重启。只在点击菜单时检查，不做后台自动检查或自动安装。更新归档为 `better-herdr-<version>-<target>.tar.gz`；已发布历史版本的归档保留在同一仓库的 Release 中，供后续构建生成 `.delta` 增量更新。
+
+更新签名密钥对用 `go tool mygo keygen`（在 `desktop/` 下）生成；公钥写在 `desktop/mygo.json` 的 `updates.publicKey`，私钥必须保存在仓库外：构建脚本优先读取环境变量 `MYGO_UPDATER_PRIVATE_KEY`，否则读取 `~/.config/better-herdr/mygo-update.key`。丢失私钥会让已安装应用无法再更新；不要提交私钥。没有私钥时仍可构建应用，但不会生成 `update-*.json` 与签名更新归档，`npm run release` 会拒绝发布。更新窗口的发布说明来自 `CHANGELOG.md` 中 `## <version>` 章节。
 
 发布到 GitHub Release：
 
@@ -77,15 +91,15 @@ npm run build:all
 npm run release
 ```
 
-脚本先确认工作区干净（有未提交改动会拒绝，`--allow-dirty` 可跳过，但包会和 tag 对不上），再运行 `build:all`，按 `package.json` 的版本号创建或更新 `v<version>` Release，上传 `release/` 下全部资产，并生成带平台、大小和 SHA-256 的说明。常用参数：
+脚本先确认工作区干净（有未提交改动会拒绝，`--allow-dirty` 可跳过，但包会和 tag 对不上），再检查更新签名私钥并运行 `build:all`，按 `package.json` 的版本号创建或更新 `v<version>` Release，上传 `release/` 下的桌面包、更新清单与归档、Windows 安装包、8 个裸二进制及安装脚本，并生成带平台、大小和 SHA-256 的说明。构建时会把 `package.json` 的版本通过 `mygo build -version` 传给应用，更新清单中的下载地址必须与 `v<version>` tag 和资产名一致。常用参数：
 
-- `npm run release -- --skip-build`：不重新打包，直接上传 `release/` 里已有的产物；
+- `npm run release -- --skip-build`：不重新打包，直接校验并上传 `release/` 里已有的产物；
 - `npm run release -- --draft`：建草稿，确认后再手动发布；
-- `npm run release -- --version 0.2.0` 或 `--tag v0.2.0`：覆盖版本号或 tag；
+- `npm run release -- --version 0.2.0` 或 `--version 0.2.0 --tag v0.2.0`：覆盖版本号或 tag（构建与资产校验使用同一版本，tag 需与 `v<version>` 一致）；
 - `npm run release -- --notes-file notes.md`：用自己的发布说明；
 - `npm run release -- --dry-run`：只打印将执行的命令和资产清单。
 
-已存在的 Release 只替换资产（`--clobber`），不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版前先提升版本：`npm version patch`（会自动提交并打 tag），再推送。
+已存在的 Release 只替换资产（`--clobber`），不会覆盖原有发布说明；需要改说明用 `gh release edit`。发版前先提升版本：`npm version patch`（会自动提交并打 tag），同步更新 `CHANGELOG.md` 中对应 `## <version>` 章节，再推送。
 
 生产/二进制默认访问 `https://127.0.0.1:5525/`（开发服务固定 4310）。首次启动会自动在数据目录生成根证书和服务器证书，不需要手工准备；证书的 SAN 自动包含本机所有 IP、`127.0.0.1`、`::1` 和 `localhost`。如果 5525 被占用，会依次尝试后续端口；实际端口可以用 `./release/better-herdr url` 查询。证书、手机安装和续期说明见 [HTTPS](docs/https.md)。登录使用 `~/.better-herdr/access-token` 中的令牌，令牌保存在当前来源的浏览器 localStorage 中，不使用跨端口认证 Cookie；共享设备上建议用完退出或清除站点数据。
 

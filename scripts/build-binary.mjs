@@ -55,5 +55,5 @@ for (const { target, outfile } of outputs) {
   execFileSync('bun', command, { stdio: 'inherit' });
   await chmod(outfile, 0o755);
   const bytes = (await stat(outfile)).size;
-  console.log(`${outfile}  ${(bytes / 1058576).toFixed(1)} MiB  sha256=${await sha256(outfile)}`);
+  console.log(`${outfile}  ${(bytes / 1048576).toFixed(1)} MiB  sha256=${await sha256(outfile)}`);
 }
