@@ -1,6 +1,6 @@
 # Herdr 实时数据适配
 
-生产入口为 `server/app.ts`。`HerdrClient` 通过 Herdr 的 JSONL API 通信（Unix 为本机 socket，Windows 为 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；地址由 `server/herdr-socket.ts` 按 Herdr 的规则解析），`HerdrService` 将真实 Workspace、Tab、Pane 和 Agent 投影为界面对象。早期独立 Native CLI fallback 不再参与生产会话路径。
+生产入口为 `server/app.ts`。`HerdrClient` 通过 Herdr 的 JSONL API 通信（Unix 为本机 socket，Windows 为 `%APPDATA%\herdr\herdr.sock` 对应的命名管道；地址由 `server/herdr-socket.ts` 的 `resolveHerdrSocketPath` 按 Herdr 的规则解析），`HerdrService` 将真实 Workspace、Tab、Pane 和 Agent 投影为界面对象。使用 `herdr terminal session control` 的子进程通过 `HERDR_SOCKET_PATH` 接收 Herdr 自身约定的路径：Windows 上是裸路径，由 `herdrSocketEnvPath` 去掉 Node 连接所需的 `\\.\pipe\` 前缀（Herdr 会自行加前缀并派生 `-client.sock`）。早期独立 Native CLI fallback 不再参与生产会话路径。
 
 ## 读取与同步
 

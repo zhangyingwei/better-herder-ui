@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveHerdrSocketPath } from './herdr-socket.js';
+import { herdrSocketEnvPath, resolveHerdrSocketPath } from './herdr-socket.js';
 
 const home = String.raw`C:\Users\admin`;
 const appData = String.raw`C:\Users\admin\AppData\Roaming`;
@@ -106,4 +106,19 @@ test('empty overrides fall back to the platform default', () => {
     resolveHerdrSocketPath({ platform: 'win32', env: { APPDATA: appData, BETTER_HERDR_SOCKET: '  ' }, home }),
     String.raw`\\.\pipe\C:\Users\admin\AppData\Roaming\herdr\herdr.sock`,
   );
+});
+
+test('the Herdr CLI env value strips the Windows named-pipe prefix', () => {
+  assert.equal(
+    herdrSocketEnvPath(String.raw`\\.\pipe\C:\Users\admin\AppData\Roaming\herdr\herdr.sock`, 'win32'),
+    defaultWindowsSocket,
+  );
+});
+
+test('the Herdr CLI env value keeps an already-bare Windows path', () => {
+  assert.equal(herdrSocketEnvPath(defaultWindowsSocket, 'win32'), defaultWindowsSocket);
+});
+
+test('the Herdr CLI env value is unchanged on POSIX', () => {
+  assert.equal(herdrSocketEnvPath('/tmp/custom.sock', 'linux'), '/tmp/custom.sock');
 });

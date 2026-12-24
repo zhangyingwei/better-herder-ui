@@ -1,5 +1,9 @@
 # 更新记录
 
+## 1.0.22
+
+- 修复 Windows 上终端分屏无法连接已运行的 Herdr server 的问题：传给 `herdr terminal session control` 的 `HERDR_SOCKET_PATH` 改为 Herdr 约定的裸路径，避免命名管道前缀被重复添加。
+
 ## 1.0.21
 
 - 桌面端（macOS / Windows / Linux）统一改用 Go + mygo 菜单栏/托盘壳，服务端作为平台资源随壳一起打包与更新。

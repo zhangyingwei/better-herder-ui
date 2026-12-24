@@ -63,3 +63,14 @@ export function normalizeHerdrSocketPath(socketPath: string, platform: NodeJS.Pl
   if (platform !== 'win32' || socketPath.startsWith('\\\\')) return socketPath;
   return `${WINDOWS_PIPE_PREFIX}${socketPath}`;
 }
+
+/**
+ * The value Herdr expects in `HERDR_SOCKET_PATH`: a bare Windows path.
+ * Herdr's CLI derives its `-client.sock` path from this value and then adds
+ * `\\.\pipe\` itself via `GenericNamespaced`; handing it the Node-form path
+ * would produce `\\.\pipe\\\.\pipe\...` and miss the running server.
+ */
+export function herdrSocketEnvPath(socketPath: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32' || !socketPath.startsWith(WINDOWS_PIPE_PREFIX)) return socketPath;
+  return socketPath.slice(WINDOWS_PIPE_PREFIX.length);
+}

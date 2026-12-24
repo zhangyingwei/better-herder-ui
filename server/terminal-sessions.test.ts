@@ -370,6 +370,18 @@ test('the shared grid is the only viewer\'s, or the smallest of several', () => 
   assert.deepEqual(decideTerminalGeometry([{ cols: 1, rows: 1 }], { cols: 80, rows: 24 }), { cols: 20, rows: 5 }, 'a bad measurement is clamped');
 });
 
+test('a Windows controller receives the bare HERDR_SOCKET_PATH Herdr expects', () => {
+  const { commands } = harness({
+    socketPath: String.raw`\\.\pipe\C:\Users\admin\AppData\Roaming\herdr\herdr.sock`,
+    platform: 'win32',
+  });
+  assert.equal(
+    (commands[0].options.env as Record<string, unknown>).HERDR_SOCKET_PATH,
+    String.raw`C:\Users\admin\AppData\Roaming\herdr\herdr.sock`,
+    'Herdr adds the named-pipe prefix itself; a prefixed env value would be prefixed twice',
+  );
+});
+
 test('a full frame is the replay, later frames stream, and input/resize reach the controller', async () => {
   const { child, session, commands } = harness();
   assert.deepEqual(commands[0].args, ['terminal', 'session', 'control', 'w1K:p1', '--cols', '80', '--rows', '24']);

@@ -3,6 +3,7 @@ import type { TerminalCapabilities, TerminalClientFrame, TerminalGrid, TerminalS
 import { encodeBinaryTerminalOutput, normalizeTerminalCapabilities, normalizeTerminalGrid } from '../shared/terminal-pane.js';
 import { TERMINAL_SCROLL_MAX_LINES, type TerminalScrollRequest } from '../shared/terminal-scroll.js';
 import { TerminalReplay } from './terminal-replay.js';
+import { herdrSocketEnvPath } from './herdr-socket.js';
 
 /**
  * One Herdr terminal stream, driven through `herdr terminal session control`.
@@ -109,6 +110,8 @@ export type SpawnTerminal = typeof nodeSpawn;
 export interface TerminalSessionOptions {
   paneId: string;
   socketPath: string;
+  /** Injectable for tests; selects how `socketPath` is passed to Herdr. */
+  platform?: NodeJS.Platform;
   initialGrid: TerminalGrid;
   binary?: string;
   spawn?: SpawnTerminal;
@@ -143,6 +146,7 @@ export class TerminalSession {
   private child!: ChildProcessWithoutNullStreams;
   private readonly binary: string;
   private readonly socketPath: string;
+  private readonly platform: NodeJS.Platform;
   private readonly spawn: SpawnTerminal;
   /** Ignore stdout/exit events from a controller that was replaced by the takeover retry. */
   private generation = 0;
@@ -193,6 +197,7 @@ export class TerminalSession {
     this.ready = new Promise<ReadyResult>(resolve => { this.settleReady = resolve; });
     this.binary = options.binary ?? process.env.BETTER_HERDR_BIN ?? 'herdr';
     this.socketPath = options.socketPath;
+    this.platform = options.platform ?? process.platform;
     this.spawn = options.spawn ?? nodeSpawn;
     this.spawnController();
   }
@@ -210,7 +215,7 @@ export class TerminalSession {
       ...(takeover ? ['--takeover'] : []),
     ];
     this.child = this.spawn(this.binary, args, {
-      env: { ...process.env, HERDR_SOCKET_PATH: this.socketPath },
+      env: { ...process.env, HERDR_SOCKET_PATH: herdrSocketEnvPath(this.socketPath, this.platform) },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
